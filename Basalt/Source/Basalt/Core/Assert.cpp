@@ -7,16 +7,13 @@
 
 namespace Basalt::Detail
 {
-	namespace
+	// NOTE (M1.13): the PlatformUtils::IsDebuggerAttached() check with
+	// BS_DEBUGBREAK() arrives with the crash handler.
+	[[noreturn]] static void Report(const char* file, int line, const char* expression, const std::string& message)
 	{
-		// NOTE (M1.13): the PlatformUtils::IsDebuggerAttached() check with
-		// BS_DEBUGBREAK() arrives with the crash handler.
-		[[noreturn]] void Report(const char* file, int line, const char* expression, const std::string& message)
-		{
-			BS_CORE_CRITICAL_TAG("Core", "Assertion failed: {} at {}:{} {}", expression, file, line, message);
-			Log::Flush();
-			std::abort();
-		}
+		BS_CORE_CRITICAL_TAG("Core", "Assertion failed: {} at {}:{} {}", expression, file, line, message);
+		Log::Flush();
+		std::abort();
 	}
 
 	void AssertFailed(const char* file, int line, const char* expression)

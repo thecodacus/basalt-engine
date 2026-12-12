@@ -63,33 +63,51 @@ namespace Basalt
 // &, ~, |= and &= working on the underlying type, plus HasFlag(value, flag),
 // true when every bit of flag is set in value. Placed at namespace scope
 // right after the enum (03 section 3.1.1).
+//
+// Every generated function is a template constrained to EnumType, so the
+// macro argument only ever appears in template-argument positions: the call
+// syntax and the semantics are unchanged, but bugprone-macro-parentheses no
+// longer flags the type positions (a parenthesised type is not valid C++
+// there, so the check can never be satisfied for a plain type parameter).
 #define BS_DEFINE_ENUM_FLAG_OPERATORS(EnumType)                                                    \
-	constexpr EnumType operator|(EnumType lhs, EnumType rhs)                                       \
+	template<typename EnumFlag>                                                                    \
+		requires std::is_same_v<EnumFlag, EnumType>                                                \
+	constexpr EnumFlag operator|(EnumFlag lhs, EnumFlag rhs)                                       \
 	{                                                                                              \
 		using Underlying = std::underlying_type_t<EnumType>;                                       \
-		return static_cast<EnumType>(static_cast<Underlying>(lhs) | static_cast<Underlying>(rhs)); \
+		return static_cast<EnumFlag>(static_cast<Underlying>(lhs) | static_cast<Underlying>(rhs)); \
 	}                                                                                              \
-	constexpr EnumType operator&(EnumType lhs, EnumType rhs)                                       \
+	template<typename EnumFlag>                                                                    \
+		requires std::is_same_v<EnumFlag, EnumType>                                                \
+	constexpr EnumFlag operator&(EnumFlag lhs, EnumFlag rhs)                                       \
 	{                                                                                              \
 		using Underlying = std::underlying_type_t<EnumType>;                                       \
-		return static_cast<EnumType>(static_cast<Underlying>(lhs) & static_cast<Underlying>(rhs)); \
+		return static_cast<EnumFlag>(static_cast<Underlying>(lhs) & static_cast<Underlying>(rhs)); \
 	}                                                                                              \
-	constexpr EnumType operator~(EnumType value)                                                   \
+	template<typename EnumFlag>                                                                    \
+		requires std::is_same_v<EnumFlag, EnumType>                                                \
+	constexpr EnumFlag operator~(EnumFlag value)                                                   \
 	{                                                                                              \
 		using Underlying = std::underlying_type_t<EnumType>;                                       \
-		return static_cast<EnumType>(~static_cast<Underlying>(value));                             \
+		return static_cast<EnumFlag>(~static_cast<Underlying>(value));                             \
 	}                                                                                              \
-	constexpr EnumType& operator|=(EnumType& lhs, EnumType rhs)                                    \
+	template<typename EnumFlag>                                                                    \
+		requires std::is_same_v<EnumFlag, EnumType>                                                \
+	constexpr EnumFlag& operator|=(EnumFlag& lhs, EnumFlag rhs)                                    \
 	{                                                                                              \
 		lhs = lhs | rhs;                                                                           \
 		return lhs;                                                                                \
 	}                                                                                              \
-	constexpr EnumType& operator&=(EnumType& lhs, EnumType rhs)                                    \
+	template<typename EnumFlag>                                                                    \
+		requires std::is_same_v<EnumFlag, EnumType>                                                \
+	constexpr EnumFlag& operator&=(EnumFlag& lhs, EnumFlag rhs)                                    \
 	{                                                                                              \
 		lhs = lhs & rhs;                                                                           \
 		return lhs;                                                                                \
 	}                                                                                              \
-	constexpr bool HasFlag(EnumType value, EnumType flag)                                          \
+	template<typename EnumFlag>                                                                    \
+		requires std::is_same_v<EnumFlag, EnumType>                                                \
+	constexpr bool HasFlag(EnumFlag value, EnumFlag flag)                                          \
 	{                                                                                              \
 		return (value & flag) == flag;                                                             \
 	}

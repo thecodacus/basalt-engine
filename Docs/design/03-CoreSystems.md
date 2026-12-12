@@ -203,7 +203,7 @@ Exceptions stay enabled because sol2, Lua-as-C++ ([02-RepoAndBuild.md §2.3.3](0
 | `ClearRingBuffer` | `void ClearRingBuffer()` | empties the ring buffer (`log.clear`); sequence numbers keep increasing |
 | `GetUnexpectedErrorCount` | `uint32_t GetUnexpectedErrorCount()` and `uint32_t GetUnexpectedErrorCount(std::string_view tag)` | Error and Critical records not matched by an expectation, total or for one tag |
 | `ResetErrorCounter` | `void ResetErrorCounter()` | sets all counters to 0 |
-| `PushExpectedError` / `PopExpectedError` | `void PushExpectedError(std::string regexPattern)`, `void PopExpectedError()` | a stack of ECMAScript regexes, matched against `"<Tag>: <Message>"` |
+| `PushExpectedError` / `PopExpectedError` | `void PushExpectedError(const std::string& regexPattern)`, `void PopExpectedError()` | a stack of ECMAScript regexes, matched against `"<Tag>: <Message>"` |
 | `Flush` | `void Flush()` | flushes all spdlog sinks |
 
 ### 3.2.2 Macros (complete list)

@@ -108,7 +108,7 @@ namespace Basalt
 		static void ResetErrorCounter();
 
 		// A stack of ECMAScript regexes, matched against "<Tag>: <Message>".
-		static void PushExpectedError(std::string regexPattern);
+		static void PushExpectedError(const std::string& regexPattern);
 		static void PopExpectedError();
 
 		// Flushes all spdlog sinks.
