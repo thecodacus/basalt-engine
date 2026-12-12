@@ -4,6 +4,7 @@
 // command registry exists (M10).
 
 #define DOCTEST_CONFIG_IMPLEMENT
+#include "Basalt/Core/Log.h"
 #include "Common/EngineTestArgs.h"
 
 #include <doctest.h>
@@ -31,6 +32,25 @@ int main(int argc, char** argv)
 		std::fprintf(stderr, "error: --death-test is available in BasaltTests only\n");
 		return 2;
 	}
+
+	// Engine logging, to <build>/test-results/BasaltEditorTests.log.
+	{
+		Basalt::LogSpecification spec;
+		spec.LogFile = std::string(BS_TEST_RESULTS_DIR) + "/BasaltEditorTests.log";
+#if BS_RELEASE
+		spec.ConsoleLevel = Basalt::LogLevel::Warn;
+		spec.FileLevel = Basalt::LogLevel::Trace;
+#endif
+#if BS_DIST
+		spec.EnableConsole = false;
+		spec.FileLevel = Basalt::LogLevel::Warn;
+#endif
+		Basalt::Log::Init(spec);
+	}
+	struct LogShutdown
+	{
+		~LogShutdown() { Basalt::Log::Shutdown(); }
+	} logShutdown;
 
 	std::vector<char*> doctestArgv;
 	doctestArgv.push_back(argv[0]);

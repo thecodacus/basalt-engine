@@ -1,5 +1,6 @@
 // Log tests, docs/design/13-Testing.md section 13.3.2 (Log table).
-// The remaining Log tests arrive with the logging system in M1.2.
+
+#include "Basalt/Core/Log.h"
 
 #include <doctest.h>
 
@@ -38,5 +39,104 @@ TEST_SUITE("Unit")
 
 		CHECK(contents.find("Death test 'verify': this verify always fails") != std::string::npos);
 		CHECK(contents.find("Assertion failed") != std::string::npos);
+	}
+
+	TEST_CASE("Log: ring buffer sequence and cursor")
+	{
+		// The log is already initialised by TestMain with the default
+		// capacity of 10000 records; clear it so the run starts clean.
+		Basalt::Log::ClearRingBuffer();
+		Basalt::Log::ResetErrorCounter();
+
+		// 10,050 records are written.
+		for (int i = 0; i < 10050; ++i)
+			BS_CORE_INFO("record {}", i);
+
+		// Sequence numbers strictly increase.
+		const Basalt::LogQueryResult all = Basalt::Log::Query(0, Basalt::LogLevel::Trace, 20000);
+		REQUIRE_FALSE(all.Records.empty());
+		for (size_t i = 1; i < all.Records.size(); ++i)
+			CHECK(all.Records[i].Sequence > all.Records[i - 1].Sequence);
+
+		// The 50 oldest records were evicted (capacity 10000).
+		CHECK(all.Records.size() == 10000);
+		CHECK(all.Records.front().Message == "record 50");
+
+		// The query reports truncation: the oldest retained sequence is
+		// greater than 1, so a cursor before it lost records.
+		CHECK(all.Truncated);
+		CHECK(all.Records.front().Sequence > 1);
+
+		// A query after a sequence inside the ring returns only records
+		// after that sequence.
+		const uint64_t cursor = all.Records[all.Records.size() / 2].Sequence;
+		const Basalt::LogQueryResult after = Basalt::Log::Query(cursor, Basalt::LogLevel::Trace, 20000);
+		CHECK_FALSE(after.Records.empty());
+		CHECK(after.Records.front().Sequence > cursor);
+		for (const Basalt::LogRecord& record : after.Records)
+			CHECK(record.Sequence > cursor);
+
+		// NextSequence is the sequence of the last scanned record.
+		CHECK(after.NextSequence == after.Records.back().Sequence);
+
+		// A cursor at the latest sequence scans nothing and keeps the cursor.
+		const Basalt::LogQueryResult none = Basalt::Log::Query(Basalt::Log::GetLatestSequence(), Basalt::LogLevel::Trace, 100);
+		CHECK(none.Records.empty());
+		CHECK(none.NextSequence == Basalt::Log::GetLatestSequence());
+		CHECK_FALSE(none.Truncated);
+	}
+
+	TEST_CASE("Log: error counter counts per tag")
+	{
+		Basalt::Log::ClearRingBuffer();
+		Basalt::Log::ResetErrorCounter();
+
+		// 3 expected errors are declared.
+		Basalt::Log::PushExpectedError("Renderer: expected one");
+		Basalt::Log::PushExpectedError("Renderer: expected two");
+		Basalt::Log::PushExpectedError("Script: expected critical");
+
+		// 2 Renderer errors and 1 Script critical are logged, and they are
+		// not the declared ones, so they are unexpected.
+		BS_CORE_ERROR_TAG("Renderer", "unexpected error {}", 1);
+		BS_CORE_ERROR_TAG("Renderer", "unexpected error {}", 2);
+		Basalt::Log::WriteScript(Basalt::LogLevel::Critical, "Tests/X.lua", 10, "unexpected critical");
+
+		// The per-tag counts are 2 and 1.
+		CHECK(Basalt::Log::GetUnexpectedErrorCount("Renderer") == 2);
+		CHECK(Basalt::Log::GetUnexpectedErrorCount("Script") == 1);
+		CHECK(Basalt::Log::GetUnexpectedErrorCount() == 3);
+
+		// Expected errors do not count: declare one and log a matching one.
+		Basalt::Log::ResetErrorCounter();
+		Basalt::Log::PushExpectedError("Asset: .*missing.*");
+		BS_CORE_ERROR_TAG("Asset", "texture missing from pak");
+		CHECK(Basalt::Log::GetUnexpectedErrorCount() == 0);
+		Basalt::Log::PopExpectedError();
+
+		// After a reset both are 0.
+		Basalt::Log::ResetErrorCounter();
+		CHECK(Basalt::Log::GetUnexpectedErrorCount() == 0);
+		CHECK(Basalt::Log::GetUnexpectedErrorCount("Renderer") == 0);
+		CHECK(Basalt::Log::GetUnexpectedErrorCount("Script") == 0);
+	}
+
+	TEST_CASE("Log: tagged macros set tag")
+	{
+		Basalt::Log::ClearRingBuffer();
+		Basalt::Log::ResetErrorCounter();
+
+		// A tagged core info macro with tag Physics...
+		BS_CORE_INFO_TAG("Physics", "tagged message {}", 7);
+		// ...and an untagged core macro.
+		BS_CORE_INFO("untagged message");
+
+		// The records' tags are Physics and Core.
+		const Basalt::LogQueryResult result = Basalt::Log::Query(Basalt::Log::GetLatestSequence() - 2, Basalt::LogLevel::Trace, 10);
+		REQUIRE(result.Records.size() == 2);
+		CHECK(result.Records[0].Tag == "Physics");
+		CHECK(result.Records[0].Message == "tagged message 7");
+		CHECK(result.Records[1].Tag == "Core");
+		CHECK(result.Records[1].Message == "untagged message");
 	}
 }

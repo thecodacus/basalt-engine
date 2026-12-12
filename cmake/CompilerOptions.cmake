@@ -9,12 +9,14 @@ function(bs_set_compiler_options target)
 	target_compile_features(${target} PUBLIC cxx_std_20)
 
 	# 2. Compile definitions, PUBLIC so every dependent target sees them.
+	# Exactly one build-configuration macro is 1; all three are always defined
+	# as 0 or 1, so code tests them with #if, never #ifdef (14 section 14.5).
 	if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-		target_compile_definitions(${target} PUBLIC BS_DEBUG=1)
+		target_compile_definitions(${target} PUBLIC BS_DEBUG=1 BS_RELEASE=0 BS_DIST=0)
 	elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
-		target_compile_definitions(${target} PUBLIC BS_RELEASE=1)
+		target_compile_definitions(${target} PUBLIC BS_DEBUG=0 BS_RELEASE=1 BS_DIST=0)
 	elseif(CMAKE_BUILD_TYPE STREQUAL "Dist")
-		target_compile_definitions(${target} PUBLIC BS_DIST=1)
+		target_compile_definitions(${target} PUBLIC BS_DEBUG=0 BS_RELEASE=0 BS_DIST=1)
 	endif()
 
 	if(NOT CMAKE_BUILD_TYPE STREQUAL "Dist")

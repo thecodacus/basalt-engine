@@ -1,21 +1,20 @@
 #include "Basalt/Core/Assert.h"
 
-#include <cstdio>
+#include "Basalt/Core/Base.h"
+#include "Basalt/Core/Log.h"
+
 #include <cstdlib>
 
 namespace Basalt::Detail
 {
 	namespace
 	{
-		// NOTE (M1.2): the report becomes
-		// BS_CORE_CRITICAL_TAG("Core", "Assertion failed: {} at {}:{} {}", ...)
-		// followed by Log::Flush(), the PlatformUtils::IsDebuggerAttached()
-		// check with BS_DEBUGBREAK() and std::abort() (03 section 3.3.1).
-		// Until Log and PlatformUtils exist the report goes to stderr.
+		// NOTE (M1.13): the PlatformUtils::IsDebuggerAttached() check with
+		// BS_DEBUGBREAK() arrives with the crash handler.
 		[[noreturn]] void Report(const char* file, int line, const char* expression, const std::string& message)
 		{
-			std::fprintf(stderr, "[CRITICAL][Core] Assertion failed: %s at %s:%d %s\n", expression, file, line, message.c_str());
-			std::fflush(stderr);
+			BS_CORE_CRITICAL_TAG("Core", "Assertion failed: {} at {}:{} {}", expression, file, line, message);
+			Log::Flush();
 			std::abort();
 		}
 	}

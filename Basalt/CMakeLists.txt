@@ -16,7 +16,8 @@ endif()
 configure_file(Source/Basalt/Core/Version.h.in "${CMAKE_BINARY_DIR}/generated/Basalt/Core/Version.h" @ONLY)
 
 add_library(Basalt STATIC
-	Source/Basalt/Core/Assert.cpp)
+	Source/Basalt/Core/Assert.cpp
+	Source/Basalt/Core/Log.cpp)
 
 bs_set_compiler_options(Basalt)
 

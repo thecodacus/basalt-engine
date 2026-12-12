@@ -1,11 +1,15 @@
 // BasaltTests entry point, docs/design/13-Testing.md section 13.1.2:
 // 1. remove the engine's own flags from the command line;
-// 2. initialise engine logging with <build>/test-results/BasaltTests.log
-//    (Log arrives in M1.2; TestMain gains the Log::Init call with it);
+// 2. initialise engine logging with <build>/test-results/BasaltTests.log;
 // 3. run doctest with the remaining arguments;
 // 4. shut logging down and exit with the code of section 13.1.2.
+//
+// The --death-test scenarios run before the log is initialised, so their
+// reports land on stderr exactly like an uninitialised engine's do (03
+// section 3.2.4), which is what 'Log: verify aborts in subprocess' checks.
 
 #define DOCTEST_CONFIG_IMPLEMENT
+#include "Basalt/Core/Log.h"
 #include "Common/EngineTestArgs.h"
 
 #include <doctest.h>
@@ -43,6 +47,26 @@ int main(int argc, char** argv)
 		return 1;
 	}
 
+	// Step 2: engine logging, to <build>/test-results/BasaltTests.log.
+	{
+		Basalt::LogSpecification spec;
+		spec.LogFile = std::string(BS_TEST_RESULTS_DIR) + "/BasaltTests.log";
+#if BS_RELEASE
+		spec.ConsoleLevel = Basalt::LogLevel::Warn;
+		spec.FileLevel = Basalt::LogLevel::Trace;
+#endif
+#if BS_DIST
+		spec.EnableConsole = false;
+		spec.FileLevel = Basalt::LogLevel::Warn;
+#endif
+		Basalt::Log::Init(spec);
+	}
+	struct LogShutdown
+	{
+		~LogShutdown() { Basalt::Log::Shutdown(); }
+	} logShutdown;
+
+	// Step 3: doctest with the remaining arguments.
 	std::vector<char*> doctestArgv;
 	doctestArgv.push_back(argv[0]);
 	for (const std::string& arg : flags.DoctestArgs)

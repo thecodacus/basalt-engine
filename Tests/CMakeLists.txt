@@ -12,6 +12,8 @@ add_executable(BasaltTests
 # the working directory (13 section 2.2.8).
 target_compile_definitions(BasaltTests PRIVATE
 	BS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Data"
+	# The engine log file of the test binaries lives here (13 section 13.1.2).
+	BS_TEST_RESULTS_DIR="${CMAKE_BINARY_DIR}/test-results"
 	# The path of this executable, for tests that spawn it as a child
 	# process (13 section 13.1.2, --death-test).
 	BS_TEST_EXECUTABLE="$<TARGET_FILE:BasaltTests>")
@@ -59,7 +61,8 @@ add_executable(BasaltEditorTests
 	Common/EngineTestArgs.cpp)
 
 target_compile_definitions(BasaltEditorTests PRIVATE
-	BS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Data")
+	BS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Data"
+	BS_TEST_RESULTS_DIR="${CMAKE_BINARY_DIR}/test-results")
 
 target_include_directories(BasaltEditorTests PRIVATE
 	"${CMAKE_CURRENT_SOURCE_DIR}")
