@@ -27,3 +27,6 @@ compile_commands.json
 /Tests/Goldens/CHANGES.md
 
 __pycache__/
+# Core dumps
+core
+core.*

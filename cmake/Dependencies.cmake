@@ -224,7 +224,7 @@ FetchContent_Declare(sol2
 FetchContent_MakeAvailable(sol2)
 
 add_library(sol2 INTERFACE)
-target_include_directories(sol2 INTERFACE SYSTEM ${sol2_SOURCE_DIR}/include)
+target_include_directories(sol2 SYSTEM INTERFACE ${sol2_SOURCE_DIR}/include)
 target_link_libraries(sol2 INTERFACE lua_static)
 # SOL_EXCEPTIONS_SAFE_PROPAGATION and SOL_PROPAGATE_EXCEPTIONS are deliberately
 # left undefined so sol2 turns C++ exceptions thrown in bindings into Lua

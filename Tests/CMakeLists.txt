@@ -1,17 +1,66 @@
 # Test executables, docs/design/02-RepoAndBuild.md sections 2.2.6 and 2.2.8.
-# cmake/Testing.cmake (M0.6) defines bs_add_test_executable(); until then the
-# targets are plain executables so the skeleton builds.
 
+# BasaltTests: Tests/Engine/** plus the shared Tests/Common helpers.
 add_executable(BasaltTests
-	Engine/TestMain.cpp)
+	Basalt/TestMain.cpp
+	Basalt/Build/DependencyLinkTests.cpp
+	Common/EngineTestArgs.cpp)
 
-bs_set_compiler_options(BasaltTests)
+# The absolute path of Tests/Data with forward slashes; tests never depend on
+# the working directory (13 section 2.2.8).
+target_compile_definitions(BasaltTests PRIVATE
+	BS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Data")
 
-target_link_libraries(BasaltTests PRIVATE Basalt)
+# Third-party headers the dependency-link test includes directly. Everything
+# Basalt itself exposes publicly (glm, EnTT, spdlog, nlohmann/json, NVRHI)
+# arrives through the Basalt link.
+target_include_directories(BasaltTests PRIVATE
+	"${CMAKE_CURRENT_SOURCE_DIR}"
+	"${glfw_SOURCE_DIR}/include"
+	"${joltphysics_SOURCE_DIR}"
+	"${lua_SOURCE_DIR}"
+	"${meshoptimizer_SOURCE_DIR}/src"
+	"${zstd_SOURCE_DIR}/lib"
+	"${CMAKE_SOURCE_DIR}/ThirdParty/miniaudio"
+	"${CMAKE_SOURCE_DIR}/ThirdParty/cgltf"
+	"${CMAKE_SOURCE_DIR}/ThirdParty/stb"
+	"${CMAKE_SOURCE_DIR}/ThirdParty/tinyexr"
+	"${CMAKE_SOURCE_DIR}/ThirdParty/mikktspace")
 
+target_compile_definitions(BasaltTests PRIVATE GLFW_INCLUDE_NONE)
+
+target_link_libraries(BasaltTests PRIVATE
+	Basalt
+	# sol2 provides the INTERFACE defines (SOL_USING_CXX_LUA and friends) and
+	# include path for Lua, which is compiled as C++ (2.3.3).
+	sol2
+	# Jolt's PUBLIC compile definitions (JPH_OBJECT_LAYER_BITS and friends)
+	# must match the library's; linking the target propagates them.
+	Jolt
+	doctest
+	# Editor-only implementation libraries the dependency-link test calls
+	# (13 section 13.3.2, Build): the test binary links every third-party
+	# library it touches.
+	cgltf_impl
+	tinyexr_impl
+	mikktspace
+	meshoptimizer)
+
+bs_add_test_executable(BasaltTests)
+
+# BasaltEditorTests: Tests/Editor/** plus the shared Tests/Common helpers.
 add_executable(BasaltEditorTests
-	Editor/TestMain.cpp)
+	Editor/TestMain.cpp
+	Common/EngineTestArgs.cpp)
 
-bs_set_compiler_options(BasaltEditorTests)
+target_compile_definitions(BasaltEditorTests PRIVATE
+	BS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Data")
 
-target_link_libraries(BasaltEditorTests PRIVATE BasaltEditorLib)
+target_include_directories(BasaltEditorTests PRIVATE
+	"${CMAKE_CURRENT_SOURCE_DIR}")
+
+target_link_libraries(BasaltEditorTests PRIVATE
+	BasaltEditorLib
+	doctest)
+
+bs_add_test_executable(BasaltEditorTests)
