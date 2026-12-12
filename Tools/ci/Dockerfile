@@ -1,0 +1,48 @@
+# The Linux CI container image (Docs/design/13-Testing.md section 13.8.1).
+# Built and pushed to ghcr.io/<owner>/engine-ci:<tag> by .github/workflows/ci-image.yml,
+# where <tag> is the contents of Tools/ci/IMAGE_VERSION.
+#
+# Goldens are bound to this image tag (Tests/Goldens/manifest.json "CiImage");
+# a PR that changes IMAGE_VERSION regenerates the goldens in the same PR.
+
+FROM ubuntu:24.04
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+# Toolchains, formatting tools, build tools, and the X11/Wayland development
+# packages GLFW needs (02-RepoAndBuild.md section 2.4.4).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential gcc-13 g++-13 clang-18 clang-format-18 clang-tidy-18 \
+        lld-18 ninja-build python3 python3-pip git curl ca-certificates \
+        xz-utils pkg-config \
+        libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+        libxext-dev libxkbcommon-dev libdbus-1-dev \
+        libwayland-dev wayland-protocols extra-cmake-modules \
+        libasound2-dev libpulse-dev \
+        mesa-vulkan-drivers vulkan-tools xvfb \
+    && rm -rf /var/lib/apt/lists/*
+
+# CMake at the pinned version (versions.env).
+RUN pip install --break-system-packages cmake==3.31.6
+
+# The LunarG Vulkan SDK at the pinned version, unpacked to /opt/vulkansdk.
+# The SHA-256 is verified against Tools/ci/vulkan-sdk.sha256.
+ARG VULKAN_SDK_VERSION=1.4.363.1
+COPY Tools/ci/vulkan-sdk.sha256 /tmp/vulkan-sdk.sha256
+RUN curl -sSL -o /tmp/vulkansdk.tar.xz \
+        "https://sdk.lunarg.com/sdk/download/${VULKAN_SDK_VERSION}/linux/vulkansdk-linux-x86_64-${VULKAN_SDK_VERSION}.tar.xz" \
+    && grep " linux " /tmp/vulkan-sdk.sha256 | awk '{print $1"  /tmp/vulkansdk.tar.xz"}' | sha256sum -c - \
+    && mkdir -p /opt/vulkansdk \
+    && tar -xf /tmp/vulkansdk.tar.xz -C /opt/vulkansdk --strip-components=1 \
+    && rm /tmp/vulkansdk.tar.xz /tmp/vulkan-sdk.sha256
+
+ENV VULKAN_SDK=/opt/vulkansdk
+ENV PATH=/opt/vulkansdk/bin:${PATH}
+
+# Lavapipe is the CI Vulkan device (13 section 13.8.1). VK_ICD_FILENAMES is
+# the same file for loaders that do not know VK_DRIVER_FILES.
+ENV VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+ENV VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+
+# The Mesa version is part of the golden-image binding.
+LABEL org.engine.mesa-version="$(dpkg-query -f '${Version}' -W mesa-vulkan-drivers)"

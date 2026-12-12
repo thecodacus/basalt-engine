@@ -1,0 +1,292 @@
+# The main CI workflow (Docs/design/13-Testing.md section 13.8.2).
+# Triggers: pushes to main and every pull request. All jobs must be green
+# before a merge (branch protection, section 13.8.4).
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Pinned tool versions for the hosted Windows and macOS runners; the
+  # container carries its own (Tools/ci/versions.env).
+  CMAKE_VERSION: 3.31.6
+  NINJA_VERSION: 1.12.1
+
+jobs:
+  format:
+    name: format
+    runs-on: ubuntu-24.04
+    container: ghcr.io/${{ github.repository_owner }}/engine-ci:2026.12.1
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: clang-format
+        run: |
+          git ls-files -z 'Basalt/*.h' 'Basalt/*.cpp' 'Editor/*.h' 'Editor/*.cpp' \
+              'Runtime/*.h' 'Runtime/*.cpp' 'Tools/basaltctl/*.h' 'Tools/basaltctl/*.cpp' \
+              'Tests/*.h' 'Tests/*.cpp' \
+            | xargs -0 --no-run-if-empty clang-format-18 --dry-run --Werror
+
+      # Both scripts arrive in M0.9 (Tools/run_all_tests per 13 section 13.7.1).
+      - name: Include boundary
+        if: hashFiles('Tools/check_includes.py') != ''
+        run: python3 Tools/check_includes.py
+
+      - name: Shader permutations
+        if: hashFiles('Tools/check_shader_permutations.py') != ''
+        run: python3 Tools/check_shader_permutations.py
+
+  linux-gcc:
+    name: linux-gcc
+    needs: format
+    runs-on: ubuntu-24.04
+    container: ghcr.io/${{ github.repository_owner }}/engine-ci:2026.12.1
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Restore dependencies
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-linux-gcc-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Configure and build
+        run: |
+          cmake --preset ci-linux-gcc
+          cmake --build --preset ci-linux-gcc
+
+      - name: CTest Unit
+        run: ctest --test-dir build/ci-linux-gcc -L Unit --output-on-failure
+
+      - name: CTest Gpu (lavapipe)
+        run: ctest --test-dir build/ci-linux-gcc -L Gpu --output-on-failure
+
+      - name: CTest Editor
+        run: ctest --test-dir build/ci-linux-gcc -L Editor --output-on-failure
+
+      - name: FeatureTest with coverage
+        if: hashFiles('Tests/Projects/FeatureTest/FeatureTest.bsproj') != ''
+        run: |
+          build/ci-linux-gcc/bin/BasaltEditor --headless \
+            --project Tests/Projects/FeatureTest/FeatureTest.bsproj --run-tests \
+            --coverage \
+            --test-report build/ci-linux-gcc/test-results/junit-featuretest.xml \
+            --coverage-report build/ci-linux-gcc/test-results/script-coverage.json
+
+      - name: Sample games
+        if: hashFiles('Tests/Projects/Samples/*/*.bsproj') != ''
+        run: |
+          shopt -s nullglob
+          for project in Tests/Projects/Samples/*/*.bsproj; do
+            build/ci-linux-gcc/bin/BasaltEditor --headless --project "$project" --run-tests
+          done
+
+      - name: CTest Slow
+        run: ctest --test-dir build/ci-linux-gcc -L Slow --output-on-failure
+
+      - name: Upload test output
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-linux-gcc
+          path: build/ci-linux-gcc/test-results/
+          retention-days: 14
+
+  linux-clang-asan:
+    name: linux-clang-asan
+    needs: format
+    runs-on: ubuntu-24.04
+    container: ghcr.io/${{ github.repository_owner }}/engine-ci:2026.12.1
+    env:
+      ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:strict_string_checks=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Restore dependencies
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-linux-clang-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Configure and build
+        run: |
+          cmake --preset ci-linux-clang
+          cmake --build --preset ci-linux-clang
+
+      - name: CTest Unit
+        run: ctest --test-dir build/ci-linux-clang -L Unit --output-on-failure
+
+      - name: CTest Editor
+        run: ctest --test-dir build/ci-linux-clang -L Editor --output-on-failure
+
+      - name: Serialization fuzz corpus
+        if: hashFiles('build/ci-linux-clang/bin/BasaltTests') != ''
+        run: |
+          ctest --test-dir build/ci-linux-clang -R "Serialization: fuzz corpus never crashes" --output-on-failure
+
+      - name: FeatureTest
+        if: hashFiles('Tests/Projects/FeatureTest/FeatureTest.bsproj') != ''
+        run: |
+          build/ci-linux-clang/bin/BasaltEditor --headless \
+            --project Tests/Projects/FeatureTest/FeatureTest.bsproj --run-tests
+
+      - name: Upload test output
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-linux-clang-asan
+          path: build/ci-linux-clang/test-results/
+          retention-days: 14
+
+  linux-clang-tidy:
+    name: linux-clang-tidy
+    needs: format
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    container: ghcr.io/${{ github.repository_owner }}/engine-ci:2026.12.1
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Restore dependencies
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-linux-clang-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Configure and build shaders
+        run: |
+          cmake --preset ci-linux-clang
+          cmake --build --preset ci-linux-clang --target BasaltShaders
+
+      - name: clang-tidy on changed files
+        run: |
+          git diff --name-only --diff-filter=ACMRT "${{ github.event.pull_request.base.sha }}" HEAD \
+            | grep -E '^(Basalt|Editor|Runtime|Tools/basaltctl)/.*\.cpp$' \
+            | xargs --no-run-if-empty clang-tidy-18 -p build/ci-linux-clang --warnings-as-errors='*'
+
+      - name: Upload test output
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-linux-clang-tidy
+          path: build/ci-linux-clang/test-results/
+          retention-days: 14
+
+  windows:
+    name: windows
+    needs: format
+    runs-on: windows-2022
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install CMake and Ninja
+        run: pip install cmake==${{ env.CMAKE_VERSION }} ninja==${{ env.NINJA_VERSION }}
+
+      - name: Install the Vulkan SDK
+        shell: pwsh
+        run: Tools/ci/install_vulkan_sdk.ps1
+
+      - name: Enter the MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Restore dependencies
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-windows-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Configure and build
+        run: |
+          cmake --preset ci-windows
+          cmake --build --preset ci-windows
+
+      - name: CTest Unit
+        run: ctest --test-dir build/ci-windows -L Unit --output-on-failure
+
+      - name: Dist symbol check
+        run: |
+          cmake --preset dist
+          cmake --build --preset dist --target BasaltRuntime
+          python Tools/check_dist_symbols.py build/dist/bin/BasaltRuntime.map
+
+      - name: Upload test output
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-windows
+          path: build/ci-windows/test-results/
+          retention-days: 14
+
+  macos:
+    name: macos
+    needs: format
+    runs-on: macos-14
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install CMake and Ninja
+        run: pip install cmake==${{ env.CMAKE_VERSION }} ninja==${{ env.NINJA_VERSION }}
+
+      - name: Install the Vulkan SDK
+        run: bash Tools/ci/install_vulkan_sdk.sh
+
+      - name: Restore dependencies
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-macos-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Configure and build
+        run: |
+          cmake --preset ci-macos
+          cmake --build --preset ci-macos
+
+      - name: CTest Unit
+        run: ctest --test-dir build/ci-macos -L Unit --output-on-failure
+
+      - name: CTest Gpu (non-golden)
+        run: |
+          if build/ci-macos/bin/BasaltTests --list-gpus | grep -q '^0:'; then
+            ctest --test-dir build/ci-macos -L Gpu -E golden --output-on-failure
+          else
+            echo "No Vulkan device; GPU tests skipped."
+          fi
+
+      - name: Dist symbol check
+        run: |
+          cmake --preset dist
+          cmake --build --preset dist --target BasaltRuntime
+          python3 Tools/check_dist_symbols.py build/dist/bin/BasaltRuntime.map
+
+      - name: Upload test output
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-macos
+          path: build/ci-macos/test-results/
+          retention-days: 14

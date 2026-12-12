@@ -1,0 +1,6 @@
+# SHA-256 of the Vulkan SDK installers for VULKAN_SDK_VERSION in versions.env.
+# One line per platform: <sha256>  <platform>  <file name>.
+# Committed together with the version pin (Docs/design/13-Testing.md section 13.8.2).
+b7867d8ca658563813af666f34b93db87f1b1c7d9d69d97e924c210c7ba33eb8  linux  vulkansdk-linux-x86_64-1.4.363.1.tar.xz
+a65c707cf0a32bf8c2ca6b9af1985b7af61dbadfc19b352dae51a323f3a547a6  macos  vulkansdk-macos-1.4.363.1.zip
+c02932bd9a968b22d404536108adaacac908c081cd6b0113f5bfefc523dd0a6a  windows  vulkansdk-windows-X64-1.4.363.1.exe
