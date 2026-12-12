@@ -1,12 +1,26 @@
 # Basalt core library, docs/design/02-RepoAndBuild.md section 2.2.6.
 # The source list is explicit and grows per milestone; file(GLOB) is forbidden.
 
+# Core/Version.h is generated from Version.h.in by project(VERSION ...) and
+# the short git SHA (03 section 3.1.1); the generated headers land in
+# <build>/generated and are on the PUBLIC include path.
+execute_process(
+	COMMAND git rev-parse --short HEAD
+	WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+	OUTPUT_VARIABLE BS_GIT_COMMIT
+	OUTPUT_STRIP_TRAILING_WHITESPACE
+	ERROR_QUIET)
+if(NOT BS_GIT_COMMIT)
+	set(BS_GIT_COMMIT "unknown")
+endif()
+configure_file(Source/Basalt/Core/Version.h.in "${CMAKE_BINARY_DIR}/generated/Basalt/Core/Version.h" @ONLY)
+
 add_library(Basalt STATIC
-	Source/Basalt/Core/Version.cpp)
+	Source/Basalt/Core/Assert.cpp)
 
 bs_set_compiler_options(Basalt)
 
-target_include_directories(Basalt PUBLIC Source)
+target_include_directories(Basalt PUBLIC Source "${CMAKE_BINARY_DIR}/generated")
 
 # PUBLIC when a Basalt public header includes the library (section 2.2.6).
 target_link_libraries(Basalt PUBLIC

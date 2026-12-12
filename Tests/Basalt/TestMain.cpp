@@ -14,6 +14,11 @@
 #include <string>
 #include <vector>
 
+namespace Basalt::Testing
+{
+	bool RunDeathScenario(const std::string& name);
+}
+
 int main(int argc, char** argv)
 {
 	const Basalt::Testing::EngineTestFlags flags = Basalt::Testing::ParseEngineTestArgs(argc, argv, false);
@@ -29,15 +34,13 @@ int main(int argc, char** argv)
 
 	if (flags.DeathTest)
 	{
-		if (flags.DeathTestName != "verify")
+		if (!Basalt::Testing::RunDeathScenario(flags.DeathTestName))
 		{
 			std::fprintf(stderr, "error: unknown death test '%s'\n", flags.DeathTestName.c_str());
 			return 2;
 		}
-		// The 'verify' scenario triggers a failing BS_CORE_VERIFY and dies
-		// the way that scenario dies; it arrives with Log and Assert (M1.1).
-		std::fprintf(stderr, "death test 'verify' is not implemented yet\n");
-		return 2;
+		// Unreachable: every known scenario terminates the process.
+		return 1;
 	}
 
 	std::vector<char*> doctestArgv;

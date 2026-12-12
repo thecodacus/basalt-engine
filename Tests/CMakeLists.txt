@@ -4,12 +4,17 @@
 add_executable(BasaltTests
 	Basalt/TestMain.cpp
 	Basalt/Build/DependencyLinkTests.cpp
+	Basalt/Core/LogTests.cpp
+	Basalt/Testing/DeathTests.cpp
 	Common/EngineTestArgs.cpp)
 
 # The absolute path of Tests/Data with forward slashes; tests never depend on
 # the working directory (13 section 2.2.8).
 target_compile_definitions(BasaltTests PRIVATE
-	BS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Data")
+	BS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Data"
+	# The path of this executable, for tests that spawn it as a child
+	# process (13 section 13.1.2, --death-test).
+	BS_TEST_EXECUTABLE="$<TARGET_FILE:BasaltTests>")
 
 # Third-party headers the dependency-link test includes directly. Everything
 # Basalt itself exposes publicly (glm, EnTT, spdlog, nlohmann/json, NVRHI)
