@@ -1,0 +1,1107 @@
+# 09 — Scripting (Lua 5.4 + sol2)
+
+**Conventions in this chapter:**
+- **Units:** distances in metres, time in seconds, angles in **degrees** (every Lua API), colours in linear RGBA floats.
+- **Screen space:** every screen position and size in Lua is in **logical pixels** = framebuffer pixels ÷ the window content scale (`Window::GetContentScale().y`; headless and RPC-injected input use scale 1). The origin is the **top-left** of the game view, +X right, +Y down. This one rule covers `UI.*`, `Input.GetMousePosition`/`GetMouseDelta`, `Camera:ScreenToWorldRay`/`WorldToScreen`, `Application.GetWindowSize` and the `Test.Mouse*` functions, and it matches [06-Renderer.md §6.13](06-Renderer.md). Engine-internal state (`InputState`, events) stays in framebuffer pixels ([03-CoreSystems.md §3.6](03-CoreSystems.md)); the bindings divide by the content scale when reading and multiply when injecting.
+- **Indexing:** all index arguments in Lua are **1-based** (material slots, gamepad numbers, array results), following Lua convention. The RPC/JSON API stays 0-based where it has indices.
+- **Lua type names** used in signatures: `nil`, `boolean`, `integer`, `number`, `string`, `table`, `function`, and the engine userdata types `Vec2`, `Vec3`, `Vec4`, `Color` (= `Vec4`), `Quat`, `Entity`, `Asset`, `MaterialInstance`, `Voice`, `Coroutine`, and the component proxy types named after components (`Transform`, `RigidBody`, …).
+- `[x = d]` marks an optional parameter `x` with default `d`. `T|nil` means "a T or nil".
+
+## 9.1 Language: Lua 5.4 + sol2 (decision confirmed)
+
+**Decision:** **Lua 5.4** (PUC-Rio reference implementation, built from source), bound with **sol2 v3**. Exact versions are pinned in [02-RepoAndBuild.md §2.3](02-RepoAndBuild.md).
+
+**Why Lua:**
+- small, embeddable and portable: one C library, no JIT, so none of the W^X problems on Apple Silicon;
+- fast enough for gameplay logic;
+- coroutines fit game timing;
+- hot reload is simple;
+- agents write Lua fluently, and the full API fits in an agent's context.
+
+**Alternatives rejected:**
+- LuaJIT: Lua 5.1 semantics, JIT restrictions on macOS, uncertain maintenance.
+- C#/.NET: a heavy runtime and complex embedding and hot reload.
+- AngelScript/Wren: small ecosystems that agents know poorly.
+
+**Why sol2:** type-safe usertypes, automatic stack handling, protected calls with tracebacks, header-only.
+
+### 9.1.1 How Lua and sol2 are built and linked
+
+Versions: **Lua 5.4.9** and **sol2 v3.5.0**. **[02-RepoAndBuild.md §2.3](02-RepoAndBuild.md) owns the exact CMake.** The scripting design depends on these facts from it:
+
+- Lua is compiled from source into the static target `lua_static`. **Its sources are compiled as C++** (`LANGUAGE CXX`), so `lua_error` throws a C++ exception instead of calling `longjmp`, and C++ destructors in binding code run when a Lua error crosses them.
+- sol2 is our own header-only INTERFACE target `sol2` with `SOL_USING_CXX_LUA=1`, `SOL_ALL_SAFETIES_ON` (1 in Debug/Release, 0 in Dist), `SOL_SAFE_NUMERICS=1` and `SOL_PRINT_ERRORS=0`.
+- `SOL_PROPAGATE_EXCEPTIONS` is **not** defined. In sol2 3.5.0 that keeps the default trampoline (`sol/trampoline.hpp`), which catches `std::exception` thrown by a bound function and turns it into a Lua error with `e.what()` as the message. That is how `ScriptException` (§9.5.4) becomes a Lua error.
+- Only files under `Engine/Source/Engine/Scripting/` include `<sol/sol.hpp>` or Lua headers.
+- Compile time is contained by placing each API module's bindings in its own `.cpp` (`Scripting/Bindings/Bind<Module>.cpp`). Every binding file is excluded from the PCH and includes `ScriptBindingCommon.h`.
+
+**API verification:** every Lua C API name in this chapter (`luaL_loadbufferx`, `lua_sethook`, `LUA_MASKCOUNT`, `luaL_error`, `lua_gc`, `LUA_GCCOLLECT`, `LUA_GCSTEP`, `lua_Alloc`, `lua_close`, `luaL_traceback`) was checked against the `lua.h`/`lauxlib.h` headers at tag `v5.4.9`. Every sol2 name was checked against `include/sol/*.hpp` at tag `v3.5.0`:
+- `sol::state(lua_CFunction, lua_Alloc, void*)`, `sol::default_at_panic`, `open_libraries`, `sol::lib::{base, package, coroutine, string, os, math, table, debug, utf8}`;
+- `new_usertype`, `create_named_table`, `set_function`, `sol::call_constructor`, `sol::factories`, `sol::overload`, `sol::property`, `sol::meta_function::{addition, subtraction, multiplication, division, unary_minus, equal_to, to_string}`;
+- `sol::this_state`, `sol::optional`, `sol::make_object`, `sol::lua_nil`, `sol::protected_function`, `sol::protected_function_result`, `sol::thread`, `sol::coroutine`, `sol::table`, `sol::object`.
+
+## 9.2 Script files and the class model
+
+### 9.2.1 File layout
+
+One `.lua` file in `Assets/Scripts/` (any subfolder) defines one **script class** and **returns** it:
+
+```lua
+-- Assets/Scripts/Spinner.lua
+local Spinner = {
+	Properties = {
+		Speed    = { Type = "Float", Default = 90.0, Min = 0, Max = 720, Tooltip = "Degrees per second" },
+		Axis     = { Type = "Vec3", Default = Vec3(0, 1, 0) },
+		Target   = { Type = "Entity" },
+		Bullet   = { Type = "Prefab" },
+		HitSound = { Type = "AudioClip" },
+		Mode     = { Type = "Enum", Values = { "Local", "World" }, Default = "Local" },
+	},
+	PausedUpdate = false,       -- optional; true = OnUpdate still runs while the scene is paused
+}
+
+function Spinner:OnCreate()
+	self.angle = 0
+end
+
+function Spinner:OnUpdate(dt)
+	self.angle = self.angle + self.Speed * dt
+	self.Entity.Transform.Rotation = Quat.AngleAxis(self.angle, self.Axis)
+end
+
+return Spinner
+```
+
+Rules:
+- The chunk must **return a table**. Returning anything else is an asset error: `"<path>: script must return a class table"`.
+- Top-level code runs **once per VM** when the class is first loaded, and again on hot reload. It must not have side effects beyond defining the class (no entity creation). During **import** the chunk runs in a scratch VM where only the value types (`Vec2`, `Vec3`, `Vec4`, `Color`, `Quat`) exist ([04-AssetSystem.md §4.4.8](04-AssetSystem.md)). Any other engine global at top level is an undeclared-global error there, and the import records it as a script error.
+- **Reserved class keys:**
+  - `Properties` (schema) and `PausedUpdate` (boolean);
+  - the callback names in §9.3.4;
+  - names starting with `_`.
+- **Reserved instance keys:** `Entity` and names starting with `_`. Property names may not use either (asset error).
+- `require("Utils.Math")` resolves to `Assets/Scripts/Utils/Math.lua` (dots → folders) through the VFS searcher (§9.3.2), so it works inside the `.pak` too. Module results are cached in `package.loaded` for the session.
+- **One script per entity.** Compose behaviour with child entities or plain Lua modules.
+
+### 9.2.2 Property schema grammar
+
+`Properties` is a table mapping **property name** → **descriptor table**.
+
+- Names match `[A-Za-z][A-Za-z0-9_]{0,63}`.
+- Descriptor keys:
+
+| Key | Required | Applies to | Meaning |
+|---|---|---|---|
+| `Type` | yes | all | one of the type names below (case-sensitive) |
+| `Default` | no | all except `Entity` and the asset types | the default value (literal syntax below); omitted → the type's implicit default |
+| `Min`, `Max` | no | `Int`, `Float` | inclusive clamp range; `Min ≤ Max` |
+| `Values` | yes for `Enum` | `Enum` | non-empty array of distinct strings `[A-Za-z0-9_ ]{1,64}` |
+| `Tooltip` | no | all | inspector tooltip, ≤ 256 chars |
+
+Unknown descriptor keys → asset warning `"<path>: property '<name>': unknown key '<key>'"`. The inspector, docs and `component.get` list properties **sorted by name** ([04-AssetSystem.md §4.4.8](04-AssetSystem.md)); the inspector drag step is 1 for `Int` and 0.1 for `Float`.
+
+**Types:**
+
+| `Type` | Lua value (instance field) | `Default` literal | Implicit default | JSON in `ScriptComponent.Properties` | Validation of `Default` and of overrides |
+|---|---|---|---|---|---|
+| `Bool` | `boolean` | `true` / `false` | `false` | `true` | must be boolean |
+| `Int` | `integer` | `5` | `0` | `5` | integer-valued number; clamped to `[Min, Max]`; range [−2^53, 2^53] |
+| `Float` | `number` | `2.5` | `0.0` | `2.5` | finite number; clamped to `[Min, Max]` |
+| `String` | `string` | `"Hello"` | `""` | `"Hello"` | ≤ 4096 bytes, valid UTF-8 |
+| `Vec2` | `Vec2` | `Vec2(1, 2)` | `Vec2(0, 0)` | `[1, 2]` | finite components |
+| `Vec3` | `Vec3` | `Vec3(1, 2, 3)` | `Vec3(0, 0, 0)` | `[1, 2, 3]` | finite components |
+| `Vec4` | `Vec4` | `Vec4(1, 2, 3, 4)` | `Vec4(0, 0, 0, 0)` | `[1, 2, 3, 4]` | finite components |
+| `Color` | `Color` | `Color(1, 0, 0)` or `Color.FromHex("#FF8800")` | `Color(1, 1, 1, 1)` | `[1, 0, 0, 1]` (linear) | finite, ≥ 0 |
+| `Quat` | `Quat` | `Quat.Euler(0, 90, 0)` | `Quat.Identity` | `[0, 0.7071, 0, 0.7071]` (x, y, z, w) | normalised on load |
+| `Enum` | `string` | `"World"` | `Values[1]` | `"World"` | must be in `Values` |
+| `Entity` | `Entity\|nil` | (not allowed) | `nil` | `"9f3c0a1b22e4d5f6"` or `null` | override must be a UUID present in the scene at instance creation; else `nil` + `Warn` |
+| `Prefab`, `Scene`, `Material`, `Mesh`, `Texture`, `AudioClip`, `Font`, `EnvironmentMap` | `Asset\|nil` | (not allowed) | `nil` | `"a0b1c2d3e4f50617"` (handle) or `null`; RPC input also accepts a path | override must be an existing asset of that type; else `nil` + `Warn`. Assign per entity in the inspector, RPC (`component.set`) or the scene file. |
+
+**Schema errors** (bad `Type`, bad `Default`, `Min > Max`, empty `Values`, reserved name) make the **whole script asset errored**: entities using it get no instance, and the console shows `"<path>: property '<name>': <reason>"`. Override values with the wrong type are ignored (default used) with `Warn` `"'<entity>': script property '<name>' has invalid value; using default"`.
+
+### 9.2.3 Data structures
+
+`ScriptAsset`, `ScriptPropertyType`, `ScriptPropertyDesc` and `ScriptError` are defined in [04-AssetSystem.md §4.2.2](04-AssetSystem.md). The type names in §9.2.2 are exactly the `ScriptPropertyType` enumerator names:
+
+`Bool, Int, Float, String, Vec2, Vec3, Vec4, Color, Quat, Enum, Entity, Prefab, Scene, Material, Mesh, Texture, AudioClip, Font, EnvironmentMap`
+
+The importer that fills them (scratch VM, validation, the error list) is [04-AssetSystem.md §4.4.8](04-AssetSystem.md).
+
+**Converting values when an instance is created** (`ScriptPropertyDesc::Default` and `ScriptComponent.Properties` are JSON):
+
+| Type | JSON → Lua |
+|---|---|
+| `Bool`, `String`, `Enum` | as-is |
+| `Int` | integer, clamped to Min/Max |
+| `Float` | number, clamped to Min/Max |
+| `Vec2`/`Vec3`/`Vec4`/`Color`/`Quat` | array → the userdata (Quat normalised) |
+| `Entity` | hex UUID → `Scene::FindEntityByUUID` → `Entity`, or `nil` |
+| asset types | hex handle → the `Asset` userdata if the asset exists and has the right type, else `nil` |
+
+The class-level `PausedUpdate` flag is read from the class table at load time; it is not part of the asset.
+
+## 9.3 VM, sandbox and lifecycle
+
+### 9.3.1 Types and public interface
+
+All types are in namespace `Engine`, in `Engine/Source/Engine/Scripting/`. sol2 types appear only in members of types private to that folder.
+
+**`ScriptSessionSettings`** (struct, passed to `BeginSession`):
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `EditorSession` | bool | true | play-in-editor (true) or runtime game (false) |
+| `TestMode` | bool | false | enables the `Test` module and API coverage counting |
+| `Deterministic` | bool | false | seeds `Random` and `math.random` from `Seed` |
+| `Seed` | uint64 | 1 | — |
+| `TimeBudgetMs` | uint32 | 2000 | watchdog budget per top-level call (§9.3.3); 0 = watchdog disabled |
+| `SoftMemoryLimitBytes` | size_t | 512 MiB | from `Scripting.SoftMemoryLimitMB` (§9.9) |
+| `HardMemoryLimitBytes` | size_t | 1024 MiB | from `Scripting.HardMemoryLimitMB` (§9.9) |
+| `StoragePath` | `std::filesystem::path` | empty | `user://Storage.json` in games, `<Project>/.engine/Storage.json` in the editor |
+
+**`ScriptCallback`** (`enum class`, `uint8_t`), in this order: `OnCreate`, `OnEnable`, `OnDisable`, `OnFixedUpdate`, `OnUpdate`, `OnLateUpdate`, `OnCollisionEnter`, `OnCollisionExit`, `OnTriggerEnter`, `OnTriggerExit`, `OnDestroy`, `OnReload`, then `Count` (the number of callbacks).
+
+**`ScriptClass`** (struct; one per loaded script asset):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `Script` | `AssetHandle` | the script asset |
+| `Table` | `sol::table` | the class table; patched in place on reload (§9.4) |
+| `Callbacks` | `std::bitset` with `ScriptCallback::Count` bits | which callbacks the class defines (a function value under the callback's name) |
+
+**`CoroutineRecord`** (struct; one per managed coroutine). `CoroutineWaitKind` (`uint8_t`): `None`, `Seconds`, `Frames`, `Until`, `FixedUpdate`.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `ID` | uint32 | 0 | unique per instance, starting at 1 |
+| `Thread` | `sol::thread` | — | owns the Lua thread (keeps it alive in the registry) |
+| `Coroutine` | `sol::coroutine` | — | the function running on `Thread` |
+| `Wait` | `CoroutineWaitKind` | `None` | what the coroutine waits for |
+| `WakeTime` | double | 0 | for `Seconds`: the scaled `TimeSinceStart` at which it resumes |
+| `WakeFrame` | uint64 | 0 | for `Frames`: the `FrameCount` at which it resumes |
+| `Predicate` | `sol::protected_function` | — | for `Until` |
+| `Finished` | bool | false | — |
+
+**`ScriptInstance`** (class; created and owned only by `ScriptEngine`). Public read-only accessors:
+
+| Operation | Output |
+|---|---|
+| `GetEntity()` | `Entity` |
+| `GetEntityID()` | `UUID` |
+| `GetScript()` | `AssetHandle` of its class |
+| `GetSelf()` | `sol::table`, the instance table |
+| `IsFaulted()` | bool |
+| `IsEnabled()` | bool |
+
+Private state (written only by `ScriptEngine`, a friend):
+
+| Member | Type | Default | Meaning |
+|---|---|---|---|
+| `m_Scene` | `Scene*` | nullptr | non-owning |
+| `m_Handle` | `entt::entity` | `entt::null` | — |
+| `m_EntityID` | `UUID` | 0 | — |
+| `m_CreationIndex` | uint64 | 0 | the entity's creation index |
+| `m_Class` | `ScriptClass*` | nullptr | non-owning; owned by `ScriptEngine::m_Classes` |
+| `m_Self` | `sol::table` | — | the instance table, whose metatable is `{ __index = classTable }` |
+| `m_Created` | bool | false | `OnCreate` has run (or is running) |
+| `m_Enabled` | bool | false | `OnEnable` delivered and no `OnDisable` since |
+| `m_Faulted` | bool | false | §9.3.7 |
+| `m_Destroyed` | bool | false | `OnDestroy` has run |
+| `m_Coroutines` | `std::vector<CoroutineRecord>` | empty | in start order |
+| `m_NextCoroutineID` | uint32 | 1 | — |
+
+**`ScriptEngine`** (class; non-copyable). Static operations:
+
+| Operation | Behaviour |
+|---|---|
+| `static void InitializeGlobal()` | builds the process-wide `ScriptApiRegistry` by calling every module's `Describe` function (§9.5.1); creates no VM |
+| `static void ShutdownGlobal()` | releases the registry |
+| `static ScriptApiRegistry& GetApiRegistry()` | the registry; asserts `InitializeGlobal` ran |
+
+The constructor creates nothing; the destructor calls `EndSession()` if a session is active. **Every operation is main-thread only.**
+
+| Operation | Inputs → output | Behaviour |
+|---|---|---|
+| `BeginSession` | `const ScriptSessionSettings&` → `Result<void>` | creates the VM (§9.3.2) |
+| `EndSession` | — | §9.3.6 |
+| `IsSessionActive` | → bool | — |
+| `OnSceneStart` | `Scene&` | §9.3.5 |
+| `OnSceneStop` | `Scene&` | §9.3.6 |
+| `CreateInstances` | `std::span<const Entity>` (pre-order) | runtime creation (§9.3.5) |
+| `DestroyInstance` | `Entity` | destroy-queue flush or `Script` component removal (§9.3.6) |
+| `OnEntityActiveChanged` | `Entity`, bool active | `OnEnable`/`OnDisable` and coroutine pausing (§9.3.6) |
+| `FixedUpdate` | float fixedDeltaTime | `OnFixedUpdate`, then `WaitForFixedUpdate` coroutines (§9.6.14) |
+| `DispatchContactEvents` | `std::span<const PhysicsContactEvent>` | calls `OnCollision*`/`OnTrigger*` in the given order ([07-Physics.md §7.4.4](07-Physics.md)) |
+| `Update` | float deltaTime | `OnUpdate`, then coroutine resumes. While the scene is paused it is called with 0 and only classes with `PausedUpdate = true` run. |
+| `LateUpdate` | float deltaTime | `OnLateUpdate` |
+| `ReloadScript` | `AssetHandle` | §9.4 |
+| `Evaluate` | `std::string_view code` → `Result<nlohmann::ordered_json>` | RPC `lua.eval` (§9.7.3) |
+| `GetInstance` | `Entity` → `ScriptInstance*` | nullptr if the entity has none |
+| `GetMemoryStats` | → `ScriptMemoryStats` | `Used`, `Peak`, `SoftLimit`, `HardLimit` (bytes) |
+| `GetErrorCount` | → uint32 | script errors this session |
+| `GetFaultedEntities` | → `std::vector<UUID>` | in creation order |
+
+Private state (§9.3–§9.5 refer to these names):
+
+| Member | Type | Meaning |
+|---|---|---|
+| `m_Registry` | `ScriptApiRegistry&` | `GetApiRegistry()`; process lifetime |
+| `m_Settings` | `ScriptSessionSettings` | — |
+| `m_Memory` | `Scope<ScriptMemoryState>` | §9.3.3; declared before `m_Lua` so it outlives the VM |
+| `m_Lua` | `Scope<sol::state>` | the VM |
+| `m_Classes` | `std::unordered_map<AssetHandle, Scope<ScriptClass>>` | class cache |
+| `m_Instances` | `std::unordered_map<entt::entity, Scope<ScriptInstance>>` | — |
+| `m_Ordered` | `std::vector<ScriptInstance*>` | non-owning; creation order; every iteration uses it |
+| `m_ActiveScene` | `Scene*` | non-owning |
+| `m_Deadline`, `m_DeadlineActive` | `std::chrono::steady_clock::time_point`, bool | watchdog (§9.3.3) |
+| `m_ErrorCount` | uint32 | — |
+
+**Ownership:**
+- A play session is a **`RuntimeSession`**: owned by `EditorContext` during play-in-editor and test runs, and by `RuntimeLayer` in the game. It owns the running `Scene` and one `ScriptEngine` for the whole session. The VM survives `Scene.Load`; the `RuntimeSession` performs the load **after** the frame ([05-ECS-Scene.md §5.8.1](05-ECS-Scene.md)).
+- The process-wide `ScriptApiRegistry` is built by `ScriptEngine::InitializeGlobal()` at application start (01 startup step 7), with no VM, and released by `ScriptEngine::ShutdownGlobal()` (§9.5.1).
+- `ScriptEngine` owns the VM, every `ScriptClass` and every `ScriptInstance`.
+- Lua values referencing engine objects (`Entity`, proxies, `Asset`) hold **IDs, not pointers**, and are validated on every use (§9.5.3). So they can safely outlive the objects they refer to.
+
+**Threading:** everything in this chapter is **main-thread only**, including the VM, all bindings and all callbacks. The ScriptEngine asserts it on every public entry point.
+
+### 9.3.2 VM creation (`BeginSession`) — exact order
+
+1. Create `m_Memory` with the soft and hard limits. Create `m_Lua` with the `sol::state(lua_CFunction, lua_Alloc, void*)` constructor, passing `sol::default_at_panic`, `ScriptAllocator` and `m_Memory` (§9.3.3).
+2. Open the libraries with `open_libraries`: `sol::lib::base`, `coroutine`, `string`, `table`, `math`, `utf8`, `os`, `package` and `debug`.
+3. **Apply the sandbox.** After this step only these globals exist (everything else is set to `nil`):
+
+| Global | Contents kept |
+|---|---|
+| base | `assert`, `error`, `getmetatable`, `ipairs`, `next`, `pairs`, `pcall`, `rawequal`, `rawget`, `rawlen`, `rawset`, `select`, `setmetatable`, `tonumber`, `tostring`, `type`, `xpcall`, `_VERSION`, `_G` |
+| `print` | replaced: concatenates `tostring` of its arguments separated by tabs → `Log.Info` |
+| `load` | replaced: `load(chunk: string, [chunkname="=load"], [mode], [env])`. `mode` is forced to `"t"` (text only), and `chunk` must be a string (function readers rejected). Otherwise standard. |
+| `collectgarbage` | replaced: accepts only `"count"`, `"collect"` and `"step"`; anything else raises |
+| `coroutine` | all functions |
+| `string` | all functions **except** `string.dump` |
+| `table`, `utf8` | all functions |
+| `math` | all functions; `math.random` and `math.randomseed` are replaced by versions backed by the session PRNG (§9.6.4) |
+| `os` | only `clock`, `time`, `date`, `difftime` |
+| `debug` | only `traceback` |
+| `package` | only `loaded`; `package.searchers` is replaced by `{ preloadSearcher, vfsSearcher }` and kept internal (not reachable from Lua) |
+| `require` | the standard `require` using the searchers above |
+
+   Removed: `dofile`, `loadfile`, `io`, `os.execute`/`exit`/`getenv`/`remove`/`rename`/`tmpname`/`setlocale`, `package.loadlib`, `package.cpath`, `package.path`, `package.searchpath`, every other `debug` function.
+
+   `vfsSearcher(name)`: maps `"Utils.Math"` → `assets://Scripts/Utils/Math.lua`, reads it through the VFS, compiles it with `luaL_loadbufferx(..., "@Scripts/Utils/Math.lua", "t")`, and returns the loader. Not found → returns the string `"\n\tno script 'Scripts/Utils/Math.lua'"` (the standard searcher protocol).
+4. Install the watchdog hook (§9.3.3).
+5. Bind all API modules in this order: value types → `Math` → `Random` → `Log` → `Time` → `Input` (+ `Key`, `Mouse`, `Gamepad`) → `Entity` + component proxies → `Scene` → `Assets` → `Physics` → `Audio` → `UI` → `Debug` → `Renderer` → `Application` → `Storage` → `Test` → `ScriptBase` (coroutine methods). Each `Bind<Module>` looks up its entries' IDs in the already-built `ScriptApiRegistry` (§9.5.1) for coverage counting.
+6. Create the persistent `Game` table: `Game = {}`.
+7. **Strict globals.** Set a metatable on `_G`:
+   - `__newindex(t, k, v)` raises `"assignment to undeclared global '<k>' (use 'local', or store shared data in Game)"`;
+   - `__index(t, k)` raises `"undeclared global '<k>'"`.
+
+   Engine code that defines globals after this point uses `rawset`.
+8. Seed the PRNG: `Seed` if `Deterministic`, otherwise from `std::random_device`.
+9. Load `Storage` from `StoragePath` (a missing file is an empty store; a corrupt file → `Warn` + empty store; the corrupt file is renamed to `Storage.json.corrupt`).
+
+Any failure in steps 1–5 is an engine bug: `ENG_CORE_VERIFY`.
+
+### 9.3.3 Watchdog and allocator
+
+**Allocator:**
+
+`ScriptMemoryState` (struct, private to the Scripting folder):
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `Used` | size_t | 0 | bytes currently allocated by the VM |
+| `Peak` | size_t | 0 | highest `Used` this session |
+| `SoftLimit`, `HardLimit` | size_t | from the settings | bytes |
+| `SoftLimitExceeded` | bool | false | set by the allocator, handled after the current call |
+| `SoftLimitReported` | bool | false | the `Error` log is written once per session |
+
+`ScriptAllocator` is a free function with Lua's `lua_Alloc` signature (`void* (void* ud, void* ptr, size_t osize, size_t nsize)`); `ud` is the `ScriptMemoryState`. Behaviour:
+
+- `nsize == 0` → `free(ptr)`; if `ptr != nullptr`, `Used -= osize`; return `nullptr`.
+- Otherwise:
+  - `newUsed = Used − (ptr ? osize : 0) + nsize`. When `ptr` is null, `osize` is a type tag, not a size.
+  - If `newUsed > HardLimit` → return `nullptr`, and Lua raises `"not enough memory"` in the running code.
+  - Otherwise `realloc(ptr, nsize)`; on success `Used = newUsed` and update `Peak`; if `Used > SoftLimit`, set `SoftLimitExceeded`.
+- After every top-level call, the `ScriptEngine` checks `SoftLimitExceeded`. If set:
+  - run `lua_gc(L, LUA_GCCOLLECT)`;
+  - if still `Used > SoftLimit` and not yet reported, log `Error` `"Lua memory above soft limit: <Used> MB (limit <SoftLimit> MB)"`;
+  - clear the flag.
+
+**Watchdog:**
+- `lua_sethook(L, &WatchdogHook, LUA_MASKCOUNT, 100000)` (every 100,000 VM instructions).
+- Every top-level entry from C++ into Lua (callbacks, coroutine resumes, contact dispatch, `Evaluate`, `require` at session level) is wrapped in a `ScriptCallScope` RAII object:
+  - **constructor**: if no deadline is active, `m_Deadline = now + TimeBudgetMs` and `m_DeadlineActive = true`;
+  - **destructor**: clears it, but only if this scope set it, so nested calls (e.g. `SendMessage`) share the outer budget.
+- `WatchdogHook`: if `m_DeadlineActive && steady_clock::now() > m_Deadline`, it calls `luaL_error(L, "script exceeded time budget of %d ms (infinite loop?)", TimeBudgetMs)`. The error unwinds that call only, and the instance becomes faulted (§9.3.7).
+- `TimeBudgetMs` defaults (project settings, §9.9): editor sessions 2000, runtime Debug/Release 10000, runtime Dist 0 (disabled), test runs 2000.
+
+### 9.3.4 Lifecycle callbacks
+
+All callbacks are optional methods on the class, called with `self` = the instance table:
+
+| Callback | Arguments | When |
+|---|---|---|
+| `OnCreate()` | — | Once per instance, see §9.3.5 |
+| `OnEnable()` | — | After `OnCreate` if the entity is active, and whenever the entity's effective active state becomes true |
+| `OnDisable()` | — | Whenever the effective active state becomes false; before `OnDestroy` if currently enabled |
+| `OnFixedUpdate(dt)` | `dt: number` = fixed step | Each fixed step, before physics; enabled instances only |
+| `OnUpdate(dt)` | `dt: number` = scaled frame delta | Each frame; enabled instances only; skipped while the scene is paused unless the class sets `PausedUpdate = true` |
+| `OnLateUpdate(dt)` | `dt: number` | Each frame after every `OnUpdate`; enabled; skipped while paused |
+| `OnCollisionEnter(other, contact)` | `other: Entity`, `contact: { Point: Vec3, Normal: Vec3, Impulse: number }` | Physics contact began ([07-Physics.md §7.4.4](07-Physics.md)) |
+| `OnCollisionExit(other)` | `other: Entity` | Physics contact ended. `other` may already be marked destroyed; `other:IsValid()` tells you. |
+| `OnTriggerEnter(other)` / `OnTriggerExit(other)` | `other: Entity` | A sensor overlap began or ended |
+| `OnDestroy()` | — | Once, before the entity is removed (§9.3.6) |
+| `OnReload()` | — | After a hot reload patched this instance's class (§9.4) |
+
+Faulted, destroyed or disabled instances receive no callbacks, except that `OnDisable` and `OnDestroy` are still attempted on faulted instances at destruction. Errors in those two are logged and ignored.
+
+### 9.3.5 Creation order
+
+**Scene start** (`OnSceneStart`, called from `Scene::OnRuntimeStart` **after** physics bodies and audio sources exist):
+1. Iterate all entities with a `ScriptComponent` in **creation order**, active or not.
+2. For each: resolve the `ScriptClass` (load and cache the class table on first use: compile, run, validate it is a table, and set its metatable to `{ __index = ScriptBase }`). Create `self = setmetatable({}, { __index = classTable })`, `self.Entity = <Entity>`, and assign every property: the override if valid, else the default.
+   - Script asset missing or errored → no instance; `Error` once per entity: `"'<entity>': script '<path>' failed to load; entity has no behaviour"`.
+3. After **all** instances exist (so `e:GetScript()` works on any of them), call `OnCreate` on each instance in creation order.
+4. Then, in creation order, call `OnEnable` for each instance whose entity is effectively active.
+
+**Runtime creation** (`Scene.CreateEntity` + `AddComponent("Script")`, `Scene.Instantiate`, RPC entity creation during play): the `Scene` calls `CreateInstances(list)` with the new script entities in pre-order. The same steps 2–4 run for that list only, **synchronously** before the creating call returns. Instances created during a frame get their first `OnUpdate` in the **next** frame. Instances created during `OnFixedUpdate` get `OnFixedUpdate` from the next fixed step.
+
+### 9.3.6 Destruction and stop order
+
+- **Destroy-queue flush** ([05-ECS-Scene.md §5.7](05-ECS-Scene.md)), per entity, deepest first:
+  1. stop and discard all of its coroutines;
+  2. if enabled → `OnDisable`;
+  3. `OnDestroy`;
+  4. mark it destroyed and remove the instance.
+
+  Physics and audio teardown for that entity happens after this.
+- **`RemoveComponent("Script")` at runtime**: the same steps run immediately inside the call. If a script removes its own `Script` component, the currently running function finishes normally, and the instance receives no further callbacks.
+- **`SetActive(false)`** on an entity: for it and every descendant whose effective state changes, in pre-order, `OnDisable` is called immediately. Coroutines of inactive instances are **paused** (not resumed) and continue once the entity is active again. `SetActive(true)` → `OnEnable` in pre-order.
+- **Scene stop** (`OnSceneStop`, called from `Scene::OnRuntimeStop` **before** audio and physics shut down, so `OnDestroy` can still query them, and also before a deferred `Scene.Load` switches scenes):
+  1. for every instance in **reverse** creation order: discard coroutines, `OnDisable` if enabled, then `OnDestroy`;
+  2. clear the instances and the UI draw lists.
+
+  The VM, `Game`, `package.loaded`, `Storage` and the class cache survive a `Scene.Load`.
+- **EndSession** (play stop, game exit):
+  1. `OnSceneStop` if a scene is active;
+  2. `Storage.Save()` (errors → `Error` log);
+  3. `lua_close` (by destroying `m_Lua`; `__gc` metamethods run here);
+  4. destroy `m_Memory`.
+
+### 9.3.7 Error handling
+
+- Every C++ → Lua call uses `sol::protected_function` with a message handler that appends `debug.traceback`.
+- **On error:**
+  1. `m_ErrorCount++`;
+  2. log `Error`, tag `Script`, message `"<file>:<line>: <message>\n<traceback>"`, with the structured fields `File` and `Line` filled for the console and the RPC;
+  3. emit the RPC event `ScriptError { Entity, Script, File, Line, Message }`;
+  4. mark the instance **faulted** and discard its coroutines.
+
+  The game keeps running.
+- An error inside a coroutine faults the owning instance in the same way.
+- An error in a `WaitUntil` predicate faults it too.
+- Errors in `OnDisable` or `OnDestroy` during destruction are logged, and destruction continues.
+- Faulted instances are un-faulted by hot reload of their script (§9.4) or a play restart.
+- In test mode, any script error fails the running test (§9.8).
+
+## 9.4 Hot reload (editor sessions only)
+
+Triggered by `FileWatcher` (a `.lua` file changed), by `script.write`, or by `script.reload`. Steps, for script asset `S`:
+
+1. **Re-import `S`** (§9.2.3). On a compile, runtime or schema error: log the diagnostics, **keep the old class and the old asset data**, and stop. Running instances are untouched.
+2. **Update the asset.** The asset manager swaps the `ScriptAsset` contents in place (`ReplaceContents`, [04-AssetSystem.md §4.7](04-AssetSystem.md)). The inspector refreshes. New properties appear with defaults. Overrides for removed properties stay in `ScriptComponent.Properties` until the scene is saved; saving drops them with one `Info` per entity.
+3. **Patch the class.** If a session is active and `S` is in `m_Classes`:
+   1. in the session VM, run the new chunk inside a `ScriptCallScope` to get `newTable`. If this fails, log it and stop (the old class stays);
+   2. let `old` = the existing class table. For every key in `old` not in `newTable`: `old[key] = nil`. For every key in `newTable`: `old[key] = newTable[key]`. The metatable of `old` stays `{ __index = ScriptBase }`;
+   3. recompute `ScriptClass::Callbacks`;
+   4. for every instance of `S`, in creation order:
+      - for each property in the new schema that the instance table doesn't have (`rawget(self, name) == nil`), assign the override or default;
+      - un-fault the instance (its coroutines were already discarded when it faulted);
+      - if `OnReload` exists, call it.
+4. **Required modules.** If the changed file is a module loaded with `require` (present in `package.loaded`):
+   - if its old value is a table, re-run the module chunk and patch the old table in place with the same key rules as step 3.2;
+   - otherwise set `package.loaded[name] = nil`, so the next `require` reloads it.
+
+   Script classes that captured module *locals* (`local M = require(...)`) see the patched table, because the table identity is unchanged.
+
+Instances keep all their state (`self.*` fields) through a reload. That is the point of patching in place.
+
+## 9.5 Binding implementation
+
+### 9.5.1 Registration pattern
+
+Every API element is registered through the `ScriptApiRegistry`, which records documentation and wraps the callable for coverage counting.
+
+**`ScriptApiKind`** (`enum class`, `uint8_t`): `Function`, `Method`, `PropertyRead`, `PropertyWrite`, `Constant`, `Callback`.
+
+**`ScriptApiEntry`** (struct):
+
+| Field | Type | Meaning | Example value |
+|---|---|---|---|
+| `ID` | uint32 | index in the registry, assigned by `Register` | `57` |
+| `Module` | string | the global table, value type or component | `"Physics"`, `"RigidBody"`, `"Vec3"` |
+| `Name` | string | function, method, property or constant name | `"Raycast"`, `"AddForce"`, `"x"` |
+| `Kind` | `ScriptApiKind` | — | `Function` |
+| `Signature` | string | the §9.6 signature in the documented notation | `"Physics.Raycast(origin: Vec3, direction: Vec3, maxDistance: number, [layerMask: integer = 0xFFFF], [includeTriggers: boolean = false]) -> RaycastHit\|nil"` |
+| `Description` | string | one or more sentences, Markdown allowed | — |
+| `Example` | string | 1–3 lines of Lua for the generated docs and stubs, written by the implementer of the entry | — |
+| `CallCount` | uint64 | incremented only while coverage is enabled | 0 |
+
+**`ScriptApiRegistry`** (class; one process-wide instance):
+
+| Operation | Inputs → output | Behaviour |
+|---|---|---|
+| `Register` | `ScriptApiEntry` → uint32 ID | asserts that (`Module`, `Name`, `Kind`) is unique and that `Signature`, `Description` and `Example` are non-empty |
+| `FindID` | module, name (`std::string_view`), `ScriptApiKind` → uint32 | asserts the entry exists |
+| `Hit` | uint32 ID | increments `CallCount` if coverage is enabled; otherwise nothing |
+| `SetCoverageEnabled` | bool | — |
+| `ResetCounts` | — | sets every `CallCount` to 0 |
+| `GetUncovered` | → `std::vector<const ScriptApiEntry*>` | entries with `CallCount == 0`, excluding `Kind == Callback`, in ID order |
+| `GetEntries` | → `const std::vector<ScriptApiEntry>&` | index = ID |
+| `GenerateMarkdown` | optional module filter → string | `Docs/ScriptingAPI.md` and RPC `script.apiReference` (§9.5.6) |
+| `GenerateLuaLSStubs` | → string | `.engine/types/engine.d.lua` (§9.5.6) |
+
+**`Instrument(registry, id, callable)`** (function template): returns a callable with exactly the same parameters and return type as `callable`, which first calls `registry.Hit(id)` and then forwards every argument and the return value unchanged.
+
+**Binding rules.** The registry is built once by `ScriptEngine::InitializeGlobal()`, **without a Lua VM**:
+
+| Rule | Detail |
+|---|---|
+| Two functions per binding file | `void Describe<Module>(ScriptApiRegistry&)` registers the module's entries (name, kind, signature, description, example). `void Bind<Module>(sol::state&, const ScriptApiRegistry&, ScriptContext&)` binds the callables into a VM. |
+| Docs without a VM | `InitializeGlobal` calls every `Describe<Module>`, so docs and LuaLS stubs can be generated without a session. |
+| Registration macros | `ENG_SCRIPT_FUNCTION(registry, table, Module, Name, callable)`, `ENG_SCRIPT_METHOD(registry, usertype, Module, Name, callable)` and `ENG_SCRIPT_PROPERTY(registry, usertype, Module, Name, memberPointer)`. Each looks the ID up with `FindID` (asserting it was described), wraps the callable with `Instrument` and installs it (`set_function` on a table, or a usertype member). A property registers both its `PropertyRead` and `PropertyWrite` entry, or only `PropertyRead` when read-only. No callable is installed any other way. |
+| Module tables | Global modules (`Physics`, `Audio`, …) are created with `create_named_table("<Module>")`. |
+| Value types | `Vec2`, `Vec3`, `Vec4`, `Quat` are `new_usertype<glm::…>` by value. Constructors use `sol::call_constructor` with `sol::factories`, one factory per constructor form in §9.6.2. Operators use `sol::meta_function::addition`, `subtraction`, `multiplication`, `division`, `unary_minus`, `equal_to` and `to_string`, with `sol::overload` where §9.6.2 lists several operand forms. `to_string` prints `Vec3(x, y, z)` with each component in `{:.4g}` format (the same pattern for the other types). |
+| Optional parameters | `sol::optional<T>`; the binding applies the default documented in §9.6. |
+| Returning nil | `sol::make_object(state, sol::lua_nil)` using a `sol::this_state` parameter. |
+| Validation order | 1. the play-only check (`ScriptContext::RequirePhysics`, `RequireAudio`, `RequireScene`, `RequireInput`, each raising `"<Module>.<Function>: <system> is not running"`); 2. argument checks with `ScriptRequire` (§9.5.4); 3. the engine call; 4. result conversion (`ScriptUnwrap` for `Result<T>`). |
+| Result tables | Tables returned to Lua (for example a raycast hit, §9.6.10) are built fresh on every call; no table is cached or shared. |
+| Completeness | A test asserts that every described entry is bound and every bound entry is described (§9.10). |
+
+`ScriptContext` holds the active `Scene*`, `PhysicsSystem*`, `AudioEngine*`, the `Input` state, the `OverlayRenderer` draw lists and the session settings. It is refreshed by the `ScriptEngine` on `OnSceneStart` and `OnSceneStop`.
+
+### 9.5.2 Value types
+
+- `Vec2`, `Vec3`, `Vec4` (with `Color` an alias of `Vec4`) and `Quat` are sol2 usertypes **over the glm types by value**.
+- Crossing the C++ boundary **copies**. A component field read returns a new userdata; a write copies the value in. So `e.Transform.Translation.x = 5` modifies a temporary and does **not** change the transform. Write `local t = e.Transform.Translation; t.x = 5; e.Transform.Translation = t`.
+- Inside Lua, assignment shares the userdata: after `local b = a`, `b.x = 1` changes `a` too. Use `Vec3(a)` or `a:Clone()` for a copy.
+
+The generated docs and stubs state both rules on every vector-typed field.
+
+### 9.5.3 Entity and component proxies
+
+Two userdata types carry entity references. Both are plain value types private to the Scripting folder:
+
+| Type | Field | Type | Meaning |
+|---|---|---|---|
+| `ScriptEntity` (the Lua `Entity`) | `SceneContext` | `Scene*` | non-owning; nullptr by default |
+| | `Handle` | `entt::entity` | `entt::null` by default |
+| | `ID` | `UUID` | 0 by default |
+| `ComponentProxy` (the Lua `Transform`, `RigidBody`, …) | `Owner` | `ScriptEntity` | the entity the component belongs to |
+| | `Descriptor` | `const ComponentDescriptor*` | non-owning; lives as long as the component registry |
+
+- **Validation on every use:** `ResolveEntity(const ScriptEntity&)` checks that the `Scene` is the active scene, `registry.valid(Handle)`, the UUID matches, and the entity is not `PendingDestroy`. On failure it raises `"Entity '<name>#<id>' has been destroyed"` (the name is cached at userdata creation for this message).
+- **Component proxies** look the component up **on every field access**, never caching a pointer: EnTT storage relocates when components are added. If the component was removed, accessing it raises `"<Component> was removed from entity '<name>#<id>'"`.
+- `ComponentProxy` is one sol2 usertype with `__index`, `__newindex`, `__tostring` and `__eq` metamethods:
+  - `__index(proxy, key)`:
+    1. look in the descriptor's **method table** (hand-written methods registered by the component's binding file, §9.6.7);
+    2. otherwise look in the **reflected fields** with `ScriptReadable` (converted per §9.5.5);
+    3. otherwise raise `"<Component> has no field or method '<key>'"`.
+  - `__newindex(proxy, key, value)`:
+    1. the field must exist, else raise `"... no field '<key>'"`;
+    2. it must be `ScriptWritable`, else raise `"<Component>.<key> is read-only"`;
+    3. convert the value (a type mismatch raises `"<Component>.<key> expects <type>, got <luatype>"`);
+    4. call `Descriptor->SetField(entity, fieldIndex, value)`. This path is shared with the inspector and RPC: it validates, clamps to `Range` (with `Warn` once per entity and field), runs the `OnChanged` hooks (physics body change, transform notification, audio apply) and marks the scene dirty in the editor.
+
+  Every read and write records a coverage hit for the `(Component, Field, PropertyRead|PropertyWrite)` entry.
+- **Shorthand:** `entity.<ComponentName>` resolves to `entity:GetComponent("<ComponentName>")` for every component except `ID`, `Name` and `Tag`. Those names are plain string properties of `Entity` (`e.Name`); the components remain reachable through `GetComponent("Name")`.
+
+### 9.5.4 Error convention: raise vs. return nil
+
+**Raise a Lua error** for programmer mistakes. Message format: `"<Module>.<Function>: <reason>"` or `"<Type>:<Method>: <reason>"`. Cases:
+- wrong argument type or count;
+- an argument outside its documented range;
+- unknown component, enum value, action, layer or property name;
+- using a destroyed entity or a removed component;
+- writing a read-only field;
+- calling an operation that doesn't apply (e.g. `AddForce` on a Static body, `MovePosition` on a Dynamic body);
+- an invalid asset reference passed to an *action* (`Scene.Instantiate`, `Scene.Load`, `Mesh:SetMaterial`);
+- calling a play-only API without a running scene (physics, audio and input in Edit context);
+- calling `Test.*` outside a test run;
+- `Wait*` outside a managed coroutine.
+
+**Return `nil` (or `false`, or an empty table)** for *lookups* whose miss is a normal outcome:
+- `Scene.FindByName`/`FindByID` → `nil`; `FindAll*` → `{}`;
+- `Assets.Get` → `nil` (plus `Warn` once per path);
+- `e:GetComponent` → `nil`; `e:GetParent` → `nil`; `e:GetScript` → `nil`;
+- `Physics.Raycast` miss → `nil`;
+- `Storage.Get` with no default → `nil`;
+- `e:Destroy()` on an already-destroyed entity → `false`.
+
+**Implementation:**
+- Binding functions report errors by calling `ScriptRaise(fmt, args...)`, which throws `ScriptException` (derived from `std::runtime_error`). sol2's trampoline catches it and converts it into a Lua error with that message.
+- `ScriptRequire(cond, fmt, args...)` raises when `cond` is false.
+- `Result<T>` values from engine systems are converted by `ScriptUnwrap(result, "<Module>.<Function>")`, which raises with the error's message.
+- **This is the only place engine code throws**, and the exception never leaves a sol2 trampoline ([03-CoreSystems.md §3.1](03-CoreSystems.md)).
+
+### 9.5.5 Type conversion (reflected `FieldType` ↔ Lua)
+
+| FieldType | Lua read | Lua write accepts | Error on write |
+|---|---|---|---|
+| `Bool` | `boolean` | `boolean` | other types |
+| `Int32` / `UInt32` | `integer` | integer-valued `number` | fractional, or out of the C++ type's range |
+| `Float` | `number` | `number` (finite) | NaN/Inf |
+| `Vec2`/`Vec3`/`Vec4` | `VecN` (copy) | `VecN` | other types |
+| `Quat` | `Quat` (copy) | `Quat` (normalised on write) | zero-length quaternion |
+| `Color3` | `Color` with `a = 1` | `Color` (alpha ignored) or `Vec3` | — |
+| `Color4` | `Color` | `Color` | — |
+| `String` | `string` | `string` | > 65,536 bytes or invalid UTF-8 |
+| `Enum` | `string` (value name) | `string` | unknown name (the message lists the valid names) |
+| `BVec3` | `{ X = boolean, Y = boolean, Z = boolean }` (new table) | a table with boolean `X`, `Y`, `Z` | missing keys |
+| `AssetHandle` | `Asset\|nil` | `Asset`, an assets-relative path `string`, or `nil` | wrong asset type, unknown path |
+| `EntityRef` | `Entity\|nil` | `Entity` or `nil` | destroyed entity |
+| `UUIDList` | `{Entity}` (read-only array) | — (read-only) | write |
+| `Custom` | per-component binding (`Mesh.Materials` → `{Asset\|nil}`; `Script.Properties` is not exposed, use the instance) | per binding | per binding |
+
+### 9.5.6 Coverage and documentation
+
+- Coverage counting is enabled only for test runs (`ScriptSessionSettings::TestMode`). The FeatureTest suite runs with it and fails on any uncovered entry ([13-Testing.md §13.4](13-Testing.md)).
+- `Docs/ScriptingAPI.md` is regenerated by the build target `GenerateScriptDocs` (it runs `EngineEditor --headless --null-gpu --generate-script-docs <out>`). CI fails if the committed file differs from the generated one.
+- **LuaLS stubs** are written to `<Project>/.engine/types/engine.d.lua` when a project opens. Every entry becomes `---@class` / `---@field` / `---@param` / `---@return` annotations with the description and example as comments.
+
+## 9.6 Complete scripting API (1.0)
+
+Every entry below is registered in `ScriptApiRegistry`, documented in the generated reference and covered by the FeatureTest suite. "Raises" lists the error conditions beyond the generic ones of §9.5.4 (wrong argument types always raise).
+
+### 9.6.1 Global names
+
+These are the only globals besides the sandboxed standard library: `Vec2`, `Vec3`, `Vec4`, `Color`, `Quat`, `Math`, `Random`, `Log`, `Time`, `Input`, `Key`, `Mouse`, `Gamepad`, `Scene`, `Assets`, `Physics`, `Audio`, `UI`, `Debug`, `Renderer`, `Application`, `Storage`, `Test`, `Game`, `Wait`, `WaitFrames`, `WaitUntil`, `WaitForFixedUpdate`.
+
+`Game` is a plain table owned by the session. It persists across `Scene.Load` and is discarded when the session ends. Example: `Game.HighScore = Game.HighScore or 0`.
+
+### 9.6.2 Value types
+
+**Vec2 / Vec3 / Vec4**
+
+| API | Returns | Details |
+|---|---|---|
+| `Vec2(x, y)`, `Vec3(x, y, z)`, `Vec4(x, y, z, w)` | `VecN` | numbers, finite |
+| `Vec2()`, `Vec3()`, `Vec4()` | `VecN` | zero vector |
+| `VecN(other)` | `VecN` | copy constructor |
+| `v.x`, `v.y`, `v.z`, `v.w` | `number` | read/write; only the components the type has |
+| `v + w`, `v - w`, `v * s`, `s * v`, `v * w`, `v / s`, `v / w`, `-v`, `v == w`, `tostring(v)` | `VecN`/`boolean`/`string` | component-wise; division by zero yields ±Inf (no raise); `==` is exact |
+| `v:Length()` | `number` | Euclidean length |
+| `v:LengthSquared()` | `number` | |
+| `v:Normalized()` | `VecN` | unit vector; a zero vector returns a zero vector |
+| `v:Dot(w)` | `number` | |
+| `v:Cross(w)` (Vec3 only) | `Vec3` | right-handed |
+| `v:Clone()` | `VecN` | copy |
+| `VecN.Distance(a, b)` | `number` | |
+| `VecN.Lerp(a, b, t)` | `VecN` | `t` clamped to [0, 1] |
+| `Vec2.Zero`, `Vec2.One` | `Vec2` | a new value on each access |
+| `Vec3.Zero`, `One`, `Up` (0,1,0), `Down`, `Right` (1,0,0), `Left`, `Forward` (0,0,−1), `Back` (0,0,1) | `Vec3` | a new value on each access |
+| `Vec4.Zero`, `Vec4.One` | `Vec4` | |
+
+**Color** (= `Vec4`; fields `r`, `g`, `b`, `a` alias `x`, `y`, `z`, `w`)
+
+| API | Returns | Details |
+|---|---|---|
+| `Color(r, g, b, [a = 1])` | `Color` | linear values ≥ 0; values > 1 are allowed (HDR emissive) |
+| `Color.FromHex(hex)` | `Color` | `"#RRGGBB"` or `"#RRGGBBAA"`, **sRGB** hex converted to linear (alpha stays linear); raises on malformed input |
+| `Color.White`, `Black`, `Red`, `Green`, `Blue`, `Yellow`, `Cyan`, `Magenta`, `Gray` (0.5 linear), `Clear` (0,0,0,0) | `Color` | a new value on each access |
+
+**Quat** (fields `x`, `y`, `z`, `w`; the constructor takes **x, y, z, w**, unlike glm's C++ constructor)
+
+| API | Returns | Details |
+|---|---|---|
+| `Quat(x, y, z, w)` | `Quat` | not normalised by the constructor |
+| `Quat.Identity` | `Quat` | a new value on each access |
+| `Quat.Euler(pitch, yaw, roll)` | `Quat` | degrees, rotations about X, Y, Z: `q = AngleAxis(yaw, +Y) * AngleAxis(pitch, +X) * AngleAxis(roll, +Z)` (roll applied first, yaw last), the convention of [05-ECS-Scene.md §5.3.1](05-ECS-Scene.md) |
+| `Quat.AngleAxis(degrees, axis)` | `Quat` | `axis` is normalised; zero axis raises |
+| `Quat.LookRotation(forward, [up = Vec3.Up])` | `Quat` | rotation whose −Z points along `forward`; zero `forward` raises; `forward` parallel to `up` uses `Vec3.Back` as up |
+| `Quat.Slerp(a, b, t)` | `Quat` | `t` clamped to [0, 1]; shortest path |
+| `q * r` | `Quat` | composition (apply `r` then `q`) |
+| `q * v` | `Vec3` | rotates the vector |
+| `q:ToEuler()` | `Vec3` | `(pitch, yaw, roll)` in degrees, inverse of `Quat.Euler`; pitch in [−90, 90], yaw and roll in (−180, 180] |
+| `q:Inverse()`, `q:Normalized()`, `q:Clone()` | `Quat` | |
+| `q == r`, `tostring(q)` | `boolean`/`string` | exact component equality |
+
+### 9.6.3 Math
+
+| API | Returns | Details |
+|---|---|---|
+| `Math.Clamp(v, min, max)` | `number` | raises if `min > max` |
+| `Math.Lerp(a, b, t)` | `number` | `t` clamped to [0, 1] |
+| `Math.InverseLerp(a, b, v)` | `number` | clamped to [0, 1]; returns 0 when `a == b` |
+| `Math.SmoothStep(a, b, t)` | `number` | Hermite interpolation; `t` clamped |
+| `Math.Sign(x)` | `integer` | −1, 0 or 1 |
+| `Math.Round(x)` | `integer` | half away from zero |
+| `Math.MoveTowards(current, target, maxDelta)` | `number` | never overshoots; `maxDelta ≥ 0` (raises otherwise) |
+| `Math.Approximately(a, b, [epsilon = 1e-5])` | `boolean` | `abs(a − b) ≤ epsilon` |
+| `Math.Deg2Rad`, `Math.Rad2Deg` | `number` | constants π/180 and 180/π |
+
+### 9.6.4 Random
+
+One **xoshiro256\*\*** generator per session. In deterministic mode it is seeded with `Settings.Test.Seed` ([§9.9](#99-scripting-project-settings)), otherwise from `std::random_device`. `math.random`/`math.randomseed` use the same generator, with standard Lua semantics.
+
+| API | Returns | Details |
+|---|---|---|
+| `Random.Seed(n)` | — | `n` integer; resets the generator |
+| `Random.Value()` | `number` | in [0, 1) |
+| `Random.Range(min, max)` | `integer` or `number` | both integers → integer in **[min, max] inclusive**; otherwise number in [min, max); raises if `min > max` |
+| `Random.InsideUnitSphere()` | `Vec3` | uniform in the unit ball |
+| `Random.Choice(array)` | any | uniform element of a non-empty array table; raises if empty |
+
+### 9.6.5 Log
+
+| API | Details |
+|---|---|
+| `Log.Trace(fmt, ...)`, `Log.Info`, `Log.Warn`, `Log.Error` | With no extra arguments, `tostring(fmt)` is logged as-is (no `%` processing); otherwise `string.format(fmt, ...)`, and a format error raises. Logged to the `Script` logger with the caller's `file:line`. `Log.Error` counts as an error in tests. |
+| `print(...)` | `Log.Info` of the tab-joined `tostring` values |
+
+### 9.6.6 Entity
+
+| API | Returns | Details |
+|---|---|---|
+| `e.ID` | `string` | 16-char hex UUID, read-only |
+| `e.Name` | `string` | read/write, ≤ 256 bytes |
+| `e.Tag` | `string` | read/write, ≤ 64 bytes; `""` = no tag |
+| `e:IsValid()` | `boolean` | false once destroyed (including pending destroy); **never raises** |
+| `e:IsActive()` | `boolean` | effective state (self and all ancestors) |
+| `e:IsActiveSelf()` | `boolean` | own flag only |
+| `e:SetActive(active)` | — | `OnEnable`/`OnDisable` fire immediately (§9.3.6) |
+| `e:HasComponent(name)` | `boolean` | raises for an unknown component name |
+| `e:GetComponent(name)` | proxy or `nil` | |
+| `e:AddComponent(name, [fields])` | proxy | `fields` is a table of field values applied after defaults (same conversions as proxy writes). Raises if the entity already has it, or for the always-present `ID`, `Name`, `Transform`. Runtime systems (physics, audio, scripts) start immediately. |
+| `e:RemoveComponent(name)` | `boolean` | false if absent; raises for `ID`, `Name`, `Transform` |
+| `e.<Component>` | proxy or `nil` | shorthand for `GetComponent` (all except `ID`, `Name`, `Tag`) |
+| `e:GetParent()` | `Entity\|nil` | |
+| `e:SetParent(parent, [keepWorld = true])` | — | `parent` an `Entity` or `nil` (root); raises on cycles |
+| `e:GetChildren()` | `{Entity}` | ordered array (a new table) |
+| `e:FindChild(name, [recursive = true])` | `Entity\|nil` | first match, depth-first pre-order |
+| `e:Destroy()` | `boolean` | queues destruction of the entity and its descendants (end of frame); `false` if already destroyed |
+| `e:GetScript()` | `table\|nil` | that entity's script instance (also when faulted) |
+| `e:SendMessage(method, ...)` | any or `nil` | if the target's instance defines `method`, calls `instance:method(...)` in a protected call and returns its first result. An error faults the *target* instance and returns `nil`. Missing method or no script → `nil`. |
+| `e == f`, `tostring(e)` | | equality by UUID; `"Entity(Player#9f3c0a1b22e4d5f6)"` |
+
+### 9.6.7 Components
+
+Every reflected field of every component is readable and writable from Lua with the names, types, defaults and ranges listed in [05-ECS-Scene.md §5.2](05-ECS-Scene.md) (physics ranges: [07-Physics.md §7.3](07-Physics.md); audio ranges: [08-Audio.md §8.3.2](08-Audio.md)), converted per §9.5.5. Writes clamp to range (with a warning) and take effect as described in each system's chapter. Fields marked read-only below raise on write. The tables list each component's **methods** and **script-only properties**.
+
+**Transform** (fields `Translation: Vec3`, `Rotation: Quat`, `Scale: Vec3`, all local to the parent)
+
+| API | Returns | Details |
+|---|---|---|
+| `t.EulerAngles` | `Vec3` | script-only property, degrees, read/write; derived from `Rotation` with `Quat:ToEuler`/`Quat.Euler` |
+| `t:GetWorldPosition()` | `Vec3` | |
+| `t:GetWorldRotation()` | `Quat` | |
+| `t:GetWorldScale()` | `Vec3` | lossy for sheared transforms |
+| `t:SetWorldPosition(p)` | — | writes the local Translation so the world position = `p` |
+| `t:SetWorldRotation(q)` | — | |
+| `t:GetForward()`, `t:GetRight()`, `t:GetUp()` | `Vec3` | world −Z, +X, +Y axes, unit length |
+| `t:LookAt(target, [up = Vec3.Up])` | — | `target` a `Vec3` (world) or an `Entity`; sets the world rotation so −Z faces it; no-op if the target is at the same position |
+| `t:Translate(delta, [space = "Local"])` | — | `"Local"`: `delta` along the entity's own axes; `"World"`: a world-space delta |
+| `t:Rotate(eulerDegrees, [space = "Local"])` | — | `"Local"`: `Rotation = Rotation * Euler`; `"World"`: `worldRot = Euler * worldRot` |
+| `t:TransformPoint(p)` / `t:InverseTransformPoint(p)` | `Vec3` | local ↔ world, including scale |
+| `t:TransformDirection(d)` / `t:InverseTransformDirection(d)` | `Vec3` | rotation only |
+
+**Camera** (fields per §5.2)
+
+| API | Returns | Details |
+|---|---|---|
+| `c:ScreenToWorldRay(screen)` | `Vec3, Vec3` | origin and unit direction for `screen: Vec2` in logical pixels (top-left origin of the game view) |
+| `c:WorldToScreen(p)` | `Vec2, boolean` | logical-pixel position; `true` if in front of the camera and inside the view |
+| `c:GetAspectRatio()` | `number` | width / height of the game view |
+
+**Mesh** (fields `Mesh: Asset|nil`, `Materials: {Asset|nil}`, `CastShadows`, `ReceiveShadows`)
+
+| API | Returns | Details |
+|---|---|---|
+| `m:GetSubmeshCount()` | `integer` | 0 if no mesh |
+| `m:GetMaterial(slot)` | `Asset\|nil` | `slot` in [1, submesh count] (raises otherwise); the override or the mesh's default material |
+| `m:SetMaterial(slot, material)` | — | `material`: an `Asset` of type Material, a path string, or `nil` (reset to the mesh default). Discards that slot's `MaterialInstance`. Invalid asset → raises. |
+| `m:GetMaterialInstance(slot)` | `MaterialInstance` | a runtime-only clone of the slot's current material, owned by the entity; the same instance is returned on repeated calls; destroyed with the entity or by `SetMaterial` |
+
+**MaterialInstance**
+
+| API | Returns | Details |
+|---|---|---|
+| `mi:SetColor(param, color)` / `mi:GetColor(param)` | — / `Color` | `param`: `"BaseColor"` or `"Emissive"` |
+| `mi:SetFloat(param, v)` / `mi:GetFloat(param)` | — / `number` | `"Metallic"` [0,1], `"Roughness"` [0,1], `"NormalScale"` [0,4], `"OcclusionStrength"` [0,1], `"EmissiveStrength"` [0,1000], `"AlphaCutoff"` [0,1], `"UVRotation"` (degrees); clamped |
+| `mi:SetVec2(param, v)` / `mi:GetVec2(param)` | — / `Vec2` | `"UVOffset"`, `"UVScale"` |
+| `mi:SetTexture(param, texture)` / `mi:GetTexture(param)` | — / `Asset\|nil` | `"BaseColorMap"`, `"MetallicRoughnessMap"`, `"NormalMap"`, `"OcclusionMap"`, `"EmissiveMap"`; `nil` = the built-in default |
+
+An unknown `param`, or a type that doesn't match it, raises with the list of valid names.
+
+**PostProcess, DirectionalLight, PointLight, SpotLight, SkyLight, Text, AudioListener, BoxCollider, SphereCollider, CapsuleCollider, MeshCollider** expose their fields only. For example `e.PointLight.Intensity = 20`.
+
+**RigidBody** (fields per [07-Physics.md §7.3](07-Physics.md); the semantics of every method are in [07-Physics.md §7.7](07-Physics.md))
+
+| API | Returns | Details |
+|---|---|---|
+| `rb:AddForce(v, [mode = "Force"])` | — | modes `"Force"` (N, next step), `"Impulse"` (N·s), `"VelocityChange"` (m/s), `"Acceleration"` (m/s², next step); Dynamic only |
+| `rb:AddForceAtPosition(v, worldPos, [mode = "Force"])` | — | same modes |
+| `rb:AddTorque(v, [mode = "Force"])` | — | `"Force"` (N·m) or `"Impulse"`; other modes raise |
+| `rb:GetLinearVelocity()` / `rb:SetLinearVelocity(v)` | `Vec3` / — | m/s; set on Static or Kinematic raises |
+| `rb:GetAngularVelocity()` / `rb:SetAngularVelocity(v)` | `Vec3` / — | **degrees/s** |
+| `rb:MovePosition(p)` / `rb:MoveRotation(q)` | — | **Kinematic only**; world space; applied at the next fixed step |
+| `rb:IsSleeping()` | `boolean` | |
+| `rb:WakeUp()` / `rb:Sleep()` | — | Static raises |
+| `rb:GetMass()` / `rb:SetMass(kg)` | `number` / — | [0.001, 1000000]; Dynamic only |
+
+All `RigidBody` methods raise `"RigidBody:<Method>: '<name>' has no physics body"` if the body wasn't created (no collider, body limit), and `"... requires a Dynamic body"` / `"... requires a Kinematic body"` on a motion-type mismatch.
+
+**CharacterController**
+
+| API | Returns | Details |
+|---|---|---|
+| `cc:Move(velocity)` | — | sets the desired **horizontal** velocity (m/s, y ignored); persists until changed |
+| `cc:Jump(speed)` | `boolean` | `speed` m/s > 0; true if grounded (the jump is applied at the next fixed step), false otherwise |
+| `cc:SetVelocity(v)` | — | overrides the full velocity once at the next step (knockback) |
+| `cc:IsGrounded()` | `boolean` | |
+| `cc:GetGroundNormal()` | `Vec3` | zero vector when not grounded |
+| `cc:GetVelocity()` | `Vec3` | |
+
+**Script**: `s.Instance` → `table` (read-only; the same as `e:GetScript()`). `s.Script` → `Asset` (read-only at runtime; changing scripts at runtime is done with `RemoveComponent` + `AddComponent("Script", { Script = "Scripts/X.lua" })`).
+
+**AudioSource** (fields per [08-Audio.md §8.3.2](08-Audio.md))
+
+| API | Returns | Details |
+|---|---|---|
+| `a:Play()` | — | from the start, or resumes if paused |
+| `a:Stop()` | — | stops and rewinds |
+| `a:Pause()` / `a:Resume()` | — | |
+| `a:IsPlaying()` / `a:IsPaused()` | `boolean` | |
+| `a:Seek(seconds)` | — | clamped to [0, length] |
+| `a:GetPlaybackPosition()` / `a:GetLength()` | `number` | seconds |
+
+**Prefab** (read-only): `p.Prefab` → `Asset`, `p.SourceEntity` → `string`, `p.Overrides` → `{string}`.
+
+### 9.6.8 Scene
+
+| API | Returns | Details |
+|---|---|---|
+| `Scene.CreateEntity([name = "Entity"], [parent])` | `Entity` | `Transform` at the identity (local to `parent`) |
+| `Scene.Instantiate(prefab, [position], [rotation], [parent])` | `Entity` | `prefab`: an `Asset` or a path. `position`/`rotation` are **world space** (converted to local under `parent`); omitted → the prefab root's transform. Scripts in the new subtree get `OnCreate`/`OnEnable` before this returns. Raises for a missing or non-prefab asset. |
+| `Scene.Destroy(entity)` | `boolean` | same as `entity:Destroy()` |
+| `Scene.FindByID(id)` | `Entity\|nil` | `id`: 16-char hex string |
+| `Scene.FindByName(name)` | `Entity\|nil` | first match, depth-first from roots in order |
+| `Scene.FindAllByName(name)` / `Scene.FindAllByTag(tag)` | `{Entity}` | in creation order |
+| `Scene.FindAllWith(componentName, ...)` | `{Entity}` | entities having **all** the listed components, in creation order; unknown names raise |
+| `Scene.GetPrimaryCamera()` | `Entity\|nil` | the camera that renders the game |
+| `Scene.Load(scene)` | — | `scene`: an `Asset` or a path. Records the request (`Scene::RequestLoadScene`); the `RuntimeSession` performs it **after the current frame** ([05-ECS-Scene.md §5.8.1](05-ECS-Scene.md)). A second call in the same frame replaces the first. Raises for a missing or non-scene asset. |
+| `Scene.GetName()` | `string` | |
+| `Scene.SetPaused(paused)` / `Scene.IsPaused()` | — / `boolean` | pause = no fixed updates, physics, `OnUpdate` or `OnLateUpdate`, except classes with `PausedUpdate = true`; audio is paused ([08-Audio.md §8.6](08-Audio.md)); `Time.DeltaTime` is 0 while paused |
+
+### 9.6.9 Assets
+
+| API | Returns | Details |
+|---|---|---|
+| `Assets.Get(path)` | `Asset\|nil` | an assets-relative path or `engine://` path; `Warn` once per missing path |
+| `Assets.GetByID(id)` | `Asset\|nil` | 16-char hex handle |
+| `asset.ID` | `string` | read-only |
+| `asset.Type` | `string` | `"Texture2D"`, `"EnvironmentMap"`, `"Mesh"`, `"Material"`, `"AudioClip"`, `"Font"`, `"Script"`, `"Prefab"`, `"Scene"` |
+| `asset.Path` | `string` | assets-relative or `engine://` path |
+| `asset == other` | `boolean` | by handle |
+
+### 9.6.10 Physics
+
+`layerMask` defaults to all layers (`0xFFFF`). All functions raise `"Physics.<Function>: physics is not running"` outside a play session. A hit is a table `{ Entity = Entity, Point = Vec3, Normal = Vec3, Distance = number }`.
+
+| API | Returns | Details |
+|---|---|---|
+| `Physics.Raycast(origin, direction, maxDistance, [layerMask], [includeTriggers = false])` | hit or `nil` | `direction` non-zero (normalised internally); `maxDistance` > 0 |
+| `Physics.RaycastAll(origin, direction, maxDistance, [layerMask], [includeTriggers = false])` | `{hit}` | sorted by distance |
+| `Physics.SphereCast(origin, radius, direction, maxDistance, [layerMask], [includeTriggers = false])` | hit or `nil` | `radius` > 0 |
+| `Physics.OverlapSphere(center, radius, [layerMask], [includeTriggers = false])` | `{Entity}` | creation order |
+| `Physics.OverlapBox(center, halfExtents, [rotation = Quat.Identity], [layerMask], [includeTriggers = false])` | `{Entity}` | |
+| `Physics.GetGravity()` / `Physics.SetGravity(v)` | `Vec3` / — | m/s², each component [−1000, 1000] |
+| `Physics.LayerMask(name, ...)` | `integer` | OR of the named layers' bits; unknown name raises |
+
+### 9.6.11 Audio
+
+| API | Returns | Details |
+|---|---|---|
+| `Audio.PlayOneShot(clip, [position], [volume = 1], [group = "SFX"])` | `Voice\|nil` | `clip`: an `Asset` or a path; `position` `Vec3` → spatial, `nil` → 2D; `volume` [0, 2]; `group` `"Master"`, `"Music"`, `"SFX"`. Returns `nil` (with a warning) if the clip can't play. Raises for a non-audio asset. |
+| `Audio.StopOneShot(voice)` | — | no-op if it already finished or was stolen |
+| `Audio.SetGroupVolume(group, volume)` / `Audio.GetGroupVolume(group)` | — / `number` | [0, 1]; session-only |
+| `Audio.StopAll()` | — | one-shots and all sources |
+
+### 9.6.12 Input
+
+Keys, buttons and axes are given as enum values (`Key.Space`) or their name strings (`"Space"`); unknown names raise. Gamepads are numbered **1–4**. Mouse coordinates are logical pixels in the game view (top-left origin). In the editor, input reaches the game only while the viewport is focused in play mode, or when injected (RPC, `Test`).
+
+| API | Returns | Details |
+|---|---|---|
+| `Input.IsKeyDown(key)` | `boolean` | held this frame |
+| `Input.IsKeyPressed(key)` / `Input.IsKeyReleased(key)` | `boolean` | transition this frame |
+| `Input.IsMouseButtonDown(button)`, `IsMouseButtonPressed`, `IsMouseButtonReleased` | `boolean` | |
+| `Input.GetMousePosition()` | `Vec2` | logical pixels (`InputState.MousePosition ÷ content scale`) |
+| `Input.GetMouseDelta()` | `Vec2` | logical pixels since last frame (valid in `Locked` mode too) |
+| `Input.GetScrollDelta()` | `Vec2` | wheel ticks this frame (y = vertical) |
+| `Input.IsGamepadConnected(index)` | `boolean` | `index` in [1, 4] (raises otherwise) |
+| `Input.IsGamepadButtonDown(index, button)`, `IsGamepadButtonPressed`, `IsGamepadButtonReleased` | `boolean` | |
+| `Input.GetGamepadAxis(index, axis)` | `number` | sticks [−1, 1] with **+Y = up**, radial dead zone 0.15 (rescaled); triggers [0, 1] |
+| `Input.IsActionDown(action)`, `IsActionPressed`, `IsActionReleased` | `boolean` | actions from project settings; unknown name raises |
+| `Input.GetActionValue(action)` | `number` | [−1, 1]; buttons give 0/1, axis bindings their value |
+| `Input.SetCursorMode(mode)` / `Input.GetCursorMode()` | — / `string` | `"Normal"`, `"Hidden"`, `"Locked"` |
+
+**`Key` values** (integer values equal GLFW key codes):
+
+`Space`, `Apostrophe`, `Comma`, `Minus`, `Period`, `Slash`, `D0`, `D1`, `D2`, `D3`, `D4`, `D5`, `D6`, `D7`, `D8`, `D9`, `Semicolon`, `Equal`, `A`, `B`, `C`, `D`, `E`, `F`, `G`, `H`, `I`, `J`, `K`, `L`, `M`, `N`, `O`, `P`, `Q`, `R`, `S`, `T`, `U`, `V`, `W`, `X`, `Y`, `Z`, `LeftBracket`, `Backslash`, `RightBracket`, `GraveAccent`, `Escape`, `Enter`, `Tab`, `Backspace`, `Insert`, `Delete`, `Right`, `Left`, `Down`, `Up`, `PageUp`, `PageDown`, `Home`, `End`, `CapsLock`, `ScrollLock`, `NumLock`, `PrintScreen`, `Pause`, `F1`, `F2`, `F3`, `F4`, `F5`, `F6`, `F7`, `F8`, `F9`, `F10`, `F11`, `F12`, `F13`, `F14`, `F15`, `F16`, `F17`, `F18`, `F19`, `F20`, `F21`, `F22`, `F23`, `F24`, `F25`, `KP0`, `KP1`, `KP2`, `KP3`, `KP4`, `KP5`, `KP6`, `KP7`, `KP8`, `KP9`, `KPDecimal`, `KPDivide`, `KPMultiply`, `KPSubtract`, `KPAdd`, `KPEnter`, `KPEqual`, `LeftShift`, `LeftControl`, `LeftAlt`, `LeftSuper`, `RightShift`, `RightControl`, `RightAlt`, `RightSuper`, `Menu`.
+
+**`Mouse` values:** `Left`, `Right`, `Middle`, `Button4`, `Button5`, `Button6`, `Button7`, `Button8`.
+
+**`Gamepad` values** (GLFW gamepad mapping):
+- buttons: `A`, `B`, `X`, `Y`, `LeftBumper`, `RightBumper`, `Back`, `Start`, `Guide`, `LeftThumb`, `RightThumb`, `DPadUp`, `DPadRight`, `DPadDown`, `DPadLeft`;
+- axes: `LeftX`, `LeftY`, `RightX`, `RightY`, `LeftTrigger`, `RightTrigger`.
+
+Passing an axis to a button function, or a button to an axis function, raises.
+
+### 9.6.13 Time (all read-only except `TimeScale`)
+
+| API | Type | Details |
+|---|---|---|
+| `Time.DeltaTime` | `number` | scaled frame delta, seconds (0 while paused); equals `FixedDeltaTime` in deterministic mode |
+| `Time.UnscaledDeltaTime` | `number` | real frame delta, clamped to 0.1 |
+| `Time.FixedDeltaTime` | `number` | `1 / Physics.FixedRate` (or the scene's `FixedDeltaTimeOverride`) |
+| `Time.TimeSinceStart` | `number` | scaled seconds since the scene started |
+| `Time.FrameCount` | `integer` | frames since the scene started (first frame = 1) |
+| `Time.TimeScale` | `number` | read/write, [0, 100], default 1 |
+
+### 9.6.14 Coroutines
+
+Coroutine methods live on every script instance (via `ScriptBase`). Wait functions are globals that may only be called inside a coroutine the engine is running.
+
+| API | Returns | Details |
+|---|---|---|
+| `self:StartCoroutine(fn, ...)` | `Coroutine` | creates the coroutine and **runs it immediately** until its first wait or its end |
+| `self:StopCoroutine(co)` | — | no-op if already finished |
+| `self:StopAllCoroutines()` | — | |
+| `co:IsRunning()` | `boolean` | false when finished or stopped |
+| `Wait(seconds)` | — | resumes after `seconds` of **scaled** time; `seconds ≥ 0` |
+| `WaitFrames(n)` | — | resumes `n ≥ 1` frames later |
+| `WaitUntil(predicate)` | — | `predicate()` is evaluated each frame at the resume point; resumes when it returns truthy |
+| `WaitForFixedUpdate()` | — | resumes after the next fixed step's `OnFixedUpdate` |
+
+**Resume points:**
+- `Seconds`, `Frames` and `Until` waits resume after all `OnUpdate` calls of the frame. Instances are taken in creation order, and each instance's coroutines in start order.
+- `FixedUpdate` waits resume right after `OnFixedUpdate` in each fixed step.
+
+**Lifetime:**
+- Coroutines are **paused** while their entity is inactive or the scene is paused (unless the class has `PausedUpdate = true`).
+- They are discarded when the entity is destroyed, when the instance faults, or at scene stop.
+
+**Misuse:**
+- `Wait*` called outside an engine-managed coroutine raises `"Wait can only be used inside a coroutine started with StartCoroutine"`.
+- `coroutine.yield` with any other value inside a managed coroutine raises `"managed coroutines must yield through Wait/WaitFrames/WaitUntil/WaitForFixedUpdate"`.
+
+Example:
+
+```lua
+function Board:OnCreate()
+	self:StartCoroutine(function()
+		while true do
+			Wait(self.DropInterval)
+			self:StepDown()
+		end
+	end)
+end
+```
+
+### 9.6.15 Storage (persistent per-user data)
+
+Values are booleans, numbers, strings, or tables nested at most 8 levels deep. Table keys must be strings, or form a 1..n array. The whole store is at most 1 MB serialized. It is backed by JSON at `user://Storage.json` in games and `<Project>/.engine/Storage.json` in the editor.
+
+| API | Returns | Details |
+|---|---|---|
+| `Storage.Set(key, value)` | — | `key` string, 1–256 bytes; raises on an unsupported value type, a depth > 8, or a store size > 1 MB |
+| `Storage.Get(key, [default])` | any | a deep copy of the stored value, or `default`/`nil` |
+| `Storage.Has(key)` | `boolean` | |
+| `Storage.Delete(key)` | `boolean` | true if the key existed |
+| `Storage.Save()` | `boolean` | writes atomically; false + `Error` log on I/O failure. Also called automatically at session end and on `Application.Quit()`. |
+
+### 9.6.16 UI (immediate-mode screen overlay)
+
+Calls are valid in any callback and are drawn at the end of the frame in which they were made, on top of `TextComponent`s, in call order ([06-Renderer.md §6.13](06-Renderer.md)). Coordinates and sizes are logical pixels from the top-left of the game view.
+
+| API | Returns | Details |
+|---|---|---|
+| `UI.DrawText(text, x, y, [size = 32], [color = Color.White], [font = default], [align = "Left"])` | — | `size` logical-pixel height [4, 512]; `font` an `Asset` or path; `align` `"Left"` (x = left edge), `"Center"` (x = centre), `"Right"` (x = right edge); `y` = top of the line; `\n` starts new lines |
+| `UI.MeasureText(text, [size = 32], [font])` | `number, number` | width, height in logical pixels |
+| `UI.DrawRect(x, y, width, height, color)` | — | filled rectangle; `width, height ≥ 0` |
+| `UI.DrawImage(texture, x, y, width, height, [tint = Color.White])` | — | `texture` an `Asset` (Texture2D) or path |
+| `UI.GetScreenSize()` | `number, number` | game view size in logical pixels |
+
+### 9.6.17 Debug (no-ops in Dist builds)
+
+`duration` is in seconds of **unscaled** time; `0` = this frame only. Default colour `Color.White`.
+
+| API | Draws |
+|---|---|
+| `Debug.DrawLine(from, to, [color], [duration = 0])` | a line between two world points |
+| `Debug.DrawRay(origin, direction, [color], [duration = 0])` | a line from `origin` to `origin + direction` (length = `direction` length) |
+| `Debug.DrawBox(center, halfExtents, [rotation = Quat.Identity], [color], [duration = 0])` | a wireframe oriented box |
+| `Debug.DrawSphere(center, radius, [color], [duration = 0])` | a wireframe sphere |
+
+### 9.6.18 Renderer
+
+| API | Type | Details |
+|---|---|---|
+| `Renderer.Settings.Quality` | `string` | `"Low"`, `"Medium"`, `"High"`, `"Ultra"`; read/write |
+| `Renderer.Settings.VSync` | `boolean` | read/write (no effect in the editor viewport) |
+| `Renderer.Settings.RenderScale` | `number` | [0.5, 2.0], read/write |
+
+### 9.6.19 Application
+
+| API | Returns | Details |
+|---|---|---|
+| `Application.Quit()` | — | runtime: saves `Storage` and exits after the current frame; editor: stops play mode |
+| `Application.GetWindowSize()` | `number, number` | window size in logical pixels (framebuffer ÷ content scale) |
+| `Application.SetFullscreen(enabled)` | — | runtime only; in the editor `Warn` once and no-op |
+| `Application.IsEditor()` | `boolean` | |
+| `Application.GetPlatform()` | `string` | `"Windows"`, `"macOS"`, `"Linux"` |
+
+### 9.6.20 Test (test runs only; every function raises `"Test API is only available in test runs"` otherwise)
+
+Functions marked *yields* may only be called from the test's `Run` coroutine. They advance frames.
+
+| API | Details |
+|---|---|
+| `Test.Assert(condition, [message])` | fails the test if falsy |
+| `Test.AssertEqual(actual, expected, [message])` | deep equality for tables; exact for numbers and vectors |
+| `Test.AssertNear(actual, expected, epsilon, [message])` | numbers or vectors (component-wise) |
+| `Test.Fail(message)` | fails immediately |
+| `Test.Pass()` | ends the test as passed immediately |
+| `Test.Log(message)` | appears in the test report |
+| `Test.WaitFrames(n)` *yields* | `n ≥ 1` |
+| `Test.WaitSeconds(s)` *yields* | simulated (scaled) seconds |
+| `Test.WaitUntil(predicate, [timeoutFrames = 600])` *yields* | fails the test on timeout |
+| `Test.PressKey(key, [frames = 1])` *yields* | key down from the next frame for `frames` frames, then released; returns one frame after the release (so `IsKeyReleased` was observable) |
+| `Test.SetKey(key, down)` | non-yielding; held until changed |
+| `Test.PressAction(action, [frames = 1])` *yields* | as `PressKey`, for an action with value 1 |
+| `Test.SetAction(action, value)` | non-yielding; `value` [−1, 1]; 0 releases |
+| `Test.MouseMove(x, y)` | non-yielding; logical pixels; the position takes effect next frame |
+| `Test.MouseClick(button, x, y)` *yields* | `x, y` in logical pixels; move, press for 1 frame, release; returns after 2 frames |
+| `Test.Screenshot(name)` | captures the game camera at the end of this frame to `<Project>/.engine/test-results/<test>/<name>.png`; `name` `[A-Za-z0-9_-]{1,64}` |
+
+## 9.7 Agent and editor support
+
+### 9.7.1 Generated reference and stubs
+See §9.5.6. RPC `script.apiReference { Module }` returns `GenerateMarkdown(Module)`.
+
+### 9.7.2 Templates (`script.create`)
+
+- `Behaviour`: the class skeleton with `Properties = {}` and empty `OnCreate`/`OnUpdate`.
+- `Empty`: `local M = {}` + `return M`.
+- `Test`: the §9.8 file skeleton.
+
+`ClassName` (default: the file name) becomes the local variable name.
+
+### 9.7.3 `Evaluate` (RPC `lua.eval`)
+
+1. Compile `code` with `load(code, "=eval", "t")`. If compilation fails, retry with `"return " .. code` so plain expressions work. If both fail, return the first error.
+2. Run it in the session VM inside a `ScriptCallScope` (watchdog applies). There is no `self`; it has full API access.
+3. Convert the results to JSON:
+   - one result → the value; several → an array; none → `null`;
+   - `nil` → `null`; booleans, numbers and strings as-is;
+   - `Vec*`/`Quat` → arrays;
+   - `Entity` → `{ "Entity": "<id>", "Name": "<name>" }`;
+   - `Asset` → `{ "Asset": "<id>", "Path": "<path>" }`;
+   - tables → an object if all keys are strings, an array if the keys are exactly 1..n, otherwise an object with stringified keys;
+   - depth > 16 → `"<max depth>"`; cycles → `"<cycle>"`; functions, threads and other userdata → `"<function>"`, `"<thread>"`, `"<userdata>"`.
+4. Errors are returned as `ScriptError` with message and traceback. They do **not** fault any instance.
+
+Without an active play session, `lua.eval` with `Context: "Edit"` creates a temporary read-only VM bound to the edit scene: every setter, `Create*`, `Destroy`, `Instantiate`, `Load`, physics, audio and input function raises `"read-only in Edit context"`. The VM is destroyed after the call.
+
+## 9.8 Script tests (`Tests/*.test.lua`)
+
+### 9.8.1 File format
+
+```lua
+-- Tests/LineClear.test.lua
+return {
+	Scene = "Scenes/Main.scene",       -- required: assets-relative path
+	TimeoutFrames = 3600,              -- optional, default 3600, range [1, 1000000]
+	Deterministic = true,              -- optional, default true
+	Tags = { "Gameplay" },             -- optional; used by filters (tag:Gameplay)
+	Run = function()                   -- exactly one of Run / Tests
+		local board = Scene.FindByName("Board"):GetScript()
+		board:DebugFillRow(1)
+		Test.PressAction("HardDrop")
+		Test.WaitUntil(function() return board.Score > 0 end, 300)
+		Test.AssertEqual(board.LinesCleared, 1)
+		Test.Screenshot("after_clear")
+	end,
+}
+```
+
+Instead of `Run`, a file may define `Tests = { CaseName = function() … end, ... }`. Each case runs in its **own fresh play session**, in name order. Test names are `<file stem>` (Run) or `<file stem>/<case>`. Invalid files (missing `Scene`, both or neither of `Run`/`Tests`, a bad type) produce a test **error** result with the reason.
+
+### 9.8.2 Runner semantics (per test)
+
+1. Load the scene, then start a play session with `TestMode = true`, `Deterministic` as declared, `Seed = Settings.Test.Seed`, and API coverage counting when the runner was asked for coverage.
+2. Run the scene's normal start (§9.3.5).
+3. Create the test coroutine from `Run` (or the case function). Each frame, after `OnLateUpdate` and the coroutine resumes, resume the test coroutine once, unless it is waiting (Test waits).
+4. **Pass:** the function returns, or `Test.Pass()` is called.
+5. **Fail** (the first one wins; the message is recorded):
+   - an assertion fails;
+   - `Test.Fail`;
+   - any script error in any instance;
+   - any `Error`/`Critical` log record (including Vulkan validation);
+   - `TimeoutFrames` frames elapse.
+6. Stop the session. Results:
+   - JUnit XML at `<Project>/.engine/test-results/junit.xml`;
+   - per test: name, status (`Passed`, `Failed`, `Error`), frames, duration, message, screenshots and log excerpt;
+   - returned by RPC `test.run`.
+
+Command line: `EngineEditor --headless --project <P> --run-tests [--test-filter <glob>] [--test-report <file>]` ([01-Architecture.md §1.9.1](01-Architecture.md)).
+- `--test-filter`: a glob on test names (`LineClear*`), or `tag:<Tag>`; default `*`.
+- `--test-report`: JUnit XML path; default `<Project>/.engine/test-results/junit.xml`.
+- Exit code 0 if everything passed, 1 otherwise.
+- `--coverage` enables API coverage and fails the run if any entry is uncovered (used by FeatureTest).
+
+## 9.9 Scripting project settings
+
+`<Game>.eproj` → `Settings.Scripting` and `Settings.Test`:
+
+```json
+"Scripting": {
+  "SoftMemoryLimitMB": 512,
+  "HardMemoryLimitMB": 1024,
+  "EditorTimeBudgetMs": 2000,
+  "RuntimeTimeBudgetMs": 10000
+},
+"Test": {
+  "Seed": 1
+}
+```
+
+| Key | Type | Default | Range |
+|---|---|---|---|
+| `Scripting.SoftMemoryLimitMB` | int | 512 | [64, 8192] |
+| `Scripting.HardMemoryLimitMB` | int | 1024 | [128, 16384]; must exceed `SoftMemoryLimitMB` (else it is set to soft + 128 with a Warn) |
+| `Scripting.EditorTimeBudgetMs` | int | 2000 | [100, 60000] |
+| `Scripting.RuntimeTimeBudgetMs` | int | 10000 | 0 (disabled) or [100, 600000]; Dist always uses 0 |
+| `Test.Seed` | int | 1 | [0, 2^53] |
+
+## 9.10 Tests of the scripting system (C++, in addition to [13-Testing.md §13.3](13-Testing.md))
+
+Scripts used below are the fixtures in `Tests/Data/Lua/` ([13-Testing.md §13.3.1](13-Testing.md)). Unless a row says otherwise, each test starts an editor session (`EditorSession = true`, `TestMode = true`, `TimeBudgetMs = 2000`) on a scene containing only the entities the row names.
+
+| Test | Given | When | Then |
+|---|---|---|---|
+| `Scripting: sandbox` | a fresh session | the sandbox probes read `io`, `dofile`, `loadfile`, `os.execute`, `string.dump`, `debug.getinfo`; call `load` with a binary chunk; read and write an undeclared global | every probed name is nil; `load` fails; both global accesses raise the §9.3.2 messages |
+| `Scripting: watchdog` | `Spin.lua` (`while true do end` in `OnUpdate`) on one entity | one frame runs | the call is interrupted within the budget + 100 ms with the §9.3.3 message; the instance is faulted; the next frame runs normally |
+| `Scripting: memory limit` | soft limit 64 MiB, hard limit 128 MiB | a script grows a table past 64 MiB, then past 128 MiB | one `Error` for the soft limit (not repeated); the hard limit raises `"not enough memory"` in the script |
+| `Scripting: lifecycle order` | a script that appends each callback name to `Game.Log` | scene start, `Scene.Instantiate`, `SetActive(false)`/`SetActive(true)`, `Destroy`, scene stop | `Game.Log` equals the exact order of §9.3.4–§9.3.6 |
+| `Scripting: property schema` | one script per property type with defaults, valid overrides and invalid overrides, plus one script per schema error | instances are created | values follow §9.2.2; invalid overrides use the default with a `Warn`; each schema error makes its asset errored with the §9.2.2 message |
+| `Scripting: proxies` | a proxy for a component | the component is removed and the field written; separately, 1,000 components are added to other entities between two reads; separately, the entity is destroyed and accessed | the write raises the §9.5.3 message; both reads return the correct value; the access raises the documented destroyed-entity message |
+| `Scripting: vector semantics` | an entity at Translation (0, 0, 0) | `e.Transform.Translation.x = 5`; then a whole-value assignment of `Vec3(5, 0, 0)` | the first leaves the transform unchanged; the second changes it |
+| `Scripting: hot reload` | `Counter_v1.lua` running with `self.count` > 0 | reload to `Counter_v2.lua` (changed method, new property); then to `Broken_v2.lua` (syntax error); separately, a faulted instance's script is reloaded; separately, a required module is changed | the new method runs and `self.count` is kept; the new property has its default; the syntax error keeps the v2 code; the faulted instance runs again; the module table is patched in place |
+| `Scripting: coroutines` | coroutines using `Wait`, `WaitFrames`, `WaitUntil` and `WaitForFixedUpdate` | frames run; the entity is deactivated and reactivated; the entity is destroyed | each resumes at the §9.6.14 resume point; none resumes while inactive; all are discarded on destroy |
+| `Scripting: error convention` | one call for each raise case and each return-nil case listed in §9.5.4 | each is called | every raise case raises with the `"<Module>.<Function>: <reason>"` format; every lookup case returns nil, false or `{}` as listed |
+| `Scripting: storage` | an empty store | set and save values of every supported type, reload; set a value making the store exceed 1 MB; start with a corrupt `Storage.json` | values round-trip; the oversized set raises; the corrupt file is renamed to `Storage.json.corrupt` and the store starts empty |
+| `Scripting: eval` | a running session and, separately, the Edit context | `Evaluate` an expression, a statement, and values of every kind; in Edit context, a setter | the JSON results match §9.7.3; the Edit-context setter raises `"read-only in Edit context"` |
+| `Scripting: API coverage gate` | coverage enabled and one described entry that the test never calls | `GetUncovered()` | it returns exactly that entry |
+| `Scripting: registry complete` | `InitializeGlobal` has run and a session is active | every described entry is looked up in the VM | every described entry is bound and every bound callable has an entry |

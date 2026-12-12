@@ -1,0 +1,89 @@
+# Engine — Design Specification (index)
+
+**Status:** draft for owner review · **Spec version:** 0.2 (contract-level detail; implementation code removed) · **Date:** 2026-12-12
+**Source requirements:** [REQUIREMENTS.md](REQUIREMENTS.md)
+
+`Engine` is a placeholder for the engine's name. The token table in [01-Architecture.md §1.8](docs/design/01-Architecture.md) lists every token to replace.
+
+This spec describes a production-grade, simple 3D game engine in C++20/CMake for Windows, macOS and Ubuntu 24+:
+- rendering on NVRHI over Vulkan;
+- a standalone editor that AI agents fully control;
+- Lua scripting;
+- Jolt physics;
+- miniaudio audio;
+- one-command export of a distributable game.
+
+It is written so that an engineer or agent can build the engine from it without guessing. Where the requirements left room, it makes a decision and gives the reason. Every such decision is collected in [19-DecisionsAndRationale.md](docs/design/19-DecisionsAndRationale.md), and every engine term is defined in [18-Glossary.md](docs/design/18-Glossary.md).
+
+## Engine name
+
+The requirement asks for name suggestions. Candidates (pick one; the rename happens in milestone M0):
+
+| Name | Namespace / macro prefix | Rationale |
+|---|---|---|
+| **Basalt** (recommended) | `Basalt` / `BS_` | Hard volcanic rock: "solid as a rock" is the brief. Short, easy to say, no major engine with this name. |
+| **Kiln** | `Kiln` / `KN_` | Where raw material is fired into something durable. Fits an engine that turns agent-written assets into shipped games. |
+| **Lodestone** | `Lode` / `LD_` | A natural magnet: the editor is the point that agents, tools and assets are drawn to. |
+| **Tessera** | `Tessera` / `TS_` | A single mosaic tile: games built from small composable entities and components. |
+| **Keystone** | `Keystone` / `KS_` | The stone that locks an arch: the core library holds editor, runtime and tools together. |
+| **Orrery** | `Orrery` / `OR_` | A clockwork model of the heavens: deterministic, inspectable simulation, which the test strategy depends on. |
+
+## Key decisions at a glance
+
+| Area | Decision | Where |
+|---|---|---|
+| Editor model | **Standalone `EngineEditor` executable.** Games run on `EngineRuntime`, which never links editor code (stripping by link graph, verified by a CI symbol check). | [01](docs/design/01-Architecture.md) |
+| Configs | Debug / Release (editor + runtime), Dist (runtime only: no asserts, no editor, no RPC) | [01](docs/design/01-Architecture.md) |
+| Dependencies | FetchContent pinned to commit SHAs; single-file libs vendored; the Vulkan SDK is the only system dependency | [02](docs/design/02-RepoAndBuild.md) |
+| Serialization | JSON everywhere (scenes, prefabs, materials, `.meta`, project, RPC), versioned with migrations; binary only for cooked assets | [03](docs/design/03-CoreSystems.md) |
+| Reflection | One reflection registry drives serialization, inspector, Lua field access, RPC schemas and test coverage | [03](docs/design/03-CoreSystems.md) |
+| Assets | UUID handles, sidecar `.meta` files, derived-data cache, zstd `.pak` for export | [04](docs/design/04-AssetSystem.md) |
+| ECS | **EnTT** behind `Scene`/`Entity` wrappers; 25 components; deferred destroy; deterministic update order | [05](docs/design/05-ECS-Scene.md) |
+| Prefabs | Subtree assets with per-field override tracking and propagation; no nesting in 1.0 | [05](docs/design/05-ECS-Scene.md) |
+| Renderer | **Clustered forward+** with a depth/normal prepass; a fixed pass list (no frame graph; NVRHI tracks barriers); HLSL → SPIR-V via DXC/ShaderMake | [06](docs/design/06-Renderer.md) |
+| Materials | glTF metallic-roughness PBR, GGX + height-correlated Smith + multiscatter compensation | [06](docs/design/06-Renderer.md) |
+| IBL | HDRI → cube → **SH9 diffuse** + GGX prefiltered specular (filtered importance sampling) + DFG LUT at startup | [06](docs/design/06-Renderer.md) |
+| Shadows | **Stable CSM (4 cascades) + PCSS**; spot atlas with PCSS; point cube maps with PCF | [06](docs/design/06-Renderer.md) |
+| AO | **GTAO** (half-res, spatial denoise, bent-normal specular occlusion, multi-bounce) | [06](docs/design/06-Renderer.md) |
+| HDR | RGBA16F, threshold-free dual-filter bloom, histogram auto exposure, **ACES** default (AgX, Khronos Neutral optional), explicit sRGB encode, FXAA | [06](docs/design/06-Renderer.md) |
+| Physics | **Jolt Physics 5.x**; fixed 60 Hz; explicit push/step/pull sync; contacts queued and dispatched on the main thread | [07](docs/design/07-Physics.md) |
+| Audio | miniaudio `ma_engine` with a VFS hook; sources, listener, groups, one-shot pool; null backend for tests | [08](docs/design/08-Audio.md) |
+| Scripting | **Lua 5.4 + sol2**; one class-table script per entity; sandbox + watchdog; coroutines; hot reload preserving state; complete API with a coverage gate | [09](docs/design/09-Scripting.md) |
+| Editor | ImGui docking + ImGuizmo; every mutation is an undoable `EditorCommand`; play mode on a scene copy | [10](docs/design/10-Editor.md) |
+| **Agent control** | **JSON-RPC 2.0 over localhost HTTP (token auth)** served by the editor (headless capable), with three front-ends: the **`enginectl` CLI**, **`enginectl mcp`** (MCP stdio server), and **batch files**. 110 commands covering project, scene, entity, component, asset, prefab, script, play, input injection, screenshots, logs, tests and export. | [11](docs/design/11-AgentControl.md) |
+| Export | Validate → collect → cook → deterministic pak → platform layout (`.app` with MoltenVK on macOS) → headless smoke test | [12](docs/design/12-Export.md) |
+| Testing | **doctest**; 5 test layers; FeatureTest project; **coverage gates** for script API, components, RPC commands and goldens; lavapipe GPU tests in CI | [13](docs/design/13-Testing.md) |
+| Style | Hazel conventions (PascalCase types and functions, `m_`/`s_` prefixes, camelCase locals, tabs, Allman braces, `Ref`/`Scope`) | [14](docs/design/14-CodeStyle.md) |
+
+## Chapters
+
+1. [Goals and overall architecture](docs/design/01-Architecture.md): goals and non-goals, editor model, targets, configurations, main loop and threads, headless mode, name tokens
+2. [Repository layout, CMake, dependencies, platforms](docs/design/02-RepoAndBuild.md)
+3. [Core systems](docs/design/03-CoreSystems.md): base types, logging, asserts, memory and ownership, app/layer/event, window and input, time, file system and VFS, threading, reflection, serialization
+4. [Asset system](docs/design/04-AssetSystem.md): handles, `.meta`, asset types, managers, importers, cache, pak packing
+5. [ECS and scene](docs/design/05-ECS-Scene.md): EnTT, component list, hierarchy, scene format, prefabs, runtime create/destroy, update order
+6. [Renderer](docs/design/06-Renderer.md): device, shaders, meshes, materials, pass list, IBL, shadows, GTAO, HDR/tonemapping, editor rendering, text/UI
+7. [Physics](docs/design/07-Physics.md): Jolt, components, ECS sync, character controller, queries, scripting surface
+8. [Audio](docs/design/08-Audio.md): miniaudio engine, components, API
+9. [Scripting](docs/design/09-Scripting.md): Lua, class model, lifecycle, sandbox, hot reload, binding approach, **full API**, script tests
+10. [Editor](docs/design/10-Editor.md): structure, project format, panels, commands/undo, play mode
+11. [AI-agent control](docs/design/11-AgentControl.md): interface decision, transport, conventions, **full command set**, `enginectl`, MCP, observation, Tetris walkthrough, safety
+12. [Export and packaging](docs/design/12-Export.md)
+13. [Testing strategy and CI](docs/design/13-Testing.md): fixtures, the normative test list (given/when/then), FeatureTest project, goldens, coverage gates, CI and nightly workflows
+14. [Code style](docs/design/14-CodeStyle.md): naming, formatting, language rules, and every `.clang-format`, `.clang-tidy`, `.editorconfig`, `.gitattributes` and `.gitignore` setting
+15. [AGENTS.md and dev skills](docs/design/15-AgentsAndSkills.md): full `AGENTS.md` text and every `SKILL.md` (process only, no code templates)
+16. [Phased implementation plan](docs/design/16-ImplementationPlan.md): M0–M17 broken into 0.5–3-day tasks, each with a deliverable, acceptance criteria and the tests that must pass
+17. [Open questions and risks](docs/design/17-OpenQuestions.md): every open question with a recommended default
+18. [Glossary](docs/design/18-Glossary.md): every engine term used in the spec, alphabetical, with links to where it is defined
+19. [Decisions and rationale](docs/design/19-DecisionsAndRationale.md): every significant decision, with the alternatives considered, the reasons, the consequences and where it is specified
+
+## Decisions needed from the owner
+
+The full list with defaults is in [17-OpenQuestions.md](docs/design/17-OpenQuestions.md). These need the owner's call:
+
+1. **Engine name** (default: Basalt).
+2. **macOS driver**: ship MoltenVK as the requirements say (default), while tracking KosmicKrisp, which Khronos now recommends for Apple Silicon.
+3. **Skeletal animation** out of 1.0 (default: yes, out).
+4. **Signing/notarisation** for exported games (default: ad-hoc only until certificates are provided).
+5. **Self-hosted GPU runners** for Windows/macOS nightly tests (default: add before 1.0).
+6. **Repository and licence** for the implementation phase (default: a new GitHub repo owned by the user, MIT).

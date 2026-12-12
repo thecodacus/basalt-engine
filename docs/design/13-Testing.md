@@ -1,0 +1,902 @@
+# 13 — Testing Strategy and CI
+
+Testing is the top-priority requirement. The strategy has five layers, and **coverage gates** make "every feature is tested" mechanically true rather than a promise. This chapter specifies:
+- the test framework and fixtures;
+- the file layout and every required test case by name;
+- the golden-image algorithm and the coverage gates;
+- the FeatureTest project;
+- the test scripts and the CI workflows.
+
+Implement the tests exactly as listed here. Adding tests beyond this list is encouraged. Removing or renaming a listed test requires a spec change in the same PR.
+
+## 13.1 Framework: doctest (decision)
+
+**doctest**, at the version pinned in [02-RepoAndBuild.md §2.3.1](02-RepoAndBuild.md) (v2.5.3). It is a single header, vendored at `ThirdParty/doctest/doctest.h`. The CMake helpers `doctest.cmake` and `doctestAddTests.cmake`, which provide `doctest_discover_tests`, are vendored next to it ([02-RepoAndBuild.md §2.2.8](02-RepoAndBuild.md)).
+
+**API verified against: doctest v2.5.3.** Every doctest name this chapter uses was checked against the pinned `doctest.h` and `scripts/cmake/doctest.cmake` at tag v2.5.3 (2026-12-12):
+- macros `TEST_CASE`, `TEST_CASE_FIXTURE`, `TEST_SUITE`, `SUBCASE`, `CHECK`, `REQUIRE`, `REQUIRE_MESSAGE`, `FAIL_CHECK`, `FAIL`, `doctest::Approx(...).epsilon(...)`, `DOCTEST_CONFIG_IMPLEMENT`, `REGISTER_LISTENER`;
+- the `IReporter` callbacks `test_case_end` and `test_run_end`;
+- the command-line options `--order-by=rand`, `--rand-seed=<n>`, `--reporters=junit`, `--out=<file>`, `--list-test-cases`, and the filters `-tc`/`--test-case`, `-tce`, `-ts`/`--test-suite`, `-tse`, `-sf`/`--source-file`, `-sfe` (comma-separated, with `*` and `?` wildcards; listed test names therefore never contain commas);
+- the CMake arguments `doctest_discover_tests(... ADD_LABELS 1 JUNIT_OUTPUT_DIR <dir>)`. `ADD_LABELS` queries `--list-test-suites` per test, and `JUNIT_OUTPUT_DIR` passes `--reporters=junit --out=<dir>/<test>.xml`.
+
+**Why:** the requirement asks for something simple. doctest has the smallest compile-time footprint of the mainstream C++ frameworks, uses Catch-style syntax (`TEST_CASE`, `SUBCASE`, `CHECK`, `REQUIRE`), and produces JUnit XML for CI.
+
+### 13.1.1 Conventions
+
+- **Test names** are `"<System>: <behaviour in plain words>"`, for example `"Scene: deferred destroy invalidates entity immediately"`. Names never contain commas (doctest filters are comma-separated). Where another chapter lists a test by name (for example [06-Renderer.md §6.18](06-Renderer.md)), that exact name is used here and in [16-ImplementationPlan.md](16-ImplementationPlan.md).
+  - `<System>` is one of the system names used in §13.3, spelled exactly.
+  - The names in §13.3 are normative: the implementation plan ([16-ImplementationPlan.md](16-ImplementationPlan.md)) refers to them.
+- **Test suites** (doctest test suites). Every test case is in exactly one of:
+  - `Unit`: no GPU device and no window; under 1 s each; no network; no files outside the test's temp directory.
+  - `Gpu`: needs a Vulkan device (lavapipe is enough). Always runs with Vulkan validation enabled.
+  - `Editor`: lives in `EngineEditorTests` and uses `HeadlessEditorFixture` (§13.2.3). Needs a Vulkan device unless the fixture is started with `NullGpu`.
+  - `Slow`: any test taking more than 5 s (fuzz replay, export round trips). Runs in CI; developers may skip it locally.
+- **CTest labels** equal suite names: test discovery is configured with `ADD_LABELS` ([02-RepoAndBuild.md §2.2.8](02-RepoAndBuild.md)), so `ctest -L Unit` runs exactly the `Unit` suite.
+- **One test file per class or feature**, mirroring the source path. For example, `Engine/Source/Engine/Scene/SceneSerializer.cpp` is tested in `Tests/Engine/Scene/SceneSerializerTests.cpp`.
+- Each test name listed in §13.3 is one doctest test case. Variants inside it (doctest subcases) are free-form.
+- **No wall-clock time.** Tests never sleep on real time. Anything time-dependent uses `FakeClock` (§13.2.5) or deterministic frame stepping. The one exception is the watchdog test, which measures a bounded wall time by design.
+- **No order dependence.** Tests never depend on execution order. CI runs doctest with `--order-by=rand --rand-seed=<GitHub run number>` to catch hidden coupling.
+- **Floating-point comparisons:**
+  - scalars use a relative tolerance of 1e-5 (doctest `Approx`) unless a test row states another tolerance;
+  - vectors and matrices use the check-near utility (§13.2.5);
+  - quaternions are compared up to sign (`q` and `-q` are the same rotation).
+
+### 13.1.2 Test binaries
+
+**`EngineTests`**
+- Sources: `Tests/Engine/**/*.cpp` and `Tests/Common/*.cpp`. Links `Engine` and doctest.
+- Its entry point is `Tests/Engine/TestMain.cpp`, which uses doctest's custom-main mode. In order, it:
+  1. removes the engine's own flags (table below) from the command line;
+  2. initialises engine logging with the test log file `<build>/test-results/EngineTests.log` ([03-CoreSystems.md §3.2](03-CoreSystems.md));
+  3. runs doctest with the remaining arguments;
+  4. shuts logging down and exits with the exit code below.
+
+**`EngineEditorTests`**
+- Sources: `Tests/Editor/**/*.cpp` and `Tests/Common/*.cpp`. Links `EngineEditorLib` and doctest.
+- Its entry point, `Tests/Editor/TestMain.cpp`, does the same, and also accepts `--rpc-coverage-report` and applies the RPC coverage gate (§13.6.3) after the run.
+
+**Engine flags** (accepted by both binaries unless stated):
+
+| Flag | Value | Effect |
+|---|---|---|
+| `--gpu` | integer | Index of the Vulkan physical device for `Gpu` and `Editor` tests. Default: automatic selection ([06-Renderer.md §6.2.4](06-Renderer.md)). |
+| `--golden-mode` | `strict` or `loose` | Golden thresholds (§13.5.3). Default `strict`. |
+| `--update-goldens` | directory | Golden checks write the captured image to `<dir>/<GoldenName>.png` and pass, instead of comparing. |
+| `--list-gpus` | — | Prints one line per Vulkan physical device, `<index>: <name> (<type>)`, and exits 0. Prints nothing when there is no device. |
+| `--death-test` | name | Runs only the named built-in death scenario (`verify`: triggers a failing `ENG_CORE_VERIFY`) and terminates the way that scenario terminates. Used by `Log: verify aborts in subprocess`. `EngineTests` only. |
+| `--rpc-coverage-report` | path | Writes the RPC coverage report (§13.6.3). `EngineEditorTests` only. |
+
+**Exit codes** (both binaries): `0` all executed tests passed; `1` any failure, including a coverage gate; `2` bad command line.
+
+## 13.2 Test infrastructure (`Tests/Common/`)
+
+All test helpers live in `namespace Engine::Testing`. Shared helpers are in `Tests/Common/` (`TestEnvironment`, `GpuTestContext`, `ImageCompare`, `TestUtils`, `FakeClock`). Editor-only helpers are in `Tests/Editor/Common/` (`HeadlessEditorFixture`, `RpcTestClient`).
+
+The fixtures below are specified by responsibility and operations. Their exact C++ signatures are up to the implementer, as long as every operation exists with the stated behaviour.
+
+### 13.2.1 `TestEnvironment`
+
+**Responsibility:** the base fixture for every test that touches engine code beyond `Core/Base.h`. It gives each test a private temp directory and fails the test on any error log it did not declare.
+
+| Operation | Contract |
+|---|---|
+| construction | Records the current latest log sequence number (`Log::GetLatestSequence`) and resets the error counter (`Log::ResetErrorCounter`), both from [03-CoreSystems.md §3.2](03-CoreSystems.md). Creates the temp directory. |
+| expect log error (tag, message regex, count = 1) | Declares that exactly `count` `Error`/`Critical` records whose tag equals `tag` (or any tag, if `tag` is `*`) and whose message matches the regex (search semantics) will be logged during this test. It must be called before the records are logged. It also pushes the pattern `"<Tag>: <regex>"` (`".*: <regex>"` for `*`) with `Log::PushExpectedError`, so the global error counter ignores those records. |
+| temp directory | A unique, empty directory `<build>/test-results/Temp/<sanitised test name>-<8 random hex digits>/`. |
+| data directory | The repository's `Tests/Data` directory. Its absolute path is passed to the test binaries at compile time by CMake. |
+| log records (minimum level) | Every log record written since construction at or above the level, oldest first. |
+| end of test | Runs the three checks below inside the test, so failures are attributed to it, then pops every expectation it pushed. |
+
+**End-of-test checks**, in order:
+1. **Unexpected errors.** Every `Error`/`Critical` record written since construction is matched against the declared expectations in declaration order; the first match counts it. A record that matches none fails the test with the message `Unexpected error log [<Tag>] <message>`.
+2. **Counts.** Every expectation whose match count differs from its declared count fails the test with `Expected <n> error log(s) matching [<Tag>] /<pattern>/, saw <m>`.
+3. **Cleanup.** If the test has no failed assertion, the temp directory is deleted. Otherwise it is kept, and `Kept temp directory: <path>` is printed. A doctest reporter listener tracks failed assertions per test case for this purpose.
+
+Vulkan validation messages are logged under tag `Vulkan` at `Error` level ([03-CoreSystems.md §3.2](03-CoreSystems.md)), so check 1 fails any test that triggers one. Tests never declare an expected `Vulkan` error: a validation error is always a bug.
+
+### 13.2.2 `GpuTestContext`
+
+**Responsibility:** a `TestEnvironment` that owns a headless graphics device and a scene renderer, renders hand-built render scenes, and compares results with goldens.
+
+| Operation | Contract |
+|---|---|
+| construction | Creates a headless graphics device with validation enabled, 2 frames in flight, and the device chosen by `--gpu` (automatic if absent). If no Vulkan device exists, the test fails with `No Vulkan device available; Gpu tests need lavapipe or a GPU`. Gpu tests are never skipped silently. |
+| destruction | Waits for the GPU to go idle, destroys the renderer, then the device. |
+| device, renderer | Access to the device and to a `SceneRenderer`, created on first use. |
+| render and capture (render scene, width = 640, height = 360, frame = 60) | Renders frames 1 to `frame` of the given `RenderScene` at the given size and returns the final presented image: RGBA8, rows top to bottom, sRGB-encoded. |
+| check golden (image, golden name) | Compares the image with `Tests/Goldens/<GoldenName>.png` using the current golden mode (§13.5.3). On mismatch it writes `<build>/test-results/Goldens/<GoldenName>.actual.png` and `<GoldenName>.diff.png` and fails with the comparison statistics. With `--update-goldens <dir>` it writes `<dir>/<GoldenName>.png` and passes. |
+| read back texture (texture, mip = 0, array slice = 0) | Copies one subresource of a GPU texture to CPU memory, blocking until done. Test-only. |
+
+### 13.2.3 `HeadlessEditorFixture`
+
+**Responsibility:** a `TestEnvironment` that runs a complete editor in-process, headless, against a temporary copy of a project, with the test thread acting as the main thread.
+
+**Start parameters:**
+
+| Parameter | Values | Default | Meaning |
+|---|---|---|---|
+| Template | `Empty`, `FeatureTest`, `Sample` | `Empty` | `Empty`: the `project.new` skeleton (`Main.scene` with a camera, a sun and a sky). `FeatureTest`: a copy of `Tests/Projects/FeatureTest`. `Sample`: a copy of `Tests/Projects/Samples/<SampleName>`. |
+| SampleName | string | empty | Used only with `Sample`. |
+| NullGpu | bool | false | Run with no graphics device ([01-Architecture.md §1.7](01-Architecture.md)). |
+| ViewportSize | 2 integers | 640 × 360 | Size of the headless viewport. |
+
+| Operation | Contract |
+|---|---|
+| construction | Does not start the editor. |
+| start (parameters) | 1. Copies the template project to `<temp dir>/Project`. 2. Creates the editor application headless (and with no GPU if `NullGpu`), without entering its run loop, and opens the project. 3. Ticks frames until the editor asset manager reports idle (all imports finished). If that hasn't happened after 600 frames, the test fails with `Project import did not finish in 600 frames`. |
+| stop | Shuts the editor down by the same path as `editor.quit` with `Force: true`, then destroys the application. Destruction calls stop if the editor is running. |
+| tick (frames = 1) | Runs that many complete editor frames on the calling thread. |
+| editor context, project directory | Access to the `EditorContext` and to `<temp dir>/Project`. |
+| in-process RPC client | An `RpcTestClient` (§13.2.4) that dispatches requests directly to the RPC dispatcher, then ticks frames until the response is ready. If that takes more than 10,000 frames, the test fails with `RPC request did not complete in 10000 frames`. |
+| HTTP RPC client | Starts the real HTTP server and returns an `RpcTestClient` that sends real HTTP requests from a helper thread while the test thread keeps ticking. Only the `Rpc: transport ...` tests use it. |
+
+### 13.2.4 `RpcTestClient`
+
+**Responsibility:** sends JSON-RPC requests to a headless editor and turns the outcome into test assertions.
+
+| Operation | Contract |
+|---|---|
+| call (method, params = `{}`) | Sends the request. The test fails if the response is an error. Returns the `result` object. |
+| call expecting error (method, params, expected code) | Sends the request. The test fails unless the response is an error with exactly that code. Returns the error's code, message and data. |
+| call raw (method, params) | Sends the request and returns either the result or the error, without asserting. |
+| call job (method, params) | Sends a job-returning command, then waits with `job.wait` (`TimeoutMs` 600000). The test fails unless the job succeeds. Returns the job's result. |
+
+### 13.2.5 `FakeClock` and test utilities
+
+**`FakeClock`** implements the engine's clock interface (`IClock`: current time in seconds as a double) and can be advanced by a number of seconds. The file watcher, `Timer`, the editor autosave timer and the RPC frame-slice timer each take a clock; the default is the real steady clock, and tests pass a `FakeClock`.
+
+**Test utilities** (`TestUtils`):
+
+| Utility | Contract |
+|---|---|
+| check near (a, b, eps = 1e-5) | For `vec2`, `vec3`, `vec4`, `mat4`: every component differs by at most `eps`. For `quat`: `a` is within `eps` of `b` or of `−b` (the same rotation). |
+| read / write text file | Whole-file UTF-8 read and write. |
+| make test scene | A new empty scene. |
+| make entity with all components (scene) | Adds every registered component, using the non-default values from `ComponentRegistry::GetTestValues()`. `CharacterController` and `RigidBody` are mutually exclusive ([05-ECS-Scene.md §5.2](05-ECS-Scene.md)), so it returns a root entity holding `RigidBody` with a child holding `CharacterController`. |
+| run frames (scene, n) | Runs `n` runtime updates of `FixedDeltaTime` each, in deterministic mode. |
+
+## 13.3 Test layers and required test cases
+
+| Layer | Binary / runner | Needs GPU | Content |
+|---|---|---|---|
+| 1. Unit | `EngineTests`, suites `Unit` and `Slow` | no | pure logic per system |
+| 2. GPU | `EngineTests`, suite `Gpu` | yes (lavapipe in CI) | renderer passes, IBL, picking, golden images of hand-built render scenes |
+| 3. Editor/RPC | `EngineEditorTests`, suites `Editor` and `Slow` | yes, headless | every RPC command, undo/redo, importers, prefabs, play mode, export |
+| 4. Feature scene | `EngineEditor --headless --run-tests` on `Tests/Projects/FeatureTest` | yes | the Lua test suite over the every-feature scene, with the script-API coverage gate |
+| 5. Sample games | same runner on `Tests/Projects/Samples/<Name>` | yes | small complete games with their own tests and an export smoke test |
+
+### 13.3.1 Test data (`Tests/Data/`)
+
+**glTF sample models** (Khronos glTF Sample Assets, github.com/KhronosGroup/glTF-Sample-Assets; each folder carries its upstream `LICENSE.md`, CC-BY 4.0 or CC0 as stated per model). `.glb` is used where upstream has one, otherwise `.gltf` + buffers + images:
+- `glTF/Box/`
+- `glTF/BoxTextured/`
+- `glTF/DamagedHelmet/`
+- `glTF/AlphaBlendModeTest/`
+- `glTF/NormalTangentMirrorTest/`
+- `glTF/TextureTransformTest/`
+- `glTF/MetalRoughSpheres/`
+- `glTF/expected.json`: the reference values for `Asset: gltf import of sample models`. It is hand-checked when the test is first written and committed.
+
+**HDRIs:**
+- `HDRI/TestStudio_1k.hdr` and `HDRI/TestOutdoor_1k.exr`: 1K HDRIs from polyhaven.com (CC0). The file names and the chosen source HDRIs are recorded in `Tests/Data/HDRI/SOURCES.md`.
+- `HDRI/Constant_Grey_64.hdr`: a 128×64 equirectangular image with every pixel (0.5, 0.5, 0.5). Generated by `Tools/generate_test_data.py` and committed.
+
+**Textures** (generated by `Tools/generate_test_data.py`, committed):
+- `Textures/Checker_256.png`: sRGB, 8×8 squares of #202020/#E0E0E0, with an alpha channel that is 0 in the dark squares.
+- `Textures/Normal_Flat_64.png`: every pixel (128, 128, 255).
+- `Textures/Gradient_16bit.png`: 16-bit greyscale horizontal ramp.
+
+**Audio** (generated by `Tools/generate_test_data.py`, which calls `ffmpeg` once; outputs committed):
+- `Audio/Sine440_1s.wav`: 48 kHz, mono, 16-bit, amplitude 0.5.
+- `Audio/Sine440_1s.ogg`, `Audio/Sine440_1s.mp3`, `Audio/Sine440_1s.flac`: the same signal in the other formats.
+- `Audio/Noise_10s.ogg`: 10 s of white noise.
+
+**Other data:**
+- `Fonts/TestFont.ttf`: Inter Regular (OFL 1.1).
+- `Scenes/Valid/*.scene`: serializer fixtures, hand-written.
+- `Scenes/Migrations/V1/*.scene`: version-migration fixtures, hand-written.
+- `Fuzz/Scenes/*.scene`: 200 mutated scenes, generated once by `Tools/generate_fuzz_corpus.py` with seed 1234 and committed. They are also the `SceneFuzzer` corpus.
+- `Fuzz/Rpc/*.json`: mutated JSON-RPC requests (valid requests for every command plus mutations), generated by the same script; the `JsonRpcFuzzer` corpus.
+
+Both test binaries receive the absolute path of `Tests/Data` through the compile definition `ENG_TEST_DATA_DIR` ([02-RepoAndBuild.md §2.2](02-RepoAndBuild.md)).
+- `Lua/*.lua`: scripting fixtures, hand-written. They include the sandbox probes, `Spin.lua`, and the hot-reload pairs `Counter_v1.lua`/`Counter_v2.lua` and `Broken_v2.lua`.
+
+### 13.3.2 Required test cases — `EngineTests` (`Tests/Engine/`)
+
+Each row is one doctest test case. The suite is in brackets after the name. Columns follow **Given / When / Then**; "(expected)" marks an error log the test declares with the expect-log-error operation of §13.2.1.
+
+**Build** (`Tests/Engine/Build/`)
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Build: every dependency links` [Unit] | the test binary, linked against every third-party library | one trivial call is made into each library: GLFW version query, a glm vector operation, EnTT registry create/destroy, Jolt default allocator + factory registration, Lua state open/close, a sol2 state, miniaudio version string, an spdlog logger, an nlohmann parse, a cgltf parse of `glTF/Box`, an stb image info query on `Checker_256.png`, the tinyexr version, the zstd version number, meshoptimizer vertex-cache optimisation on a quad, MikkTSpace on a quad, an NVRHI format-info query | every call succeeds and returns the documented value |
+
+**Testing** (`Tests/Engine/Testing/`)
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Testing: expected log errors are enforced` [Unit] | two internal probe tests in the skipped doctest suite `SelfTestProbe` (`Tests/Engine/Testing/SelfTestProbes.cpp`, compiled when `ENG_TEST_SELF_TEST_PROBES` is ON, [02-RepoAndBuild.md §2.2](02-RepoAndBuild.md)): one logs an error it didn't declare; one declares 2 expected errors and logs 1 | the probes are run in a nested doctest run | both probes fail, with exactly the messages of §13.2.1 |
+| `Testing: image compare thresholds` [Unit] | a 640×360 reference image | it is compared in strict mode with: itself; a copy with 0.4% of pixels off by 9; with 0.6% off by 9; with every channel +1; with every channel +2; an image of another size | itself and the 0.4% copy pass; the 0.6% copy fails; +1 passes; +2 fails on mean error; the size mismatch fails; the diff image marks exactly the differing pixels red |
+
+**Core** (`Tests/Engine/Core/`)
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Core: UUID generates unique values` [Unit] | — | 1,000,000 UUIDs are generated | none is 0 and there are no duplicates |
+| `Core: UUID hex round-trip` [Unit] | 1,000 random UUIDs | each is converted to hex and back; `"xyz"` is parsed | each round-trips exactly; the hex form is 16 lowercase hex characters; `"xyz"` gives an error result |
+| `Core: Result carries value or error` [Unit] | `Result<int>` and `Result<void>` values | each is created as success and as failure | ok-checks, value access and error code/message behave as documented in [03-CoreSystems.md §3.1](03-CoreSystems.md) |
+| `Core: event dispatch stops at handled` [Unit] | 2 overlays and 2 layers on the layer stack; the second overlay marks events handled | an event is dispatched | the top overlay sees it first; neither layer receives it |
+| `Core: layer stack attach and detach order` [Unit] | 3 layers pushed in order | the application shuts down | attach was called in push order; detach is called in reverse order |
+| `Core: thread pool runs all tasks` [Unit] | a thread pool | 10,000 tasks that each increment an atomic counter are submitted | every task's future becomes ready and the counter is 10,000 |
+| `Core: thread pool captures task exceptions` [Unit] | a thread pool | a task that throws is submitted, then a normal task | the first future rethrows when read; the second task completes |
+| `Core: main thread queue preserves submission order` [Unit] | 4 threads each submitting 250 numbered callbacks | the main-thread queue is executed | each thread's callbacks ran in that thread's submission order |
+| `Core: linear allocator reset and growth` [Unit] | a linear allocator with 1 MB blocks | allocations with various alignments exceed 1 MB, then it is reset | every allocation is aligned as requested; a second block is chained; after reset the first block is reused |
+| `Core: input pressed and released edges` [Unit] | a key held during frames 1–3 | input snapshots are taken for frames 1–4 | "pressed" is true only on frame 1; "down" on frames 1–3; "released" only on frame 4 |
+| `Core: injected input equals real input` [Unit] | the same sequence of key, mouse and gamepad events | it is fed once as window events and once through input injection | the resulting input snapshots are identical |
+| `Core: input actions map keys buttons and axes` [Unit] | an action bound to `Left` and to gamepad axis `LeftX < −0.5` | each binding is triggered separately; the axis is moved inside and outside the 0.15 dead zone | either binding triggers the action; the action value stays in [−1, 1]; values inside the dead zone read 0 |
+| `Core: timestep clamps and scales` [Unit] | a real frame delta of 0.5 s | the timestep is computed with time scale 1, then 0.5, then in deterministic mode | delta time is 0.1 (the clamp), then 0.05, then exactly `FixedDeltaTime` |
+
+**Log** (`Tests/Engine/Core/`)
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Log: ring buffer sequence and cursor` [Unit] | an initialised log | 10,050 records are written, then queried after sequence `n` | sequence numbers strictly increase; the query returns only records after `n`; the 50 oldest records were evicted and the query reports truncation |
+| `Log: error counter counts per tag` [Unit] | 3 expected errors declared | 2 `Renderer` errors and 1 `Script` critical are logged, then the counter is reset | the per-tag counts are 2 and 1; after reset both are 0 |
+| `Log: tagged macros set tag` [Unit] | — | a tagged core info macro with tag `Physics` and an untagged core macro are used | the records' tags are `Physics` and `Core` |
+| `Log: verify aborts in subprocess` [Unit] | — | `EngineTests --death-test verify` is run as a child process | its exit code is non-zero and its stderr contains the verify message |
+
+**FileSystem** (`Tests/Engine/FileSystem/`)
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `FileSystem: atomic write replaces file` [Unit] | an existing file | it is written with the atomic text write | the file has the new content and no `.tmp` file remains |
+| `FileSystem: interrupted write keeps old file` [Unit] | an existing file and a stale `.tmp` next to it, as left by a crash before the rename | the target is read, then written again | the read returns the old content; the new write succeeds and the stale `.tmp` is gone |
+| `FileSystem: vfs resolves mount points` [Unit] | `assets://`, `engine://` and `user://` mounted on temp directories | `assets://A/b.png`, `engine://Meshes/Cube`, `user://Storage.json` and `foo://x` are resolved | the first three map into their roots; the unknown scheme returns an error |
+| `FileSystem: vfs rejects escaping paths` [Unit] | the same mounts | `assets://../secret` and an absolute path are resolved | both return `ErrorCode::InvalidPath` |
+| `FileSystem: pak round-trip` [Unit] | 50 random blobs from 0 B to 4 MB | they are written to a pak and read back by handle and by path | every blob is byte-identical |
+| `FileSystem: pak detects corruption` [Unit] | a valid pak with one entry byte flipped | that entry is read | the read returns `ErrorCode::ChecksumMismatch` and logs exactly one `Asset` error (expected) |
+| `FileSystem: pak output is deterministic` [Unit] | a set of entries | the pak is written twice, with the entries in shuffled order the second time | the two files are byte-identical |
+| `FileSystem: watcher debounces changes` [Unit] | a file watcher on a `FakeClock` | a file is written 3 times within 100 ms; files under `.tmp`, `Cache/` and `.engine/` change; the clock advances | exactly one change set is reported, 300 ms after the last write, and it contains none of the ignored paths |
+
+**Reflection** (`Tests/Engine/Reflection/`)
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Reflection: every component is registered` [Unit] | the component registry after engine registration | its entries are listed | they are exactly the components of [05-ECS-Scene.md §5.2](05-ECS-Scene.md), under the script names listed there |
+| `Reflection: field set validates types` [Unit] | an entity with a `Transform` | `Transform.Translation` is set to `"abc"` | the set fails with `ValidationFailed` at path `Translation` and the component is unchanged |
+| `Reflection: field set clamps to range` [Unit] | an entity with a `RigidBody` | `Mass` is set to −5 | the stored value is the range minimum 0.001 and one `Warn` is logged |
+| `Reflection: enum fields accept names only` [Unit] | a `RigidBody` | `BodyType` is set to `"Dynamic"`, `"dynamic"` and `2` | only `"Dynamic"` is accepted |
+| `Reflection: every field type round-trips through JSON` [Unit] | a non-default value of every field type | each is converted to JSON and back | each value is unchanged |
+| `Reflection: test values change every field` [Unit] | for every registered component, `ComponentRegistry::GetTestValues(descriptor)` ([03-CoreSystems.md §3.10](03-CoreSystems.md)) | the patch is applied with `PatchSource::Internal` to a default-constructed component | every `Serialize` field is reported in `ChangedFields` and none in `ClampedFields`; every `Custom` field declares a `TestValue` meta |
+
+**Serialization** (`Tests/Engine/Serialization/`)
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Serialization: every component round-trips` [Unit] | an entity with all components (§13.2.5) | the scene is serialized, deserialized into a new scene and serialized again | the two JSON texts are identical |
+| `Serialization: default fields are omitted` [Unit] | an entity with a default `Camera` | the scene is serialized | the camera is written as `"Camera": {}` |
+| `Serialization: unknown fields are preserved` [Unit] | a scene file with `"Transform": {"Foo": 1}` and an unknown component `"FutureThing"` | it is loaded and saved | both unknown items are written back unchanged and exactly one `Warn` is logged |
+| `Serialization: migrations run in order` [Unit] | a V1→V2→V3 migration chain registered by the test; `Scenes/Migrations/V1/Basic.scene`; a file declaring version 99 | both files are loaded | the V1 file is converted by each step in order; the version-99 file is rejected with `ErrorCode::UnsupportedVersion` |
+| `Serialization: malformed json returns error` [Unit] | a truncated file, a file with wrong value types, and a file without `Format` | each is loaded | each returns an error result, logs one `Scene` error (expected), and nothing crashes |
+| `Serialization: fuzz corpus never crashes` [Slow] | the 200 files in `Fuzz/Scenes/` | each is loaded | each load either succeeds or returns an error, with no crash; in the ASan job, with no sanitizer report |
+| `Serialization: binary stream round-trip` [Unit] | every primitive, string and array type | each is written to a binary stream and read back; then a read goes past the end | each value is unchanged; the read past the end returns an error |
+
+**Scene** (`Tests/Engine/Scene/`)
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Scene: create entity has required components` [Unit] | an empty scene | an entity is created | it has `ID`, `Name`, `Transform` and `Relationship`, and its UUID resolves through lookup |
+| `Scene: deferred destroy invalidates entity immediately` [Unit] | a running scene with one entity | the entity is destroyed during an update | it reports invalid immediately; its storage still exists until the end-of-frame flush, after which it is gone |
+| `Scene: destroy removes descendants` [Unit] | a 3-level hierarchy of 7 entities | the root is destroyed | all 7 are destroyed |
+| `Scene: destroy twice is a no-op` [Unit] | a destroyed entity | it is destroyed again | one `Warn` is logged and nothing else happens |
+| `Scene: reparent keeps world transform` [Unit] | a child with a known world position | it is reparented with "keep world transform" | its world position is unchanged (eps 1e-5) |
+| `Scene: reparent rejects cycles` [Unit] | a parent with a descendant | the parent is reparented under the descendant | an error is returned and the hierarchy is unchanged |
+| `Scene: transform propagation` [Unit] | a parent at (1, 0, 0) rotated +90° about Y, with a child at local (0, 0, −1) | transforms are updated | the child's world position is (0, 0, 0) (eps 1e-5) and its world matrix equals the hand-computed product |
+| `Scene: copy is deep and equal` [Unit] | a scene with an entity with all components | it is copied and the copy is modified | the unmodified copy serializes identically to the original; modifying the copy leaves the original unchanged |
+| `Scene: duplicate remaps internal entity refs` [Unit] | a subtree where a script `Entity` property points to a child inside it and another points outside | the subtree is duplicated | the inside reference points to the duplicate's matching child; the outside reference is unchanged |
+| `Scene: find by uuid name and tag` [Unit] | entities with known UUIDs, names and tags | each lookup is used | each finds the right entity; tag lookup returns entities in creation order |
+| `Scene: runtime update order` [Unit] | a test script that records every callback | the scene runs 2 frames with 2 fixed steps each | the recorded sequence equals the order in [05-ECS-Scene.md §5.8](05-ECS-Scene.md) exactly |
+| `Scene: entities created during update start next frame` [Unit] | a script that creates an entity in `OnUpdate` of frame 1 | frames 1 and 2 run | the new entity's `OnCreate` runs immediately; its first `OnUpdate` runs in frame 2 |
+| `Scene: inactive entities receive no updates` [Unit] | a parent with scripted children | the parent is made inactive, frames run, then it is re-activated | the children get no callbacks while inactive; re-activation calls `OnEnable` |
+
+**Prefab** (`Tests/Engine/Scene/`)
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Prefab: instantiate assigns fresh uuids` [Unit] | a prefab | it is instantiated twice | no UUID is shared between the instances or with the prefab |
+| `Prefab: instantiate remaps internal refs` [Unit] | a prefab whose root has an `Entity` property pointing to a child | it is instantiated | the property resolves to the instance's own child |
+| `Prefab: overrides are tracked` [Unit] | a prefab instance | `Mesh.Materials` is edited on it | `"Mesh.Materials"` is added to its overrides; the root `Transform` counts as overridden without any edit |
+| `Prefab: propagation updates non-overridden fields` [Unit] | two instances, one overriding `RigidBody.Mass` | `Mass` is changed in the prefab | the non-overriding instance takes the new value; the overriding one keeps its own |
+| `Prefab: propagation adds and removes components and entities` [Unit] | an instance | an `AudioSource` and a child entity are added to the prefab, then removed | they appear on the instance, then disappear |
+| `Prefab: apply revert and unpack` [Unit] | an instance with overrides | apply, then revert, then unpack | apply writes the instance values into the prefab; revert restores the prefab values; unpack removes `PrefabComponent` from the whole subtree |
+| `Prefab: nested instances are unpacked on create` [Unit] | a subtree containing a prefab instance | a prefab is created from it | the inner instance is unpacked and one `Warn` is logged |
+| `Prefab: runtime instantiate calls OnCreate after subtree exists` [Unit] | a prefab whose child script looks up its parent and siblings in `OnCreate` | it is instantiated at runtime | the lookups succeed |
+
+**Asset** (`Tests/Engine/Asset/`). Rows marked [Editor] need importers, which live in `EngineEditorLib`, so they are in `Tests/Editor/AssetPipeline/` inside `EngineEditorTests`.
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Asset: missing handle resolves to error asset` [Unit] | an unknown handle | a material is requested with it three times | each request returns the error material, and exactly one `Warn` is logged |
+| `Asset: type mismatch returns null` [Unit] | a mesh handle | it is requested as a `Texture2D` | the result is null and one `Asset` error is logged (expected) |
+| `Asset: runtime manager loads from pak` [Unit] | a pak holding a material and a prefab | both are loaded by handle and by path | all four loads succeed |
+| `Asset: builtin handles are fixed` [Unit] | the built-in assets | each is looked up by its reserved handle, and the cube by `engine://Meshes/Cube` | each lookup finds the asset with the handle listed in [04-AssetSystem.md §4.9](04-AssetSystem.md) |
+| `Asset: meta file created for new source` [Editor] | `Checker_256.png` copied into `Assets/` | the editor asset manager refreshes (the operation behind `asset.refresh`) | `Checker_256.png.meta` exists with a new handle |
+| `Asset: handle survives rename` [Editor] | a texture referenced by a scene | the file and its `.meta` are renamed together and the manager refreshes | the handle is unchanged and the scene's reference still resolves |
+| `Asset: orphaned meta is reported` [Editor] | a source file and its `.meta` | the source is deleted and the manager refreshes | its `.meta` is reported under `Removed` |
+| `Asset: gltf import of sample models` [Editor] | the 7 sample models | each is imported | mesh, submesh, vertex, index and material counts, AABBs (eps 1e-4) and key material values equal `Tests/Data/glTF/expected.json` |
+| `Asset: gltf generates missing tangents` [Editor] | `NormalTangentMirrorTest` with its tangents removed | it is imported | the generated tangents match the MikkTSpace reference within 1e-3 |
+| `Asset: texture mips are correct` [Editor] | `Checker_256.png` | it is imported | it has 9 mips; the 1×1 mip equals the linear-space average of all pixels, re-encoded to sRGB, within ±1/255 |
+| `Asset: derived data cache hit miss and corruption` [Editor] | an imported asset | it is imported again; an import setting is changed; its cache entry is corrupted and it is imported again | the second import hits the cache without running the importer; the setting change misses; the corrupt entry is deleted and regenerated with one `Warn` |
+| `Asset: hot reload swaps contents in place` [Editor] | a held reference to a loaded material | its `.mat` file is rewritten, the `FakeClock` advances 1 s and 60 frames tick | the reference still points to the same object, which has the new `BaseColor` |
+| `Asset: script import extracts properties` [Editor] | a script declaring every property type, and a script with a syntax error | both are imported | the first yields a schema with the declared types, defaults and ranges; the second becomes an errored asset whose error has `file:line` (expected) |
+| `Asset: font import builds sdf atlas` [Editor] | `Fonts/TestFont.ttf` | it is imported | the atlas is at most 2048×2048 and every printable ASCII and Latin-1 glyph is present with a positive advance |
+| `Asset: audio import records metadata` [Editor] | the `Sine440_1s.*` clips and one corrupt file | each is imported | each clip records 1.0 s (±1 ms), 1 channel, 48,000 Hz; the corrupt file becomes an errored asset (expected) |
+
+**Renderer** (`Tests/Engine/Renderer/`). All rows are [Gpu] unless marked otherwise. The tests named in [06-Renderer.md §6.18](06-Renderer.md) come first, with that chapter's exact names; 06 defines their setups and assertions in full, and the rows below summarise them.
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Renderer: clip-space orientation and winding` | the orientation scene of [06-Renderer.md §6.1.5](06-Renderer.md) | it is rendered and read back | every check of §6.1.5 holds |
+| `Math: reversed-Z projections` [Unit] | the projection parameters of [06-Renderer.md §6.1.2](06-Renderer.md) | the perspective and orthographic reversed-Z matrices are built | they match the §6.1.2 table and round-trip |
+| `Math: cube face basis` [Unit] | each of the 6 cube faces | the texel-to-direction function and face view matrices are evaluated | the face centre maps to the face's forward vector; texel (0, 0) has components along −right and +up; every face view matrix has determinant −1 |
+| `ShaderInterop: layouts` | every structure shared with shaders ([06-Renderer.md §6.3.7](06-Renderer.md)) | the sizes and offsets are checked at compile time; each struct, filled with field i = i + 1, is copied field by field by a compute shader | the compile-time checks pass and the readback is 1, 2, 3, … in declaration order |
+| `ShaderLibrary: every Shaders.cfg entry resolves` | every entry and permutation of [06-Renderer.md §6.3.3](06-Renderer.md) | each is loaded | each loads and creates a pipeline |
+| `Renderer: mirrored mesh` | an entity with scale (−1, 1, 1) and an unmirrored reference | both are rendered | the mirrored image is the reference mirrored, with no missing faces |
+| `IBL: constant environment` | a uniform-radiance HDRI of 1.0 | it is processed | SH irradiance/π is 1 ± 1e-3 in 32 directions and every prefiltered mip is 1 ± 1e-3 |
+| `IBL: equirect mapping` | an HDRI whose only bright texel is at (u 0.5, v 0.5), and one at (u 0.5, v 0) | each is converted to a cube | the first lands at the centre of face −Z (index 5); the second on face +Y (index 2) |
+| `IBL: BRDF LUT` | the DFG LUT generated at startup | it is read back | it matches the reference comparison of [06-Renderer.md §6.7.6](06-Renderer.md) |
+| `Shadows: stabilisation` | a scene with a directional light | the camera moves by 0.3 texel-world-sizes and the frame is re-rendered | the cascade-0 shadow map is byte-identical |
+| `Shadows: contact hardening` | a pole standing on a plane | it is rendered | the penumbra width on a scanline 0.1 m from the contact is less than 1/3 of the width at 2 m |
+| `Shadows: point light 6 faces` | a point light inside a box of 6 occluder planes with holes | it is rendered | each hole's lit patch appears on the correct wall |
+| `Clusters: overflow` | 200 overlapping point lights | a frame is rendered | the renderer feedback counter is above 0 and the overflow `Warn` is logged |
+| `GTAO: flat plane` | a camera facing a plane | GTAO runs | mean visibility is above 0.98 |
+| `GTAO: corner` | a 90° inner corner | GTAO runs | visibility at the crease is below 0.75 |
+| `Exposure: adaptation` | a constant 0.18-luminance scene, auto exposure with adaptation speed 1.5; then manual mode | 5 s of simulated time pass; then manual exposure is applied | auto exposure converges to 1 ± 2%; manual mode gives exactly `2^(Comp − Manual)` |
+| `Tonemap: reference values` | inputs {0, 0.18, 1, 10} | each tonemapper is applied | each output matches the CPU reference implementation within 1/255 |
+| `Picking` | 3 cubes with known UUIDs | the pixel centre of each cube and a background pixel are picked | each cube's UUID is returned; the background returns no entity |
+| `Text: layout` [Unit] | the default font at size 32 | `"Hello\nWorld"` is measured and laid out at every anchor | the metrics equal the stored reference and every anchor positions as in [06-Renderer.md §6.13](06-Renderer.md) |
+
+The following tests are added by this chapter:
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Renderer: headless device creation` | — | a headless device is created with validation, and 10 empty frames run | no validation error is logged |
+| `Renderer: every pass runs validation clean` | a render scene with every feature on: shadows for all 3 light types, GTAO, bloom, auto exposure, FXAA, overlay text | 5 frames are rendered | no validation error is logged |
+| `Renderer: instancing batches identical draws` | 200 cubes using 7 materials | a frame is rendered | the opaque pass issues at most 7 draw calls (renderer statistics) |
+| `Renderer: frustum culling` | 100 objects behind the camera | a frame is rendered | `RendererStats.OpaqueDrawCalls` is 0 and `RendererStats.CulledObjects` is 100 ([06-Renderer.md §6.15](06-Renderer.md)) |
+| `Renderer: golden materials` | the metal/roughness grid and the `MetalRoughSpheres`, `TextureTransformTest`, `NormalTangentMirrorTest` and `AlphaBlendModeTest` models | captured per §13.5.2 | matches golden `Renderer_Materials` |
+| `Renderer: golden shadows` | the shadow test scene | captured | matches golden `Renderer_Shadows` |
+| `Renderer: golden ibl` | `DamagedHelmet` under `TestStudio_1k.hdr` | captured | matches golden `Renderer_IBL` |
+| `Renderer: golden gtao` | the stairs-and-corner scene | captured | matches golden `Renderer_GTAO` |
+| `Renderer: golden transparency` | overlapping blended cubes | captured | matches golden `Renderer_Transparency` |
+| `Renderer: golden tonemappers` | the materials scene | captured once per tonemapper | matches goldens `Renderer_Tonemap_ACES`, `Renderer_Tonemap_AgX`, `Renderer_Tonemap_KhronosNeutral`, `Renderer_Tonemap_Linear` |
+| `Renderer: golden quality presets` | the shadow test scene | captured once per quality preset | matches goldens `Renderer_Quality_Low`, `Renderer_Quality_Medium`, `Renderer_Quality_High`, `Renderer_Quality_Ultra` |
+| `Renderer: golden debug views` | the materials scene | captured once per value of `DebugViewMode` ([06-Renderer.md §6.17](06-Renderer.md)) | matches golden `Renderer_DebugView_<View>` for each |
+| `Renderer: golden coverage` [Unit] | `Tests/Goldens/manifest.json` | it is compared with the `DebugViewMode` and `QualityPreset` enums | every enum value has a listed golden, and every listed file exists |
+
+The scene-level goldens listed in [06-Renderer.md §6.18](06-Renderer.md) (`Cam_Materials`, `Cam_Shadows`, `Cam_IBL`, `Cam_AO`, `Cam_Transparency`, `Cam_Text`, `Cam_Bloom`) are the FeatureTest camera goldens `FeatureTest_Cam_*`, checked by `FeatureTest: goldens` (§13.3.3).
+
+**Physics** (`Tests/Engine/Physics/`). All rows are [Unit]. The tests of [07-Physics.md §7.11](07-Physics.md) come first, with that chapter's exact names; 07 defines them in full.
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Physics: layer mapping` | the project layer settings | object layers are encoded and decoded, and the collision matrix is built | encoding round-trips; static never collides with static; the matrix is symmetric |
+| `Physics: shape dimensions` | each collider type with non-uniform and negative scale | bodies are created | the Jolt shape dimensions are those documented in 07; a mesh with negative determinant has flipped winding |
+| `Physics: hull fallback` | a 100k-vertex sphere mesh and a planar mesh | convex colliders are built from them | the first produces a hull; the second falls back to an AABB box with a warning |
+| `Physics: falling box` | a 1 kg box 10 m above the ground | the simulation runs, twice | it lands at t ≈ √(2h/g) ± 1 step, and both runs give identical positions |
+| `Physics: contact pairing` | a compound body and a box | they touch and separate; then one of two touching bodies is destroyed | exactly one Enter and one Exit are reported; destruction reports an Exit for the other body in the same frame |
+| `Physics: force modes` | a dynamic body of mass m | `Impulse` of m·1 m/s, `Force` of m·10 N for one step, `Acceleration` and `VelocityChange` are applied | velocity changes by 1 m/s and by 10·dt respectively; `Acceleration` and `VelocityChange` are independent of mass |
+| `Physics: kinematic push` | a dynamic box resting on a kinematic platform | the platform moves with `MovePosition` | the box is carried along |
+| `Physics: teleport` | a moving dynamic body | its `Transform.Translation` is written | it moves to the new position at the next step with no accumulated velocity from the jump |
+| `Physics: runtime change` | a dynamic body with a `BoxCollider`, moving | `HalfExtents` is changed during play | the body is recreated and keeps its velocity |
+| `Physics: character` | a character with `StepHeight` 0.3 and `MaxSlopeAngle` 45 | it walks into a 0.25 m step, a 0.4 m step and a 60° slope, and jumps on and off the ground | it climbs 0.25 m but not 0.4 m; it slides on 60°; `Jump` works only when grounded |
+| `Physics: queries` | boxes on several layers and a trigger | raycasts with and without a layer mask, and `RaycastAll`, are cast | distance and normal on the box face are exact; the mask excludes layers; triggers are excluded by default; `RaycastAll` results are sorted by distance |
+| `Physics: settings clamp` | out-of-range physics settings | they are applied | each is clamped with a warning |
+
+The following tests are added by this chapter:
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Physics: collider without rigidbody is static` | an entity with only a collider | the physics scene starts | it has an implicit `Static` body |
+| `Physics: non convex mesh on dynamic body is rejected` | a dynamic body with a non-convex mesh collider | the physics scene starts | one `Physics` error is logged (expected) and no body is created |
+| `Physics: triggers report enter and exit` | a body moving through a trigger | the simulation runs | one `TriggerEnter` and one `TriggerExit` are reported, and the body's motion is unaffected |
+| `Physics: destroyed entity contacts are skipped` | an entity whose script destroys it in its own `OnCollisionEnter` | it collides with several bodies in one step | it receives no further callbacks and nothing crashes |
+
+**Audio** (`Tests/Engine/Audio/`). All rows are [Unit] and use the null backend. These are the tests of [08-Audio.md §8.11](08-Audio.md), with that chapter's exact names; 08 defines them in full.
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Audio: headless init` | — | the audio engine is initialised headless | initialisation succeeds and it reports no device |
+| `Audio: play produces signal` | `Sine440_1s.wav` on a source | it plays and the engine updates 0.1 s; then it stops and updates again | the headless mix has 4,800 frames with RMS above 0.1; after stop the RMS is 0 |
+| `Audio: volume and groups` | a playing SFX source | the SFX group volume is set to 0.5; then the master volume to 0 | the RMS halves within 1%; then there is silence |
+| `Audio: pause/resume` | a playing source | it is paused for several updates, then resumed | the cursor doesn't advance while paused, and playback continues from the same position |
+| `Audio: one-shot stealing` | a one-shot pool of 8 | 9 one-shots are played, then the first handle is stopped | the 9th reuses the slot with the oldest serial; stopping the stale handle does nothing |
+| `Audio: spatial attenuation` | sources at 2 m and 20 m (inverse model, min distance 1, max 50) | both play | the nearer source is louder |
+| `Audio: formats` | the WAV, FLAC, MP3 and OGG test clips | each plays in streamed and in decoded mode | each produces signal |
+| `Audio: pak VFS` | a clip packed into a test pak | it plays through `assets://` | it produces signal |
+| `Audio: missing clip` | a source without a clip | `Play()` is called | exactly one warning is logged and it stays silent |
+
+**Scripting** (`Tests/Engine/Scripting/`). All rows are [Unit]. The tests of [09-Scripting.md §9.10](09-Scripting.md) come first, with that chapter's exact names; 09 defines them in full.
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Scripting: sandbox` | a session VM | `io`, `dofile`, `loadfile`, `os.execute`, `string.dump` and `debug.getinfo` are accessed; a binary chunk is loaded; an undeclared global is read and written | all are nil; the binary load is rejected; the global access raises |
+| `Scripting: watchdog` | a script with `while true do end` in `OnUpdate` | a frame runs | the call is interrupted within budget + 100 ms; the instance is faulted; the next frame runs |
+| `Scripting: memory limit` | a script that keeps allocating | it passes the soft, then the hard limit | the soft limit logs once; the hard limit raises "not enough memory" (expected) |
+| `Scripting: lifecycle order` | an instrumented script | the scene starts, an entity is instantiated at runtime, `SetActive` toggles, an entity is destroyed, the scene stops | the recorded order equals [09-Scripting.md §9.3.4–§9.3.6](09-Scripting.md) |
+| `Scripting: property schema` | scripts declaring every property type, overrides and invalid values | they are imported and instantiated | defaults, overrides and invalid values follow [09-Scripting.md §9.2.2](09-Scripting.md); schema errors make the asset errored |
+| `Scripting: registry complete` | `ScriptEngine::InitializeGlobal` has run and a session is active | every entry described in `ScriptApiRegistry` is looked up in the session VM | every described entry is bound, and every bound callable has a described entry ([09-Scripting.md §9.5.1](09-Scripting.md)) |
+| `Scripting: proxies` | a held component proxy | the component is removed and written; 1,000 components are added in between (storage relocation); the entity is destroyed and accessed | the write after removal raises; the proxy stays correct after relocation; the destroyed-entity access raises with the documented message |
+| `Scripting: vector semantics` | an entity's transform | `e.Transform.Translation.x = 5` is executed, then a whole-vector assignment | the first doesn't change the transform; the second does |
+| `Scripting: hot reload` | a running script with state, required modules, and a faulted instance | the script is changed; changed with a syntax error; given a new property | the new method applies and `self` state is kept; the syntax error keeps the old code; the new property gets its default; the faulted instance is un-faulted; required modules are patched |
+| `Scripting: coroutines` | coroutines using `Wait`, `WaitFrames`, `WaitUntil` and `WaitForFixedUpdate` | frames run; the entity is made inactive; the entity is destroyed | each resumes at the documented point; all pause while inactive; all stop on destroy |
+| `Scripting: error convention` | a sample of each raise and return-`nil` case of [09-Scripting.md §9.5.4](09-Scripting.md) | each is called | each raises or returns `nil` as documented |
+| `Scripting: storage` | the `Storage` module | values round-trip; data beyond 1 MB is saved; a corrupt file is loaded | round trips are exact; the limit is enforced; the corrupt file is renamed and the store starts empty |
+| `Scripting: eval` | `lua.eval` in Play and Edit contexts | expressions and statements are evaluated, returning every value kind; a write is attempted in Edit | results convert to JSON as documented; the Edit-context write raises |
+| `Scripting: API coverage gate` | an artificially unregistered call | the coverage gate runs | the call is reported as uncovered |
+
+The following tests are added by this chapter:
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Scripting: error faults instance and game continues` | two scripted entities, one raising in `OnUpdate` | frames run | one `Script` error with `file:line` is logged (expected); the other script keeps updating; the faulted instance gets no more callbacks |
+| `Scripting: property values are typed` | a `Float` script property | a string override is assigned in `ScriptComponent` | the assignment fails with `ValidationFailed` |
+| `Scripting: require resolves through vfs` | a module `Utils/Math.lua` inside a test pak | `require("Utils.Math")` is called twice | the module loads through the VFS and the second call returns the cached table |
+| `Scripting: api registry entries are documented` | the script API registry | its entries are listed | every entry has a non-empty signature and doc string |
+
+### 13.3.3 Required test cases — `EngineEditorTests` (`Tests/Editor/`)
+
+**Editor** (`Tests/Editor/Editor/`). All rows are [Editor].
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Editor: every command undoes and redoes exactly` | for each `EditorCommand` type, a scene and its serialized JSON | the command executes, is undone, then redone | after undo the JSON equals the original; after redo it equals the post-execute JSON |
+| `Editor: random command sequences undo to start` | a scene and 50 seeded random sequences of 30 commands | each sequence runs and is undone completely | the scene JSON equals the original every time |
+| `Editor: continuous gizmo drag merges into one undo step` | a selected entity | 60 mergeable field-set commands from one drag execute | the history has one new entry |
+| `Editor: play stop leaves edit scene unchanged` | an edit scene with physics and scripts, serialized | play runs 120 frames, then stops | the edit scene's JSON is identical |
+| `Editor: autosave and recovery` | a dirty scene | the `FakeClock` advances 121 s; then a restart is simulated | the autosave file is written; recovery is offered and restores the scene |
+| `Editor: unsaved quit is refused without force` | a dirty scene | `editor.quit` is called without, then with `Force` | the first fails with `InvalidState`; the second quits |
+
+**Rpc** (`Tests/Editor/Rpc/`). All rows are [Editor]. There is one test file per command namespace: `<Namespace>CommandsTests.cpp` for `Engine`, `Editor`, `Project`, `Scene`, `Entity`, `Component`, `Asset`, `Prefab`, `Script`, `Play`, `Input`, `Viewport`, `Selection`, `Log`, `Lua`, `Shaders`, `Events`, `Stats`, `Test`, `Export`, `Job` and `Batch`.
+
+**For every command in [11-AgentControl.md §11.4](11-AgentControl.md) there are exactly two named test cases:**
+- `Rpc: <method> succeeds`. Given the editor state the command needs, when a representative valid call is made, then the documented result fields and the resulting editor state are correct. For example, `Rpc: entity.create succeeds` checks that the entity exists with the given components and that the returned `ID` resolves.
+- `Rpc: <method> rejects invalid params`. Given the same state, when a schema-invalid or semantically invalid call is made, then the exact error code the command documents for that case is returned (from the table in [11-AgentControl.md §11.3.5](11-AgentControl.md)). Commands without params send an unexpected extra field and expect `ValidationFailed`.
+
+Cross-cutting tests:
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Rpc: transport rejects missing token` | a running HTTP server | requests arrive with no `Authorization` header, a wrong token, a bad `Host` header, and an `Origin` header | the first two get 401; the last two get 403 |
+| `Rpc: transport http errors` | a running HTTP server | requests use an unknown path, a non-POST method, an oversize body, and a non-JSON content type | they get 404, 405, 413 and 415 ([11-AgentControl.md §11.2.3](11-AgentControl.md)) |
+| `Rpc: transport notifications and array batches` | a running HTTP server | a notification (no `id`) and a JSON-RPC array batch are sent | the notification gets 204 and is executed; the batch returns one response per request, in order |
+| `Rpc: request timeout cancels queued request` | a queue blocked by earlier requests | a request with `_timeoutMs` expires while still queued | it returns `Timeout` and is never executed |
+| `Rpc: continuations complete after frames` | play mode running | `play.runFrames` with 30 frames is sent; in a second run, play stops while it is pending | the first responds after exactly 30 frames; the second returns `InvalidState` |
+| `Rpc: pause agent queues requests` | "Pause agent" on | requests are sent, then the pause is turned off | none runs while paused; afterwards they run in FIFO order |
+| `Rpc: entity and asset reference forms` | known entities and assets, including two entities with the same name | every `EntityRef` form (UUID, `{ID}`, `{Path}`, `{Name}`) and `AssetRef` form (handle, path, `engine://`) is used | each resolves; the ambiguous name returns `Ambiguous`; unknown references return `NotFound` |
+| `Rpc: transport handles concurrent clients` | 4 HTTP clients | each sends 100 `entity.create` calls | 400 entities exist; every response matches its request `id`; execution is FIFO by arrival |
+| `Rpc: batch atomic rollback` | a scene | an atomic 3-step batch whose step 3 fails runs; then a batch containing a method not allowed in atomic batches | steps 1 and 2 are undone and the scene is byte-identical; the error data has `FailedIndex = 2`; the disallowed method is rejected before anything executes |
+| `Rpc: batch ref substitution` | a batch whose step 2 uses `{"$ref": "0.ID"}` | it runs; then every `$ref` grammar case of [11-AgentControl.md §11.4.22](11-AgentControl.md) runs, including the error cases | the reference resolves to the entity created in step 0; each grammar case gives its documented result |
+| `Rpc: mutations are undoable` | for each mutating method, a scene | the method is called, then `editor.undoTo` the previous index | the result includes `UndoIndex`, and the scene JSON returns to its previous state |
+| `Rpc: play context writes are not undoable` | play mode running | `component.set` with `Context = Play` is called | nothing is added to `editor.history` |
+| `Rpc: long requests are frame sliced` | a synthetic handler that takes 3 ms on the `FakeClock` | 500 such requests are queued | at most 3 run per frame (within the 8 ms budget), and all complete in FIFO order |
+| `Rpc: schemas match registry` | the command registry | `engine.listCommands` is called | it returns every registered command, and every schema validates against the JSON Schema 2020-12 meta-schema |
+
+**Enginectl** (`Tests/Editor/Enginectl/`). All rows are [Editor].
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Enginectl: argument parsing maps to requests` | the CLI parser, with no server | `enginectl entity create --Name Block --Components '<json>'` and a flag of every schema type are parsed | each produces the expected JSON-RPC request |
+| `Enginectl: exit codes` | a headless editor; then none | a successful call, an RPC error, a usage error and a call with no running editor are made | the exit codes are 0, 1, 2 and 3 |
+| `Enginectl: mcp tools list matches registry` | `enginectl mcp` against a headless editor | `tools/list` is requested | the tools are `engine_<namespace>_<verb>` for every registered command, with identical schemas |
+| `Enginectl: mcp call round trip` | `enginectl mcp` against a headless editor | `tools/call` for `engine_entity_create`, an invalid call, the screenshot tool, and `resources/read` for the agent guide | the entity is created; the invalid call returns `isError: true`; the screenshot returns image content; the guide is returned |
+| `Enginectl: mcp protocol revisions` | `enginectl mcp` | `initialize` is sent with each protocol revision listed in [11-AgentControl.md §11.5.6](11-AgentControl.md) | each handshake succeeds and reports the negotiated revision |
+| `Enginectl: endpoint discovery and start` | fake connection-info files and a stub editor executable | discovery runs; `enginectl start` runs against a stub that becomes ready and one that never does | discovery follows the documented order; `start` returns on readiness and times out otherwise |
+| `Enginectl: tetris workflow` [Slow] | a headless editor and the full Tetris sample sources | the steps of [11-AgentControl.md §11.8](11-AgentControl.md) run through `enginectl` | the game's three tests pass and the export smoke test passes |
+
+**Export** (`Tests/Editor/Export/`)
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Export: validate reports missing assets` [Editor] | a scene referencing a deleted asset | `export.validate` runs | the asset is listed as an error |
+| `Export: pak is byte identical across runs` [Slow] | the FeatureTest project | it is exported twice | the `.pak` files have the same SHA-256 |
+| `Export: feature test smoke test passes` [Slow] | the FeatureTest project | it is exported | the exported runtime's 300-frame smoke test exits 0 |
+| `Export: sample games smoke test passes` [Slow] | every project in `Tests/Projects/Samples/` | each is exported | each passes its smoke test |
+| `Export: dist runtime has no editor symbols` [Slow] | a Dist runtime and its linker map | the symbol check (§13.8.3) runs | no forbidden symbol is found |
+| `Export: macos bundle layout` [Slow, macOS only] | the FeatureTest project | it is exported on macOS | the `.app` contains every file listed in [12-Export.md §12.3](12-Export.md), and `codesign --verify` passes |
+
+**FeatureTest** (`Tests/Editor/FeatureTest/`)
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `FeatureTest: every component present with non-default fields` [Editor] | `AllFeatures.scene` | the component coverage gate (§13.6.2) runs | it passes |
+| `FeatureTest: scene round-trips` [Editor] | `AllFeatures.scene` | it is loaded and saved to a temp file | the copy is byte-identical to the committed file |
+| `FeatureTest: goldens` [Editor] | `AllFeatures.scene` | every `Cam_*` camera (§13.4.2) is captured per §13.5.2 | each matches golden `FeatureTest_<CameraName>` |
+
+## 13.4 The FeatureTest project (every feature, every API)
+
+Location: `Tests/Projects/FeatureTest/FeatureTest.eproj`. It is a normal game project ([10-Editor.md §10.2](10-Editor.md)), opened, tested and exported with the normal tools.
+
+### 13.4.1 Project settings (non-default where possible)
+
+- **Scenes:** `StartupScene` is `Scenes/AllFeatures.scene`. `BuildScenes` is `Scenes/AllFeatures.scene` and `Scenes/Secondary.scene`.
+- **Input actions:**
+  - `MoveLeft`: A, Left, or gamepad axis `LeftX < −0.5`
+  - `MoveRight`: D, Right, or gamepad axis `LeftX > 0.5`
+  - `Jump`: Space, or gamepad A
+  - `Fire`: left mouse button, or gamepad axis `RightTrigger > 0.5`
+  - `Pause`: Escape
+- **Physics:**
+  - gravity (0, −9.81, 0), fixed rate 60 Hz, max substeps 5;
+  - layers `Default`, `Static`, `Characters`, `Ghosts`, `Projectiles`;
+  - collision matrix: `Ghosts` collides only with `Static`; every other pair collides.
+- **Rendering:** quality `Medium`.
+- **Audio:** `Music` group volume 0.7.
+- **Tests:** test seed 1234.
+
+### 13.4.2 Entity list of `Scenes/AllFeatures.scene`
+
+Children are shown indented under their parent. Fields not listed keep their defaults. Positions are in metres and angles in degrees. Each zone sits at its own X offset, so each golden camera frames one zone.
+
+| Entity | Components (key non-default values) |
+|---|---|
+| **Main Camera** | Transform (0, 6, 22), pitch −12; Camera (Perspective, FieldOfView 55, NearClip 0.2, FarClip 500, Primary); PostProcess (Exposure Manual, ManualExposure 0.5, ExposureCompensation 0.25, AdaptationSpeed 2.0, BloomIntensity 0.06, AORadius 0.75, AOIntensity 1.2, Tonemapper ACES, AntiAliasing FXAA, Vignette 0.2); AudioListener |
+| **Sun** | Transform rotation (pitch −50, yaw 30); DirectionalLight (Color (1, 0.96, 0.9), Intensity 4, ShadowDistance 150, CascadeCount 4, LightSize 0.03, ShadowBias 0.003, NormalBias 0.6) |
+| **Sky** | SkyLight (Environment `HDRIs/TestStudio_1k.hdr`, Intensity 0.8, Rotation 45, ShowSkybox, SkyboxBlur 0.1) |
+| **Ground** | Transform scale (200, 1, 200); Mesh (Mesh `engine://Meshes/Plane`, Materials [`Materials/Ground.mat`]); BoxCollider (HalfExtents (0.5, 0.01, 0.5), Friction 0.8); RigidBody (Static, Layer `Static`) |
+| **MaterialGrid** (x = −40) | Transform only |
+| &nbsp;&nbsp;`Sphere_M<m>_R<r>` ×25 | m, r ∈ {0, 25, 50, 75, 100} (percent). Mesh (`engine://Meshes/Sphere`, material `Materials/Grid/M<m>_R<r>.mat` with Metallic m/100 and Roughness max(r/100, 0.045)) |
+| &nbsp;&nbsp;`Mat_Emissive` | cube, material Emissive (4, 1, 0.2), EmissiveStrength 2 |
+| &nbsp;&nbsp;`Mat_Unlit` | cube, material Shading Unlit |
+| &nbsp;&nbsp;`Mat_Mask` | quad, material AlphaMode Mask, AlphaCutoff 0.4, BaseColorMap `Textures/Checker_256.png` (alpha 0 in the dark squares) |
+| &nbsp;&nbsp;`Mat_Blend` | cube, material AlphaMode Blend, BaseColor alpha 0.5 |
+| &nbsp;&nbsp;`Mat_DoubleSided` | quad, material DoubleSided |
+| &nbsp;&nbsp;`Mat_UVTransform` | cube, material UVScale (3, 3), UVRotation 30, UVOffset (0.1, 0.2) |
+| &nbsp;&nbsp;`Mat_NormalMapped` | cube, material NormalMap set, NormalScale 0.8 |
+| &nbsp;&nbsp;`Mat_Occlusion` | cube, material OcclusionMap set, OcclusionStrength 0.8 |
+| **Models** (x = −20) | Transform only |
+| &nbsp;&nbsp;`DamagedHelmet` | instance of the prefab generated from `Models/DamagedHelmet.glb`; Transform (0, 1.5, 0) (an override) |
+| &nbsp;&nbsp;`AlphaBlendModeTest`, `NormalTangentMirrorTest`, `TextureTransformTest` | instances of the sample models' generated prefabs |
+| **Lights** (x = 0) | Transform only |
+| &nbsp;&nbsp;`Spot_Shadowed` | SpotLight (Color (1, 0.8, 0.6), Intensity 30, Range 20, InnerAngle 15, OuterAngle 25, SourceRadius 0.1, CastShadows) |
+| &nbsp;&nbsp;`Point_Shadowed` | PointLight (Color (0.6, 0.8, 1), Intensity 20, Range 8, SourceRadius 0.08, CastShadows) |
+| &nbsp;&nbsp;`Point_Plain` | PointLight (Color (1, 0.2, 0.2), Intensity 5, Range 4) |
+| &nbsp;&nbsp;`ShadowCasters` | 6 cubes at heights 0.5–4 m. Child `NoCast` has `Mesh.CastShadows = false`; child `NoReceive` has `Mesh.ReceiveShadows = false`. |
+| **AOStairs** (x = 15) | 8 stair cubes, plus a corner made of 3 wall cubes (for the AO and GTAO goldens) |
+| **Physics** (x = 30) | Transform only |
+| &nbsp;&nbsp;`BoxStack` → `Box_0` … `Box_4` | each box: Tag `Stack`; Mesh Cube; RigidBody (Dynamic, Mass 2, LinearDamping 0.1, AngularDamping 0.1); BoxCollider (Friction 0.6, Restitution 0.1, Density 500) |
+| &nbsp;&nbsp;`Ball` | Mesh Sphere, scale 0.8; RigidBody (Dynamic, Mass 1, ContinuousDetection, InitialLinearVelocity (2, 0, 0), InitialAngularVelocity (0, 0, 3)); SphereCollider (Radius 0.5, Restitution 0.8, Friction 0.3) |
+| &nbsp;&nbsp;`Pill` | Mesh Capsule; RigidBody (Dynamic, GravityFactor 0.5, LockRotation (true, false, true), LockTranslation (false, false, true), Layer `Projectiles`); CapsuleCollider (Radius 0.3, HalfHeight 0.4, Offset (0, 0.1, 0)) |
+| &nbsp;&nbsp;`ConvexRock` | Mesh `Models/Rock.glb` mesh; RigidBody Dynamic; MeshCollider (Convex, Density 2500) |
+| &nbsp;&nbsp;`StaticTerrain` | Mesh `Models/Bumps.glb`; MeshCollider (Convex false); RigidBody Static |
+| &nbsp;&nbsp;`MovingPlatform` | Mesh Cube, scale (3, 0.3, 3); RigidBody Kinematic; BoxCollider; Script `Scripts/MovingPlatform.lua` (Amplitude 3, Period 4) |
+| &nbsp;&nbsp;`TriggerZone` | RigidBody (Static, IsTrigger); BoxCollider (HalfExtents (2, 2, 2)); Script `Scripts/TriggerCounter.lua` |
+| &nbsp;&nbsp;`Character` | CharacterController (Height 1.7, Radius 0.35, MaxSlopeAngle 40, StepHeight 0.35, GravityFactor 1.2, Layer `Characters`); Script `Scripts/CharacterWalker.lua` |
+| &nbsp;&nbsp;`Ramp30`, `Ramp60`, `Steps` | static box colliders: a 30° ramp, a 60° ramp, and 0.3 m steps |
+| &nbsp;&nbsp;`Ghost_A`, `Ghost_B` | each: RigidBody (Dynamic, Layer `Ghosts`) + BoxCollider. They overlap at start and must pass through each other. |
+| **Audio** (x = 45) | Transform only |
+| &nbsp;&nbsp;`Speaker` | AudioSource (Clip `Audio/Loop.ogg`, Volume 0.8, Pitch 1.1, Loop, PlayOnStart, Spatial, MinDistance 2, MaxDistance 30, Rolloff 1.5, Group SFX) |
+| &nbsp;&nbsp;`Music` | AudioSource (Clip `Audio/Music.ogg` imported with `LoadMode` Stream, Spatial false, Group Music, PlayOnStart, Loop) |
+| **UI** | Transform only |
+| &nbsp;&nbsp;`ScoreText` | Text (Text "Score: 0", Font `Fonts/TestFont.ttf`, Size 40, Color (1, 0.9, 0.2, 1), Space Screen, Anchor TopRight, Alignment Right, Offset (−20, 20)) |
+| &nbsp;&nbsp;`WorldLabel` | Transform (0, 3, 0); Text (Text "World", Space World, Size 0.4, Anchor Center, Alignment Center) |
+| **Spawner** | Script `Scripts/Spawner.lua` with properties Projectile = `Prefabs/Projectile.prefab`, Interval 0.5, Speed 12 |
+| **TestDriver** | Tag `Driver`; Script `Scripts/FeatureDriver.lua`, which declares one property of every property type, all with non-default overrides |
+| **DisabledEntity** | Active false; Mesh Cube; Script `Scripts/MustNotRun.lua`, which raises an error if any of its callbacks runs |
+| **Golden cameras:** `Cam_Materials`, `Cam_Models`, `Cam_Shadows`, `Cam_IBL`, `Cam_AO`, `Cam_Transparency`, `Cam_Text`, `Cam_Bloom`, `Cam_DebugViews`, `Cam_Ortho` | Camera (Primary false), each placed to frame its zone. `Cam_Ortho` is Orthographic (OrthographicSize 12, NearClip 0.5, FarClip 200, ClearColor (0.2, 0.3, 0.4, 1)). |
+
+**`Prefabs/Projectile.prefab`:**
+- Root `Projectile`: Mesh Sphere at scale 0.2; RigidBody (Dynamic, Layer `Projectiles`); SphereCollider (Radius 0.1); Script `Scripts/Projectile.lua`, which destroys the entity after 2 s or on its first collision.
+- Child `Trail`: PointLight (Range 2).
+
+**`Scenes/Secondary.scene`:** a camera, a directional light, and an entity `SecondaryMarker` with Tag `Secondary`. `SceneLoad.test.lua` uses it.
+
+### 13.4.3 Lua test suite (`Tests/*.test.lua`)
+
+Every test uses `Scene = "Scenes/AllFeatures.scene"`. Script error faulting can't be tested from Lua (any script error fails a Lua test, [09-Scripting.md §9.8](09-Scripting.md)); it is covered by the C++ test `Scripting: error faults instance and game continues`. Every file calls every function of its module(s) at least once with valid arguments, and at least once with an invalid argument (asserting the documented error or `nil` result).
+
+| File | Covers | Key assertions |
+|---|---|---|
+| `Math.test.lua` | `Vec2`, `Vec3`, `Vec4`, `Color`, `Quat`, `Math` | Operators and methods match hand-computed values. `Quat.Euler` and `ToEuler` round-trip. `Vec3.Forward == Vec3(0, 0, -1)`. |
+| `Random.test.lua` | `Random` | `Seed(7)` gives a repeatable sequence. `Range(1, 6)` returns integers in [1, 6]. `InsideUnitSphere` has length ≤ 1. |
+| `Entity.test.lua` | `Entity` | `Name`, `Tag`, `ID`; `SetActive`; parent, children and `FindChild`; `GetScript`; `SendMessage`; equality |
+| `Components.test.lua` | `HasComponent`, `GetComponent`, `AddComponent`, `RemoveComponent`, and the reflected fields of every component | Every script-writable field of every component is written and reads back equal, on entities the test creates. |
+| `Transform.test.lua` | `Transform` methods | World/local conversions, `LookAt`, `Translate`, `Rotate` and `TransformPoint` round-trip (eps 1e-4). |
+| `Camera.test.lua` | `Camera` methods | `WorldToScreen` of a point on `ScreenToWorldRay(p)` gives back p, for perspective and for orthographic cameras. |
+| `Mesh.test.lua` | `Mesh`, `MaterialInstance` | `SetMaterial` changes `GetMaterial`. A material instance's `SetColor` does not change the source asset. |
+| `Lights.test.lua` | light components | Every field of every light component (and `SkyLight`) is written and read back; toggling `CastShadows` and `Active` produces no errors; `Test.Screenshot` captures before and after for the test report. |
+| `Scene.test.lua` | `Scene`, except `Load` | Create, instantiate, find and destroy work. `GetPrimaryCamera` returns `Main Camera`. `SetPaused(true)` stops `OnUpdate` counters. |
+| `SceneLoad.test.lua` | `Scene.Load`, `Game` | After loading `Secondary.scene`, `SecondaryMarker` exists the next frame, and a `Game.Value` set before the load persists. |
+| `Prefab.test.lua` | `Scene.Instantiate`, `Prefab` component | Instantiation works by path and by asset. Children are present. `Prefab` fields are readable. |
+| `Assets.test.lua` | `Assets` | `Get` by path, `GetByID`, and the `Type`, `Path` and `ID` fields. A missing path returns nil. |
+| `Physics.test.lua` | `Physics` module | A raycast hits `Box_0` at the known distance. Layer masks work. `OverlapSphere` returns the expected set. Gravity set/get. |
+| `RigidBody.test.lua` | `RigidBody` methods | For each force mode, `AddForce(F)` for one fixed step changes velocity by F/m·dt (± 2%). Sleep, wake and mass. |
+| `CharacterController.test.lua` | `CharacterController` | Walks up `Steps`, stops on `Ramp60`, `Jump` leaves the ground, and `IsGrounded` toggles accordingly. |
+| `Collisions.test.lua` | collision and trigger callbacks | `Ball` hitting `Ground` fires Enter exactly once. The `TriggerZone` count increments. `Ghost_A` and `Ghost_B` never collide. |
+| `Audio.test.lua` | `Audio`, `AudioSource` | Play, stop, pause, seek and playback position; `PlayOneShot`; group volumes |
+| `Input.test.lua` | `Input` | Keys, mouse, gamepad and actions injected through `Test.*` are seen. Setting the cursor mode in headless mode raises no error. |
+| `Time.test.lua` | `Time` | In deterministic mode, `DeltaTime == FixedDeltaTime`. `TimeScale` 0.5 halves the growth of `TimeSinceStart`. |
+| `Coroutines.test.lua` | coroutine API | `Wait`, `WaitFrames`, `WaitUntil`, `WaitForFixedUpdate`, `StopCoroutine` and `StopAllCoroutines` |
+| `UI.test.lua` | `UI` | Draw calls succeed. `MeasureText` grows with text length and size. `GetScreenSize` equals the viewport size. |
+| `Debug.test.lua` | `Debug` | Each draw function is accepted with and without a duration. |
+| `Log.test.lua` | `Log`, `print` | Records appear in the log with tag `Script` and the correct level. |
+| `Renderer.test.lua` | `Renderer.Settings` | Setting each quality preset, `RenderScale` and `VSync` reads back. |
+| `Application.test.lua` | `Application` | `IsEditor` is true, the platform string is valid, and `GetWindowSize` works. `Quit` stops play; it is the last step of the test. |
+| `Storage.test.lua` | `Storage` | Set, get, has and delete for each value type. `Save` writes `.engine/Storage.json`. |
+| `Lifecycle.test.lua` | callbacks | The callback log equals the documented order, and `MustNotRun.lua` never runs. |
+| `TestModule.test.lua` | the `Test` module itself | Every `Test.*` function is used at least once. |
+
+### 13.4.4 Test runner
+
+The runner is specified in [09-Scripting.md §9.8](09-Scripting.md) and [10-Editor.md §10.1.4](10-Editor.md):
+- test names are file stems, e.g. `Physics` for `Physics.test.lua`, or `<stem>/<case>` for files with several cases;
+- `--test-filter <glob>` is a glob over test names, or `tag:<Tag>` ([01-Architecture.md §1.9.1](01-Architecture.md));
+- the output lines are `PASS`/`FAIL`/`TIME`/`ERROR`;
+- the JUnit XML goes to `--test-report <file>` (default `<Project>/.engine/test-results/junit.xml`).
+
+The test infrastructure uses two more flags of `EngineEditor --headless --project <eproj> --run-tests [--test-filter <glob>] [--test-report <file>]` ([01-Architecture.md §1.9.1](01-Architecture.md)), both used by CI:
+
+- `--coverage`: enables script-API coverage counting for every session, and after the run applies the gate of §13.6.1. If any entry is uncovered, it prints the gate message and the exit code is 1.
+- `--coverage-report <path>`: writes the coverage JSON of §13.6.1. Valid only together with `--coverage`.
+
+CI always passes `--test-report` explicitly, so it doesn't depend on the default path.
+
+## 13.5 Golden-image tests
+
+### 13.5.1 Naming and files
+
+- **Golden names** follow `<Source>_<Subject>`:
+  - `<Source>` is `Renderer` (hand-built render scenes in `EngineTests`) or `FeatureTest` (cameras in `AllFeatures.scene`);
+  - examples: `Renderer_Shadows`, `FeatureTest_Cam_IBL`.
+- **Files:** `Tests/Goldens/<GoldenName>.png`, RGBA8 PNG, 640×360.
+- **Manifest:** `Tests/Goldens/manifest.json`, a JSON object with these fields:
+
+  | Field | Type | Value |
+  |---|---|---|
+  | `Format` | string | `"GoldenManifest"` |
+  | `Version` | int | `1` |
+  | `CiImage` | string | the CI image the goldens were made with, for example `"engine-ci:2026.12.1"` |
+  | `Renderer` | string | the Vulkan device name reported by lavapipe, for example `"llvmpipe (lavapipe)"` |
+  | `Goldens` | array | one object per golden: `Name` (string, the golden name), `Width` and `Height` (int, 640 and 360), `Frame` (int, the captured frame, 60) |
+
+- **Failure output:** on failure, the actual and diff images are written to `<build>/test-results/Goldens/<GoldenName>.actual.png` and `<GoldenName>.diff.png`. CI uploads `<build>/test-results/` as an artifact when a job fails.
+
+### 13.5.2 Capture rules
+
+- **Size and timing:** rendered at 640×360 in deterministic mode and captured at frame 60, so physics settles identically on every run.
+- **Exposure:** `PostProcess.Exposure` is forced to `Manual`, using the scene's `ManualExposure`, during golden capture. This removes histogram adaptation as a source of cross-driver drift.
+- **Overlays:** the editor grid, icons and gizmos are off. Debug views are on only for the `DebugView` goldens.
+
+### 13.5.3 Comparison algorithm (`Tests/Common/ImageCompare`)
+
+**Inputs:** the expected and actual images (RGBA8, rows top to bottom) and three settings: pixel threshold (0–255), maximum differing fraction, and maximum mean absolute error (in 0–255 units). The settings per mode are in the table below.
+
+**Outputs:** pass or fail, the number and fraction of differing pixels, the mean absolute error, and the largest channel difference.
+
+**Comparison steps:**
+1. If the sizes differ, fail with `size mismatch <W>x<H> vs <W>x<H>`.
+2. For each pixel, `d = max(|dR|, |dG|, |dB|)`; alpha is ignored. A pixel differs if `d > threshold`. Accumulate `S = Σ(|dR| + |dG| + |dB|)` over all pixels, and the maximum `d`.
+3. `DifferingFraction = differing pixels / (W·H)` and `MeanAbsError = S / (3·W·H)`.
+4. Pass if and only if `DifferingFraction ≤ maximum differing fraction` **and** `MeanAbsError < maximum mean absolute error`.
+
+**Diff image** (written on failure):
+- a differing pixel becomes opaque red `(min(255, d·8), 0, 0, 255)`;
+- every other pixel becomes the expected pixel's luminance at quarter brightness, `L/4` in R, G and B, with `L = 0.2126R + 0.7152G + 0.0722B`.
+
+**Modes:**
+
+| Mode | Used for | `PixelThreshold` | `MaxDifferingFraction` | `MaxMeanAbsError` |
+|---|---|---|---|---|
+| `--golden-mode strict` (default) | CI with lavapipe | 8 | 0.005 | 1.0 |
+| `--golden-mode loose` | real GPUs: developer machines and the nightly self-hosted runners | 16 | 0.02 | 3.0 |
+
+### 13.5.4 Updating goldens
+
+`Tools/update_goldens.sh`:
+1. Runs the `engine-ci` container (§13.8.1) with the repository mounted.
+2. Builds the `release` preset.
+3. Runs `EngineTests -ts=Gpu --update-goldens Tests/Goldens` and `EngineEditorTests -tc="FeatureTest: goldens" --update-goldens Tests/Goldens`.
+4. Rewrites `manifest.json`.
+5. Writes `Tests/Goldens/CHANGES.md`: a table of changed goldens with before and after image paths.
+
+The PR that changes goldens must include before and after images for every changed golden; paste the table from `CHANGES.md` into the PR description. Reviewers approve each changed image.
+
+## 13.6 Coverage gates
+
+All four gates fail the build. Their failure messages list every missing item by name, so the fix is obvious.
+
+### 13.6.1 Script API coverage
+
+**Data.** The script API registry ([09-Scripting.md §9.5](09-Scripting.md)) has one entry per bound item. Each entry has:
+
+| Field | Meaning | Example |
+|---|---|---|
+| ID | Dense index of the entry, used to index the call counters | `17` |
+| Module | Lua module or type | `Physics`, `Entity`, `RigidBody`, `Test` |
+| Name | Function, method, field or callback name | `Raycast`, `AddForce`, `Translation`, `OnCreate` |
+| Kind | `Function`, `Method`, `PropertyRead`, `PropertyWrite` or `Callback` | `Function` |
+| Signature | Human-readable signature, as in the generated docs | `Physics.Raycast(origin: Vec3, dir: Vec3, maxDist: number, [layerMask: integer], [includeTriggers: boolean]) -> RaycastHit\|nil` |
+| Doc | One-line description | |
+
+Each entry has a thread-safe 64-bit call counter.
+
+**Counting.** Coverage counting is switched on before any VM is created, when `--run-tests` is given with `--coverage`, and by `test.run` with `Coverage: true`.
+- **Functions and methods:** when counting is on, every binding made through the registry increments its entry's counter on each call. When counting is off, no counting code is on the call path, so normal runs pay nothing.
+- **Reflected component fields:** reads and writes through component proxies count `PropertyRead` and `PropertyWrite` separately.
+- **Callbacks** (`OnCreate`, `OnCollisionEnter` and the rest): counted whenever the engine invokes one on any instance.
+
+**Report.** `--coverage-report <path>` (with `--coverage`) writes a JSON object:
+
+| Field | Type | Value |
+|---|---|---|
+| `Format` | string | `"ScriptApiCoverage"` |
+| `Version` | int | `1` |
+| `Total` | int | number of entries |
+| `Covered` | int | entries with a non-zero counter |
+| `Missing` | array of strings | one per uncovered entry, `"<Module>.<Name> (<Kind>)"`, for example `"Physics.SphereCast (Function)"`, sorted |
+
+**Gate.** With `--coverage`, if any entry is uncovered after all tests ran, the runner prints `Script API coverage gate FAILED: <n> of <total> entries never called:`, then one line per missing entry formatted as two spaces, a dash, a space and the `Missing` string (for example `  - Transform.EulerAngles (PropertyWrite)`), and exits 1.
+
+### 13.6.2 Component coverage
+
+`FeatureTest: every component present with non-default fields` loads `AllFeatures.scene` and checks each `ComponentDescriptor` in `ComponentRegistry`:
+1. **Presence:** at least one entity has the component. `IDComponent`, `NameComponent`, `RelationshipComponent` and `WorldTransformComponent` are present on every entity; `InactiveTag` comes from `DisabledEntity`.
+2. **Non-default fields:** every field with `FieldFlags::Serialize` differs from its reflected default in at least one entity. The random `ID` field is excluded.
+
+Each missing item is reported as a separate non-fatal test failure, for example `Component coverage: RigidBody.InitialAngularVelocity is default in every entity`.
+
+### 13.6.3 RPC command coverage
+
+The rule comes from [11-AgentControl.md §11.10](11-AgentControl.md): every registered command needs at least one successful call **and** at least one error-path call.
+
+**Counting:** the command registry keeps two counters per method, `Success` and `Error`.
+- Every dispatch that returns a result increments `Success`.
+- Every dispatch that returns a JSON-RPC error, other than a parse error or an unknown-method error, increments `Error`.
+- Counting is switched on by `EngineEditorTests` at startup.
+
+**Gate:** after the doctest run, `EngineEditorTests` checks that every registered method has `Success ≥ 1` and `Error ≥ 1`. It does this only when no test filter was given (none of `-tc`, `-tce`, `-ts`, `-tse`, `-sf`, `-sfe`).
+
+On failure it:
+1. prints `RPC coverage gate FAILED: <n> of <total> commands incomplete:`, then one line per command, such as `  - prefab.unpack (no error-path call)`;
+2. writes the `--rpc-coverage-report` JSON, which has the same fields as §13.6.1 with `Format` `"RpcCoverage"` and `Missing` entries like `"prefab.unpack (Error)"`;
+3. exits 1.
+
+The pair of tests per command required by §13.3.3 (`succeeds` and `rejects invalid params`) satisfies the gate by construction.
+
+### 13.6.4 Golden coverage
+
+`Renderer: golden coverage` (Unit), see §13.3.2.
+
+## 13.7 Running tests locally
+
+| Purpose | Command |
+|---|---|
+| Configure and build | `cmake --preset debug`, then `cmake --build --preset debug` |
+| One suite | `ctest --preset debug -L <Unit\|Gpu\|Editor\|Slow>` |
+| FeatureTest with the coverage gate | `build/debug/bin/EngineEditor --headless --project Tests/Projects/FeatureTest/FeatureTest.eproj --run-tests --coverage` |
+| One doctest case | `build/debug/bin/EngineTests -tc="Scene: reparent keeps world transform"` |
+
+### 13.7.1 `Tools/run_all_tests.sh` and `Tools/run_all_tests.ps1`
+
+**Arguments:**
+- `--preset <name>` (default `debug`);
+- `--skip-gpu`;
+- `--skip-slow`;
+- `--keep-going`.
+
+**Steps,** in order. The script stops at the first failing step unless `--keep-going` is given.
+1. **Build:** `cmake --preset <preset>`, then `cmake --build --preset <preset>`.
+2. **Static checks:** `clang-format --dry-run --Werror` over the first-party sources (`Engine/`, `Editor/`, `Runtime/`, `Tools/enginectl/`, `Tests/` excluding `Tests/Data/`), then `python3 Tools/check_includes.py`.
+3. **Unit tests:** `ctest --preset <preset> -L Unit --output-on-failure`.
+4. **GPU and editor tests** (skipped with `--skip-gpu`): `ctest -L Gpu`, then `ctest -L Editor`.
+5. **Project tests** (skipped with `--skip-gpu`): the FeatureTest runner with `--coverage`, then the runner for every sample project.
+6. **Slow tests** (skipped with `--skip-slow` or `--skip-gpu`): `ctest -L Slow`.
+7. **Summary:** prints a table (step, result, duration). The script exits 0 only if every executed step passed. Skipped steps are printed as `SKIPPED`, so a partial run can't be mistaken for a full one.
+
+`AGENTS.md` requires a full run, with no skips, before every commit, on a machine with a Vulkan device (lavapipe is enough).
+
+`Tools/check_includes.py` runs two passes and prints the offending file and line for every failure:
+1. **Include boundary:** fails if any file under `Engine/` has an `#include` naming a path under `Editor/`, or a header that only exists in `Editor/Source`.
+2. **Banned patterns:** fails on the regex `\.string\(\)` in first-party sources, unless the line carries `// check-allow: string()` ([14-CodeStyle.md §14.3.2](14-CodeStyle.md)).
+
+`Tools/check_shader_permutations.py` ([02-RepoAndBuild.md §2.2.7](02-RepoAndBuild.md)) runs in the same `format` job. It compares both `Shaders.cfg` files with the define table of [06-Renderer.md §6.3.3](06-Renderer.md). It exits 0 when they are consistent, 1 on a mismatch (one line per problem on stderr), and 2 when a file can't be read or parsed. Any non-zero exit fails the job.
+
+## 13.8 CI (GitHub Actions)
+
+### 13.8.1 CI container image
+
+Linux jobs run in `ghcr.io/<owner>/engine-ci:<tag>`.
+- **Build:** the image is built from `Tools/ci/Dockerfile` by the workflow `ci-image.yml`. It runs on pushes to `main` that change `Tools/ci/**`.
+- **Tag:** `YYYY.MM.N`, read from `Tools/ci/IMAGE_VERSION`.
+
+The image is `ubuntu:24.04` plus:
+- **Packages:** `build-essential gcc-13 g++-13 clang-18 clang-format-18 clang-tidy-18 lld-18 ninja-build python3 python3-pip git curl xz-utils pkg-config`, plus the X11/Wayland development packages listed in [02-RepoAndBuild.md §2.4](02-RepoAndBuild.md).
+- **Lavapipe:** `mesa-vulkan-drivers vulkan-tools`. The installed Mesa version is recorded in the image label `org.engine.mesa-version`.
+- **CMake:** installed with `pip install --break-system-packages cmake==3.31.6`.
+- **Vulkan SDK:** the LunarG SDK at the version in `Tools/ci/versions.env` (`VULKAN_SDK_VERSION`, which must equal the version pinned in [02-RepoAndBuild.md §2.3](02-RepoAndBuild.md)), unpacked to `/opt/vulkansdk`, with `VULKAN_SDK` set.
+- **Environment:** `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`, and `VK_ICD_FILENAMES` set to the same value for older loaders.
+
+Goldens are bound to the image tag (the manifest's `CiImage`). A PR that changes the tag must regenerate the goldens in the same PR.
+
+### 13.8.2 `.github/workflows/ci.yml`
+
+**Triggers:** pushes to `main`, and every pull request. **Concurrency:** group `ci-<git ref>`, with in-progress runs cancelled. **Pinned tool versions** (workflow environment): CMake 3.31.6 and Ninja 1.12.1 on the hosted Windows and macOS runners (the container has its own).
+
+**Presets.** CI uses only the configure presets of [02-RepoAndBuild.md §2.2.4](02-RepoAndBuild.md): `ci-linux-gcc` (GCC 13, Release), `ci-linux-clang` (Clang 18, Debug + ASan/UBSan), `ci-windows` (MSVC, Release), `ci-macos` (Apple Clang, Release) and `dist`. Every build directory is `build/<preset>`, and binaries are in `build/<preset>/bin`. Warnings are errors (`ENG_WARNINGS_AS_ERRORS` defaults to ON) and `compile_commands.json` is always exported. CI runs CTest with `ctest --test-dir build/<preset>`, so it needs no test presets.
+
+**Jobs:**
+
+| Job | Runner | Needs | Runs on |
+|---|---|---|---|
+| `format` | `ubuntu-24.04`, in the CI container | — | push and PR |
+| `linux-gcc` | `ubuntu-24.04`, in the CI container | `format` | push and PR |
+| `linux-clang-asan` | `ubuntu-24.04`, in the CI container | `format` | push and PR |
+| `linux-clang-tidy` | `ubuntu-24.04`, in the CI container | `format` | PR only |
+| `windows` | `windows-2022` | `format` | push and PR |
+| `macos` | `macos-14` (Apple Silicon) | `format` | push and PR |
+
+The container is `ghcr.io/<repository owner>/engine-ci:<tag>` (§13.8.1). GitHub Actions does not allow workflow variables in a job's `container` field, so the tag is written literally in each of the four Linux jobs. When `Tools/ci/IMAGE_VERSION` changes, all four and `Tests/Goldens/manifest.json` change in the same PR.
+
+**Steps per job**, in order. Any failing step fails the job.
+
+| Job | Steps |
+|---|---|
+| `format` | 1. Check out. 2. Run `clang-format-18 --dry-run --Werror` on every tracked `.h`/`.cpp` under `Engine/`, `Editor/`, `Runtime/`, `Tools/enginectl/` and `Tests/` (excluding `Tests/Data/`). 3. `python3 Tools/check_includes.py`. 4. `python3 Tools/check_shader_permutations.py`. |
+| `linux-gcc` | 1. Check out. 2. Restore the dependency cache. 3. Configure and build `ci-linux-gcc`. 4. CTest label `Unit`, then `Gpu` (lavapipe), then `Editor`, each with JUnit output. 5. The FeatureTest runner with `--coverage`, `--test-report build/ci-linux-gcc/test-results/junit-featuretest.xml` and `--coverage-report build/ci-linux-gcc/test-results/script-coverage.json`. 6. The runner (`--run-tests`) for every `Tests/Projects/Samples/*/*.eproj`; the first failure fails the step. 7. CTest label `Slow` (exports, smoke tests, strip check). |
+| `linux-clang-asan` | 1. Check out. 2. Restore the dependency cache. 3. Configure and build `ci-linux-clang`. 4. With `ASAN_OPTIONS=detect_leaks=1:abort_on_error=1:strict_string_checks=1` and `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`: CTest label `Unit`, CTest label `Editor`, the test `Serialization: fuzz corpus never crashes`, and the FeatureTest runner. |
+| `linux-clang-tidy` | 1. Check out with full history. 2. Restore the dependency cache. 3. Configure `ci-linux-clang` and build the `EngineShaders` target (generated headers that analysis needs). 4. Run `clang-tidy-18 -p build/ci-linux-clang --warnings-as-errors='*'` on every `.cpp` under `Engine/`, `Editor/`, `Runtime/` or `Tools/enginectl/` changed between the PR base and `HEAD`. |
+| `windows` | 1. Check out. 2. Install Python 3.12, then CMake and Ninja at the pinned versions with pip. 3. Install the Vulkan SDK (`Tools/ci/install_vulkan_sdk.ps1`). 4. Enter the MSVC x64 developer environment (`ilammy/msvc-dev-cmd@v1`). 5. Restore the dependency cache. 6. Configure and build `ci-windows`. 7. CTest label `Unit`. 8. Configure `dist`, build the `EngineRuntime` target, and run `python Tools/check_dist_symbols.py build/dist/bin/EngineRuntime.map`. |
+| `macos` | 1. Check out. 2. Install Python 3.12, CMake and Ninja as on Windows. 3. Install the Vulkan SDK (`Tools/ci/install_vulkan_sdk.sh`). 4. Restore the dependency cache. 5. Configure and build `ci-macos`. 6. CTest label `Unit`. 7. If `EngineTests --list-gpus` prints a line starting with `0:`, run CTest label `Gpu` excluding tests whose name contains `golden` (strict goldens are lavapipe-only); otherwise print a notice that GPU tests were skipped. 8. Configure `dist`, build `EngineRuntime`, and run `python3 Tools/check_dist_symbols.py build/dist/bin/EngineRuntime.map`. |
+
+**Caches:** one cache of `build/_deps` per job family, keyed by OS and compiler plus the hash of `cmake/Dependencies.cmake`: `deps-linux-gcc-<hash>`, `deps-linux-clang-<hash>` (shared by `linux-clang-asan` and `linux-clang-tidy`), `deps-windows-<hash>`, `deps-macos-<hash>`.
+
+**Artifacts:** when a job fails, it uploads `build/<preset>/test-results/` (JUnit files, logs, kept temp directories, golden actual/diff images) as `test-output-<job>`, kept 14 days.
+
+**Vulkan SDK install scripts** (`Tools/ci/install_vulkan_sdk.sh` and `.ps1`):
+1. read `VULKAN_SDK_VERSION` from `Tools/ci/versions.env`;
+2. download the platform's LunarG SDK from `https://sdk.lunarg.com/sdk/download/<version>/<platform>/<file>`;
+3. verify its SHA-256 against `Tools/ci/vulkan-sdk.sha256`, which has one line per platform and is committed together with the version pin;
+4. install silently: on Windows and macOS through the installer's command-line mode `--accept-licenses --default-answer --confirm-command install`, on Linux by extracting the tarball;
+5. export `VULKAN_SDK` and add the SDK's `bin` directory to `PATH` for later steps (through `$GITHUB_ENV` and `$GITHUB_PATH`).
+
+### 13.8.3 Dist symbol check (`Tools/check_dist_symbols.py`)
+
+The rule is defined in [01-Architecture.md §1.5](01-Architecture.md).
+- The Dist runtime is linked with a linker map, written next to the binary as `bin/EngineRuntime.map`:
+  - `/MAP` with MSVC;
+  - `-Wl,-Map=<file>` with GNU ld or lld;
+  - `-Wl,-map,<file>` with ld64.
+- The script takes the map path. It exits 1, printing each matching line, if any line matches the case-sensitive regex `ImGui|Editor[A-Z]|Importer|RpcServer|httplib|ImGuizmo|nfd_`. Otherwise it exits 0.
+- It reads the map rather than the binary, because a stripped binary no longer contains the names.
+
+### 13.8.4 `.github/workflows/nightly.yml`
+
+**Triggers:** a daily schedule at 03:00 UTC, and manual dispatch.
+
+Jobs:
+1. **`gpu-windows`**, on a self-hosted runner labelled `[self-hosted, windows, gpu]`: builds `release`, then runs `Gpu`, `Editor`, the FeatureTest runner with `--golden-mode loose`, and `Slow`.
+2. **`gpu-macos-moltenvk`**, on `[self-hosted, macos, arm64, gpu]`: the same steps, with the MoltenVK ICD.
+3. **`gpu-macos-kosmickrisp`**, on the same runner: the same steps with `VK_DRIVER_FILES` set to the KosmicKrisp ICD shipped in the Vulkan SDK. The job has `continue-on-error: true` until Open Question Q2 is decided.
+4. **`perf-baseline`**, on both self-hosted GPU runners:
+   - runs `EngineEditor --headless --project Tests/Projects/FeatureTest/FeatureTest.eproj --benchmark 600 --size 1920x1080 --benchmark-report perf.json`;
+   - compares the result with the previous nightly's artifact using `Tools/ci/compare_perf.py`;
+   - a regression of more than 10% in CPU frame time, or in any pass's GPU time, creates an issue labelled `perf-regression` via `gh issue create`.
+5. **`fuzz`**, in the container: builds the `ci-linux-clang-fuzz` preset (libFuzzer + ASan) and runs `SceneFuzzer` and `JsonRpcFuzzer` for 10 minutes each, starting from the committed corpora. Crashing inputs are uploaded as artifacts and fail the job.
+6. **`tsan`**, in the container (added in M16): the `ci-linux-clang-tsan` preset; runs the `Unit` and `Editor` suites.
+
+**Merge rule:** all `ci.yml` jobs must be green.
+- Branch protection on `main` requires `format`, `linux-gcc`, `linux-clang-asan`, `windows` and `macos`.
+- `linux-clang-tidy` is required on pull requests.
+- Nightly failures open issues but do not block merges.
+
+## 13.9 Performance baseline (non-gating in 1.0, tracked)
+
+**Scenario:** `AllFeatures.scene` at 1920×1080 with the Medium preset, on the nightly runners: 600 measured frames after a 120-frame warm-up.
+
+**Recorded per run** in `perf.json`, written by `EngineEditor --benchmark 600 --benchmark-report <path>` in the `PerfReport` format of [10-Editor.md §10.1.4](10-Editor.md):
+- CPU frame time: mean, p95 and p99;
+- mean GPU time per pass;
+- draw calls, instances and triangles;
+- GPU memory and Lua memory.
+
+**Targets:** 60 fps (16.6 ms at p95) on a GTX 1660 / RX 5600-class GPU and on an Apple M1.

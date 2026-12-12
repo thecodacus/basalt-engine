@@ -1,0 +1,293 @@
+# 16 — Phased Implementation Plan
+
+## 16.1 Principles
+
+- **Green CI at every milestone.** Each milestone ends with green CI on all three OSes and every acceptance criterion demonstrated. A milestone is done only when all of its tasks are done.
+- **Risky platform work first.** NVRHI on MoltenVK is proven in M2.
+- **The agent interface lands early** (M10), so every later feature ships with its RPC commands and agent-driven tests the day it lands.
+- **Coverage gates from M11 on.** Every milestone from M11 extends the FeatureTest project and keeps the coverage gates green.
+- **Small tasks.** Each task is sized at 0.5–3 days for one engineer. A task is done when:
+  1. its deliverable is merged;
+  2. its acceptance criteria are demonstrated (in the PR description, with screenshots or logs where relevant);
+  3. the listed tests exist with exactly the names in [13-Testing.md §13.3](13-Testing.md) and pass in CI.
+- **Manual checks are written down.** Where a task lists a manual check, the PR records who ran it, on which OS, and the result.
+- **Done also means documented.** Tasks that change workflows also update `AGENTS.md` and the skills ([15-AgentsAndSkills.md](15-AgentsAndSkills.md)), and every task keeps `docs/design/` accurate.
+
+## 16.2 Milestone dependencies
+
+The main line is M0 → M1 → … → M17 in order. The table gives the exact dependencies and what may overlap.
+
+| Milestone | Depends on | May start in parallel with |
+|---|---|---|
+| M0 Foundations | — | — |
+| M1 Core | M0 | — |
+| M2 Vulkan/NVRHI bring-up | M1 | — |
+| M3 ECS and scene | M1 | M2 |
+| M4 Asset system | M3 | M2 (M4.1–M4.4 only) |
+| M5 Forward+ PBR | M2, M4 | — |
+| M6 IBL | M5 | M7 |
+| M7 Shadows | M5 | M6 |
+| M8 Post-processing | M5 | M6, M7 |
+| M9 Editor | M4, M5 (M6–M8 merge into it as they land) | M6–M8 |
+| M10 Agent control | M9 | — |
+| M11 Scripting | M10 | — |
+| M12 Physics | M11 | M13 |
+| M13 Audio | M11 | M12 |
+| M14 Prefabs and UI | M11 | M12, M13 |
+| M15 Export | M12, M13, M14 | — |
+| M16 Hardening | M15 | — |
+| M17 Agent acceptance | M16 | — |
+
+Relative sizes (one engineer): S ≈ up to 1 week, M ≈ 1–2 weeks, L ≈ 3–4 weeks.
+
+## 16.3 Milestones and tasks
+
+### M0 — Repository foundations (S)
+
+**Goal:** an empty but complete project skeleton that builds and runs CI on all three OSes.
+
+| ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
+|---|---|---|---|
+| M0.1 | **Engine name applied.** The user picks the name (Open Question Q1). Replace every placeholder token from [01-Architecture.md §1.8](01-Architecture.md) in `docs/design/` and `DESIGN.md`. | `grep -rn "ENG_\|engpch\|enginectl\|EngineEditor\|\.eproj"` over the spec finds only the new name's tokens. | — (documentation) |
+| M0.2 | **Style re-check.** Read Hazel's official naming guide page; record every difference from [14-CodeStyle.md](14-CodeStyle.md) and adopt it there. | The PR lists each checked rule as "same" or "changed". [14-CodeStyle.md](14-CodeStyle.md) and the source note are updated. | — |
+| M0.3 | **Repository skeleton.** Directories per [02-RepoAndBuild.md §2.1](02-RepoAndBuild.md); `.gitignore`, `.gitattributes`, `.editorconfig`, `.clang-format` and `.clang-tidy` with the exact contents of [14-CodeStyle.md §14.6](14-CodeStyle.md); `LICENSE` (MIT, per Q15); `README.md` (build quick start). | Every directory listed in §2.1 exists (empty folders hold a `.gitkeep`); `clang-format --dump-config` loads the file without errors. | — |
+| M0.4 | **CMake skeleton.** Top-level `CMakeLists.txt`, `CMakePresets.json` (every preset of [02-RepoAndBuild.md §2.2.4](02-RepoAndBuild.md); CI uses only those, see [13-Testing.md §13.8.2](13-Testing.md)), `cmake/CompilerOptions.cmake`, `cmake/Platform.cmake`. Empty targets `Engine`, `EngineEditorLib`, `EngineEditor`, `EngineRuntime`, `enginectl`, `EngineTests`, `EngineEditorTests`, each with one placeholder source file. | `cmake --preset debug && cmake --build --preset debug` succeeds on Windows, macOS and Ubuntu with zero warnings. | — |
+| M0.5 | **Dependencies.** `cmake/Dependencies.cmake` fetches every library in [02-RepoAndBuild.md §2.3](02-RepoAndBuild.md), pinned by full commit SHA; single-file libraries vendored in `ThirdParty/` with `VERSION` and `LICENSE`; `Docs/ThirdParty.md` lists every dependency with its licence. | `Engine` links every dependency on all three OSes; the offline rebuild (`-DFETCHCONTENT_FULLY_DISCONNECTED=ON`) works. | `Build: every dependency links` |
+| M0.6 | **Test harness.** `cmake/Testing.cmake`; doctest vendored; `Tests/Engine/TestMain.cpp` and `Tests/Editor/TestMain.cpp` with the flags of [13-Testing.md §13.1.2](13-Testing.md); `doctest_discover_tests` with labels. | `ctest --preset debug -L Unit` runs and passes. | `Build: every dependency links` |
+| M0.7 | **Agent docs.** `AGENTS.md`, `CLAUDE.md` and all skills from [15-AgentsAndSkills.md](15-AgentsAndSkills.md), with their full text and status markers. | The files exist with the specified content; the skills' frontmatter parses. | — |
+| M0.8 | **CI.** `Tools/ci/Dockerfile`, `IMAGE_VERSION`, `versions.env`, `vulkan-sdk.sha256`, `install_vulkan_sdk.{sh,ps1}`, `Tools/check_dist_symbols.py` (passes on an empty map); workflows `ci-image.yml` and `ci.yml` as in [13-Testing.md §13.8](13-Testing.md). Steps whose binaries don't exist yet are guarded with `if: hashFiles('Tests/Projects/FeatureTest/FeatureTest.eproj') != ''`. | Every `ci.yml` job is green on a PR. Branch protection is configured per §13.8.4. | `Build: every dependency links` |
+| M0.9 | **Scripts.** `Tools/run_all_tests.{sh,ps1}` and `Tools/check_includes.py` per [13-Testing.md §13.7.1](13-Testing.md). | `Tools/run_all_tests.sh` prints the summary table and exits 0. A deliberate `#include "Editor/..."` in `Engine/` makes `check_includes.py` fail. | — |
+
+### M1 — Core (M)
+
+**Goal:** every core system of [03-CoreSystems.md](03-CoreSystems.md), with tests.
+
+| ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
+|---|---|---|---|
+| M1.1 | **Base and asserts.** `Core/Base.h` (`Scope`, `Ref`, `WeakRef`, `BIT`, `ENG_DEFINE_ENUM_FLAG_OPERATORS`, platform and config macros); `Core/Assert.h` (`ENG_CORE_ASSERT`, `ENG_CORE_VERIFY`, `ENG_CORE_ASSERT_NOT_REACHED`, `ENG_DEBUGBREAK`). | Asserts compile out in Dist; `VERIFY` stays in Dist. | `Log: verify aborts in subprocess` |
+| M1.2 | **Logging.** `Core/Log.h/.cpp`: Core and Script loggers, tagged macros, all four sinks, `LogRecord`. | Records reach console, file, ring buffer and error counter. | `Log: ring buffer sequence and cursor`, `Log: error counter counts per tag`, `Log: tagged macros set tag` |
+| M1.3 | **Test fixtures.** `TestEnvironment` (with its failed-assertion listener), `FakeClock` and the test utilities ([13-Testing.md §13.2](13-Testing.md)). | An unexpected error log fails a test; `ExpectLogError` counts are enforced. | `Testing: expected log errors are enforced` |
+| M1.4 | **UUID and Result.** `Core/UUID.h`, `Core/Result.h`, `ErrorCode` enum. | — | `Core: UUID generates unique values`, `Core: UUID hex round-trip`, `Core: Result carries value or error` |
+| M1.5 | **Application model.** Events (all types in §3.5), `EventDispatcher`, `Layer`, `LayerStack`, `Application` loop with the main-thread queue. | — | `Core: event dispatch stops at handled`, `Core: layer stack attach and detach order`, `Core: main thread queue preserves submission order` |
+| M1.6 | **Windows.** `Window` interface, `GlfwWindow`, `HeadlessWindow`. `EngineRuntime --size 800x600` opens an empty window. | Manual check on each OS: the window opens, resizes and closes cleanly; content scale is reported on a high-DPI display. | — |
+| M1.7 | **Input.** `InputState`, `InputCollector`, `Input::Inject`, input actions. | — | `Core: input pressed and released edges`, `Core: injected input equals real input`, `Core: input actions map keys buttons and axes` |
+| M1.8 | **Time.** `Timestep`, `Timer`, `IClock`, `SteadyClock`, `TimeState`, deterministic mode. | — | `Core: timestep clamps and scales` |
+| M1.9 | **Threads and allocator.** `ThreadPool`, `LinearAllocator`. | — | `Core: thread pool runs all tasks`, `Core: thread pool captures task exceptions`, `Core: linear allocator reset and growth` |
+| M1.10 | **File system.** `FileSystem` (atomic writes) and `VirtualFileSystem` (mounts and path validation). | — | `FileSystem: atomic write replaces file`, `FileSystem: interrupted write keeps old file`, `FileSystem: vfs resolves mount points`, `FileSystem: vfs rejects escaping paths` |
+| M1.11 | **Pak archive.** `PakArchive` reader and `PakWriter` (the writer lives in `Engine` so tests can use it; the exporter uses it later). | — | `FileSystem: pak round-trip`, `FileSystem: pak detects corruption`, `FileSystem: pak output is deterministic` |
+| M1.12 | **File watcher.** `FileWatcher` (polling, debounce, ignores). | — | `FileSystem: watcher debounces changes` |
+| M1.13 | **Crash handler.** Writes `Logs/crash-<timestamp>.txt` with a stack trace. | Manual check: a forced null dereference in a Debug build (`EngineRuntime --crash-test`) writes the file on each OS. | — |
+| M1.14 | **Reflection and serialization core.** `FieldType`, `FieldFlags`, `ComponentDescriptor`, `ComponentRegistry` (no components yet; tests register a test component), JSON helpers, `BinaryStream`, migration framework. | — | `Reflection: every field type round-trips through JSON`, `Reflection: field set validates types`, `Reflection: field set clamps to range`, `Reflection: enum fields accept names only`, `Serialization: binary stream round-trip` |
+
+### M2 — Vulkan/NVRHI bring-up (M)
+
+**Goal:** a validated device, swapchain and shader pipeline on all three OSes, plus the GPU test harness. **This milestone ends with the NVRHI-on-MoltenVK go/no-go decision** ([17-OpenQuestions.md](17-OpenQuestions.md) R1).
+
+| ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
+|---|---|---|---|
+| M2.1 | **Device.** `GraphicsDevice`: instance, physical device choice, logical device, NVRHI device and validation layer, debug messenger → `Vulkan` log tag. | Device creation fails with a readable list of missing features when a required one is absent. | `Renderer: headless device creation` |
+| M2.2 | **Swapchain.** Swapchain, VSync modes, 2 frames in flight, resize and out-of-date handling. | Manual check on Windows and Linux: resizing for 30 s produces no validation errors or crashes. | — |
+| M2.3 | **macOS.** Portability enumeration and the portability-subset path; MoltenVK runs. | Manual check on Apple Silicon: clear colour + triangle in a window, validation clean. **Go/no-go recorded in the PR.** | `Renderer: headless device creation` (on the macOS job when a device is present) |
+| M2.4 | **Shaders.** ShaderMake integration (`cmake/Shaders.cmake`, `Shaders.cfg`), the single binding-offset CMake variable shared by ShaderMake flags and `VulkanBindingOffsets`, `ShaderLibrary`. | Changing a shader rebuilds only that shader. | `ShaderLibrary: every Shaders.cfg entry resolves`, `ShaderInterop: layouts` |
+| M2.5 | **Projections and winding.** `Math::PerspectiveReversedZ` and `Math::OrthographicReversedZ`; a triangle and a textured quad drawn in a GPU test. | — | `Math: reversed-Z projections`, `Renderer: clip-space orientation and winding` |
+| M2.6 | **Golden harness.** Headless capture, PNG writer (stb_image_write), `ImageCompare`, `GpuTestContext`, `--update-goldens`, `manifest.json`. | Deliberately changing the clear colour fails the golden with a diff image in `test-results`. | `Testing: image compare thresholds` |
+| M2.7 | **CI GPU job.** Gpu tests run on lavapipe in the `linux-gcc` job. | CI green, Gpu label executed. | all of the above |
+
+### M3 — ECS and scene (M)
+
+**Goal:** the complete data model of [05-ECS-Scene.md](05-ECS-Scene.md), serialized and tested. Runtime behaviour of physics, audio and scripts arrives later; their components exist here as data.
+
+| ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
+|---|---|---|---|
+| M3.1 | **Scene and entities.** `Scene`, `Entity`, the UUID map, `FindEntityByUUID/Name`, `FindEntitiesByTag`. | — | `Scene: create entity has required components`, `Scene: find by uuid name and tag` |
+| M3.2 | **Components.** All component structs of §5.2 with reflection, `RegisterEngineComponents()`, `GetTestValues()`. | — | `Reflection: every component is registered`, `Reflection: test values change every field` |
+| M3.3 | **Hierarchy.** `SetParent`, cycle rejection, `TransformSystem`. | — | `Scene: reparent keeps world transform`, `Scene: reparent rejects cycles`, `Scene: transform propagation` |
+| M3.4 | **Destroy semantics.** Immediate in edit mode; deferred queue and flush in runtime. | — | `Scene: deferred destroy invalidates entity immediately`, `Scene: destroy removes descendants`, `Scene: destroy twice is a no-op` |
+| M3.5 | **Copy and duplicate.** `Scene::Copy`, `DuplicateEntity` with `EntityRef` remapping. | — | `Scene: copy is deep and equal`, `Scene: duplicate remaps internal entity refs` |
+| M3.6 | **Scene serializer.** Defaults omitted, unknown fields preserved, migrations, error handling. | — | `Serialization: every component round-trips`, `Serialization: default fields are omitted`, `Serialization: unknown fields are preserved`, `Serialization: migrations run in order`, `Serialization: malformed json returns error` |
+| M3.7 | **Fuzz corpus.** `Tools/generate_fuzz_corpus.py` and the committed corpus. | Runs clean under ASan in CI. | `Serialization: fuzz corpus never crashes` |
+| M3.8 | **Runtime update skeleton.** `OnRuntimeStart/Stop` and `OnUpdateRuntime` with the ordered stages of §5.8, with empty stage bodies for scripts, physics and audio (filled in by M11–M13). | Stage order is asserted by an internal C++ hook test that records stage names. | `Scene: inactive entities receive no updates` (C++ stage-hook variant; the script variant is added in M11) |
+
+### M4 — Asset system (M)
+
+**Goal:** handles, `.meta` files, both managers, cache, importers and hot reload ([04-AssetSystem.md](04-AssetSystem.md)).
+
+From M4.3 on, the `[Editor]` asset tests need `HeadlessEditorFixture`. M4.3 introduces a minimal headless `EditorApplication`: no UI and no RPC, just project open and the asset manager. M9 extends it into the full editor, and M10 adds RPC. Until M10, these tests call `EditorAssetManager` methods directly (e.g. `Refresh()`, the function behind `asset.refresh`).
+
+| ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
+|---|---|---|---|
+| M4.1 | **Asset core.** `AssetHandle`, `AssetType`, `AssetMetadata`, `AssetManagerBase`, error assets, `BuiltinAssets.h` with the CPU-side generation of primitive meshes. | — | `Asset: missing handle resolves to error asset`, `Asset: type mismatch returns null`, `Asset: builtin handles are fixed` |
+| M4.2 | **Runtime manager.** `RuntimeAssetManager` over paks. | — | `Asset: runtime manager loads from pak` |
+| M4.3 | **Editor manager.** Minimal headless `EditorApplication` + `HeadlessEditorFixture` (without RPC); `EditorAssetManager` scan, `.meta` create and read, rename tracking, orphan detection, `Refresh()`. | — | `Asset: meta file created for new source`, `Asset: handle survives rename`, `Asset: orphaned meta is reported` |
+| M4.4 | **Derived-data cache.** Cache keys, atomic writes, corruption handling. | — | `Asset: derived data cache hit miss and corruption` |
+| M4.5 | **Texture importer.** RGBA8/RGBA16F, linear-space mips, GPU upload. | — | `Asset: texture mips are correct` |
+| M4.6 | **glTF importer.** Meshes, materials, textures, prefab hierarchy; mikktspace; meshoptimizer. Includes `Tests/Data/glTF/expected.json`. | All 7 sample models import without errors. | `Asset: gltf import of sample models`, `Asset: gltf generates missing tangents` |
+| M4.7 | **Material asset.** `.mat` load and save, defaults, validation. | — | `Asset: hot reload swaps contents in place` (with a `.mat` file) |
+| M4.8 | **Script importer.** Syntax check in a scratch Lua state; `Properties` schema extraction. | — | `Asset: script import extracts properties` |
+| M4.9 | **Font importer.** SDF atlas generation. | — | `Asset: font import builds sdf atlas` |
+| M4.10 | **Audio importer.** Decode validation and metadata (duration, channels, sample rate). | — | `Asset: audio import records metadata` |
+| M4.11 | **Hot reload.** In-place reload through `FileWatcher` and the dependency graph. | — | `Asset: hot reload swaps contents in place` |
+
+### M5 — Forward+ PBR (L)
+
+**Goal:** lit, shaded meshes through the pass list of [06-Renderer.md §6.6](06-Renderer.md), passes 2–7, with a temporary tonemap.
+
+| ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
+|---|---|---|---|
+| M5.1 | **GPU resources.** Mesh and material GPU resources, upload context, `PipelineCache`, `RenderTargetPool`. | — | `ShaderLibrary: every Shaders.cfg entry resolves`, `ShaderInterop: layouts` |
+| M5.2 | **Render scene.** `RenderScene` and `Scene::BuildRenderScene`; CPU frustum culling; sorting; automatic instancing; `RendererStats`. | — | `Renderer: instancing batches identical draws`, `Renderer: frustum culling` |
+| M5.3 | **Prepass.** Depth/normal prepass (reversed-Z, octahedral normals). | — | `Renderer: every pass runs validation clean` (passes implemented so far) |
+| M5.4 | **Light culling.** Clustered light culling compute pass. | A debug test with 1,024 point lights shows the correct per-cluster light counts against a CPU reference. | `Renderer: every pass runs validation clean`, `Clusters: overflow` |
+| M5.5 | **Opaque lighting.** Forward opaque pass: BRDF with multiscatter, directional, point and spot lights, Lit/Unlit, alpha mask. | — | `Renderer: golden materials`, `Renderer: mirrored mesh` |
+| M5.6 | **Transparency.** Transparent pass with back-to-front sorting. | — | `Renderer: golden transparency` |
+| M5.7 | **Temporary output.** Linear-clamp tonemap and sRGB encode (replaced in M8); runtime blit to the swapchain. | Manual check: `EngineRuntime --demo-scene` (Debug only, removed in M15) shows lit glTF models on all three OSes. | all M5 tests |
+
+### M6 — IBL (M)
+
+| ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
+|---|---|---|---|
+| M6.1 | **HDRI loading.** HDRI importer for `.hdr` (stb) and `.exr` (tinyexr), with luminance clamp. | Both test HDRIs import. | — |
+| M6.2 | **Equirect to cube.** Equirectangular → 1024² cube with a mip chain (compute). | — | `IBL: equirect mapping`, `Math: cube face basis` |
+| M6.3 | **Diffuse SH.** SH9 projection with Hanning windowing. | — | `IBL: constant environment` (SH half) |
+| M6.4 | **Specular prefilter.** GGX prefilter with filtered importance sampling (6 mips). | — | `IBL: constant environment` |
+| M6.5 | **BRDF LUT.** DFG LUT generated at startup. | — | `IBL: BRDF LUT` |
+| M6.6 | **Shading and skybox.** IBL in the forward pass; skybox pass with blur and rotation; `EnvironmentMap` derived data. | — | `Renderer: golden ibl` |
+
+### M7 — Shadows (M)
+
+| ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
+|---|---|---|---|
+| M7.1 | **Cascades.** CSM splits, bounding-sphere fit, texel snapping, caster extension of 100 m towards the light ([06-Renderer.md §6.8](06-Renderer.md)). | — | `Shadows: stabilisation` |
+| M7.2 | **PCSS.** Blocker search, penumbra estimate and PCF; the LOW 3×3 PCF variant. | — | `Renderer: golden shadows`, `Shadows: contact hardening` |
+| M7.3 | **Cascade transitions.** Blend band with dithering; distance fade. | No visible seam in the `Renderer_Shadows` golden (reviewed image). | `Renderer: golden shadows` |
+| M7.4 | **Spot shadows.** Spot shadow atlas with tile allocation. | — | `Renderer: every pass runs validation clean` |
+| M7.5 | **Point shadows.** Point cube shadows, 6 passes each, up to 4 lights. | — | `Renderer: every pass runs validation clean`, `Shadows: point light 6 faces` |
+| M7.6 | **Shadow quality presets.** The shadow parts of the presets. | — | `Renderer: golden quality presets` (shadow differences visible) |
+
+### M8 — Post-processing (M)
+
+| ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
+|---|---|---|---|
+| M8.1 | **GTAO.** Depth MIP prefilter, main pass, spatial denoise, bilateral upsample, multi-bounce, specular occlusion. | — | `Renderer: golden gtao`, `GTAO: flat plane`, `GTAO: corner` |
+| M8.2 | **Bloom.** Dual-filter bloom with Karis average. | — | `FeatureTest: goldens` (`Cam_Bloom`, added in M11) — until then, `Renderer: golden materials` (emissive spheres) |
+| M8.3 | **Exposure.** Histogram auto exposure and manual exposure. | Exposure converges as specified in [06-Renderer.md §6.18](06-Renderer.md). | `Exposure: adaptation`, `Renderer: every pass runs validation clean` |
+| M8.4 | **Tonemapping.** ACES, AgX, Khronos Neutral and Linear; sRGB OETF; vignette. | — | `Renderer: golden tonemappers`, `Tonemap: reference values` |
+| M8.5 | **FXAA.** FXAA 3.11. | — | `Renderer: golden quality presets` |
+| M8.6 | **Debug views, presets and timings.** All debug views, final quality presets, per-pass GPU timers in `RendererStats`. | — | `Renderer: golden debug views`, `Renderer: golden quality presets`, `Renderer: golden coverage`, `Renderer: every pass runs validation clean` |
+
+### M9 — Editor (L)
+
+| ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
+|---|---|---|---|
+| M9.1 | **ImGui backend.** ImGui + GLFW backend + in-house `ImGuiRendererNvrhi`; dockspace with the default layout; theme. | Manual check: the editor opens on all three OSes with a docked layout and correct high-DPI scaling. | — |
+| M9.2 | **Commands and undo.** `EditorContext`, `EditorCommand` types, `UndoStack`, `CompositeCommand`, merging. | — | `Editor: every command undoes and redoes exactly`, `Editor: random command sequences undo to start`, `Editor: continuous gizmo drag merges into one undo step` |
+| M9.3 | **Hierarchy and inspector.** Hierarchy panel and inspector (reflection-driven, with the custom widgets of §10.3). | Manual check: every component can be added, edited and removed through the UI, and Ctrl+Z works. | — |
+| M9.4 | **Content browser.** Create, rename, move and delete (to trash); thumbnails; import by drag-drop. | Manual check on each OS. | `Asset: handle survives rename` |
+| M9.5 | **Viewport.** Editor camera (fly, orbit, pan, focus), viewport panel, ImGuizmo with snapping. | Manual check. | — |
+| M9.6 | **Editor rendering.** Entity ID pass and picking, selection outline, grid, icons, collider/light debug draw. | — | `Picking` |
+| M9.7 | **Play mode.** Play, pause, step and stop with scene isolation. | — | `Editor: play stop leaves edit scene unchanged` (without physics and scripts until M11/M12) |
+| M9.8 | **Projects.** Project launcher, new, open and save; the project skeleton of §10.2; project settings panel; console; stats panel. | `EngineEditor --new-project /tmp/P --name P` creates the exact skeleton. | `Editor: unsaved quit is refused without force` |
+| M9.9 | **Autosave.** Autosave and crash recovery. | — | `Editor: autosave and recovery` |
+| M9.10 | **Human acceptance.** A static scene built from the imported DamagedHelmet + an HDRI + lights, saved and reloaded. | Manual check: a human builds the scene in under 10 minutes using only the UI; screenshot attached. | all Editor tests |
+
+### M10 — Agent control (L)
+
+| ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
+|---|---|---|---|
+| M10.1 | **Server.** `RpcServer` (cpp-httplib, 127.0.0.1 only, bearer token, Host check, `rpc.json`), main-thread queue with 8 ms frame slicing. | — | `Rpc: transport rejects missing token`, `Rpc: transport handles concurrent clients`, `Rpc: long requests are frame sliced` |
+| M10.2 | **Registry and test client.** `CommandRegistry`, `SchemaBuilder`, error codes, in-process `RpcDispatcher`; `RpcTestClient` and the fixture's `GetRpc()`. | — | `Rpc: schemas match registry` |
+| M10.3 | **Core namespaces.** Handlers for `engine.*`, `editor.*`, `project.*`, `selection.*`. | — | `Rpc: <method> succeeds` and `Rpc: <method> rejects invalid params` for each of these methods |
+| M10.4 | **Scene editing namespaces.** Handlers for `scene.*`, `entity.*`, `component.*`. | — | both `Rpc:` tests for each method; `Rpc: mutations are undoable`, `Rpc: play context writes are not undoable` |
+| M10.5 | **Assets.** Handlers for `asset.*`; jobs (`job.*`). | — | both `Rpc:` tests for each method |
+| M10.6 | **Play, input and observation.** Handlers for `play.*`, `input.*`, `viewport.*`, `log.*`, `events.*`, `stats.*`. | — | both `Rpc:` tests for each method |
+| M10.7 | **Batch.** `batch` with atomic rollback and `$ref`. | — | `Rpc: batch atomic rollback`, `Rpc: batch ref substitution` |
+| M10.8 | **CLI.** `enginectl` CLI: discovery, raw call, generated subcommands, convenience commands (`start`, `stop`, `new`, `logs`, `screenshot`), exit codes. | — | `Enginectl: argument parsing maps to requests`, `Enginectl: exit codes` |
+| M10.9 | **MCP.** `enginectl mcp`: tools/list, tools/call, image content, resources, auto-launch. | Manual check: an MCP client (e.g. Claude Code with an `.mcp.json` entry) lists the tools and creates an entity. | `Enginectl: mcp tools list matches registry`, `Enginectl: mcp call round trip` |
+| M10.10 | **Batch files, activity panel, docs.** `--run-batch`; Agent Activity panel; `--generate-docs` producing `Docs/AgentCommands.md`. | — | — |
+| M10.11 | **Coverage gate and demo.** RPC coverage gate switched on. **Demo:** an agent builds the M9.10 scene using only `enginectl` in a headless editor and shows screenshots. | Demo transcript attached to the PR. | the RPC coverage gate (`EngineEditorTests` exit code) |
+
+### M11 — Scripting (L)
+
+| ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
+|---|---|---|---|
+| M11.1 | **VM.** `ScriptEngine` with the sandbox, watchdog hook, allocator with limits, `print` redirect. | — | `Scripting: sandbox`, `Scripting: watchdog`, `Scripting: memory limit` |
+| M11.2 | **API registry.** `ScriptApiRegistry`, registration of every binding, coverage counting and the report. | — | `Scripting: api registry entries are documented` |
+| M11.3 | **Script instances.** `ScriptComponent` instances: class model, typed properties, inspector property editing. | — | `Scripting: property schema`, `Scripting: property values are typed` |
+| M11.4 | **Lifecycle.** All callbacks, error faulting, `OnEnable`/`OnDisable`. | — | `Scripting: lifecycle order`, `Scripting: error faults instance and game continues`, `Scene: runtime update order`, `Scene: entities created during update start next frame`, `Scene: inactive entities receive no updates` |
+| M11.5 | **Value types and entities.** Bindings for math (`Vec*`, `Quat`, `Math`, `Random`), `Entity` and component proxies with reflected fields and the `Transform`/`Camera`/`Mesh`/`MaterialInstance` methods. | — | `Scripting: proxies`, `Scripting: vector semantics` |
+| M11.6 | **Engine modules.** Bindings for `Scene` (except `Instantiate`, added in M14), `Assets`, `Input`, `Time`, `Debug`, `Log`, `Application`, `Storage`, `Renderer`, coroutines, and `require` through the VFS. | — | `Scripting: coroutines`, `Scripting: require resolves through vfs` |
+| M11.7 | **Hot reload.** In-place class patching with state retention. | — | `Scripting: hot reload` |
+| M11.8 | **Test runner.** `Test` module, `*.test.lua` runner, `--run-tests`, JUnit, `--coverage-report`, `--coverage`; `test.*` RPC. | — | both `Rpc:` tests for `test.list` and `test.run` |
+| M11.9 | **Script commands and docs.** `script.*` RPC and `lua.eval`; LuaLS stubs and `Docs/ScriptingAPI.md` generation; script templates. | — | both `Rpc:` tests for each `script.*` method and `lua.eval` |
+| M11.10 | **FeatureTest project.** Created with every zone that has working systems (all except Physics, Audio and prefab/UI parts); Lua test files for every module bound so far; script-API coverage gate on in CI. | The FeatureTest runner passes with `--coverage`. | `FeatureTest: every component present with non-default fields` (physics, audio and UI components present as data), `FeatureTest: scene round-trips`, `FeatureTest: goldens`, `Editor: play stop leaves edit scene unchanged` (now with scripts) |
+
+### M12 — Physics (M)
+
+| ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
+|---|---|---|---|
+| M12.1 | **Physics system.** `PhysicsSystem` init/shutdown, layers from project settings, layer filters. | — | `Physics: layer mapping` |
+| M12.2 | **Bodies and shapes.** Shape factory for every collider, compound shapes, implicit static bodies, body settings. | — | `Physics: shape dimensions`, `Physics: collider without rigidbody is static`, `Physics: non convex mesh on dynamic body is rejected` |
+| M12.3 | **ECS sync.** Push, step and pull; kinematic moves; teleports; body recreation on change. | — | `Physics: falling box`, `Physics: force modes`, `Physics: kinematic push`, `Physics: teleport`, `Physics: runtime change` |
+| M12.4 | **Contacts.** `ContactListener` queue, pair refcounts, main-thread dispatch to scripts. | — | `Physics: contact pairing`, `Physics: triggers report enter and exit`, `Physics: destroyed entity contacts are skipped` |
+| M12.5 | **Character controller.** `CharacterVirtual` integration. | — | `Physics: character` |
+| M12.6 | **Queries.** Raycast, sphere cast and overlaps. | — | `Physics: queries` |
+| M12.7 | **Lua bindings.** `Physics`, `RigidBody` and `CharacterController`. | — | FeatureTest `Physics.test.lua`, `RigidBody.test.lua`, `CharacterController.test.lua`, `Collisions.test.lua` pass |
+| M12.8 | **Editor and FeatureTest.** Collider debug draw, `component.fitCollider`, physics settings UI; FeatureTest Physics zone complete. | — | `FeatureTest: goldens`, coverage gates |
+
+### M13 — Audio (S)
+
+| ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
+|---|---|---|---|
+| M13.1 | **Audio engine.** `AudioEngine` with VFS callbacks, groups and the null backend. | — | `Audio: headless init`, `Audio: volume and groups` |
+| M13.2 | **Sources and listener.** `AudioSourceInstance`, the listener and spatial updates. | — | `Audio: play produces signal`, `Audio: pause/resume`, `Audio: spatial attenuation`, `Audio: formats`, `Audio: missing clip` |
+| M13.3 | **One-shots.** The one-shot pool. | — | `Audio: one-shot stealing` |
+| M13.4 | **Lua and editor.** `Audio` and `AudioSource` bindings; editor clip preview; FeatureTest Audio zone. | Manual check: the clip preview plays on each OS. | FeatureTest `Audio.test.lua`; coverage gates |
+
+### M14 — Prefabs and UI (M)
+
+| ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
+|---|---|---|---|
+| M14.1 | **Prefab instantiation.** Prefab assets, instantiate, reference remap. | — | `Prefab: instantiate assigns fresh uuids`, `Prefab: instantiate remaps internal refs`, `Prefab: runtime instantiate calls OnCreate after subtree exists` |
+| M14.2 | **Overrides.** Override tracking and propagation. | — | `Prefab: overrides are tracked`, `Prefab: propagation updates non-overridden fields`, `Prefab: propagation adds and removes components and entities` |
+| M14.3 | **Prefab operations.** Apply, revert and unpack; nested-prefab unpack on create; `prefab.*` RPC; `Scene.Instantiate` Lua. | — | `Prefab: apply revert and unpack`, `Prefab: nested instances are unpacked on create`, both `Rpc:` tests for each `prefab.*` method, FeatureTest `Prefab.test.lua` |
+| M14.4 | **Text rendering.** `OverlayRenderer`, `TextComponent` screen and world rendering. | — | `Text: layout` |
+| M14.5 | **UI module.** `UI.*` Lua module; FeatureTest UI zone. | — | FeatureTest `UI.test.lua`; `FeatureTest: goldens` (`Cam_Text`); coverage gates |
+
+### M15 — Export (M)
+
+| ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
+|---|---|---|---|
+| M15.1 | **Validation.** `export.validate`. | — | `Export: validate reports missing assets`, both `Rpc:` tests for `export.validate` |
+| M15.2 | **Cooking.** Dependency collection, cookers per asset type, deterministic pak, `Engine.pak` build step. | — | `Export: pak is byte identical across runs` |
+| M15.3 | **Runtime startup.** `game.json`, pak mounting, native error dialogs D10–D13, the runtime CLI, exit codes of [01-Architecture.md §1.9.3](01-Architecture.md). Remove `--demo-scene`. | Manual check: a missing pak shows dialog D11 and exits with code 3 on each OS. | — |
+| M15.4 | **Platform layouts.** Windows folder with the VC++ runtime DLLs; macOS `.app` with MoltenVK and ad-hoc signing; Linux folder with RPATH and `run.sh`. | — | `Export: macos bundle layout` |
+| M15.5 | **Smoke test and job.** Smoke-test mode in the runtime; the `export.build` job. | — | `Export: feature test smoke test passes`, both `Rpc:` tests for `export.build` |
+| M15.6 | **Strip check.** `check_dist_symbols.py` made real and run in CI on all OSes. | — | `Export: dist runtime has no editor symbols` |
+| M15.7 | **First sample.** `Tests/Projects/Samples/Breakout` (a small hand-written sample game with 3 tests). | — | `Export: sample games smoke test passes` |
+
+### M16 — Hardening (M)
+
+| ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
+|---|---|---|---|
+| M16.1 | **Coverage audit.** Every test listed in [13-Testing.md §13.3](13-Testing.md) exists and passes. | A script (`Tools/ci/check_test_list.py`) compares the test names in the spec with the names doctest reports (`--list-test-cases`) and fails on any difference; it runs in CI. | all |
+| M16.2 | **Fuzzing.** Fuzzers `SceneFuzzer` and `JsonRpcFuzzer`; the nightly fuzz job. | 10 minutes of fuzzing without crashes. | — |
+| M16.3 | **TSan.** The TSan preset and nightly job. | Clean on `Unit` and `Editor`. | — |
+| M16.4 | **Performance.** `--benchmark`, `perf.json`, `compare_perf.py`; meet the targets of [13-Testing.md §13.9](13-Testing.md). | p95 ≤ 16.6 ms on both reference GPUs. | — |
+| M16.5 | **Documentation.** `Docs/AgentGuide.md` hand-written parts complete; every skill marked `status: active`. | A fresh agent session can follow `drive-editor` without errors. | — |
+| M16.6 | **Bug burn-down.** Zero open P0/P1 issues. | Issue tracker query attached. | all |
+
+### M17 — Agent acceptance: Tetris (S)
+
+| ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
+|---|---|---|---|
+| M17.1 | **Tetris by an agent.** A fresh agent session is given only "build me a Tetris game" plus `AGENTS.md` and the skills. Using only `enginectl`/MCP, it builds a playable Tetris: movement, rotation with SRS wall kicks, line clears, scoring, levels, game over, high score and sound. | No human intervention. The transcript is archived in `Docs/Acceptance/Tetris/`. At least 3 passing game tests. | the project's own `*.test.lua` |
+| M17.2 | **Export Tetris.** Export it on the host OS and pass the smoke test; repeat the export on the other two OSes from the same project. | Executables run on Windows, macOS and Ubuntu (manual check: a human plays one round on each). | `Export: sample games smoke test passes` (Tetris added to `Samples/`) |
+| M17.3 | **Generality check.** Repeat M17.1 for a physics game ("marble-maze tilt game"). | Same criteria as M17.1. | its own tests |
+| M17.4 | **Release candidate.** Tag `v1.0.0-rc1`. | All CI and nightly jobs green for 3 consecutive nights. | all |
+
+## 16.4 Cross-cutting rules (every milestone)
+
+- `AGENTS.md` and the skills are updated in the same PR as the code they describe.
+- Code review (the `code-review` skill checklist) runs before every commit.
+- The spec documents stay current: a deviation means a spec change in the same PR.
+- Tests named in this plan must exist with exactly those names. New tests are added to [13-Testing.md §13.3](13-Testing.md) in the same PR.
