@@ -106,7 +106,7 @@ This chapter is the build contract. A developer who follows it exactly gets a tr
 │   ├── Projects/Samples/      # Small sample games used as integration tests
 │   └── Goldens/               # Reference images (PNG) for render tests + manifest.json
 ├── Docs/
-│   ├── design/                # This specification (moved here from docs/design in M0)
+│   ├── design/                # This specification (moved here from the old lower-case docs/ in M0)
 │   ├── ThirdParty.md          # One section per dependency: version, license, why (§2.3.4)
 │   ├── ScriptingAPI.md        # Generated from the binding registry
 │   ├── AgentCommands.md       # Generated from the RPC command registry
@@ -115,7 +115,7 @@ This chapter is the build contract. A developer who follows it exactly gets a tr
 └── .github/workflows/         # ci.yml, nightly.yml
 ```
 
-The spec currently lives in `docs/design/` (lower case). macOS and Windows file systems are case-insensitive, so the move to `Docs/design/` in M0 is done in two steps: `git mv docs Docs_tmp && git mv Docs_tmp Docs`.
+The spec used to live in the lower-case `docs/design/` folder. macOS and Windows file systems are case-insensitive, so the move to `Docs/design/` in M0 was done in two steps: `git mv docs Docs_tmp && git mv Docs_tmp Docs`. **Done.**
 
 ### 2.1.1 File and folder rules
 

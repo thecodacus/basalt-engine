@@ -1,0 +1,138 @@
+# Basalt code style, docs/design/14-CodeStyle.md section 14.6.1.
+# Targets clang-format 18. This chapter wins over the tool; when a rule here
+# and the tool disagree, fix the tool configuration in the same PR.
+Language: Cpp
+Standard: c++20
+
+# Indentation: tabs (Hazel .editorconfig), width 4
+UseTab: ForContinuationAndIndentation
+IndentWidth: 4
+TabWidth: 4
+ContinuationIndentWidth: 4
+ConstructorInitializerIndentWidth: 4
+AccessModifierOffset: -4
+NamespaceIndentation: All
+IndentCaseLabels: true
+IndentCaseBlocks: false
+IndentGotoLabels: false
+IndentPPDirectives: None
+IndentWrappedFunctionNames: false
+IndentRequiresClause: true
+IndentExternBlock: NoIndent
+LambdaBodyIndentation: Signature
+
+# Braces: Allman
+BreakBeforeBraces: Allman
+InsertBraces: false
+RemoveBracesLLVM: false
+
+# Line length and wrapping
+ColumnLimit: 140
+AlignAfterOpenBracket: DontAlign
+AllowAllArgumentsOnNextLine: true
+AllowAllParametersOfDeclarationOnNextLine: true
+BinPackArguments: true
+BinPackParameters: true
+BreakBeforeBinaryOperators: None
+BreakBeforeTernaryOperators: true
+BreakStringLiterals: false
+BreakConstructorInitializers: BeforeColon
+PackConstructorInitializers: CurrentLine
+BreakInheritanceList: BeforeColon
+AlwaysBreakTemplateDeclarations: Yes
+AlwaysBreakAfterReturnType: None
+PenaltyReturnTypeOnItsOwnLine: 1000
+RequiresClausePosition: OwnLine
+
+# Short forms
+AllowShortBlocksOnASingleLine: Empty
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortEnumsOnASingleLine: true
+AllowShortFunctionsOnASingleLine: InlineOnly
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLambdasOnASingleLine: All
+AllowShortLoopsOnASingleLine: false
+
+# Alignment
+AlignArrayOfStructures: Left
+AlignConsecutiveAssignments: None
+AlignConsecutiveBitFields: None
+AlignConsecutiveDeclarations: None
+AlignConsecutiveMacros: None
+AlignEscapedNewlines: Left
+AlignOperands: DontAlign
+AlignTrailingComments:
+  Kind: Always
+  OverEmptyLines: 0
+
+# Pointers and references attach to the type
+DerivePointerAlignment: false
+PointerAlignment: Left
+ReferenceAlignment: Pointer
+QualifierAlignment: Leave
+
+# Spacing
+Cpp11BracedListStyle: false
+SpaceAfterCStyleCast: false
+SpaceAfterLogicalNot: false
+SpaceAfterTemplateKeyword: false
+SpaceAroundPointerQualifiers: Default
+SpaceBeforeAssignmentOperators: true
+SpaceBeforeCaseColon: false
+SpaceBeforeCpp11BracedList: false
+SpaceBeforeCtorInitializerColon: true
+SpaceBeforeInheritanceColon: true
+SpaceBeforeParens: ControlStatements
+SpaceBeforeRangeBasedForLoopColon: true
+SpaceBeforeSquareBrackets: false
+SpaceInEmptyBlock: false
+SpacesBeforeTrailingComments: 1
+SpacesInAngles: Never
+SpacesInContainerLiterals: false
+SpacesInLineCommentPrefix:
+  Minimum: 1
+  Maximum: -1
+SpacesInParens: Never
+SpacesInSquareBrackets: false
+
+# Blank lines
+EmptyLineAfterAccessModifier: Never
+EmptyLineBeforeAccessModifier: LogicalBlock
+KeepEmptyLinesAtTheStartOfBlocks: false
+MaxEmptyLinesToKeep: 1
+SeparateDefinitionBlocks: Leave
+
+# Namespaces and comments
+FixNamespaceComments: false
+CompactNamespaces: false
+ReflowComments: false
+
+# Includes
+SortIncludes: CaseSensitive
+IncludeBlocks: Regroup
+IncludeIsMainRegex: (Tests)?$
+IncludeCategories:
+  # The precompiled header.
+  - Regex: '^"bspch\.h"$'
+    Priority: -1
+  # First-party headers by path.
+  - Regex: '^"(Basalt|Editor|Runtime|Testing|basaltctl)/'
+    Priority: 2
+  # Any other quoted header.
+  - Regex: '^"'
+    Priority: 2
+  # Listed third-party libraries.
+  - Regex: '^<(glm|nvrhi|entt|Jolt|sol|spdlog|fmt|nlohmann|GLFW|imgui|ImGuizmo|httplib|miniaudio|cgltf|stb_|tinyexr|zstd|meshoptimizer|mikktspace|doctest|vulkan|tracy|nfd|lua)'
+    Priority: 3
+  # Any other .h in angle brackets (third-party).
+  - Regex: '^<.*\.h>$'
+    Priority: 3
+  # Standard library.
+  - Regex: '^<'
+    Priority: 4
+SortUsingDeclarations: LexicographicNumeric
+
+# Misc
+InsertNewlineAtEOF: true
+KeepEmptyLinesAtEOF: false
+LineEnding: LF

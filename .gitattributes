@@ -1,0 +1,37 @@
+# Basalt line endings and binary files, docs/design/14-CodeStyle.md section 14.6.4.
+# No Git LFS in 1.0: the largest committed files are the 1K test HDRIs and the
+# glTF samples, each under 5 MB.
+
+* text=auto eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+*.bsproj text eol=lf
+*.scene text eol=lf
+*.prefab text eol=lf
+*.mat text eol=lf
+*.meta text eol=lf
+*.lua text eol=lf
+*.hlsl text eol=lf
+*.hlsli text eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.tga binary
+*.bmp binary
+*.hdr binary
+*.exr binary
+*.glb binary
+*.bin binary
+*.wav binary
+*.ogg binary
+*.mp3 binary
+*.flac binary
+*.ttf binary
+*.otf binary
+*.ico binary
+*.icns binary
+*.pak binary
+*.spv binary

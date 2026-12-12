@@ -1,0 +1,29 @@
+# Basalt ignore rules, docs/design/14-CodeStyle.md section 14.6.5.
+
+# Build directories (one per preset) and IDE output.
+/build/
+/out/
+/.vs/
+/.vscode/
+/.idea/
+*.user
+
+# Per-developer preset overrides.
+/CMakeUserPresets.json
+
+# macOS Finder metadata.
+.DS_Store
+
+# Exported compile commands.
+compile_commands.json
+
+# Game-project state. These are also generated into every new project's
+# own .gitignore by the editor.
+/Tests/Projects/**/Cache/
+/Tests/Projects/**/Build/
+/Tests/Projects/**/.basalt/
+
+# Written by Tools/update_goldens.sh; the goldens themselves are committed.
+/Tests/Goldens/CHANGES.md
+
+__pycache__/

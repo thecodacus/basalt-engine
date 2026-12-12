@@ -11,7 +11,7 @@
   2. its acceptance criteria are demonstrated (in the PR description, with screenshots or logs where relevant);
   3. the listed tests exist with exactly the names in [13-Testing.md §13.3](13-Testing.md) and pass in CI.
 - **Manual checks are written down.** Where a task lists a manual check, the PR records who ran it, on which OS, and the result.
-- **Done also means documented.** Tasks that change workflows also update `AGENTS.md` and the skills ([15-AgentsAndSkills.md](15-AgentsAndSkills.md)), and every task keeps `docs/design/` accurate.
+- **Done also means documented.** Tasks that change workflows also update `AGENTS.md` and the skills ([15-AgentsAndSkills.md](15-AgentsAndSkills.md)), and every task keeps `Docs/design/` accurate.
 
 ## 16.2 Milestone dependencies
 
@@ -48,7 +48,7 @@ Relative sizes (one engineer): S ≈ up to 1 week, M ≈ 1–2 weeks, L ≈ 3–
 
 | ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
 |---|---|---|---|
-| M0.1 | **Engine name applied.** The name is **Basalt** (Open Question Q1). Replace every placeholder token from [01-Architecture.md §1.8](01-Architecture.md) in `docs/design/` and `DESIGN.md`. | A case-sensitive grep over the spec for every pre-rename placeholder token of §1.8's old table finds none; only the new name's tokens remain. **Done 2026-12-12.** | — (documentation) |
+| M0.1 | **Engine name applied.** The name is **Basalt** (Open Question Q1). Replace every placeholder token from [01-Architecture.md §1.8](01-Architecture.md) in `Docs/design/` and `DESIGN.md`. | A case-sensitive grep over the spec for every pre-rename placeholder token of §1.8's old table finds none; only the new name's tokens remain. **Done 2026-12-12.** | — (documentation) |
 | M0.2 | **Style re-check.** Read Hazel's official naming guide page; record every difference from [14-CodeStyle.md](14-CodeStyle.md) and adopt it there. | The PR lists each checked rule as "same" or "changed". [14-CodeStyle.md](14-CodeStyle.md) and the source note are updated. | — |
 | M0.3 | **Repository skeleton.** Directories per [02-RepoAndBuild.md §2.1](02-RepoAndBuild.md); `.gitignore`, `.gitattributes`, `.editorconfig`, `.clang-format` and `.clang-tidy` with the exact contents of [14-CodeStyle.md §14.6](14-CodeStyle.md); `LICENSE` (MIT, per Q15); `README.md` (build quick start). | Every directory listed in §2.1 exists (empty folders hold a `.gitkeep`); `clang-format --dump-config` loads the file without errors. | — |
 | M0.4 | **CMake skeleton.** Top-level `CMakeLists.txt`, `CMakePresets.json` (every preset of [02-RepoAndBuild.md §2.2.4](02-RepoAndBuild.md); CI uses only those, see [13-Testing.md §13.8.2](13-Testing.md)), `cmake/CompilerOptions.cmake`, `cmake/Platform.cmake`. Empty targets `Basalt`, `BasaltEditorLib`, `BasaltEditor`, `BasaltRuntime`, `basaltctl`, `BasaltTests`, `BasaltEditorTests`, each with one placeholder source file. | `cmake --preset debug && cmake --build --preset debug` succeeds on Windows, macOS and Ubuntu with zero warnings. | — |

@@ -30,22 +30,22 @@ Lua 5.4 game scripts. Games are authored in a standalone editor (BasaltEditor) t
 drive completely through JSON-RPC (`basaltctl` CLI or `basaltctl mcp`). Exported games run on
 BasaltRuntime, which contains no editor code.
 
-The design specification is the source of truth: `DESIGN.md` (index) and `docs/design/*.md`.
+The design specification is the source of truth: `DESIGN.md` (index) and `Docs/design/*.md`.
 Read the chapter for the subsystem you are changing before you change it.
 
 ## 1. Golden rules
 
-1. **The spec is the contract.** If your change contradicts `docs/design/`, update the spec in the
+1. **The spec is the contract.** If your change contradicts `Docs/design/`, update the spec in the
    same PR and say so in the PR description. Never silently diverge.
 2. **Never break the core/editor boundary.** Code under `Basalt/` must not include anything from
    `Editor/`. The editor extends the engine only through its public extension points.
    `python3 Tools/check_includes.py` enforces this.
 3. **Every behaviour change has tests.** New components, Lua API functions and RPC commands must
-   satisfy the coverage gates (docs/design/13-Testing.md §13.6). A change without tests is not done.
-4. **Follow the code style** (docs/design/14-CodeStyle.md). Run clang-format. Do not hand-format.
+   satisfy the coverage gates (Docs/design/13-Testing.md §13.6). A change without tests is not done.
+4. **Follow the code style** (Docs/design/14-CodeStyle.md). Run clang-format. Do not hand-format.
 5. **Don't silence problems.** Never disable a warning, a validation-layer message, a test or a
    coverage gate to get green. Fix the cause. Vulkan validation errors are always bugs.
-6. **No new third-party dependency** without the checklist in docs/design/02-RepoAndBuild.md §2.3.
+6. **No new third-party dependency** without the checklist in Docs/design/02-RepoAndBuild.md §2.3.
 7. **Don't look outside this repository for reference code.** Public documentation (library docs,
    papers) is fine.
 8. **Mutations in the editor go through `EditorCommand`.** UI and RPC alike, so everything is undoable.
@@ -59,7 +59,7 @@ Prerequisites:
 - The LunarG Vulkan SDK, at the version in `Tools/ci/versions.env`. It provides DXC, the
   validation layers and, on macOS, MoltenVK.
 - Windows: Visual Studio 2022 17.10+. macOS: Xcode 15+. Ubuntu 24.04: GCC 13 or Clang 18, plus
-  the packages listed in docs/design/02-RepoAndBuild.md §2.4.
+  the packages listed in Docs/design/02-RepoAndBuild.md §2.4.
 
 Commands:
 
@@ -85,7 +85,7 @@ Common failures:
   (`mesa-vulkan-drivers` on Ubuntu).
 - Golden images are generated only with `Tools/update_goldens.sh` (it uses the CI container).
   Every changed golden must be shown in the PR description with before and after images.
-- Test names are normative: see docs/design/13-Testing.md §13.3. Don't rename listed tests.
+- Test names are normative: see Docs/design/13-Testing.md §13.3. Don't rename listed tests.
 
 ## 4. Before every commit (mandatory)
 
@@ -114,7 +114,7 @@ Common failures:
 | `Tests/Projects/Samples/` | Sample games used as integration tests |
 | `Tests/Goldens/` | Reference images |
 | `Docs/` | Generated references (ScriptingAPI.md, AgentCommands.md) and AgentGuide.md |
-| `docs/design/` | The design specification |
+| `Docs/design/` | The design specification |
 | `.claude/skills/` | Task skills (see below) |
 
 ## 6. Subsystem cheat-sheets
@@ -135,7 +135,7 @@ deferred to the end of the frame. Reference entities by UUID across frames. All 
 reflected; reflection drives serialization, the inspector, Lua, RPC and the coverage tests.
 
 **Renderer** — The renderer never reads the ECS; it consumes a `RenderScene` built by
-`Scene::BuildRenderScene`. The pass list is fixed (docs/design/06-Renderer.md §6.6). Respect the
+`Scene::BuildRenderScene`. The pass list is fixed (Docs/design/06-Renderer.md §6.6). Respect the
 MoltenVK constraints: no geometry/tessellation shaders, no bindless, no 64-bit atomics. Any
 validation error fails tests.
 
@@ -240,10 +240,10 @@ status: active
 - Warning-as-error in first-party code: fix the code. Never lower the warning level.
 - A dependency failed to download: retry once. If it fails again, check `cmake/Dependencies.cmake`
   for a typo in `GIT_TAG`. Never switch a pin to a branch name.
-- Changing a dependency version: follow docs/design/02-RepoAndBuild.md §2.3 (licence check,
+- Changing a dependency version: follow Docs/design/02-RepoAndBuild.md §2.3 (licence check,
   `Docs/ThirdParty.md` entry, full CI run). The `GIT_TAG` is always a full 40-character SHA with
   the release tag in a comment.
-- Linux link errors mentioning X11/Wayland: install the packages from docs/design/02-RepoAndBuild.md §2.4.
+- Linux link errors mentioning X11/Wayland: install the packages from Docs/design/02-RepoAndBuild.md §2.4.
 
 ## Done when
 `cmake --build --preset debug` and `--preset release` both finish with zero warnings.
@@ -272,11 +272,11 @@ status: active
 3. On a machine without a GPU, install lavapipe (`sudo apt install mesa-vulkan-drivers`).
 
 ## Add a test
-1. Find the system's table in docs/design/13-Testing.md §13.3. If the behaviour you are adding is
+1. Find the system's table in Docs/design/13-Testing.md §13.3. If the behaviour you are adding is
    listed there, implement that exact test name. If it isn't, add a row to the table in the same PR.
 2. Put it in `Tests/Basalt/<System>/<Class>Tests.cpp` (or `Tests/Editor/...`), in the suite the
    spec row names (`Unit`, `Gpu`, `Editor` or `Slow`).
-3. Base it on the fixture from docs/design/13-Testing.md §13.2 that matches the suite:
+3. Base it on the fixture from Docs/design/13-Testing.md §13.2 that matches the suite:
    `TestEnvironment` for `Unit`, `GpuTestContext` for `Gpu`, `HeadlessEditorFixture` for `Editor`.
 4. If the test deliberately triggers an error log, declare it as expected first (§13.2.1).
 5. Never sleep. Use `FakeClock` or frame stepping.
@@ -306,20 +306,20 @@ status: active
 
 Every step is required. The coverage gates fail the build if one is missing.
 
-1. **Spec first.** Add or modify the row in docs/design/05-ECS-Scene.md §5.2: every field with
+1. **Spec first.** Add or modify the row in Docs/design/05-ECS-Scene.md §5.2: every field with
    its type, unit, default, range and description.
 2. **Struct.** Add it to `Basalt/Source/Basalt/Scene/Components.h`: PascalCase public fields with
    default member initialisers, and a unit comment on each field that has a unit.
 3. **Reflection.** Describe the component and every field to the reflection system
-   (docs/design/03-CoreSystems.md §3.10), with the flags and the range and tooltip metadata from
+   (Docs/design/03-CoreSystems.md §3.10), with the flags and the range and tooltip metadata from
    the spec table. Register it in the engine's component registration function, in
    `Basalt/Source/Basalt/Scene/ComponentRegistration.cpp`.
-4. **Test values.** Give every serialized field a non-default test value in the registry's test values (docs/design/03-CoreSystems.md §3.10).
+4. **Test values.** Give every serialized field a non-default test value in the registry's test values (Docs/design/03-CoreSystems.md §3.10).
 5. **Runtime hooks.** If the component owns runtime state (physics body, sound, script instance),
    give its descriptor the added, removed and changed hooks, create the state at runtime start, and
-   release it in the destroy flush (docs/design/05-ECS-Scene.md §5.7).
+   release it in the destroy flush (Docs/design/05-ECS-Scene.md §5.7).
 6. **Render extraction.** If the component is visible, extend render-scene extraction
-   (docs/design/06-Renderer.md §6.4.4).
+   (Docs/design/06-Renderer.md §6.4.4).
 7. **Inspector.** The generic reflection inspector shows it automatically. Add a custom widget in
    `Editor/Source/Editor/Panels/ComponentEditors/` only if a field needs a special control.
 8. **Lua.** Fields are bound automatically from reflection. If the component has behaviour
@@ -328,7 +328,7 @@ Every step is required. The coverage gates fail the build if one is missing.
    `Tests/Projects/FeatureTest/Scenes/AllFeatures.scene`. Call every new method from
    `Components.test.lua` or a module test file.
 10. **Tests.** The serialization round-trip test runs automatically. Add behaviour tests to the
-    system's test file and list them in docs/design/13-Testing.md §13.3.
+    system's test file and list them in Docs/design/13-Testing.md §13.3.
 11. **Docs.** Rebuild. `Docs/ScriptingAPI.md`, the LuaLS stubs and `Docs/AgentCommands.md` (the
     component schemas) regenerate. Commit them.
 12. **Migration.** If you renamed or removed a serialized field, bump the scene format version
@@ -349,12 +349,12 @@ status: planned
 
 # Add Lua API
 
-1. **Spec first.** Add or modify the entry in docs/design/09-Scripting.md §9.6: signature,
+1. **Spec first.** Add or modify the entry in Docs/design/09-Scripting.md §9.6: signature,
    parameter types and units (degrees, metres, seconds), defaults, valid ranges, return value,
    error behaviour and a usage example.
 2. **Binding file.** One file per module: `Basalt/Source/Basalt/Scripting/Bindings/<Module>Bindings.cpp`.
    Its registration function is called from the script engine's binding registration
-   (docs/design/09-Scripting.md §9.5).
+   (Docs/design/09-Scripting.md §9.5).
 3. **Register through the registry.** Every function, method, field and callback is registered in
    the script API registry with its module, name, kind, signature and doc string. Never bind
    directly through sol2: unregistered functions escape the docs and the coverage gate.
@@ -387,12 +387,12 @@ status: planned
 
 # Add an RPC command
 
-1. **Spec first.** Add the command to docs/design/11-AgentControl.md §11.4: method name
+1. **Spec first.** Add the command to Docs/design/11-AgentControl.md §11.4: method name
    (`namespace.verb`), params with types, defaults and ranges, the result, error codes, whether it
    mutates, and an example request/response.
 2. **Handler.** One file per namespace: `Editor/Source/Editor/Rpc/Handlers/<Namespace>Handlers.cpp`.
    Register the command in the command registry with its method name, description, params schema,
-   result schema, flags and handler (docs/design/11-AgentControl.md §11.2.4).
+   result schema, flags and handler (Docs/design/11-AgentControl.md §11.2.4).
 3. **Schemas** are JSON Schema 2020-12 and reject unknown params (`additionalProperties` false).
 4. **Mutations** go through an `EditorCommand` executed by the editor context, and the result
    includes `UndoIndex`. Never mutate the scene directly from a handler.
@@ -419,14 +419,14 @@ status: planned
 
 # Change the renderer
 
-1. Read docs/design/06-Renderer.md, at least §6.1–6.6 and the section you are touching.
+1. Read Docs/design/06-Renderer.md, at least §6.1–6.6 and the section you are touching.
 2. **Constraints (all platforms):**
    - no geometry or tessellation shaders, no bindless or descriptor indexing, no 64-bit atomics;
    - compute workgroups at most 1024 threads with at most 32 KB of groupshared memory;
    - Vulkan 1.3 core features only, unless the spec lists an optional feature with a fallback.
 3. **Shaders:**
    - HLSL in `Basalt/Shaders/`, registered in `Shaders.cfg`;
-   - follow the naming in docs/design/14-CodeStyle.md §14.1.2;
+   - follow the naming in Docs/design/14-CodeStyle.md §14.1.2;
    - keep permutations within the axes listed in §6.3, and justify any new axis in the spec.
 4. **Binding model:**
    - set 0 per view, set 1 per material, push constants per draw;
@@ -458,7 +458,7 @@ status: active
 Run `git diff --staged` (or the PR diff) and check every item. Fix findings before committing.
 
 ## Correctness
-- [ ] The change does what the spec says (docs/design). Any divergence is reflected in the spec.
+- [ ] The change does what the spec says (Docs/design). Any divergence is reflected in the spec.
 - [ ] Every new code path is covered by a test that would fail without the change.
 - [ ] Error handling: external failures return `Result` errors with useful messages; asserts are
       used only for programmer errors; nothing asserts on user or agent input.
@@ -478,7 +478,7 @@ Run `git diff --staged` (or the PR diff) and check every item. Fix findings befo
       appear in FeatureTest and the RPC tests (coverage gates).
 - [ ] Generated docs (`Docs/ScriptingAPI.md`, `Docs/AgentCommands.md`) are regenerated, not hand-edited.
 
-## Style (docs/design/14-CodeStyle.md)
+## Style (Docs/design/14-CodeStyle.md)
 - [ ] clang-format clean; clang-tidy clean on changed files.
 - [ ] Naming, includes, casts, `[[nodiscard]]`, `explicit` and `override` are correct.
 - [ ] Unit comments on public fields with units; every TODO has an issue number.
@@ -653,7 +653,7 @@ status: planned
    - wrong colour space (sRGB vs linear texture import setting);
    - reversed-Z mistakes (depth compare must be GREATER, clear depth 0);
    - NVRHI tracks barriers itself; look instead at resource states around manual copies
-     (docs/design/06-Renderer.md §6.2);
+     (Docs/design/06-Renderer.md §6.2);
    - binding-offset mismatch: register shifts must come from the shared CMake variable;
    - MoltenVK-only issues: check the portability subset features in the device creation log.
 6. **Fix and protect.** Fix the cause, add a test or golden that would have caught it, and run
