@@ -79,10 +79,13 @@ macOS Developer ID and Windows Authenticode.
 - **Decide by:** M14.
 - **Affects:** [06-Renderer.md §6.13](06-Renderer.md), [09-Scripting.md §9.6](09-Scripting.md).
 
-### Q13 — Hazel style-guide verification
-The official page was unreachable while this spec was written.
-- **Default:** use [14-CodeStyle.md](14-CodeStyle.md), which is derived from Hazel's source. Re-check against the official page in M0.2 and adopt any differences.
-- **Decide by:** M0.
+### Q13 — Hazel style-guide verification — **resolved in M0 (no changes)**
+The official page was unreachable while this spec was written, and the M0.2 re-check (2026-12-12)
+tried it again: it still times out. The re-check was done against Hazel's current `master`
+(`1feb705`); every rule matched 14-CodeStyle.md and nothing was adopted. See the source note in
+[14-CodeStyle.md](14-CodeStyle.md).
+- **Decision:** keep [14-CodeStyle.md](14-CodeStyle.md) as the style contract, verified against Hazel's source rather than the docs page.
+- **Decide by:** M0 (done).
 - **Affects:** [14-CodeStyle.md](14-CodeStyle.md).
 
 ### Q14 — GPU CI for Windows and macOS **(user's call: hardware and cost)**

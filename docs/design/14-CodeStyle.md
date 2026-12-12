@@ -10,7 +10,9 @@ When a rule here and a tool disagree, this chapter wins, and the tool configurat
 
 > **Source note:** the Hazel docs page did not load from this machine while the spec was written; it timed out repeatedly. The rules below come from Hazel's public source on GitHub: `Renderer2D.cpp`, `Base.h`, `Application.h`, `Components.h` and `Log.h` under `Hazel/src/Hazel/`, plus the repository's `.editorconfig`.
 >
-> Where Hazel's own code is inconsistent, or says nothing, this spec picks one rule and marks it **(project rule)**. Milestone M0, task M0.2 re-checks this list against the official page. Any difference found there is adopted before code is written, and this chapter is updated.
+> Where Hazel's own code is inconsistent, or says nothing, this spec picks one rule and marks it **(project rule)**.
+>
+> **M0.2 re-check (2026-12-12):** the official page `https://docs.hazelengine.com/HazelForEngineers/DeveloperGuide#naming` was attempted again and still times out (Open Question Q13). The re-check was therefore done against Hazel's current `master` (`1feb705`, 2023-10-27), cloned from GitHub. Every rule was checked against that source: PascalCase namespaces/types/functions, `OnX` callbacks, `m_` members, PascalCase public struct fields, `HZ_`-style macro prefix with the `BIT(x)` exception, `Scope`/`Ref` ownership aliases, `std::hash` specialisation for `UUID`, and the tab/LF/final-newline `.editorconfig` — all **same** as the rules below. Hazel's `.editorconfig` has no `charset`, `indent_size`, `tab_width` or trailing-whitespace settings; those additions in §14.6.3 stay marked as project rules. **No rule changed; none adopted.**
 
 ## 14.1 Naming
 
