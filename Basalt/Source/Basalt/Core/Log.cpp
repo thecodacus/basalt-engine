@@ -169,8 +169,13 @@ namespace Basalt
 			}
 			if (!specification.LogFile.empty())
 			{
+				// NOTE (M1.10): spdlog's filename_t is a plain string, so the log-file
+				// path needs a native narrow conversion. That is banned by
+				// 14-CodeStyle.md section 14.3.2 until FileSystem::ToUtf8 lands in
+				// M1.10; the marker below is the reviewed escape hatch.
+				auto logFileName = specification.LogFile.string(); // check-allow: string()
 				auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
-					specification.LogFile.string(), specification.MaxFileSizeBytes, specification.MaxFiles);
+					logFileName, specification.MaxFileSizeBytes, specification.MaxFiles);
 				file->set_level(ToSpdlog(specification.FileLevel));
 				sinks.push_back(std::move(file));
 			}

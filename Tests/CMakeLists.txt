@@ -6,7 +6,10 @@ add_executable(BasaltTests
 	Basalt/Build/DependencyLinkTests.cpp
 	Basalt/Core/LogTests.cpp
 	Basalt/Testing/DeathTests.cpp
-	Common/EngineTestArgs.cpp)
+	Common/EngineTestArgs.cpp
+	Common/FakeClock.cpp
+	Common/TestEnvironment.cpp
+	Common/TestUtils.cpp)
 
 # The absolute path of Tests/Data with forward slashes; tests never depend on
 # the working directory (13 section 2.2.8).
@@ -52,6 +55,17 @@ target_link_libraries(BasaltTests PRIVATE
 	tinyexr_impl
 	mikktspace
 	meshoptimizer)
+
+# The SelfTestProbe probes and the test that enforces them compile only when
+# BS_TEST_SELF_TEST_PROBES is ON (02-RepoAndBuild.md section 2.2.8); with the
+# option off neither the probes nor "Testing: expected log errors are enforced"
+# are built. The definition lets the sources see the option at compile time.
+if(BS_TEST_SELF_TEST_PROBES)
+	target_sources(BasaltTests PRIVATE
+		Basalt/Testing/ExpectedLogErrorTests.cpp
+		Basalt/Testing/SelfTestProbes.cpp)
+	target_compile_definitions(BasaltTests PRIVATE BS_TEST_SELF_TEST_PROBES=1)
+endif()
 
 bs_add_test_executable(BasaltTests)
 
