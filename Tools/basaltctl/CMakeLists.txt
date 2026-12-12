@@ -6,3 +6,7 @@ add_executable(basaltctl
 	Source/Main.cpp)
 
 bs_set_compiler_options(basaltctl)
+
+target_link_libraries(basaltctl PRIVATE
+	nlohmann_json::nlohmann_json
+	httplib::httplib)

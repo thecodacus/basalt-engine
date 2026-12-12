@@ -1,0 +1,6 @@
+Library: xxHash
+Upstream: https://github.com/Cyan4973/xxHash
+Tag: v0.8.4
+Commit: c87183a77d67f7d37e3d2d1b7eaac5e7c695e4f0
+Files: xxhash.h
+Local modifications: none

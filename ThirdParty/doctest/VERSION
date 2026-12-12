@@ -1,0 +1,6 @@
+Library: doctest
+Upstream: https://github.com/doctest/doctest
+Tag: v2.5.3
+Commit: 2d0a9359a60c51affe2a9bebb1be1dca47868151
+Files: doctest.h, doctest.cmake, doctestAddTests.cmake
+Local modifications: none

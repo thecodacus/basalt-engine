@@ -1,0 +1,6 @@
+Library: MikkTSpace
+Upstream: https://github.com/mmikk/MikkTSpace
+Tag: HEAD
+Commit: 3e895b49d05ea07e4c2133156cfa94369e19e409
+Files: mikktspace.c, mikktspace.h
+Local modifications: none

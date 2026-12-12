@@ -1,0 +1,10 @@
+Library: stb
+Upstream: https://github.com/nothings/stb
+Tag: HEAD
+Commit: 21866938dc8288aec83f31bb02e655a0d3847cd7
+Files: stb_image.h, stb_image_write.h, stb_truetype.h, stb_vorbis.c
+Local modifications: none
+# Second upstream in this folder (docs/design/02-RepoAndBuild.md 2.3.1 row 14b):
+# stb_image_resize2 v2.51, https://github.com/nothings/stb_image_resize, HEAD,
+# a4f303e34a92d1410d510cbe85a1781ce4b8c9fd, stb_image_resize2.h, no modifications.
+# LICENSE.stb_image_resize is its license.

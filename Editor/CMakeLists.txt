@@ -9,6 +9,15 @@ bs_set_compiler_options(BasaltEditorLib)
 
 target_include_directories(BasaltEditorLib PUBLIC Source)
 target_link_libraries(BasaltEditorLib PUBLIC Basalt)
+target_link_libraries(BasaltEditorLib PRIVATE
+	imgui
+	imguizmo
+	nfd
+	httplib::httplib
+	meshoptimizer
+	tinyexr_impl
+	cgltf_impl
+	mikktspace)
 
 # BasaltEditor executable, docs/design/02-RepoAndBuild.md section 2.2.6.
 add_executable(BasaltEditor

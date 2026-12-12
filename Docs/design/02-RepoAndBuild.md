@@ -439,7 +439,7 @@ All versions were resolved on 2026-12-12 with `git ls-remote` against the upstre
 | 13 | cgltf | `v1.15` | `360db1a95480fe102ae9c69b27c5d101167ff5ba` | MIT | vendored (`cgltf.h`) |
 | 14 | stb (`stb_image.h` 2.34, `stb_image_write.h` 1.19, `stb_truetype.h` 1.28, `stb_vorbis.c` 1.25) | HEAD of `master` | `21866938dc8288aec83f31bb02e655a0d3847cd7` | Public domain or MIT | vendored |
 | 14b | stb_image_resize2 (`stb_image_resize2.h` v2.51; moved out of the stb repo, whose copy under `deprecated/` is outdated) | HEAD of `master` of `github.com/nothings/stb_image_resize` | `a4f303e34a92d1410d510cbe85a1781ce4b8c9fd` | Public domain or MIT | vendored into `ThirdParty/stb/` |
-| 15 | tinyexr | `v1.0.13` | `4946b5d92e13bcc8102ac2c8efd129596a90bf75` | BSD-3-Clause | vendored (`tinyexr.h`) |
+| 15 | tinyexr | `v1.0.13` | `4946b5d92e13bcc8102ac2c8efd129596a90bf75` | BSD-3-Clause | vendored (`tinyexr.h`, `exr_reader.hh`, `streamreader.hh` — the header's `TINYEXR_IMPLEMENTATION` section includes the two helpers) |
 | 16 | MikkTSpace | HEAD of `master` | `3e895b49d05ea07e4c2133156cfa94369e19e409` | zlib-style (MikkTSpace license) | vendored (`mikktspace.c/.h`) |
 | 17 | meshoptimizer | `v1.3` | `9e1f07b159d3cb777f1c67ed31fc11fd117986f4` | MIT | FetchContent |
 | 18 | zstd | `v1.6.0` | `916e8e70b33317d469a41ee837e47317807815c8` | BSD-3-Clause (dual GPLv2; we use BSD) | FetchContent (`SOURCE_SUBDIR build/cmake`) |
@@ -454,7 +454,7 @@ All versions were resolved on 2026-12-12 with `git ls-remote` against the upstre
 **Version choices that are not simply "latest tag":**
 - **Lua 5.4.9, not 5.5.1.** Lua 5.5 changes language semantics (global declarations, among others), and sol2 3.5.0 targets 5.4. The scripting API, the sandbox and the agent-facing docs are specified against 5.4. Moving to 5.5 is a deliberate future upgrade, not a pin bump.
 - **EnTT v3.16.0, not v4.0.0.** v4.0.0 is a brand-new major release with API breaks and no patch releases yet. v3.16.0 is the mature end of the 3.x line, and its documentation and wiki match it. EnTT is used only behind `Scene`/`Entity` ([05-ECS-Scene.md §5.1](05-ECS-Scene.md)), so the upgrade to 4.x later touches only `Scene/`.
-- **tinyexr v1.0.13, not v3.5.0.** tinyexr 3.x is a multi-file C11 rewrite with no CMake build. v1.0.13 is the last single-header release, and it is all we need: load a float RGB(A) EXR.
+- **tinyexr v1.0.13, not v3.5.0.** tinyexr 3.x is a multi-file C11 rewrite with no CMake build. v1.0.13 compiles from `tinyexr.h` alone in `TINYEXR_IMPLEMENTATION` mode (it includes the two small helper headers `exr_reader.hh` and `streamreader.hh`, which are vendored with it), and it is all we need: load a float RGB(A) EXR.
 - **ImGuizmo HEAD:** the last ImGuizmo tag (1.83) predates current ImGui. The pinned HEAD is the one compiled in CI against the pinned ImGui. If a future ImGui bump breaks it, the upgrade PR pins the newest ImGuizmo commit that compiles. Bumping one never happens without the other.
 
 ### 2.3.2 Vendored libraries (`ThirdParty/`)

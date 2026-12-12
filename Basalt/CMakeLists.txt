@@ -7,3 +7,44 @@ add_library(Basalt STATIC
 bs_set_compiler_options(Basalt)
 
 target_include_directories(Basalt PUBLIC Source)
+
+# PUBLIC when a Basalt public header includes the library (section 2.2.6).
+target_link_libraries(Basalt PUBLIC
+	glm::glm
+	EnTT::EnTT
+	spdlog::spdlog
+	nlohmann_json::nlohmann_json
+	nvrhi
+	nvrhi_vk
+	Vulkan::Headers)
+
+# Everything else is PRIVATE: hidden behind Scope<Impl> members or forward
+# declarations, so Editor and Runtime do not inherit their compile cost.
+target_link_libraries(Basalt PRIVATE
+	glfw
+	Vulkan::Vulkan
+	Jolt
+	lua_static
+	sol2
+	miniaudio
+	zstd_static
+	stb
+	xxhash
+	ShaderMakeBlob)
+
+if(BS_ENABLE_PROFILING)
+	target_link_libraries(Basalt PRIVATE Tracy::TracyClient)
+endif()
+
+if(WIN32)
+	# Delay-loading the Vulkan loader means a machine without it gets the
+	# engine's own "Vulkan is not installed" message box instead of a Windows
+	# "DLL not found" dialog before main(). It is an INTERFACE link option so
+	# it propagates from the static library to every executable.
+	target_link_libraries(Basalt PRIVATE delayimp)
+	target_link_options(Basalt INTERFACE "/DELAYLOAD:vulkan-1.dll")
+endif()
+
+# The shader blob library is produced by the EngineShaders target
+# (cmake/Shaders.cmake, added in M2.4); add_dependencies(Engine EngineShaders)
+# comes with it.
