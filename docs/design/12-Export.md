@@ -5,8 +5,8 @@ Export turns a project into a game a player can run: a folder (an `.app` bundle 
 ## 12.1 What an exported game is
 
 A distributable folder (or `.app` on macOS) containing:
-- the **Dist** build of `EngineRuntime`, renamed to the game's name. The **Release** runtime is used instead for a "development build" (§12.2);
-- `Engine.pak`: engine shaders and file-backed engine assets (04 §4.6.1);
+- the **Dist** build of `BasaltRuntime`, renamed to the game's name. The **Release** runtime is used instead for a "development build" (§12.2);
+- `Basalt.pak`: engine shaders and file-backed engine assets (04 §4.6.1);
 - `<Name>.pak`: cooked project assets;
 - `game.json`: the game manifest (§12.4);
 - platform runtime libraries (§12.3).
@@ -19,22 +19,22 @@ It has no editor, no importers, no ImGui and no RPC server (verified by the CI s
 
 The exporter copies a prebuilt runtime directory. The search order:
 1. `ExportOptions.RuntimeDirectory`, if set;
-2. `<directory of the EngineEditor executable>/Runtimes/<Platform>-<Config>/`, the layout of an installed editor;
-3. `ENG_RUNTIMES_DIR/<Platform>-<Config>/`, a compile-time define pointing at `<repo>/build/Runtimes` in source builds.
+2. `<directory of the BasaltEditor executable>/Runtimes/<Platform>-<Config>/`, the layout of an installed editor;
+3. `BS_RUNTIMES_DIR/<Platform>-<Config>/`, a compile-time define pointing at `<repo>/build/Runtimes` in source builds.
 
 `<Platform>` is `Windows`, `macOS` or `Linux`; `<Config>` is `Dist` or `Release`. The `dist` and `release` CMake presets fill these directories as a post-build step ([02-RepoAndBuild.md](02-RepoAndBuild.md)).
 
 | Platform | Runtime directory contents |
 |---|---|
-| Windows | `EngineRuntime.exe`, `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`, `runtime.json` |
-| macOS | `EngineRuntime`, `libvulkan.1.dylib`, `libMoltenVK.dylib`, `MoltenVK_icd.json`, `runtime.json` |
-| Linux | `EngineRuntime`, `runtime.json` |
+| Windows | `BasaltRuntime.exe`, `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`, `runtime.json` |
+| macOS | `BasaltRuntime`, `libvulkan.1.dylib`, `libMoltenVK.dylib`, `MoltenVK_icd.json`, `runtime.json` |
+| Linux | `BasaltRuntime`, `runtime.json` |
 
 `runtime.json`: `{ "EngineVersion": "1.0.0", "Platform": "Windows", "Config": "Dist", "PakFormatVersion": 1 }`. The exporter refuses a runtime whose `EngineVersion` differs from the editor's (E011).
 
 ## 12.2 Exporter pipeline (`Editor/Export/Exporter`)
 
-**Data types** (all in namespace `Engine`, header `Editor/Export/Exporter.h`):
+**Data types** (all in namespace `Basalt`, header `Editor/Export/Exporter.h`):
 
 `ExportConfig` enum (`uint8_t`): `Dist` = 0, `Release` = 1.
 
@@ -93,7 +93,7 @@ The exporter copies a prebuilt runtime directory. The search order:
 | 2 | `CollectAssets` | main | 5% | the packing set ([04 §4.6.1](04-AssetSystem.md)) |
 | 3 | `CookAssets` | worker | 43% | derived-data blobs for every packed asset, importing on a cache miss (04 §4.5–§4.6.2) |
 | 4 | `WriteGamePak` | worker | 10% | `<Name>.pak` (04 §4.6.3) |
-| 5 | `WriteEnginePak` | worker | 5% | `Engine.pak`: built-ins, `DefaultFont`, `DefaultSky`, shader binaries |
+| 5 | `WriteEnginePak` | worker | 5% | `Basalt.pak`: built-ins, `DefaultFont`, `DefaultSky`, shader binaries |
 | 6 | `WriteGameManifest` | worker | 1% | `game.json` (§12.4) |
 | 7 | `GenerateIcons` | worker | 2% | §12.3.4 |
 | 8 | `LayoutPackage` | worker | 7% | the platform layout (§12.3) |
@@ -101,7 +101,7 @@ The exporter copies a prebuilt runtime directory. The search order:
 | 10 | `RunSmokeTest` | worker | 15% | §12.6, on the signed package; skipped when `SmokeTestFrames` = 0 |
 | 11 | `Finalize` | main | — | staging → final (below) |
 
-**Export settings** (`.eproj` → `Settings.Export`; defined in [10-Editor.md §10.2.2](10-Editor.md); not copied into `game.json`):
+**Export settings** (`.bsproj` → `Settings.Export`; defined in [10-Editor.md §10.2.2](10-Editor.md); not copied into `game.json`):
 
 | Field | Type | Default | Range / meaning |
 |---|---|---|---|
@@ -170,15 +170,15 @@ Errors are counted from the error-counter sink before and after (all tags, Error
 
 ```
 Build/Windows/Tetris/
-  Tetris.exe            (copied EngineRuntime.exe, resources patched: icon + version info)
-  Engine.pak
+  Tetris.exe            (copied BasaltRuntime.exe, resources patched: icon + version info)
+  Basalt.pak
   Tetris.pak
   game.json
   vcruntime140.dll  vcruntime140_1.dll  msvcp140.dll
 ```
 
 **Resource patching** (`WindowsPackager::PatchResources`, Win32 `BeginUpdateResourceW` / `UpdateResourceW` / `EndUpdateResourceW`):
-- `EngineRuntime.exe` is built with `Runtime/Resources/Runtime.rc`. It contains `RT_GROUP_ICON` id `101` built from `DefaultIcon.ico` (exactly 7 images, `RT_ICON` ids 1–7 for sizes 16, 24, 32, 48, 64, 128 and 256), and `RT_VERSION` id `1`.
+- `BasaltRuntime.exe` is built with `Runtime/Resources/Runtime.rc`. It contains `RT_GROUP_ICON` id `101` built from `DefaultIcon.ico` (exactly 7 images, `RT_ICON` ids 1–7 for sizes 16, 24, 32, 48, 64, 128 and 256), and `RT_VERSION` id `1`.
 - The exporter replaces `RT_ICON` 1–7 with the generated PNG images of the same sizes (§12.3.4), and `RT_GROUP_ICON` 101 with a matching `GRPICONDIR` (language `MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL)`).
 - `RT_VERSION` 1 is replaced with a `VS_VERSIONINFO` built from:
   - `FileVersion`/`ProductVersion` = GameVersion + `.0`;
@@ -193,17 +193,17 @@ Build/Windows/Tetris/
 Build/macOS/Tetris.app/
   Contents/
     Info.plist
-    MacOS/Tetris                                   (copied EngineRuntime, mode 0755)
+    MacOS/Tetris                                   (copied BasaltRuntime, mode 0755)
     Frameworks/libvulkan.1.dylib
     Frameworks/libMoltenVK.dylib
-    Resources/Engine.pak
+    Resources/Basalt.pak
     Resources/Tetris.pak
     Resources/game.json
     Resources/AppIcon.icns
     Resources/vulkan/icd.d/MoltenVK_icd.json       ("library_path": "../../../Frameworks/libMoltenVK.dylib")
 ```
 
-- `EngineRuntime` is linked with `-Wl,-rpath,@executable_path/../Frameworks`.
+- `BasaltRuntime` is linked with `-Wl,-rpath,@executable_path/../Frameworks`.
 - `MoltenVK_icd.json` is copied from the runtime directory, with `library_path` rewritten to the relative path above.
 - After layout: `codesign --force --deep --sign - <Name>.app` (ad-hoc). A non-zero exit fails the export with `"codesign failed: <stderr>"`.
 - Developer ID signing and notarisation are an open question (Q7, [17-OpenQuestions.md](17-OpenQuestions.md)). A project can do them today through `Export.SigningCommand` (§12.2), which runs after this ad-hoc signature.
@@ -242,9 +242,9 @@ The launcher script is always `<Name>.sh` (01 §1.9.2). For the Tetris example `
 
 ```
 Build/Linux/Tetris/
-  Tetris          (copied EngineRuntime, mode 0755)
+  Tetris          (copied BasaltRuntime, mode 0755)
   Tetris.sh       (mode 0755)
-  Engine.pak
+  Basalt.pak
   Tetris.pak
   game.json
   Tetris.png      (256x256 icon, for desktop launchers the user creates)
@@ -266,7 +266,7 @@ exec "$HERE/Tetris" "$@"
 
 | Item | Rule |
 |---|---|
-| Source | the `.eproj` top-level `Icon` field ([10-Editor.md §10.2.2](10-Editor.md)): a Texture2D asset handle whose source file is a PNG. The exporter reads the **source PNG bytes** (not the imported texture). It must be square, ≥ 256×256 (1024×1024 recommended), RGBA or RGB (E012). `null` → `Engine/Resources/Branding/DefaultIcon.png` (1024×1024) with W004. |
+| Source | the `.bsproj` top-level `Icon` field ([10-Editor.md §10.2.2](10-Editor.md)): a Texture2D asset handle whose source file is a PNG. The exporter reads the **source PNG bytes** (not the imported texture). It must be square, ≥ 256×256 (1024×1024 recommended), RGBA or RGB (E012). `null` → `Basalt/Resources/Branding/DefaultIcon.png` (1024×1024) with W004. |
 | Resampling | decode with stb_image (`stbi_load_from_memory`, forced to 4 channels); resize to each size with `stbir_resize_uint8_srgb` and pixel layout `STBIR_RGBA` (stb_image_resize2: sRGB-correct colour, linear alpha, non-premultiplied input); encode each size as PNG in memory with `stbi_write_png_to_func` |
 | Windows | PNG images at 16, 24, 32, 48, 64, 128 and 256 px embedded as `RT_ICON` 1–7 (§12.3.1). PNG payloads are valid in icon resources on Windows Vista and later. |
 | macOS | `AppIcon.icns`, written by `IcnsWriter`: header `'icns'` + total length (big-endian u32), then for each entry the OSType (4 bytes) + entry length including its 8-byte header (big-endian u32) + PNG bytes. Entries in this order: `icp4` 16, `icp5` 32, `icp6` 64, `ic07` 128, `ic08` 256, `ic09` 512, `ic10` 1024, `ic11` 32 (16@2x), `ic12` 64 (32@2x), `ic13` 256 (128@2x), `ic14` 512 (256@2x). |
@@ -281,15 +281,15 @@ Written by `WriteGameManifest` from the project file. The runtime reads nothing 
 | `Format` | `"GameManifest"` | |
 | `Version` | int | `1` |
 | `Name` | string | the project name (E009-validated) |
-| `Company` | string | `.eproj` `Company` (default `"DefaultCompany"`) |
-| `GameVersion` | string | `.eproj` `GameVersion` (`MAJOR.MINOR.PATCH`, default `"0.1.0"`) |
-| `Identifier` | string | `.eproj` `BundleIdentifier` verbatim when non-empty (it is already validated as reverse-DNS). Empty → `com.<company>.<name>`, with company and name lowercased and stripped to `[a-z0-9]`. |
+| `Company` | string | `.bsproj` `Company` (default `"DefaultCompany"`) |
+| `GameVersion` | string | `.bsproj` `GameVersion` (`MAJOR.MINOR.PATCH`, default `"0.1.0"`) |
+| `Identifier` | string | `.bsproj` `BundleIdentifier` verbatim when non-empty (it is already validated as reverse-DNS). Empty → `com.<company>.<name>`, with company and name lowercased and stripped to `[a-z0-9]`. |
 | `EngineVersion` | string | editor version |
 | `PakFormatVersion` | int | `1` |
 | `SmokeTestSeed` | int | the project's `Settings.Test.Seed` (default 1). Used only with `--smoke-test` (§12.6). |
-| `StartupScene` | string | assets-relative path of the `.eproj` `StartupScene` handle |
-| `BuildScenes` | string[] | assets-relative paths of the `.eproj` `BuildScenes` handles, in order |
-| `Paks` | string[] | mount order: `["Engine.pak", "<Name>.pak"]` |
+| `StartupScene` | string | assets-relative path of the `.bsproj` `StartupScene` handle |
+| `BuildScenes` | string[] | assets-relative paths of the `.bsproj` `BuildScenes` handles, in order |
+| `Paks` | string[] | mount order: `["Basalt.pak", "<Name>.pak"]` |
 | `Window` | object | `Title` (string, 1–128 chars, default the project `Name`), `Width` (int, 320–7680, default 1280), `Height` (int, 240–4320, default 720), `Fullscreen` (bool, default false), `Resizable` (bool, default true). `VSync` is not a `Window` key. |
 | `Input` | object | `Actions`: array of `{ Name, Bindings[] }`; schema in [03-CoreSystems.md §3.6](03-CoreSystems.md) |
 | `Physics` | object | `Gravity` (vec3 m/s², each −1000–1000, default `[0,-9.81,0]`), `FixedRate` (Hz, 30–240, default 60), `MaxFixedStepsPerFrame` (1–16, default 5), `Layers` (2–16 unique names `^[A-Za-z0-9_]{1,32}$`; `Default` and `Static` always first; default `["Default", "Static"]`), `Collisions` (layer name → array of layer names; symmetrised on load; a layer missing as a key collides with everything), `MaxBodies` (default 65536), `MaxBodyPairs` (65536), `MaxContactConstraints` (10240) (each 1024–1048576), `TempAllocatorMB` (4–512, default 16), `WorkerThreads` (−1 or 1–64, default −1) |
@@ -310,7 +310,7 @@ Written by `WriteGameManifest` from the project file. The runtime reads nothing 
   "SmokeTestSeed": 1,
   "StartupScene": "Scenes/Main.scene",
   "BuildScenes": ["Scenes/Main.scene", "Scenes/GameOver.scene"],
-  "Paks": ["Engine.pak", "Tetris.pak"],
+  "Paks": ["Basalt.pak", "Tetris.pak"],
   "Window": { "Title": "Tetris", "Width": 720, "Height": 900, "Fullscreen": false, "Resizable": true },
   "Input": {
     "Actions": [
@@ -352,7 +352,7 @@ The runtime's options, their defaults, which ones exist in Dist, and the exit co
 | 3 | Read and validate `<base>/game.json` | dialog **D10**, exit **3** |
 | 4 | Initialise logging. `user://` = `%LOCALAPPDATA%\<Company>\<Name>\` (Windows), `~/Library/Application Support/<Company>/<Name>/` (macOS), `${XDG_DATA_HOME:-~/.local/share}/<Company>/<Name>/` (Linux). The first record is Info `"<Name> <GameVersion> (engine <EngineVersion>, <Platform>, <Config>)"`. | If the log directory can't be created, log to stderr only, Warn |
 | 5 | Install the crash handler (03 §3.3) | — |
-| 6 | Mount each pak in `Paks` from `<base>` into the VFS (`Engine.pak` → `engine://`, the game pak → `assets://`), and check `PakFormatVersion` | dialog **D11**, exit **3** |
+| 6 | Mount each pak in `Paks` from `<base>` into the VFS (`Basalt.pak` → `engine://`, the game pak → `assets://`), and check `PakFormatVersion` | dialog **D11**, exit **3** |
 | 7 | Create the window (`GlfwWindow`), unless headless | dialog **D12**, exit **3** |
 | 8 | Create the `GraphicsDevice` | dialog **D12**, exit **3** |
 | 9 | Initialise the `AudioEngine` | not fatal: Warn `"Audio device unavailable: <error>; continuing without sound"`, then headless audio |

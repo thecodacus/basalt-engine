@@ -15,18 +15,18 @@ This chapter is the build contract. A developer who follows it exactly gets a tr
 ├── CMakePresets.json          # Full text in §2.2.4
 ├── .clang-format  .clang-tidy  .editorconfig  .gitattributes  .gitignore
 ├── cmake/
-│   ├── CompilerOptions.cmake  # eng_set_compiler_options() (full text in §2.2.5)
+│   ├── CompilerOptions.cmake  # bs_set_compiler_options() (full text in §2.2.5)
 │   ├── Dependencies.cmake     # every FetchContent declaration + vendored lib targets (§2.3)
 │   ├── Shaders.cmake          # ShaderMake invocation, shader blob install (§2.2.7)
 │   ├── Platform.cmake         # per-OS settings, macOS bundle helpers (§2.4)
 │   └── Testing.cmake          # doctest discovery, CTest labels (§2.2.8)
 ├── ThirdParty/                # Vendored libraries, each folder has VERSION + LICENSE (§2.3.2)
 │   ├── stb/  cgltf/  miniaudio/  mikktspace/  tinyexr/  doctest/  xxhash/  imgui-cmake/  imguizmo-cmake/
-├── Engine/
+├── Basalt/
 │   ├── CMakeLists.txt
 │   ├── Source/
-│   │   ├── engpch.h  engpch.cpp
-│   │   └── Engine/
+│   │   ├── bspch.h  bspch.cpp
+│   │   └── Basalt/
 │   │       ├── Core/          # Application, Layer, LayerStack, Log, Assert, Base, UUID, Result,
 │   │       │                  # Timestep, Timer, ThreadPool, Events/, Input, Window, CommandLine,
 │   │       │                  # LinearAllocator, Math
@@ -51,7 +51,7 @@ This chapter is the build contract. A developer who follows it exactly gets a tr
 │   ├── CMakeLists.txt
 │   ├── Shaders/               # editor-only HLSL + Shaders.cfg (grid, outline, icons, entity IDs, ImGui) (§2.2.7)
 │   └── Source/
-│       ├── EditorApp.cpp      # main() for EngineEditor
+│       ├── EditorApp.cpp      # main() for BasaltEditor
 │       └── Editor/
 │           ├── EditorLayer.*, EditorContext.*, Selection.*, EditorCamera.*
 │           ├── ImGui/         # ImGuiLayer, ImGuiRendererNvrhi, Theme, Widgets
@@ -67,7 +67,7 @@ This chapter is the build contract. A developer who follows it exactly gets a tr
 │   ├── Resources/             # Runtime.rc, DefaultIcon.ico (Windows resources)
 │   └── Source/RuntimeApp.cpp, RuntimeLayer.h, RuntimeLayer.cpp
 ├── Tools/
-│   ├── enginectl/             # Agent CLI + MCP stdio server (CMakeLists.txt, Source/)
+│   ├── basaltctl/             # Agent CLI + MCP stdio server (CMakeLists.txt, Source/)
 │   ├── run_all_tests.sh       # Every test layer in CI order (macOS/Linux)
 │   ├── run_all_tests.ps1      # Same for Windows (PowerShell 7)
 │   ├── update_goldens.sh      # Regenerates golden images in the pinned-lavapipe container
@@ -76,7 +76,7 @@ This chapter is the build contract. A developer who follows it exactly gets a tr
 │   ├── check_test_list.py     # Fails if a required test name of 13 is missing from the test binaries
 │   ├── generate_test_data.py  # Regenerates the generated files in Tests/Data/ (13 §13.3.1)
 │   ├── generate_fuzz_corpus.py # Regenerates Tests/Data/Fuzz/ (seed 1234)
-│   ├── check_includes.py      # Enforces the Engine/ ↛ Editor/ include boundary (Python 3.10+)
+│   ├── check_includes.py      # Enforces the Basalt/ ↛ Editor/ include boundary (Python 3.10+)
 │   └── ci/                    # CI support (13 §13.8)
 │       ├── Dockerfile         # The Linux CI container image
 │       ├── IMAGE_VERSION      # Tag of that image
@@ -87,10 +87,10 @@ This chapter is the build contract. A developer who follows it exactly gets a tr
 │       └── compare_perf.py    # Nightly performance comparison
 ├── Tests/
 │   ├── Common/                # Shared test helpers: TestEnvironment, GpuTestContext, ImageCompare, TestUtils, FakeClock
-│   ├── Engine/                # EngineTests sources, one folder per subsystem; TestMain.cpp
-│   ├── Editor/                # EngineEditorTests (headless editor + RPC); TestMain.cpp
+│   ├── Basalt/                # BasaltTests sources, one folder per subsystem; TestMain.cpp
+│   ├── Editor/                # BasaltEditorTests (headless editor + RPC); TestMain.cpp
 │   │   └── Common/            # Editor test helpers: HeadlessEditorFixture, RpcTestClient
-│   ├── Fuzz/                  # SceneFuzzer.cpp, JsonRpcFuzzer.cpp (built only with ENG_BUILD_FUZZERS)
+│   ├── Fuzz/                  # SceneFuzzer.cpp, JsonRpcFuzzer.cpp (built only with BS_BUILD_FUZZERS)
 │   ├── Data/                  # Test inputs (13 §13.3.1)
 │   │   ├── glTF/              # Khronos sample models + expected.json
 │   │   ├── HDRI/              # 1K HDRIs, Constant_Grey_64.hdr, SOURCES.md
@@ -121,7 +121,7 @@ The spec currently lives in `docs/design/` (lower case). macOS and Windows file 
 
 - One primary class per `.h`/`.cpp` pair. The file is named after the class in PascalCase (`SceneRenderer.h`).
 - Headers that only declare data (for example `Components.h`, `KeyCodes.h`) may hold several types.
-- Includes use the path from the target's `Source/` folder, for example `#include "Engine/Renderer/SceneRenderer.h"` and `#include "Editor/Panels/InspectorPanel.h"`.
+- Includes use the path from the target's `Source/` folder, for example `#include "Basalt/Renderer/SceneRenderer.h"` and `#include "Editor/Panels/InspectorPanel.h"`.
 - First-party source files are UTF-8 without BOM, LF line endings, with a final newline (`.editorconfig` + `.gitattributes`: `* text=auto eol=lf`, and `*.png *.hdr *.exr *.glb *.ttf *.otf *.wav *.ogg *.mp3 *.flac binary`).
 - Every `CMakeLists.txt` lists its sources explicitly. `file(GLOB)` is forbidden: globbing misses new files until reconfigure and hides deleted ones.
 
@@ -135,7 +135,7 @@ The root `.gitignore` holds exactly these patterns, in this order:
 | `/.vs/`, `/.vscode/`, `/.idea/`, `*.user` | IDE state |
 | `/CMakeUserPresets.json` | per-developer preset overrides (§2.2.4) |
 | `.DS_Store` | macOS Finder metadata |
-| `**/Cache/`, `**/Build/`, `**/.engine/` | game-project state. A comment line above them says they are also generated into every new project's `.gitignore` |
+| `**/Cache/`, `**/Build/`, `**/.basalt/` | game-project state. A comment line above them says they are also generated into every new project's `.gitignore` |
 
 ## 2.2 CMake structure
 
@@ -166,11 +166,11 @@ The root `CMakeLists.txt` does the following, **in this order**. The order matte
 1. Require CMake **3.30**.
 2. Set `CMAKE_POLICY_DEFAULT_CMP0077` to `NEW` (§2.2.2).
 3. On an Apple host only, set two cache variables: `CMAKE_OSX_DEPLOYMENT_TARGET = "13.0"` and `CMAKE_OSX_ARCHITECTURES = "arm64"` (arm64 only in 1.0).
-4. `project(Engine)` with version **0.1.0**, description `"Engine - 3D game engine"`, languages C and CXX.
+4. `project(Basalt)` with version **0.1.0**, description `"Basalt - 3D game engine"`, languages C and CXX.
 5. Check the build type:
    - top-level project with no `CMAKE_BUILD_TYPE` → fatal error `Use a preset: cmake --preset debug | release | dist | asan (see CMakePresets.json)`;
    - a build type other than `Debug`, `Release` or `Dist` → fatal error `CMAKE_BUILD_TYPE must be one of: Debug;Release;Dist`.
-6. Declare the options in the table below. Then, if the build type is `Dist` and `ENG_BUILD_EDITOR` or `ENG_BUILD_TESTS` is on → fatal error `Dist builds only EngineRuntime: configure with -DENG_BUILD_EDITOR=OFF -DENG_BUILD_TESTS=OFF (the 'dist' preset does this)`.
+6. Declare the options in the table below. Then, if the build type is `Dist` and `BS_BUILD_EDITOR` or `BS_BUILD_TESTS` is on → fatal error `Dist builds only BasaltRuntime: configure with -DBS_BUILD_EDITOR=OFF -DBS_BUILD_TESTS=OFF (the 'dist' preset does this)`.
 7. Global settings: C++20 required with extensions off; C11 required; the MSVC runtime, position-independent code and output folders exactly as in §2.2.2; `CMAKE_EXPORT_COMPILE_COMMANDS ON` (clang-tidy and IDEs read it).
 8. Define the **Dist** configuration:
    - copy `CMAKE_<LANG>_FLAGS_RELEASE` into `CMAKE_<LANG>_FLAGS_DIST` for C and CXX;
@@ -178,28 +178,28 @@ The root `CMakeLists.txt` does the following, **in this order**. The order matte
    - all of these are written as forced cache strings;
    - turn on `CMAKE_INTERPROCEDURAL_OPTIMIZATION_DIST`;
    - set `CMAKE_MAP_IMPORTED_CONFIG_DIST` to `Release;RelWithDebInfo;` (empty last entry = fall back to the imported target's untyped location).
-9. If `ENG_ENABLE_SANITIZERS` is on:
-   - it requires a non-MSVC compiler and the `Debug` build type, otherwise fatal error `ENG_ENABLE_SANITIZERS requires Linux/macOS and CMAKE_BUILD_TYPE=Debug`;
+9. If `BS_ENABLE_SANITIZERS` is on:
+   - it requires a non-MSVC compiler and the `Debug` build type, otherwise fatal error `BS_ENABLE_SANITIZERS requires Linux/macOS and CMAKE_BUILD_TYPE=Debug`;
    - global compile options: `-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined`;
    - global link options: `-fsanitize=address,undefined`.
 10. Append `<repo>/cmake` to `CMAKE_MODULE_PATH` and include, in order: `CompilerOptions` (§2.2.5), `Platform` (§2.4), `Dependencies` (§2.3.3), `Shaders` (§2.2.7).
 11. Add the subdirectories:
-    - always `Engine` and `Runtime`;
-    - if `ENG_BUILD_EDITOR`: `Editor` and `Tools/enginectl`;
-    - if `ENG_BUILD_TESTS`: call `enable_testing()`, include `Testing` (§2.2.8), then add `Tests`.
+    - always `Basalt` and `Runtime`;
+    - if `BS_BUILD_EDITOR`: `Editor` and `Tools/basaltctl`;
+    - if `BS_BUILD_TESTS`: call `enable_testing()`, include `Testing` (§2.2.8), then add `Tests`.
 
 **Options** (all `BOOL`):
 
 | Option | Default | Effect |
 |---|---|---|
-| `ENG_BUILD_EDITOR` | `ON` | builds `EngineEditor`, `EngineEditorLib`, `enginectl`, the editor shaders and editor tests |
-| `ENG_BUILD_TESTS` | `ON` | builds `EngineTests` and `EngineEditorTests` and registers them with CTest |
-| `ENG_ENABLE_PROFILING` | `OFF` | fetches Tracy, links `Tracy::TracyClient` and defines `ENG_ENABLE_PROFILING=1` |
-| `ENG_WARNINGS_AS_ERRORS` | `ON` | adds `/WX` or `-Werror` to first-party targets |
-| `ENG_ENABLE_SANITIZERS` | `OFF` | ASan + UBSan on every target (Linux/macOS, Debug only; step 9) |
-| `ENG_ENABLE_TSAN` | `OFF` | ThreadSanitizer on every target: global compile option `-fsanitize=thread -fno-omit-frame-pointer`, link option `-fsanitize=thread`. Clang on Linux, Debug only; fatal error if combined with `ENG_ENABLE_SANITIZERS` |
-| `ENG_BUILD_FUZZERS` | `OFF` | builds the libFuzzer targets `SceneFuzzer` and `JsonRpcFuzzer` (§2.2.8). Requires Clang, `ENG_ENABLE_SANITIZERS` and `ENG_BUILD_EDITOR`; adds the global compile option `-fsanitize=fuzzer-no-link` |
-| `ENG_TEST_SELF_TEST_PROBES` | `ON` | compiles the probe tests used by `Testing: expected log errors are enforced` into `EngineTests` (§2.2.8) |
+| `BS_BUILD_EDITOR` | `ON` | builds `BasaltEditor`, `BasaltEditorLib`, `basaltctl`, the editor shaders and editor tests |
+| `BS_BUILD_TESTS` | `ON` | builds `BasaltTests` and `BasaltEditorTests` and registers them with CTest |
+| `BS_ENABLE_PROFILING` | `OFF` | fetches Tracy, links `Tracy::TracyClient` and defines `BS_ENABLE_PROFILING=1` |
+| `BS_WARNINGS_AS_ERRORS` | `ON` | adds `/WX` or `-Werror` to first-party targets |
+| `BS_ENABLE_SANITIZERS` | `OFF` | ASan + UBSan on every target (Linux/macOS, Debug only; step 9) |
+| `BS_ENABLE_TSAN` | `OFF` | ThreadSanitizer on every target: global compile option `-fsanitize=thread -fno-omit-frame-pointer`, link option `-fsanitize=thread`. Clang on Linux, Debug only; fatal error if combined with `BS_ENABLE_SANITIZERS` |
+| `BS_BUILD_FUZZERS` | `OFF` | builds the libFuzzer targets `SceneFuzzer` and `JsonRpcFuzzer` (§2.2.8). Requires Clang, `BS_ENABLE_SANITIZERS` and `BS_BUILD_EDITOR`; adds the global compile option `-fsanitize=fuzzer-no-link` |
+| `BS_TEST_SELF_TEST_PROBES` | `ON` | compiles the probe tests used by `Testing: expected log errors are enforced` into `BasaltTests` (§2.2.8) |
 
 ### 2.2.4 `CMakePresets.json`
 
@@ -218,14 +218,14 @@ All configure presets inherit a hidden preset `base`, which sets:
 |---|---|---|---|
 | `debug` | Debug | any | `CMAKE_BUILD_TYPE=Debug` |
 | `release` | Release | any | `CMAKE_BUILD_TYPE=Release` |
-| `dist` | Dist (runtime only) | any | `CMAKE_BUILD_TYPE=Dist`, `ENG_BUILD_EDITOR=OFF`, `ENG_BUILD_TESTS=OFF` |
-| `asan` | Debug + ASan/UBSan (Linux/macOS) | `${hostSystemName}` ≠ `Windows` | `CMAKE_BUILD_TYPE=Debug`, `ENG_ENABLE_SANITIZERS=ON` |
+| `dist` | Dist (runtime only) | any | `CMAKE_BUILD_TYPE=Dist`, `BS_BUILD_EDITOR=OFF`, `BS_BUILD_TESTS=OFF` |
+| `asan` | Debug + ASan/UBSan (Linux/macOS) | `${hostSystemName}` ≠ `Windows` | `CMAKE_BUILD_TYPE=Debug`, `BS_ENABLE_SANITIZERS=ON` |
 | `ci-linux-gcc` | — | `Linux` | `CMAKE_BUILD_TYPE=Release`, `CMAKE_C_COMPILER=gcc-13`, `CMAKE_CXX_COMPILER=g++-13` |
-| `ci-linux-clang` | — | `Linux` | `CMAKE_BUILD_TYPE=Debug`, `CMAKE_C_COMPILER=clang-18`, `CMAKE_CXX_COMPILER=clang++-18`, `ENG_ENABLE_SANITIZERS=ON` |
+| `ci-linux-clang` | — | `Linux` | `CMAKE_BUILD_TYPE=Debug`, `CMAKE_C_COMPILER=clang-18`, `CMAKE_CXX_COMPILER=clang++-18`, `BS_ENABLE_SANITIZERS=ON` |
 | `ci-windows` | — | `Windows` | `CMAKE_BUILD_TYPE=Release`, `CMAKE_C_COMPILER=cl`, `CMAKE_CXX_COMPILER=cl` |
 | `ci-macos` | — | `Darwin` | `CMAKE_BUILD_TYPE=Release` |
-| `ci-linux-clang-fuzz` | — | `Linux` | `CMAKE_BUILD_TYPE=Debug`, `CMAKE_C_COMPILER=clang-18`, `CMAKE_CXX_COMPILER=clang++-18`, `ENG_ENABLE_SANITIZERS=ON`, `ENG_BUILD_FUZZERS=ON` (nightly; libFuzzer + ASan) |
-| `ci-linux-clang-tsan` | — | `Linux` | `CMAKE_BUILD_TYPE=Debug`, `CMAKE_C_COMPILER=clang-18`, `CMAKE_CXX_COMPILER=clang++-18`, `ENG_ENABLE_TSAN=ON` (nightly) |
+| `ci-linux-clang-fuzz` | — | `Linux` | `CMAKE_BUILD_TYPE=Debug`, `CMAKE_C_COMPILER=clang-18`, `CMAKE_CXX_COMPILER=clang++-18`, `BS_ENABLE_SANITIZERS=ON`, `BS_BUILD_FUZZERS=ON` (nightly; libFuzzer + ASan) |
+| `ci-linux-clang-tsan` | — | `Linux` | `CMAKE_BUILD_TYPE=Debug`, `CMAKE_C_COMPILER=clang-18`, `CMAKE_CXX_COMPILER=clang++-18`, `BS_ENABLE_TSAN=ON` (nightly) |
 
 The `dist` preset's runtime writes a linker map (§2.2.6).
 
@@ -237,7 +237,7 @@ Developers put machine-specific overrides (for example a different `FETCHCONTENT
 
 ### 2.2.5 `cmake/CompilerOptions.cmake`
 
-The file defines one function, `eng_set_compiler_options(<target>)`. Every **first-party** target calls it right after `add_library`/`add_executable`. Third-party targets never get these flags.
+The file defines one function, `bs_set_compiler_options(<target>)`. Every **first-party** target calls it right after `add_library`/`add_executable`. Third-party targets never get these flags.
 
 The function does three things:
 1. requires the `cxx_std_20` compile feature (PUBLIC);
@@ -248,21 +248,21 @@ The function does three things:
 
 | Definition | When |
 |---|---|
-| `ENG_DEBUG=1` | Debug |
-| `ENG_RELEASE=1` | Release |
-| `ENG_DIST=1` | Dist |
-| `ENG_ENABLE_ASSERTS=1` | Debug and Release (not Dist) |
-| `ENG_PLATFORM_WINDOWS=1`, `NOMINMAX`, `WIN32_LEAN_AND_MEAN`, `_CRT_SECURE_NO_WARNINGS` | Windows |
-| `ENG_PLATFORM_MACOS=1` | macOS |
-| `ENG_PLATFORM_LINUX=1` | Linux |
-| `ENG_ENABLE_PROFILING=1` | option `ENG_ENABLE_PROFILING` is on |
+| `BS_DEBUG=1` | Debug |
+| `BS_RELEASE=1` | Release |
+| `BS_DIST=1` | Dist |
+| `BS_ENABLE_ASSERTS=1` | Debug and Release (not Dist) |
+| `BS_PLATFORM_WINDOWS=1`, `NOMINMAX`, `WIN32_LEAN_AND_MEAN`, `_CRT_SECURE_NO_WARNINGS` | Windows |
+| `BS_PLATFORM_MACOS=1` | macOS |
+| `BS_PLATFORM_LINUX=1` | Linux |
+| `BS_ENABLE_PROFILING=1` | option `BS_ENABLE_PROFILING` is on |
 
 **Compiler and linker flags** (PRIVATE):
 
 | | MSVC | GCC / Clang / AppleClang |
 |---|---|---|
 | Always | `/W4 /permissive- /Zc:__cplusplus /Zc:preprocessor /utf-8 /MP /EHsc /wd4100 /wd4201` | `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -Wnon-virtual-dtor -Wold-style-cast -Woverloaded-virtual -Wnull-dereference -Wno-unused-parameter` |
-| `ENG_WARNINGS_AS_ERRORS` on | `/WX` | `-Werror` |
+| `BS_WARNINGS_AS_ERRORS` on | `/WX` | `-Werror` |
 | Release and Dist, compile | `/Zi /O2` | `-g -O2` |
 | Release and Dist, link | `/DEBUG /OPT:REF /OPT:ICF` | — |
 | Debug | CMake default (`/Od /Zi`) | CMake default (`-O0 -g`) |
@@ -280,27 +280,27 @@ Notes:
 
 ### 2.2.6 Target definitions
 
-Every first-party library and executable is defined the same way: `add_library`/`add_executable` with an **explicit** source list (it grows per milestone), then `eng_set_compiler_options`, include directories, an optional precompiled header, links and dependencies.
+Every first-party library and executable is defined the same way: `add_library`/`add_executable` with an **explicit** source list (it grows per milestone), then `bs_set_compiler_options`, include directories, an optional precompiled header, links and dependencies.
 
-**`Engine`** (`Engine/CMakeLists.txt`):
+**`Basalt`** (`Basalt/CMakeLists.txt`):
 
 | Property | Value |
 |---|---|
 | Type | static library |
-| Sources | every `.cpp` under `Engine/Source/`, listed explicitly, plus `Source/engpch.cpp` |
-| Include directories | PUBLIC `Engine/Source` |
-| Precompiled header | PRIVATE `Source/engpch.h` |
+| Sources | every `.cpp` under `Basalt/Source/`, listed explicitly, plus `Source/bspch.cpp` |
+| Include directories | PUBLIC `Basalt/Source` |
+| Precompiled header | PRIVATE `Source/bspch.h` |
 | PUBLIC links | `glm::glm`, `EnTT::EnTT`, `spdlog::spdlog`, `nlohmann_json::nlohmann_json`, `nvrhi`, `nvrhi_vk`, `Vulkan::Headers` |
-| PRIVATE links | `glfw`, `Vulkan::Vulkan`, `Jolt`, `lua_static`, `sol2`, `miniaudio`, `zstd_static`, `stb`, `xxhash`, `ShaderMakeBlob`; `Tracy::TracyClient` only when `ENG_ENABLE_PROFILING` is on |
+| PRIVATE links | `glfw`, `Vulkan::Vulkan`, `Jolt`, `lua_static`, `sol2`, `miniaudio`, `zstd_static`, `stb`, `xxhash`, `ShaderMakeBlob`; `Tracy::TracyClient` only when `BS_ENABLE_PROFILING` is on |
 | Windows only | PRIVATE link `delayimp.lib`; INTERFACE link option `/DELAYLOAD:vulkan-1.dll` |
-| Build dependency | `EngineShaders` (§2.2.7) |
-| PRIVATE definitions | `ENG_VK_BINDING_SHIFT_T/S/B/U` with the values of §2.2.7 |
+| Build dependency | `BasaltShaders` (§2.2.7) |
+| PRIVATE definitions | `BS_VK_BINDING_SHIFT_T/S/B/U` with the values of §2.2.7 |
 
 - `ShaderMakeBlob` is the small static library ShaderMake's top-level CMake always defines (`ShaderMake/ShaderBlob.{h,cpp}`, include root `${shadermake_SOURCE_DIR}`). It is built with our compiler and CRT, independently of `SHADERMAKE_TOOL`.
-- **Delay-loading the Vulkan loader** means a machine without it gets the engine's own "Vulkan is not installed" message box (06 §6.2) instead of a Windows "DLL not found" dialog before `main()`. `/DELAYLOAD` is a linker option of the final executable, so it is an INTERFACE link option: it propagates from the static `Engine` library to `EngineEditor`, `EngineRuntime` and the test executables. `GraphicsDevice::Create` calls `LoadLibraryW(L"vulkan-1.dll")` before the first Vulkan call (06 §6.2).
+- **Delay-loading the Vulkan loader** means a machine without it gets the engine's own "Vulkan is not installed" message box (06 §6.2) instead of a Windows "DLL not found" dialog before `main()`. `/DELAYLOAD` is a linker option of the final executable, so it is an INTERFACE link option: it propagates from the static `Basalt` library to `BasaltEditor`, `BasaltRuntime` and the test executables. `GraphicsDevice::Create` calls `LoadLibraryW(L"vulkan-1.dll")` before the first Vulkan call (06 §6.2).
 
 **PUBLIC versus PRIVATE:**
-- A dependency is PUBLIC when an Engine **public header** includes it:
+- A dependency is PUBLIC when an Basalt **public header** includes it:
   - glm (math types in signatures);
   - EnTT (`Entity` holds `entt::entity`);
   - spdlog (the logging macros expand to spdlog calls);
@@ -311,56 +311,56 @@ Every first-party library and executable is defined the same way: `add_library`/
 
 | Target | Type | Links (PUBLIC unless marked) |
 |---|---|---|
-| `Engine` | static lib | as in the table above |
-| `EngineEditorLib` | static lib | `Engine`; PRIVATE: `imgui`, `imguizmo`, `nfd`, `httplib::httplib`, `meshoptimizer`, `tinyexr_impl`, `cgltf_impl`, `mikktspace` |
-| `EngineEditor` | executable | PRIVATE `EngineEditorLib` |
-| `EngineRuntime` | executable | PRIVATE `Engine`; `WIN32_EXECUTABLE` in Dist; in Dist, a linker map at `<build>/bin/EngineRuntime.map`: MSVC `/MAP:<path>`, GNU ld and lld `-Wl,-Map=<path>`, Apple ld64 `-Wl,-map,<path>` (read by `Tools/check_dist_symbols.py`, 01 §1.5) |
-| `enginectl` | executable | PRIVATE `nlohmann_json::nlohmann_json`, `httplib::httplib` (no Engine) |
-| `EngineTests` | executable | PRIVATE `Engine`, `doctest`; PRIVATE definition `ENG_TEST_DATA_DIR="<repo>/Tests/Data"` (absolute, forward slashes) |
-| `EngineEditorTests` | executable | PRIVATE `EngineEditorLib`, `doctest`; PRIVATE definition `ENG_TEST_DATA_DIR` as above |
-| `SceneFuzzer` | executable, only with `ENG_BUILD_FUZZERS` | PRIVATE `Engine`; link option `-fsanitize=fuzzer` |
-| `JsonRpcFuzzer` | executable, only with `ENG_BUILD_FUZZERS` | PRIVATE `EngineEditorLib`; link option `-fsanitize=fuzzer` |
+| `Basalt` | static lib | as in the table above |
+| `BasaltEditorLib` | static lib | `Basalt`; PRIVATE: `imgui`, `imguizmo`, `nfd`, `httplib::httplib`, `meshoptimizer`, `tinyexr_impl`, `cgltf_impl`, `mikktspace` |
+| `BasaltEditor` | executable | PRIVATE `BasaltEditorLib` |
+| `BasaltRuntime` | executable | PRIVATE `Basalt`; `WIN32_EXECUTABLE` in Dist; in Dist, a linker map at `<build>/bin/BasaltRuntime.map`: MSVC `/MAP:<path>`, GNU ld and lld `-Wl,-Map=<path>`, Apple ld64 `-Wl,-map,<path>` (read by `Tools/check_dist_symbols.py`, 01 §1.5) |
+| `basaltctl` | executable | PRIVATE `nlohmann_json::nlohmann_json`, `httplib::httplib` (no Basalt) |
+| `BasaltTests` | executable | PRIVATE `Basalt`, `doctest`; PRIVATE definition `BS_TEST_DATA_DIR="<repo>/Tests/Data"` (absolute, forward slashes) |
+| `BasaltEditorTests` | executable | PRIVATE `BasaltEditorLib`, `doctest`; PRIVATE definition `BS_TEST_DATA_DIR` as above |
+| `SceneFuzzer` | executable, only with `BS_BUILD_FUZZERS` | PRIVATE `Basalt`; link option `-fsanitize=fuzzer` |
+| `JsonRpcFuzzer` | executable, only with `BS_BUILD_FUZZERS` | PRIVATE `BasaltEditorLib`; link option `-fsanitize=fuzzer` |
 
-**Runtime templates for export.** Configurations `release` and `dist` add a post-build step to `EngineRuntime` (function `eng_stage_runtime_template()` in `Runtime/CMakeLists.txt`). It copies the runtime into `<repo>/build/Runtimes/<Platform>-<Config>/`, where `<Platform>` is `Windows`, `macOS` or `Linux` and `<Config>` is `Release` or `Dist`, together with:
+**Runtime templates for export.** Configurations `release` and `dist` add a post-build step to `BasaltRuntime` (function `bs_stage_runtime_template()` in `Runtime/CMakeLists.txt`). It copies the runtime into `<repo>/build/Runtimes/<Platform>-<Config>/`, where `<Platform>` is `Windows`, `macOS` or `Linux` and `<Config>` is `Release` or `Dist`, together with:
 - `runtime.json`: `{ "EngineVersion": "<project version>", "Platform": "<Platform>", "Config": "<Config>", "PakFormatVersion": 1 }`, written with `file(GENERATE)`;
 - the platform libraries:
   - Windows: `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll` from `%VCToolsRedistDir%x64\Microsoft.VC143.CRT\`;
   - macOS: `libvulkan.1.dylib`, `libMoltenVK.dylib` from `$VULKAN_SDK/lib`, and `MoltenVK_icd.json` from `$VULKAN_SDK/share/vulkan/icd.d`;
   - Linux: none.
 
-`EngineEditorLib` gets `target_compile_definitions(EngineEditorLib PRIVATE ENG_RUNTIMES_DIR="${CMAKE_SOURCE_DIR}/build/Runtimes")`. That is how a source-built editor finds runtimes to export with ([12-Export.md](12-Export.md)). The developer builds the `dist` preset once before exporting Dist games from a source checkout.
+`BasaltEditorLib` gets `target_compile_definitions(BasaltEditorLib PRIVATE BS_RUNTIMES_DIR="${CMAKE_SOURCE_DIR}/build/Runtimes")`. That is how a source-built editor finds runtimes to export with ([12-Export.md](12-Export.md)). The developer builds the `dist` preset once before exporting Dist games from a source checkout.
 
-**Windows resources.** `EngineRuntime` compiles `Runtime/Resources/Runtime.rc`, which holds:
+**Windows resources.** `BasaltRuntime` compiles `Runtime/Resources/Runtime.rc`, which holds:
 - `RT_GROUP_ICON` id `101` from `Runtime/Resources/DefaultIcon.ico` (7 images: 16, 24, 32, 48, 64, 128, 256 px);
 - `RT_VERSION` id `1`;
 - the app manifest.
 
-The exporter rewrites these per game ([12-Export.md](12-Export.md)). The source image is `Engine/Resources/Branding/DefaultIcon.png` (1024×1024, RGBA). The `.ico` is generated from it once and committed.
+The exporter rewrites these per game ([12-Export.md](12-Export.md)). The source image is `Basalt/Resources/Branding/DefaultIcon.png` (1024×1024, RGBA). The `.ico` is generated from it once and committed.
 
-Post-build steps (`Engine/CMakeLists.txt` defines the function `eng_copy_runtime_files(<exe target>)`, which every executable target except `enginectl` calls):
-- copy `Engine/Resources/` to `$<TARGET_FILE_DIR:tgt>/Resources/`, using `copy_directory_if_different`, so a stale file stays in place until a clean build;
+Post-build steps (`Basalt/CMakeLists.txt` defines the function `bs_copy_runtime_files(<exe target>)`, which every executable target except `basaltctl` calls):
+- copy `Basalt/Resources/` to `$<TARGET_FILE_DIR:tgt>/Resources/`, using `copy_directory_if_different`, so a stale file stays in place until a clean build;
 - copy `${CMAKE_BINARY_DIR}/Shaders/` to `$<TARGET_FILE_DIR:tgt>/Shaders/`;
-- `EngineEditor` and `EngineEditorTests` only (`eng_copy_editor_files(<exe target>)` in `Editor/CMakeLists.txt`): copy `${CMAKE_BINARY_DIR}/EditorShaders/` to `$<TARGET_FILE_DIR:tgt>/Shaders/Editor/` (§2.2.7).
+- `BasaltEditor` and `BasaltEditorTests` only (`bs_copy_editor_files(<exe target>)` in `Editor/CMakeLists.txt`): copy `${CMAKE_BINARY_DIR}/EditorShaders/` to `$<TARGET_FILE_DIR:tgt>/Shaders/Editor/` (§2.2.7).
 
 At startup the engine finds both folders relative to the executable path (`PlatformUtils::GetExecutableDirectory()`).
 
 ### 2.2.7 Shaders (`cmake/Shaders.cmake`)
 
-**Binding-shift variables** (CMake variables, also passed to `Engine` as compile definitions of the same name):
+**Binding-shift variables** (CMake variables, also passed to `Basalt` as compile definitions of the same name):
 
 | Variable | Value | Must equal |
 |---|---|---|
-| `ENG_VK_BINDING_SHIFT_T` | 0 | `nvrhi::VulkanBindingOffsets::shaderResource` |
-| `ENG_VK_BINDING_SHIFT_S` | 128 | `::sampler` |
-| `ENG_VK_BINDING_SHIFT_B` | 256 | `::constantBuffer` |
-| `ENG_VK_BINDING_SHIFT_U` | 384 | `::unorderedAccess` |
+| `BS_VK_BINDING_SHIFT_T` | 0 | `nvrhi::VulkanBindingOffsets::shaderResource` |
+| `BS_VK_BINDING_SHIFT_S` | 128 | `::sampler` |
+| `BS_VK_BINDING_SHIFT_B` | 256 | `::constantBuffer` |
+| `BS_VK_BINDING_SHIFT_U` | 384 | `::unorderedAccess` |
 
 **Shader targets.** Both are custom targets that run `${SHADERMAKE_PATH}` and depend on the `ShaderMake` target:
 
 | Target | Built when | `--config` | `--out` | Extra `--include` (searched first) |
 |---|---|---|---|---|
-| `EngineShaders` | always | `Engine/Shaders/Shaders.cfg` | `${CMAKE_BINARY_DIR}/Shaders` | — |
-| `EditorShaders` | `ENG_BUILD_EDITOR` on | `Editor/Shaders/Shaders.cfg` | `${CMAKE_BINARY_DIR}/EditorShaders` | `Editor/Shaders` |
+| `BasaltShaders` | always | `Basalt/Shaders/Shaders.cfg` | `${CMAKE_BINARY_DIR}/Shaders` | — |
+| `EditorShaders` | `BS_BUILD_EDITOR` on | `Editor/Shaders/Shaders.cfg` | `${CMAKE_BINARY_DIR}/EditorShaders` | `Editor/Shaders` |
 
 **ShaderMake arguments common to both targets** (06 §6.3.1 says why each is required):
 
@@ -374,36 +374,36 @@ At startup the engine finds both folders relative to the executable path (`Platf
 | `--tRegShift`, `--sRegShift`, `--bRegShift`, `--uRegShift` | the four binding-shift variables above |
 | `--shaderModel` | `6_0` |
 | `--WX` | (flag) |
-| `--include` | `Engine/Shaders` |
+| `--include` | `Basalt/Shaders` |
 | `--optimization` | `0` in Debug, `3` otherwise |
 | `--embedPDB` | Debug only |
 
-- **`--binaryBlob`** writes one file per entry point, `<File>_<Entry>.spirv`, holding every permutation of that entry point. The engine extracts a permutation with `ShaderMake::FindPermutationInBlob` from the `ShaderMakeBlob` library, which `Engine` links (§2.2.6) ([06-Renderer.md §6.3.1](06-Renderer.md)).
+- **`--binaryBlob`** writes one file per entry point, `<File>_<Entry>.spirv`, holding every permutation of that entry point. The engine extracts a permutation with `ShaderMake::FindPermutationInBlob` from the `ShaderMakeBlob` library, which `Basalt` links (§2.2.6) ([06-Renderer.md §6.3.1](06-Renderer.md)).
 - **`--vulkanMemoryLayout dx`** passes `-fvk-use-dx-layout` to DXC, so buffer layouts follow D3D rules (06 §6.3.1).
 - **Two runs, two output folders:**
-  - `EngineShaders` writes to `${CMAKE_BINARY_DIR}/Shaders/`. `Engine` depends on it (`add_dependencies(Engine EngineShaders)`).
-  - `EditorShaders` writes to `${CMAKE_BINARY_DIR}/EditorShaders/`. `EngineEditorLib` depends on it (`add_dependencies(EngineEditorLib EditorShaders)`).
-  - The post-build copy (§2.2.6) puts the engine set in `<exe dir>/Shaders/` for every executable, and the editor set in `<exe dir>/Shaders/Editor/` for `EngineEditor` and `EngineEditorTests` only. Editor shaders are therefore `engine://Shaders/Editor/<File>_<Entry>.spirv`, which `ShaderLibrary::Get("Editor/Grid", "GridPS", ...)` loads. They never exist next to a runtime.
+  - `BasaltShaders` writes to `${CMAKE_BINARY_DIR}/Shaders/`. `Basalt` depends on it (`add_dependencies(Basalt BasaltShaders)`).
+  - `EditorShaders` writes to `${CMAKE_BINARY_DIR}/EditorShaders/`. `BasaltEditorLib` depends on it (`add_dependencies(BasaltEditorLib EditorShaders)`).
+  - The post-build copy (§2.2.6) puts the engine set in `<exe dir>/Shaders/` for every executable, and the editor set in `<exe dir>/Shaders/Editor/` for `BasaltEditor` and `BasaltEditorTests` only. Editor shaders are therefore `engine://Shaders/Editor/<File>_<Entry>.spirv`, which `ShaderLibrary::Get("Editor/Grid", "GridPS", ...)` loads. They never exist next to a runtime.
 - Editor shader sources may `#include` the engine's `Common/*.hlsli`, because both include directories are passed. Editor includes are searched first.
 - **Permutation check:** `Tools/check_shader_permutations.py` runs in CI (13). It parses both `Shaders.cfg` files and the define table in 06 §6.3.3, and fails if a `-D` name or value in a `Shaders.cfg` file is not in the table, or a table row is used by no `Shaders.cfg` file. Exit code 0 = consistent, 1 = mismatch (one line per problem on stderr), 2 = a file could not be read or parsed.
 
 - The four shift values are NVRHI's `VulkanBindingOffsets` defaults (verified in `nvrhi.h` at the pinned commit: 0/128/256/384).
-- `GraphicsDevice` creates binding layouts with those defaults and a `static_assert` in `Renderer/BindingOffsets.h` mirrors the CMake values through generated defines (`target_compile_definitions(Engine PRIVATE ENG_VK_BINDING_SHIFT_T=${ENG_VK_BINDING_SHIFT_T} ...)`), so the two sides cannot drift.
+- `GraphicsDevice` creates binding layouts with those defaults and a `static_assert` in `Renderer/BindingOffsets.h` mirrors the CMake values through generated defines (`target_compile_definitions(Basalt PRIVATE BS_VK_BINDING_SHIFT_T=${BS_VK_BINDING_SHIFT_T} ...)`), so the two sides cannot drift.
 - `SHADERMAKE_DXC_VK_PATH` is set by ShaderMake's CMake (`SHADERMAKE_FIND_DXC_VK=ON`, which finds `dxc` in the Vulkan SDK). If it is empty, configuration fails with: `DXC not found: install Vulkan SDK 1.4.363.1 and set VULKAN_SDK`.
 
 ### 2.2.8 Tests (`cmake/Testing.cmake`)
 
-The file includes `ThirdParty/doctest/doctest.cmake`, the vendored copy of doctest's `scripts/cmake/doctest.cmake`. It defines one function, `eng_add_test_executable(<target>)`, which every test executable calls. The function:
-1. calls `eng_set_compiler_options(<target>)`;
+The file includes `ThirdParty/doctest/doctest.cmake`, the vendored copy of doctest's `scripts/cmake/doctest.cmake`. It defines one function, `bs_add_test_executable(<target>)`, which every test executable calls. The function:
+1. calls `bs_set_compiler_options(<target>)`;
 2. calls `doctest_discover_tests(<target> ADD_LABELS 1 JUNIT_OUTPUT_DIR ${CMAKE_BINARY_DIR}/test-results)`:
    - `ADD_LABELS 1` turns doctest test-suite names into CTest labels (`Unit`, `Gpu`, `Editor`, `Slow`);
    - `JUNIT_OUTPUT_DIR` makes CTest write one JUnit XML file per test into `<build>/test-results/`.
 
-**Test data path.** Both test executables get the PRIVATE compile definition `ENG_TEST_DATA_DIR`, the absolute path of `Tests/Data` with forward slashes. Tests find their inputs through it and never depend on the working directory.
+**Test data path.** Both test executables get the PRIVATE compile definition `BS_TEST_DATA_DIR`, the absolute path of `Tests/Data` with forward slashes. Tests find their inputs through it and never depend on the working directory.
 
-**Self-test probes.** With `ENG_TEST_SELF_TEST_PROBES` on (the default), `EngineTests` also compiles `Tests/Engine/Testing/SelfTestProbes.cpp` and gets the definition `ENG_TEST_SELF_TEST_PROBES=1`. That file holds the two probe test cases of `Testing: expected log errors are enforced` ([13-Testing.md §13.3.2](13-Testing.md)), in the doctest suite `SelfTestProbe`. They are marked skipped, so a normal run never executes them; the enforcing test runs them in a nested doctest run. With the option off, neither the probes nor the enforcing test are compiled.
+**Self-test probes.** With `BS_TEST_SELF_TEST_PROBES` on (the default), `BasaltTests` also compiles `Tests/Basalt/Testing/SelfTestProbes.cpp` and gets the definition `BS_TEST_SELF_TEST_PROBES=1`. That file holds the two probe test cases of `Testing: expected log errors are enforced` ([13-Testing.md §13.3.2](13-Testing.md)), in the doctest suite `SelfTestProbe`. They are marked skipped, so a normal run never executes them; the enforcing test runs them in a nested doctest run. With the option off, neither the probes nor the enforcing test are compiled.
 
-**Fuzz targets** (only with `ENG_BUILD_FUZZERS`; run by the nightly `fuzz` job, 13 §13.8.4). Neither is registered with CTest.
+**Fuzz targets** (only with `BS_BUILD_FUZZERS`; run by the nightly `fuzz` job, 13 §13.8.4). Neither is registered with CTest.
 
 | Target | Source | Input | Corpus |
 |---|---|---|---|
@@ -449,7 +449,7 @@ All versions were resolved on 2026-12-12 with `git ls-remote` against the upstre
 | 22 | nativefiledialog-extended | `v1.4.1` | `65b2f070a0fcfee0d453a64e770a217ab0b6ff4f` | zlib | FetchContent |
 | 23 | cpp-httplib | `v0.70.0` | `1f59c57662156cc07bd7638b68534d90b430dff1` | MIT | FetchContent (header-only) |
 | 24 | doctest | `v2.5.3` | `2d0a9359a60c51affe2a9bebb1be1dca47868151` | MIT | vendored (`doctest.h`, `doctest.cmake`) |
-| 25 | Tracy | `v0.15.0` | `f2a4f2529e7e71844c9e434b877770a21ecf7587` | BSD-3-Clause | FetchContent (only when `ENG_ENABLE_PROFILING=ON`) |
+| 25 | Tracy | `v0.15.0` | `f2a4f2529e7e71844c9e434b877770a21ecf7587` | BSD-3-Clause | FetchContent (only when `BS_ENABLE_PROFILING=ON`) |
 
 **Version choices that are not simply "latest tag":**
 - **Lua 5.4.9, not 5.5.1.** Lua 5.5 changes language semantics (global declarations, among others), and sol2 3.5.0 targets 5.4. The scripting API, the sandbox and the agent-facing docs are specified against 5.4. Moving to 5.5 is a deliberate future upgrade, not a pin bump.
@@ -545,7 +545,7 @@ The *why* of each physics-relevant Jolt option is in [07-Physics.md §7.1](07-Ph
 | ImGuizmo | none: `SOURCE_SUBDIR _no_cmake`. Upstream's own CMake builds six widget files and doesn't link ImGui, so we don't use it. | `imguizmo` (our static lib) | Sources `${imguizmo_SOURCE_DIR}/src/ImGuizmo.cpp` only. PUBLIC include dir `${imguizmo_SOURCE_DIR}/src`. Links `imgui`. CMake in `ThirdParty/imguizmo-cmake/`. |
 | nativefiledialog-extended | `NFD_BUILD_TESTS OFF`, `NFD_INSTALL OFF`, `NFD_PORTAL ON` (Linux: xdg-desktop-portal via D-Bus, so no GTK dependency) | `nfd` | Editor only. |
 | cpp-httplib | `HTTPLIB_USE_OPENSSL_IF_AVAILABLE OFF`, `HTTPLIB_USE_ZLIB_IF_AVAILABLE OFF`, `HTTPLIB_USE_BROTLI_IF_AVAILABLE OFF`, `HTTPLIB_REQUIRE_OPENSSL OFF`, `HTTPLIB_COMPILE OFF`, `HTTPLIB_INSTALL OFF`, `HTTPLIB_TEST OFF` | `httplib::httplib` | Plain HTTP on 127.0.0.1 only ([11-AgentControl.md §11.2](11-AgentControl.md)). Windows: links `ws2_32` through the target. |
-| Tracy | `TRACY_ENABLE ON`, `TRACY_ON_DEMAND ON`, `TRACY_ONLY_LOCALHOST ON`, `TRACY_NO_BROADCAST ON`, `TRACY_STATIC ON` | `Tracy::TracyClient` | Only fetched when `ENG_ENABLE_PROFILING=ON`. `ENG_PROFILE_*` macros expand to `ZoneScoped`/`FrameMark` then, and to nothing otherwise. |
+| Tracy | `TRACY_ENABLE ON`, `TRACY_ON_DEMAND ON`, `TRACY_ONLY_LOCALHOST ON`, `TRACY_NO_BROADCAST ON`, `TRACY_STATIC ON` | `Tracy::TracyClient` | Only fetched when `BS_ENABLE_PROFILING=ON`. `BS_PROFILE_*` macros expand to `ZoneScoped`/`FrameMark` then, and to nothing otherwise. |
 
 **Lua static library** (`lua_static`, defined in `cmake/Dependencies.cmake`):
 - Lua is fetched as `lua` from `https://github.com/lua/lua.git` at the pinned SHA. The repository has no `CMakeLists.txt`, so `FetchContent_MakeAvailable` only downloads it.
@@ -641,7 +641,7 @@ Every third-party function, type, enum, macro, CMake option and target name used
 - The Vulkan loader `vulkan-1.dll` comes with the GPU driver. The SDK is needed only to build.
 - CRT: dynamic (`/MD`). The exporter copies the VC++ redistributable DLLs app-locally (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`) from `%VCToolsRedistDir%x64\Microsoft.VC143.CRT\`. If that variable is unset at export time, the exporter runs `vswhere -latest -find VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT` and fails with `ExportFailed: VC++ redistributable not found` if nothing is found.
 - The Dist runtime uses the `WIN32` subsystem (no console). Logs go to `%LOCALAPPDATA%\<Company>\<Game>\Logs\`.
-- High-DPI: an application manifest (`Engine/Resources/Windows/app.manifest`, added to both executables) declares `PerMonitorV2` DPI awareness and UTF-8 active code page (`<activeCodePage>UTF-8</activeCodePage>`), so narrow-string file APIs accept UTF-8 paths.
+- High-DPI: an application manifest (`Basalt/Resources/Windows/app.manifest`, added to both executables) declares `PerMonitorV2` DPI awareness and UTF-8 active code page (`<activeCodePage>UTF-8</activeCodePage>`), so narrow-string file APIs accept UTF-8 paths.
 
 ### 2.4.3 macOS 13+ (Apple Silicon, arm64)
 

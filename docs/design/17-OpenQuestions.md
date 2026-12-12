@@ -14,9 +14,9 @@ Do all three in one PR.
 
 ## 17.1 Open questions
 
-### Q1 — Engine name **(user's call)**
-- **Default:** **Basalt**. The candidates are in [DESIGN.md](../../DESIGN.md#engine-name).
-- **Decide by:** M0, task M0.1.
+### Q1 — Engine name **(user's call)** — **decided: Basalt (M0)**
+- **Decision:** **Basalt**, confirmed by the owner at the start of implementation. The rename was applied in M0, task M0.1. The candidates are in [DESIGN.md](../../DESIGN.md#engine-name).
+- **Decide by:** M0, task M0.1 (done).
 - **Affects:** every token in [01-Architecture.md §1.8](01-Architecture.md).
 - **Alternative's cost:** none. Any candidate works with the same mechanical rename.
 
@@ -50,7 +50,7 @@ For example, exporting a Windows build from macOS.
 
 ### Q7 — Code signing and notarisation **(user's call: needs certificates)**
 macOS Developer ID and Windows Authenticode.
-- **Default:** ad-hoc signing in 1.0. The exporter has a signing hook (`Settings.Export.SigningCommand` in the `.eproj`, [10-Editor.md §10.2.2](10-Editor.md), [12-Export.md §12.2](12-Export.md)) that runs when the user configures credentials.
+- **Default:** ad-hoc signing in 1.0. The exporter has a signing hook (`Settings.Export.SigningCommand` in the `.bsproj`, [10-Editor.md §10.2.2](10-Editor.md), [12-Export.md §12.2](12-Export.md)) that runs when the user configures credentials.
 - **Decide by:** M15.
 - **Affects:** [12-Export.md §12.3](12-Export.md).
 
@@ -143,7 +143,7 @@ Should "Revert overrides" destroy child entities that exist only on the instance
 - **Affects:** [03-CoreSystems.md §3.6](03-CoreSystems.md), [12-Export.md §12.4](12-Export.md).
 
 ### Q24 — MCP protocol revisions
-- **Default:** **dual-era** support in `enginectl mcp`:
+- **Default:** **dual-era** support in `basaltctl mcp`:
   - the modern revision `2026-07-28`;
   - the legacy `initialize` handshake revisions `2025-11-25` and `2025-06-18`.
 
@@ -175,7 +175,7 @@ These are the items marked **(user's call)**:
 
 | # | Decision | Default |
 |---|---|---|
-| Q1 | Engine name | Basalt |
+| Q1 | Engine name | Basalt — **decided in M0** |
 | Q2 | macOS driver | MoltenVK now; KosmicKrisp later, once it passes the suite |
 | Q4 | Skeletal animation | out of 1.0 |
 | Q7 | Signing and notarisation | ad-hoc until certificates are provided |

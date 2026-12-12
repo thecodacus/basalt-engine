@@ -1,6 +1,6 @@
 # 05 — ECS and Scene
 
-This chapter defines entities, components, scenes, the scene and prefab file formats, and the exact per-frame order of the running game. Code lives in `Engine/Source/Engine/Scene/`. Conventions used throughout:
+This chapter defines entities, components, scenes, the scene and prefab file formats, and the exact per-frame order of the running game. Code lives in `Basalt/Source/Basalt/Scene/`. Conventions used throughout:
 - right-handed, +Y up, −Z forward, metres;
 - user-facing angles in degrees;
 - colours as linear RGBA;
@@ -18,7 +18,7 @@ This chapter defines entities, components, scenes, the scene and prefab file for
 
 ### 5.1.1 `Entity`
 
-`Entity` (`Engine/Scene/Entity.h`) is a 16-byte value handle: an EnTT entity id plus a non-owning `Scene*`. A default-constructed `Entity` is invalid. Two entities are equal when both the id and the scene pointer are equal. It converts to `bool` via `IsValid()`.
+`Entity` (`Basalt/Scene/Entity.h`) is a 16-byte value handle: an EnTT entity id plus a non-owning `Scene*`. A default-constructed `Entity` is invalid. Two entities are equal when both the id and the scene pointer are equal. It converts to `bool` via `IsValid()`.
 
 Component access is templated on the component type `T`:
 
@@ -92,7 +92,7 @@ Transform helpers. Each **setter** writes `TransformComponent` and then calls `S
 
 **`SceneState`** (`uint8_t`): `Edit` = 0, `Running` = 1, `Paused` = 2.
 
-**`Scene`** (`Engine/Scene/Scene.h`). Not copyable. The constructor takes a name (default `"Untitled"`). The destructor calls `OnRuntimeStop()` first if the scene is `Running` or `Paused`.
+**`Scene`** (`Basalt/Scene/Scene.h`). Not copyable. The constructor takes a name (default `"Untitled"`). The destructor calls `OnRuntimeStop()` first if the scene is `Running` or `Paused`.
 
 | Group | Operation | Contract |
 |---|---|---|
@@ -220,7 +220,7 @@ Every entity always has `ID`, `Name`, `Transform`, `Relationship` and `WorldTran
 
 ### 5.2.2 Core components
 
-The C++ type of each component is a plain struct named as in §5.2.1 whose data members are exactly the fields in the tables below, in table order, with the listed defaults (`InactiveTag` and `PendingDestroyTag` are empty tag structs). All live in `Engine/Scene/Components.h`.
+The C++ type of each component is a plain struct named as in §5.2.1 whose data members are exactly the fields in the tables below, in table order, with the listed defaults (`InactiveTag` and `PendingDestroyTag` are empty tag structs). All live in `Basalt/Scene/Components.h`.
 
 Fields not shown in the tables:
 - `IDComponent.CreationIndex` (`uint64_t`): assigned from the scene's counter at creation, never serialized; it defines the deterministic order (§5.8.2).
@@ -770,14 +770,14 @@ Loading never crashes on malformed input (fuzz-tested, 13 §13.3).
 
 ### 5.5.4 Migrations
 
-`MigrationRegistry` (`Engine/Serialization/Migrations.h`). A migration step is a function that takes the whole JSON document by mutable reference and returns `Result<void>`.
+`MigrationRegistry` (`Basalt/Serialization/Migrations.h`). A migration step is a function that takes the whole JSON document by mutable reference and returns `Result<void>`.
 
 | Operation | Contract |
 |---|---|
 | `Register(string_view format, uint32_t fromVersion, step)` | registers the step `fromVersion → fromVersion + 1` for a `Format` (`"Scene"`, `"Prefab"`, `"Material"`, …); registering the same pair twice asserts |
 | `Migrate(string_view format, ordered_json& document, uint32_t currentVersion) → Result<void>` | below |
 
-`Migrate` applies each registered step from the document's version up to `currentVersion` and sets `Version` after each step. A missing step returns `VersionUnsupported "No migration for <format> v<n>"`. Migrations operate on JSON only, never on live objects. Each migration has a unit test with a before/after fixture in `Tests/Engine/Serialization/Migrations/`.
+`Migrate` applies each registered step from the document's version up to `currentVersion` and sets `Version` after each step. A missing step returns `VersionUnsupported "No migration for <format> v<n>"`. Migrations operate on JSON only, never on live objects. Each migration has a unit test with a before/after fixture in `Tests/Basalt/Serialization/Migrations/`.
 
 **Example** (hypothetical v1 → v2: `Camera.FieldOfView` changed from horizontal to vertical degrees, assuming 16:9):
 

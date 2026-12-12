@@ -7,17 +7,17 @@ This chapter defines engine terms as this spec uses them, in alphabetical order.
 | **AABB** | Axis-aligned bounding box (min and max corners). Meshes store one local AABB per submesh. Culling uses the world AABB computed from it ([06-Renderer.md §6.4](06-Renderer.md)). |
 | **Action (input action)** | A named, project-defined input, such as `Jump`, bound to keys, mouse buttons, gamepad buttons or gamepad axes with a threshold. Scripts and tests query actions rather than raw keys ([03-CoreSystems.md §3.6](03-CoreSystems.md)). |
 | **Active / inactive entity** | An entity is active when it and all its ancestors lack `InactiveTag`. Inactive entities get no script, physics or render processing ([05-ECS-Scene.md §5.7](05-ECS-Scene.md)). |
-| **Agent** | An AI program (for example a coding assistant) that controls the editor through the RPC API, `enginectl` or MCP ([11-AgentControl.md](11-AgentControl.md)). |
+| **Agent** | An AI program (for example a coding assistant) that controls the editor through the RPC API, `basaltctl` or MCP ([11-AgentControl.md](11-AgentControl.md)). |
 | **Agent Activity panel** | The editor panel that lists every RPC request, its duration and its result, and has a "Pause agent" toggle ([10-Editor.md §10.3](10-Editor.md)). |
 | **AgentGuide** | `Docs/AgentGuide.md`: the hand-written and generated guide for agents that build games ([15-AgentsAndSkills.md §15.4](15-AgentsAndSkills.md)). |
 | **Application** | The class that owns the window, graphics device, layer stack, asset manager, audio engine, thread pool and main-thread queue, and runs the main loop ([03-CoreSystems.md §3.5](03-CoreSystems.md)). |
 | **Asset** | Any engine resource with an `AssetHandle`: texture, environment map, mesh, material, audio clip, font, script, prefab or scene ([04-AssetSystem.md](04-AssetSystem.md)). |
 | **AssetHandle** | The 64-bit UUID that identifies an asset for its whole life, across renames and moves. 0 means null. |
 | **Asset manager** | The object that resolves handles to loaded assets. `EditorAssetManager` imports from source files; `RuntimeAssetManager` loads cooked blobs from paks ([04-AssetSystem.md §4.3](04-AssetSystem.md)). |
-| **`assets://`, `engine://`, `user://`, `cache://`** | Virtual file system mount points: project assets (or the game pak), engine resources (or `Engine.pak`), per-user writable data, and the editor's derived-data cache ([03-CoreSystems.md §3.8](03-CoreSystems.md)). |
+| **`assets://`, `engine://`, `user://`, `cache://`** | Virtual file system mount points: project assets (or the game pak), engine resources (or `Basalt.pak`), per-user writable data, and the editor's derived-data cache ([03-CoreSystems.md §3.8](03-CoreSystems.md)). |
 | **Atomic batch** | A `batch` with `Atomic: true` (the default): all steps run as one undo step, and any failure rolls back the earlier steps ([11-AgentControl.md §11.4.22](11-AgentControl.md)). |
 | **Auto exposure** | Exposure computed each frame from a GPU luminance histogram and adapted over time ([06-Renderer.md §6.10](06-Renderer.md)). |
-| **Batch file / batch mode** | A JSON file of RPC requests run with `EngineEditor --run-batch`. More generally, any editor run that does one job and exits (`--run-tests`, `--run-batch`, `--export`) ([10-Editor.md §10.1.4](10-Editor.md)). |
+| **Batch file / batch mode** | A JSON file of RPC requests run with `BasaltEditor --run-batch`. More generally, any editor run that does one job and exits (`--run-tests`, `--run-batch`, `--export`) ([10-Editor.md §10.1.4](10-Editor.md)). |
 | **Batch (RPC)** | The `batch` command: several RPC requests executed in order. It is atomic by default (`Atomic: true`), and later requests can use earlier results through `$ref` ([11-AgentControl.md §11.4.22](11-AgentControl.md)). |
 | **Bent normal** | The average unoccluded direction around a surface point. GTAO produces it, and it drives specular occlusion ([06-Renderer.md §6.9](06-Renderer.md)). |
 | **Binding set / binding layout** | NVRHI objects that describe and bind shader resources. Set 0 is per view, set 1 per material ([06-Renderer.md §6.3](06-Renderer.md)). |
@@ -32,7 +32,7 @@ This chapter defines engine terms as this spec uses them, in alphabetical order.
 | **Character controller** | A kinematic capsule that walks, steps and slides, backed by Jolt `CharacterVirtual` ([07-Physics.md §7.5](07-Physics.md)). |
 | **Clustered forward (Forward+)** | Forward shading in which lights are pre-assigned to a 3D grid of view-space clusters, so each pixel evaluates only nearby lights ([06-Renderer.md §6.6](06-Renderer.md)). |
 | **Command (editor)** | See **EditorCommand**. |
-| **CommandRegistry** | The editor registry of RPC commands. It drives dispatch, schema validation, `enginectl` subcommands, MCP tools, generated docs and the RPC coverage gate. |
+| **CommandRegistry** | The editor registry of RPC commands. It drives dispatch, schema validation, `basaltctl` subcommands, MCP tools, generated docs and the RPC coverage gate. |
 | **Command (RPC)** | A JSON-RPC method such as `entity.create`, registered in `CommandRegistry` with its params and result schemas ([11-AgentControl.md](11-AgentControl.md)). |
 | **Component** | A plain C++ struct attached to an entity, reflected through `ComponentRegistry`. Its script and RPC name is the struct name without the `Component` suffix ([05-ECS-Scene.md §5.2](05-ECS-Scene.md)). |
 | **Component proxy** | The Lua userdata returned for a component. It holds the entity and component type, and looks the component up on every access, so it never dangles ([09-Scripting.md §9.5](09-Scripting.md)). |
@@ -49,13 +49,13 @@ This chapter defines engine terms as this spec uses them, in alphabetical order.
 | **Destroy flush** | The end-of-frame step that runs `OnDestroy`, removes physics bodies and sounds, and destroys entities queued for destruction ([05-ECS-Scene.md §5.7](05-ECS-Scene.md)). |
 | **Deterministic mode** | A play mode in which every frame's `DeltaTime` equals `FixedDeltaTime` and random seeds are fixed, so N frames simulate identically on each run ([03-CoreSystems.md §3.7](03-CoreSystems.md)). |
 | **Dist** | The distribution build configuration. Runtime only: optimised, LTO, no asserts, no editor, no RPC ([01-Architecture.md §1.5](01-Architecture.md)). |
-| **Dual-era MCP server** | `enginectl mcp`, which accepts the current MCP protocol revision and the older handshake revisions listed in [11-AgentControl.md §11.5.6](11-AgentControl.md). |
+| **Dual-era MCP server** | `basaltctl mcp`, which accepts the current MCP protocol revision and the older handshake revisions listed in [11-AgentControl.md §11.5.6](11-AgentControl.md). |
 | **Dual-filter bloom** | Bloom built from a 13-tap downsample chain and a tent-filter upsample chain (Jimenez 2014). |
 | **EditorCommand** | An undoable editor operation with `Execute`/`Undo`. Every mutation from the UI or RPC goes through one ([10-Editor.md §10.4](10-Editor.md)). |
 | **EditorContext** | The single editor state object: project, scenes, selection, undo stack, camera and registries. |
 | **Edit scene** | The scene being authored in the editor. Play mode runs on a copy of it. |
-| **`enginectl`** | The stand-alone agent CLI. It calls the editor's RPC API and also runs as an MCP server (`enginectl mcp`) ([11-AgentControl.md §11.5](11-AgentControl.md)). |
-| **`Engine.pak`** | The pak holding engine resources and shader binaries, shipped with every exported game. |
+| **`basaltctl`** | The stand-alone agent CLI. It calls the editor's RPC API and also runs as an MCP server (`basaltctl mcp`) ([11-AgentControl.md §11.5](11-AgentControl.md)). |
+| **`Basalt.pak`** | The pak holding engine resources and shader binaries, shipped with every exported game. |
 | **Entity** | An object in a scene: an EnTT handle plus a `Scene*`, identified persistently by a UUID. |
 | **EntityRef** | A reflected field type that stores an entity's UUID. It is remapped when subtrees are duplicated or instantiated ([03-CoreSystems.md §3.10](03-CoreSystems.md)). |
 | **EnTT** | The header-only ECS library behind `Scene`/`Entity` ([05-ECS-Scene.md §5.1](05-ECS-Scene.md)). |
@@ -102,7 +102,7 @@ This chapter defines engine terms as this spec uses them, in alphabetical order.
 | **Main thread** | The thread that runs the main loop. It alone touches the ECS, Lua, ImGui and NVRHI command lists ([01-Architecture.md §1.6](01-Architecture.md)). |
 | **Managed coroutine** | A Lua coroutine started with `self:StartCoroutine`. The engine resumes it per its wait condition and stops it when the entity is destroyed ([09-Scripting.md §9.6](09-Scripting.md)). |
 | **Material / MaterialInstance** | A PBR parameter set (an asset). A `MaterialInstance` is a runtime-only, per-entity clone that scripts can modify ([06-Renderer.md §6.5](06-Renderer.md)). |
-| **MCP** | Model Context Protocol. `enginectl mcp` exposes every RPC command as an MCP tool over stdio ([11-AgentControl.md §11.5](11-AgentControl.md)). |
+| **MCP** | Model Context Protocol. `basaltctl mcp` exposes every RPC command as an MCP tool over stdio ([11-AgentControl.md §11.5](11-AgentControl.md)). |
 | **`.meta` file** | The sidecar JSON next to every source asset: handle, type, importer version, settings and sub-asset handles ([04-AssetSystem.md §4.1](04-AssetSystem.md)). |
 | **Migration** | A function that upgrades a JSON file from format version N to N+1 ([03-CoreSystems.md §3.11](03-CoreSystems.md)). |
 | **Mirrored item** | A draw item whose world matrix has a negative determinant. It uses a pipeline variant with the front-face winding inverted and never shares a batch with unmirrored items ([06-Renderer.md §6.4.6](06-Renderer.md)). |
@@ -128,7 +128,7 @@ This chapter defines engine terms as this spec uses them, in alphabetical order.
 | **Prefab-local UUID** | The UUID an entity has inside the prefab file, stored on instances as `PrefabComponent.SourceEntity` to match instance entities to prefab entities. |
 | **Prefilter (specular)** | Convolving the environment with the GGX lobe for a range of roughness values, stored in cubemap mips. |
 | **Prepass** | The depth/normal pass before lighting. It feeds GTAO and lets the forward opaque pass test depth with `GreaterOrEqual` and no depth write ([06-Renderer.md §6.6.3](06-Renderer.md), [06-Renderer.md §6.6.5](06-Renderer.md)). |
-| **Project** | A game on disk: a `.eproj` file plus `Assets/`, `Tests/` and generated folders ([10-Editor.md §10.2](10-Editor.md)). |
+| **Project** | A game on disk: a `.bsproj` file plus `Assets/`, `Tests/` and generated folders ([10-Editor.md §10.2](10-Editor.md)). |
 | **Properties (script)** | Typed, inspector-editable fields declared by a script class. Per-entity overrides are stored in `ScriptComponent.Properties` ([09-Scripting.md §9.2](09-Scripting.md)). |
 | **Quality preset** | Low, Medium, High or Ultra: bundles of shadow, GTAO and filtering settings ([06-Renderer.md §6.10](06-Renderer.md)). |
 | **Raw-file entry** | A pak entry (`AssetType = None`) holding a file read through the VFS by path rather than deserialized as an asset ([04-AssetSystem.md §4.6](04-AssetSystem.md)). |
@@ -140,18 +140,18 @@ This chapter defines engine terms as this spec uses them, in alphabetical order.
 | **Reversed-Z** | A depth convention where the near plane maps to 1 and the far plane to 0, for better precision. Depth is cleared to 0, and "closer" means a larger value ([06-Renderer.md §6.1.1](06-Renderer.md)). |
 | **Ring buffer (log)** | The in-memory store of the last 10,000 log records, read by the console, `log.poll` and tests ([03-CoreSystems.md §3.2](03-CoreSystems.md)). |
 | **RPC** | The editor's JSON-RPC 2.0 API over localhost HTTP with a bearer token ([11-AgentControl.md](11-AgentControl.md)). |
-| **RpcInfo file** | The connection info JSON (`Format: "RpcInfo"`) with port, token, pid and versions, written to `<Project>/.engine/rpc.json` ([11-AgentControl.md §11.2.2](11-AgentControl.md)). |
-| **Runtime (EngineRuntime)** | The executable that runs exported games. It never links editor code. |
-| **RuntimeSession** | The object that owns a running game: the running scene, the `ScriptEngine` (Lua VM), scene-load handling and the start/stop sequence. It is used by both play-in-editor and `EngineRuntime` ([05-ECS-Scene.md §5.1](05-ECS-Scene.md), [09-Scripting.md §9.3](09-Scripting.md)). |
-| **Runtime template** | The prebuilt `EngineRuntime` binary (Release or Dist) staged under `build/Runtimes/<Platform>/`, which the exporter copies into a game package ([02-RepoAndBuild.md §2.2](02-RepoAndBuild.md), [12-Export.md §12.1](12-Export.md)). |
+| **RpcInfo file** | The connection info JSON (`Format: "RpcInfo"`) with port, token, pid and versions, written to `<Project>/.basalt/rpc.json` ([11-AgentControl.md §11.2.2](11-AgentControl.md)). |
+| **Runtime (BasaltRuntime)** | The executable that runs exported games. It never links editor code. |
+| **RuntimeSession** | The object that owns a running game: the running scene, the `ScriptEngine` (Lua VM), scene-load handling and the start/stop sequence. It is used by both play-in-editor and `BasaltRuntime` ([05-ECS-Scene.md §5.1](05-ECS-Scene.md), [09-Scripting.md §9.3](09-Scripting.md)). |
+| **Runtime template** | The prebuilt `BasaltRuntime` binary (Release or Dist) staged under `build/Runtimes/<Platform>/`, which the exporter copies into a game package ([02-RepoAndBuild.md §2.2](02-RepoAndBuild.md), [12-Export.md §12.1](12-Export.md)). |
 | **Sandbox** | The restricted Lua environment: no `io`, `os` (beyond clock, time and date), `debug` or native modules ([09-Scripting.md §9.3](09-Scripting.md)). |
 | **Save point** | The undo-stack index at the last save. The scene is clean when the current index equals it ([10-Editor.md §10.4](10-Editor.md)). |
 | **Scene** | A set of entities with settings, saved as a `.scene` JSON file ([05-ECS-Scene.md](05-ECS-Scene.md)). |
 | **ScriptApiRegistry** | The registry of every bound Lua function, method, property and callback. It drives docs, LuaLS stubs and the API coverage gate ([09-Scripting.md §9.5](09-Scripting.md)). |
 | **ScriptCallScope** | An RAII guard that sets the watchdog deadline for one C++→Lua call ([09-Scripting.md §9.3](09-Scripting.md)). |
 | **Script class / script instance** | A script file returns a class table. Each entity with a `ScriptComponent` gets an instance table whose `__index` is the class ([09-Scripting.md §9.2](09-Scripting.md)). |
-| **Session lock** | `.engine/session.lock`: it prevents two editors from opening the same project and detects crashed sessions ([10-Editor.md §10.6](10-Editor.md)). |
-| **Settings document** | The `.eproj` without `Format`, `Version`, `Name` and `EngineVersion`, with every default filled in. `project.getSettings` returns it and `project.setSettings` applies a JSON Merge Patch (RFC 7386) to it, validated whole before anything is applied ([11-AgentControl.md §11.4.3](11-AgentControl.md), [10-Editor.md §10.2.2](10-Editor.md)) |
+| **Session lock** | `.basalt/session.lock`: it prevents two editors from opening the same project and detects crashed sessions ([10-Editor.md §10.6](10-Editor.md)). |
+| **Settings document** | The `.bsproj` without `Format`, `Version`, `Name` and `EngineVersion`, with every default filled in. `project.getSettings` returns it and `project.setSettings` applies a JSON Merge Patch (RFC 7386) to it, validated whole before anything is applied ([11-AgentControl.md §11.4.3](11-AgentControl.md), [10-Editor.md §10.2.2](10-Editor.md)) |
 | **SH9 (SH L2)** | Nine spherical-harmonic coefficients per colour channel, representing diffuse irradiance ([06-Renderer.md §6.7](06-Renderer.md)). |
 | **ShadowTap** | The HLSL helper that performs one bilinear shadow-map comparison and returns the *lit* fraction. It inverts NVRHI's fixed `LESS` comparison so that reversed-Z works ([06-Renderer.md §6.3.6](06-Renderer.md), [06-Renderer.md §6.8.4](06-Renderer.md)). |
 | **Skill** | A task-specific instruction file for coding agents, in `.claude/skills/<name>/SKILL.md` ([15-AgentsAndSkills.md](15-AgentsAndSkills.md)). |

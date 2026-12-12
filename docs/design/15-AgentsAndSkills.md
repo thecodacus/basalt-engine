@@ -2,14 +2,14 @@
 
 Two audiences need guidance:
 - **Engine developers:** humans and coding agents changing the engine source. They are served by `AGENTS.md` and the dev skills in `.claude/skills/`.
-- **Game-building agents:** agents that drive the editor through `enginectl` or MCP. They are served by `Docs/AgentGuide.md` and the `make-game` and `drive-editor` skills.
+- **Game-building agents:** agents that drive the editor through `basaltctl` or MCP. They are served by `Docs/AgentGuide.md` and the `make-game` and `drive-editor` skills.
 
 This chapter gives the **full text** to commit, in milestone M0 (task M0.7), with these files:
 - `AGENTS.md`;
 - `CLAUDE.md`;
 - every `SKILL.md`.
 
-Placeholders in angle brackets (`<EngineName>`) are replaced during the M0 rename ([01-Architecture.md §1.8](01-Architecture.md)). Skills that describe subsystems not built yet are committed in M0 with their full text and marked `status: planned` in their frontmatter. The milestone that builds the subsystem changes the marker to `status: active` once the steps work.
+Placeholders in angle brackets (`Basalt`) are replaced during the M0 rename ([01-Architecture.md §1.8](01-Architecture.md)). Skills that describe subsystems not built yet are committed in M0 with their full text and marked `status: planned` in their frontmatter. The milestone that builds the subsystem changes the marker to `status: active` once the steps work.
 
 **Maintenance rule:** a PR that changes a workflow described in `AGENTS.md` or a skill updates that text in the same PR. The `code-review` skill checks this.
 
@@ -22,13 +22,13 @@ Placeholders in angle brackets (`<EngineName>`) are replaced during the M0 renam
 ## 15.2 `AGENTS.md` (full text)
 
 ````markdown
-# AGENTS.md — <EngineName> development guide
+# AGENTS.md — Basalt development guide
 
-<EngineName> is a C++20 3D game engine for Windows, macOS and Ubuntu 24+.
+Basalt is a C++20 3D game engine for Windows, macOS and Ubuntu 24+.
 It renders with NVRHI on Vulkan, simulates physics with Jolt, plays audio with miniaudio and runs
-Lua 5.4 game scripts. Games are authored in a standalone editor (EngineEditor) that AI agents can
-drive completely through JSON-RPC (`enginectl` CLI or `enginectl mcp`). Exported games run on
-EngineRuntime, which contains no editor code.
+Lua 5.4 game scripts. Games are authored in a standalone editor (BasaltEditor) that AI agents can
+drive completely through JSON-RPC (`basaltctl` CLI or `basaltctl mcp`). Exported games run on
+BasaltRuntime, which contains no editor code.
 
 The design specification is the source of truth: `DESIGN.md` (index) and `docs/design/*.md`.
 Read the chapter for the subsystem you are changing before you change it.
@@ -37,7 +37,7 @@ Read the chapter for the subsystem you are changing before you change it.
 
 1. **The spec is the contract.** If your change contradicts `docs/design/`, update the spec in the
    same PR and say so in the PR description. Never silently diverge.
-2. **Never break the core/editor boundary.** Code under `Engine/` must not include anything from
+2. **Never break the core/editor boundary.** Code under `Basalt/` must not include anything from
    `Editor/`. The editor extends the engine only through its public extension points.
    `python3 Tools/check_includes.py` enforces this.
 3. **Every behaviour change has tests.** New components, Lua API functions and RPC commands must
@@ -71,7 +71,7 @@ Binaries land in `build/<preset>/bin/`. The first configure downloads all depend
 
 Common failures:
 - "Could NOT find Vulkan": install the SDK and make sure `VULKAN_SDK` is set in your shell.
-- "dxc not found" while building `EngineShaders`: the SDK's `bin` directory is not on `PATH`.
+- "dxc not found" while building `BasaltShaders`: the SDK's `bin` directory is not on `PATH`.
 - CMake version error: you have the distro CMake (3.28). Install 3.31.6 with pip.
 
 ## 3. Test
@@ -79,7 +79,7 @@ Common failures:
     Tools/run_all_tests.sh            # macOS/Linux, full run (what you must run before committing)
     Tools/run_all_tests.ps1           # Windows
     ctest --preset debug -L Unit      # fast CPU-only tests
-    build/debug/bin/EngineTests -tc="Scene: reparent keeps world transform"   # a single test
+    build/debug/bin/BasaltTests -tc="Scene: reparent keeps world transform"   # a single test
 
 - GPU tests need a Vulkan device. On a machine without a GPU, install Mesa lavapipe
   (`mesa-vulkan-drivers` on Ubuntu).
@@ -96,20 +96,20 @@ Common failures:
 4. Run the `code-review` skill's checklist against your diff and fix every finding.
 5. Commit message: imperative subject of at most 72 characters, no trailing period; a blank line;
    a body explaining why. Never mention tools or assistants in commit messages.
-6. Never commit `build/`, `Cache/`, `.engine/`, generated docs edited by hand, or files over 5 MB.
+6. Never commit `build/`, `Cache/`, `.basalt/`, generated docs edited by hand, or files over 5 MB.
 
 ## 5. Repository map
 
 | Path | What lives there |
 |---|---|
-| `Engine/Source/Engine/` | The static core library: Core, Platform, FileSystem, Reflection, Serialization, Asset, Scene, Renderer, Physics, Audio, Scripting, Project |
-| `Engine/Shaders/` | HLSL sources and `Shaders.cfg` (ShaderMake) |
-| `Engine/Resources/` | Built-in engine assets (fonts, primitive meshes, default HDRI, icons) |
+| `Basalt/Source/Basalt/` | The static core library: Core, Platform, FileSystem, Reflection, Serialization, Asset, Scene, Renderer, Physics, Audio, Scripting, Project |
+| `Basalt/Shaders/` | HLSL sources and `Shaders.cfg` (ShaderMake) |
+| `Basalt/Resources/` | Built-in engine assets (fonts, primitive meshes, default HDRI, icons) |
 | `Editor/Source/Editor/` | Editor library: panels, ImGui backend, commands/undo, RPC server, asset pipeline (importers, cooker), gizmos, export |
 | `Runtime/Source/` | The game runtime executable |
-| `Tools/enginectl/` | Agent CLI and MCP server |
+| `Tools/basaltctl/` | Agent CLI and MCP server |
 | `Tools/` | Scripts: run_all_tests, update_goldens, check_includes, ci/ |
-| `Tests/Engine/`, `Tests/Editor/` | doctest suites |
+| `Tests/Basalt/`, `Tests/Editor/` | doctest suites |
 | `Tests/Projects/FeatureTest/` | The every-feature project and its Lua tests |
 | `Tests/Projects/Samples/` | Sample games used as integration tests |
 | `Tests/Goldens/` | Reference images |
@@ -153,7 +153,7 @@ instance and never crash the game.
 **Editor** — Every mutation is an `EditorCommand` on the `UndoStack`. Play mode runs on a copy
 of the scene, and stopping restores the edit scene exactly.
 
-**RPC** — Commands are registered with JSON Schemas in `CommandRegistry`. The `enginectl`
+**RPC** — Commands are registered with JSON Schemas in `CommandRegistry`. The `basaltctl`
 subcommands, MCP tools and `Docs/AgentCommands.md` are generated from them. The handler runs on
 the main thread between frames.
 
@@ -179,11 +179,11 @@ contain no editor symbols (CI checks this).
 ## 8. Debugging
 
 - **Logs:** console, plus `Logs/<exe>.log` next to the working directory (editor) or under `user://Logs/`
-  (runtime). In a running editor: `enginectl logs --level warn`.
+  (runtime). In a running editor: `basaltctl logs --level warn`.
 - **Vulkan validation:** always on in Debug. Pass `--vk-validation` to enable it in Release.
 - **RenderDoc:** start the editor or runtime with `--renderdoc` (loads the RenderDoc API if
-  installed). Captures are triggered with F12 or `enginectl call viewport.captureRenderDoc`.
-- **Profiling:** configure with `-DENG_ENABLE_PROFILING=ON` and connect the Tracy profiler.
+  installed). Captures are triggered with F12 or `basaltctl call viewport.captureRenderDoc`.
+- **Profiling:** configure with `-DBS_ENABLE_PROFILING=ON` and connect the Tracy profiler.
 - **Memory errors:** use the `asan` preset on Linux/macOS.
 - **Crashes:** `Logs/crash-<timestamp>.txt` contains the stack trace.
 
@@ -191,11 +191,11 @@ contain no editor symbols (CI checks this).
 
 To check an engine change in a real editor:
 
-    enginectl start --project Tests/Projects/FeatureTest/FeatureTest.eproj --headless
-    enginectl screenshot --camera Game --out /tmp/shot.png     # then look at the image
-    enginectl logs --level warn
-    enginectl test Physics                                     # runs Physics.test.lua
-    enginectl stop --force
+    basaltctl start --project Tests/Projects/FeatureTest/FeatureTest.bsproj --headless
+    basaltctl screenshot --camera Game --out /tmp/shot.png     # then look at the image
+    basaltctl logs --level warn
+    basaltctl test Physics                                     # runs Physics.test.lua
+    basaltctl stop --force
 
 See the `drive-editor` skill for the full command reference and conventions.
 ````
@@ -228,7 +228,7 @@ status: active
    If any check fails, see "Fixes" below.
 2. Configure with `cmake --preset <debug|release|dist|asan>`. The first run downloads the
    dependencies into `build/_deps` (pinned commits from `cmake/Dependencies.cmake`).
-3. Build with `cmake --build --preset <preset>`. Shaders build first (target `EngineShaders`).
+3. Build with `cmake --build --preset <preset>`. Shaders build first (target `BasaltShaders`).
 4. Binaries are in `build/<preset>/bin/`.
 
 ## Fixes
@@ -266,15 +266,15 @@ status: active
    for a commit.
 2. Iterate quickly:
    - `ctest --preset debug -L Unit`;
-   - a single test: `build/debug/bin/EngineTests -tc="<exact test name>"`;
-   - editor tests: `build/debug/bin/EngineEditorTests -tc="<name>"`;
-   - Lua feature tests: `build/debug/bin/EngineEditor --headless --project Tests/Projects/FeatureTest/FeatureTest.eproj --run-tests <filter>`.
+   - a single test: `build/debug/bin/BasaltTests -tc="<exact test name>"`;
+   - editor tests: `build/debug/bin/BasaltEditorTests -tc="<name>"`;
+   - Lua feature tests: `build/debug/bin/BasaltEditor --headless --project Tests/Projects/FeatureTest/FeatureTest.bsproj --run-tests <filter>`.
 3. On a machine without a GPU, install lavapipe (`sudo apt install mesa-vulkan-drivers`).
 
 ## Add a test
 1. Find the system's table in docs/design/13-Testing.md §13.3. If the behaviour you are adding is
    listed there, implement that exact test name. If it isn't, add a row to the table in the same PR.
-2. Put it in `Tests/Engine/<System>/<Class>Tests.cpp` (or `Tests/Editor/...`), in the suite the
+2. Put it in `Tests/Basalt/<System>/<Class>Tests.cpp` (or `Tests/Editor/...`), in the suite the
    spec row names (`Unit`, `Gpu`, `Editor` or `Slow`).
 3. Base it on the fixture from docs/design/13-Testing.md §13.2 that matches the suite:
    `TestEnvironment` for `Unit`, `GpuTestContext` for `Gpu`, `HeadlessEditorFixture` for `Editor`.
@@ -308,12 +308,12 @@ Every step is required. The coverage gates fail the build if one is missing.
 
 1. **Spec first.** Add or modify the row in docs/design/05-ECS-Scene.md §5.2: every field with
    its type, unit, default, range and description.
-2. **Struct.** Add it to `Engine/Source/Engine/Scene/Components.h`: PascalCase public fields with
+2. **Struct.** Add it to `Basalt/Source/Basalt/Scene/Components.h`: PascalCase public fields with
    default member initialisers, and a unit comment on each field that has a unit.
 3. **Reflection.** Describe the component and every field to the reflection system
    (docs/design/03-CoreSystems.md §3.10), with the flags and the range and tooltip metadata from
    the spec table. Register it in the engine's component registration function, in
-   `Engine/Source/Engine/Scene/ComponentRegistration.cpp`.
+   `Basalt/Source/Basalt/Scene/ComponentRegistration.cpp`.
 4. **Test values.** Give every serialized field a non-default test value in the registry's test values (docs/design/03-CoreSystems.md §3.10).
 5. **Runtime hooks.** If the component owns runtime state (physics body, sound, script instance),
    give its descriptor the added, removed and changed hooks, create the state at runtime start, and
@@ -332,7 +332,7 @@ Every step is required. The coverage gates fail the build if one is missing.
 11. **Docs.** Rebuild. `Docs/ScriptingAPI.md`, the LuaLS stubs and `Docs/AgentCommands.md` (the
     component schemas) regenerate. Commit them.
 12. **Migration.** If you renamed or removed a serialized field, bump the scene format version
-    and register a migration in `Engine/Source/Engine/Serialization/Migrations.cpp` with a test.
+    and register a migration in `Basalt/Source/Basalt/Serialization/Migrations.cpp` with a test.
 
 ## Done when
 `Tools/run_all_tests.sh` passes, including both coverage gates.
@@ -352,7 +352,7 @@ status: planned
 1. **Spec first.** Add or modify the entry in docs/design/09-Scripting.md §9.6: signature,
    parameter types and units (degrees, metres, seconds), defaults, valid ranges, return value,
    error behaviour and a usage example.
-2. **Binding file.** One file per module: `Engine/Source/Engine/Scripting/Bindings/<Module>Bindings.cpp`.
+2. **Binding file.** One file per module: `Basalt/Source/Basalt/Scripting/Bindings/<Module>Bindings.cpp`.
    Its registration function is called from the script engine's binding registration
    (docs/design/09-Scripting.md §9.5).
 3. **Register through the registry.** Every function, method, field and callback is registered in
@@ -369,7 +369,7 @@ status: planned
 7. **Tests:**
    - call the function with valid and invalid arguments in the module's FeatureTest file
      `Tests/Projects/FeatureTest/Tests/<Module>.test.lua`;
-   - add C++ tests for tricky semantics in `Tests/Engine/Scripting/`.
+   - add C++ tests for tricky semantics in `Tests/Basalt/Scripting/`.
 8. Rebuild and commit the regenerated `Docs/ScriptingAPI.md` and the LuaLS stubs.
 
 ## Done when
@@ -381,7 +381,7 @@ The FeatureTest runner passes with `--coverage`.
 ````markdown
 ---
 name: add-rpc-command
-description: Use when adding or changing an editor JSON-RPC command (and therefore an enginectl subcommand and MCP tool).
+description: Use when adding or changing an editor JSON-RPC command (and therefore an basaltctl subcommand and MCP tool).
 status: planned
 ---
 
@@ -400,12 +400,12 @@ status: planned
 6. **Long work** (more than one frame) returns `{ JobID }` and runs as a job.
 7. **Tests.** Add `Rpc: <method> succeeds` and `Rpc: <method> rejects invalid params` to
    `Tests/Editor/Rpc/<Namespace>CommandsTests.cpp`.
-8. The `enginectl` subcommand, MCP tool and `Docs/AgentCommands.md` are generated. Rebuild and
+8. The `basaltctl` subcommand, MCP tool and `Docs/AgentCommands.md` are generated. Rebuild and
    commit `Docs/AgentCommands.md`.
 9. If agents will commonly use the command, add it to `Docs/AgentGuide.md` and the `drive-editor` skill.
 
 ## Done when
-`EngineEditorTests` passes, including the RPC coverage gate.
+`BasaltEditorTests` passes, including the RPC coverage gate.
 ````
 
 ### 15.3.6 `renderer-change`
@@ -425,7 +425,7 @@ status: planned
    - compute workgroups at most 1024 threads with at most 32 KB of groupshared memory;
    - Vulkan 1.3 core features only, unless the spec lists an optional feature with a fallback.
 3. **Shaders:**
-   - HLSL in `Engine/Shaders/`, registered in `Shaders.cfg`;
+   - HLSL in `Basalt/Shaders/`, registered in `Shaders.cfg`;
    - follow the naming in docs/design/14-CodeStyle.md §14.1.2;
    - keep permutations within the axes listed in §6.3, and justify any new axis in the spec.
 4. **Binding model:**
@@ -435,12 +435,12 @@ status: planned
    - add it to the spec's pass table (§6.6.1) first, with its inputs, outputs and position;
    - screen-size targets belong to the frame resources (§6.14.2);
    - give it a GPU timer (§6.15).
-6. **Hot reload while iterating:** `enginectl call shaders.reload`.
+6. **Hot reload while iterating:** `basaltctl call shaders.reload`.
 7. **Tests:**
    - "every pass runs validation clean" must still pass;
    - add a golden for any visible change;
    - update existing goldens with `Tools/update_goldens.sh` and review every diff image.
-8. **Performance:** check `enginectl call stats.get` before and after on FeatureTest (Medium
+8. **Performance:** check `basaltctl call stats.get` before and after on FeatureTest (Medium
    preset); a GPU-time increase of more than 5% needs a note in the PR.
 ````
 
@@ -472,7 +472,7 @@ Run `git diff --staged` (or the PR diff) and check every item. Fix findings befo
 - [ ] Mutex-guarded members are commented; no detached threads.
 
 ## Engine rules
-- [ ] `Engine/` includes nothing from `Editor/` (`Tools/check_includes.py`).
+- [ ] `Basalt/` includes nothing from `Editor/` (`Tools/check_includes.py`).
 - [ ] Editor mutations go through `EditorCommand`.
 - [ ] New components, Lua API and RPC commands are registered through the registries and
       appear in FeatureTest and the RPC tests (coverage gates).
@@ -485,11 +485,11 @@ Run `git diff --staged` (or the PR diff) and check every item. Fix findings befo
 
 ## Performance
 - [ ] No heap allocation per entity per frame in hot paths (use the frame allocator).
-- [ ] `ENG_PROFILE_FUNCTION()` on per-frame functions.
+- [ ] `BS_PROFILE_FUNCTION()` on per-frame functions.
 
 ## Hygiene
 - [ ] No debug leftovers (commented-out code, temporary logs, `#if 0`).
-- [ ] No files over 5 MB, and no `build/`, `Cache/` or `.engine/` content.
+- [ ] No files over 5 MB, and no `build/`, `Cache/` or `.basalt/` content.
 - [ ] `AGENTS.md` and the skills are updated if a workflow changed.
 - [ ] The commit message follows the format in `AGENTS.md` §4.
 
@@ -502,26 +502,26 @@ Run `git diff --staged` (or the PR diff) and check every item. Fix findings befo
 ````markdown
 ---
 name: drive-editor
-description: Use for any task that needs a running editor: inspecting or editing scenes, assets and scripts, playing, taking screenshots, reading logs, running project tests, or exporting via enginectl or MCP.
+description: Use for any task that needs a running editor: inspecting or editing scenes, assets and scripts, playing, taking screenshots, reading logs, running project tests, or exporting via basaltctl or MCP.
 status: planned
 ---
 
 # Drive the editor
 
 ## Start and stop
-- `enginectl start --project <path/Game.eproj> --headless` waits until the editor is ready.
+- `basaltctl start --project <path/Game.bsproj> --headless` waits until the editor is ready.
   Omit `--headless` if a human wants to watch.
-- New project: `enginectl new <dir> --name <Name>`.
-- Stop: `enginectl stop` (add `--force` to discard unsaved changes; prefer `project.save` first).
-- Endpoint discovery is automatic from the project folder (`.engine/rpc.json`).
+- New project: `basaltctl new <dir> --name <Name>`.
+- Stop: `basaltctl stop` (add `--force` to discard unsaved changes; prefer `project.save` first).
+- Endpoint discovery is automatic from the project folder (`.basalt/rpc.json`).
 
 ## Calling commands
-- List commands: `enginectl commands [namespace]` (includes JSON Schemas).
-- Raw call: `enginectl call <method> '<json params>'`, or `@file.json`.
-- Generated form: `enginectl entity create --Name Player --Components '{"Mesh":{"Mesh":"engine://Meshes/Cube"}}'`.
+- List commands: `basaltctl commands [namespace]` (includes JSON Schemas).
+- Raw call: `basaltctl call <method> '<json params>'`, or `@file.json`.
+- Generated form: `basaltctl entity create --Name Player --Components '{"Mesh":{"Mesh":"engine://Meshes/Cube"}}'`.
 - Many related edits: use `batch` with `"Atomic": true` and `$ref` (e.g. `{"$ref": "0.ID"}`) to
   wire results together. It is one undo step.
-- Long jobs (`asset.import`, `test.run`, `export.build`): `enginectl` waits by default.
+- Long jobs (`asset.import`, `test.run`, `export.build`): `basaltctl` waits by default.
 
 ## References
 - Entities: a UUID hex string, `{"Path": "Parent/Child"}`, or `{"Name": "Unique"}`.
@@ -529,16 +529,16 @@ status: planned
 - Field names are PascalCase; angles are degrees; distances metres; colours linear RGBA.
 
 ## Observation loop (use it after every meaningful change)
-1. `enginectl logs --level warn` and fix every warning and error you caused.
-2. `enginectl screenshot --camera Game --out shot.png`, then look at the image.
-3. `enginectl call scene.tree '{"Components": true}'` to confirm structure.
-4. In play mode: `enginectl call play.runFrames '{"Frames": 120}'`, then screenshot and logs again.
-5. Read game state: `enginectl call lua.eval '{"Code": "return Scene.FindByName(\"Board\"):GetScript().Score"}'`.
+1. `basaltctl logs --level warn` and fix every warning and error you caused.
+2. `basaltctl screenshot --camera Game --out shot.png`, then look at the image.
+3. `basaltctl call scene.tree '{"Components": true}'` to confirm structure.
+4. In play mode: `basaltctl call play.runFrames '{"Frames": 120}'`, then screenshot and logs again.
+5. Read game state: `basaltctl call lua.eval '{"Code": "return Scene.FindByName(\"Board\"):GetScript().Score"}'`.
 
 ## Scripts
-- Write with `enginectl call script.write '{"Path": "Scripts/X.lua", "Source": "..."}'`. The result
+- Write with `basaltctl call script.write '{"Path": "Scripts/X.lua", "Source": "..."}'`. The result
   lists syntax errors with line numbers; fix them before playing.
-- API reference: `enginectl call script.apiReference '{"Module": "Physics"}'`.
+- API reference: `basaltctl call script.apiReference '{"Module": "Physics"}'`.
 - Remember: vector fields are copies; destroy is deferred; one script per entity.
 
 ## Undo
@@ -563,7 +563,7 @@ Read `Docs/AgentGuide.md` once (it has full payload examples) and keep the `driv
 
 1. **Plan (write it down in your reply first).** Core loop, entities, prefabs, input actions,
    scenes, the UI text needed, sounds, and 3–5 testable behaviours.
-2. **Project.** `enginectl new <dir> --name <Name>` → headless editor with a default scene
+2. **Project.** `basaltctl new <dir> --name <Name>` → headless editor with a default scene
    (camera, sun, sky).
 3. **Settings.** `project.setSettings`: window title and size, input actions (use actions, not
    raw keys, so tests can inject them), physics layers if needed.
@@ -588,11 +588,11 @@ Read `Docs/AgentGuide.md` once (it has full payload examples) and keep the `driv
    - Write `Tests/<Behaviour>.test.lua` files using `Test.PressAction`, `Test.WaitUntil` and
      assertions on script state.
    - Expose test hooks on your scripts (e.g. `Board:DebugFillRow`).
-   - Run `enginectl test`; all must pass.
+   - Run `basaltctl test`; all must pass.
 10. **Save and export.**
     - `project.save`;
     - `export.validate`, and fix everything it reports;
-    - `enginectl export`; the smoke test must pass.
+    - `basaltctl export`; the smoke test must pass.
 11. **Report** to the user: what was built, how to play (controls), the test results, and the
     exported executable path.
 
@@ -613,12 +613,12 @@ status: planned
 
 # Export a game
 
-1. `enginectl call project.save`.
-2. `enginectl call export.validate`. Fix every error; review the warnings:
+1. `basaltctl call project.save`.
+2. `basaltctl call export.validate`. Fix every error; review the warnings:
    - missing assets → re-import, or fix the reference;
    - script syntax errors → `script.write` the fix;
    - a startup scene missing from `BuildScenes` → `project.setSettings`.
-3. `enginectl export [--out <dir>]` runs the job, including the 300-frame smoke test. Output:
+3. `basaltctl export [--out <dir>]` runs the job, including the 300-frame smoke test. Output:
    - Windows: `Build/Windows/<Game>/<Game>.exe`;
    - macOS: `Build/macOS/<Game>.app`;
    - Linux: `Build/Linux/<Game>/<Game>.sh`.
@@ -644,10 +644,10 @@ status: planned
 1. **Validation first.** Run the failing case in Debug (validation is always on). Read the first
    `[Vulkan]` error in the log; it usually names the exact object and rule. Fix it before
    anything else.
-2. **Isolate with debug views.** `enginectl call viewport.setDebugView '{"View": "<Lit|Normals|AmbientOcclusion|ShadowCascades|Overdraw|Wireframe>"}'`
+2. **Isolate with debug views.** `basaltctl call viewport.setDebugView '{"View": "<Lit|Normals|AmbientOcclusion|ShadowCascades|Overdraw|Wireframe>"}'`
    and take screenshots.
 3. **Compare with goldens.** Run the closest golden test; open the `.diff.png` to see where pixels differ.
-4. **Capture a frame.** Start with `--renderdoc` and press F12 (or `enginectl call viewport.captureRenderDoc`).
+4. **Capture a frame.** Start with `--renderdoc` and press F12 (or `basaltctl call viewport.captureRenderDoc`).
    Open the capture in RenderDoc and inspect pass inputs and outputs in pass-list order (§6.6).
 5. **Common causes:**
    - wrong colour space (sRGB vs linear texture import setting);
@@ -662,7 +662,7 @@ status: planned
 
 ## 15.4 `Docs/AgentGuide.md` (for game-building agents)
 
-**Generated parts** (by `EngineEditor --generate-docs <dir>`, run as a post-build step of the `EngineEditor` target):
+**Generated parts** (by `BasaltEditor --generate-docs <dir>`, run as a post-build step of the `BasaltEditor` target):
 - `Docs/AgentCommands.md`: every RPC command with its description, params schema, result schema and an example;
 - `Docs/ScriptingAPI.md`: every `ScriptApiRegistry` entry grouped by module, with signature, doc and example.
 
@@ -685,4 +685,4 @@ status: planned
    - assets referenced only by non-literal paths need `AlwaysInclude`;
    - import downloaded files with `asset.import`, never by copying into `Assets/` without `asset.refresh`.
 
-`enginectl mcp` exposes `Docs/AgentGuide.md`, `Docs/AgentCommands.md` and `Docs/ScriptingAPI.md` as MCP resources (`engine://docs/agent-guide`, `engine://docs/commands`, `engine://docs/scripting-api`).
+`basaltctl mcp` exposes `Docs/AgentGuide.md`, `Docs/AgentCommands.md` and `Docs/ScriptingAPI.md` as MCP resources (`engine://docs/agent-guide`, `engine://docs/commands`, `engine://docs/scripting-api`).

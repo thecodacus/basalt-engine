@@ -2,7 +2,7 @@
 
 **Conventions in this chapter:**
 - **Units:** distances in metres, time in seconds, angles in **degrees** (every Lua API), colours in linear RGBA floats.
-- **Screen space:** every screen position and size in Lua is in **logical pixels** = framebuffer pixels ÷ the window content scale (`Window::GetContentScale().y`; headless and RPC-injected input use scale 1). The origin is the **top-left** of the game view, +X right, +Y down. This one rule covers `UI.*`, `Input.GetMousePosition`/`GetMouseDelta`, `Camera:ScreenToWorldRay`/`WorldToScreen`, `Application.GetWindowSize` and the `Test.Mouse*` functions, and it matches [06-Renderer.md §6.13](06-Renderer.md). Engine-internal state (`InputState`, events) stays in framebuffer pixels ([03-CoreSystems.md §3.6](03-CoreSystems.md)); the bindings divide by the content scale when reading and multiply when injecting.
+- **Screen space:** every screen position and size in Lua is in **logical pixels** = framebuffer pixels ÷ the window content scale (`Window::GetContentScale().y`; headless and RPC-injected input use scale 1). The origin is the **top-left** of the game view, +X right, +Y down. This one rule covers `UI.*`, `Input.GetMousePosition`/`GetMouseDelta`, `Camera:ScreenToWorldRay`/`WorldToScreen`, `Application.GetWindowSize` and the `Test.Mouse*` functions, and it matches [06-Renderer.md §6.13](06-Renderer.md). Basalt-internal state (`InputState`, events) stays in framebuffer pixels ([03-CoreSystems.md §3.6](03-CoreSystems.md)); the bindings divide by the content scale when reading and multiply when injecting.
 - **Indexing:** all index arguments in Lua are **1-based** (material slots, gamepad numbers, array results), following Lua convention. The RPC/JSON API stays 0-based where it has indices.
 - **Lua type names** used in signatures: `nil`, `boolean`, `integer`, `number`, `string`, `table`, `function`, and the engine userdata types `Vec2`, `Vec3`, `Vec4`, `Color` (= `Vec4`), `Quat`, `Entity`, `Asset`, `MaterialInstance`, `Voice`, `Coroutine`, and the component proxy types named after components (`Transform`, `RigidBody`, …).
 - `[x = d]` marks an optional parameter `x` with default `d`. `T|nil` means "a T or nil".
@@ -32,7 +32,7 @@ Versions: **Lua 5.4.9** and **sol2 v3.5.0**. **[02-RepoAndBuild.md §2.3](02-Rep
 - Lua is compiled from source into the static target `lua_static`. **Its sources are compiled as C++** (`LANGUAGE CXX`), so `lua_error` throws a C++ exception instead of calling `longjmp`, and C++ destructors in binding code run when a Lua error crosses them.
 - sol2 is our own header-only INTERFACE target `sol2` with `SOL_USING_CXX_LUA=1`, `SOL_ALL_SAFETIES_ON` (1 in Debug/Release, 0 in Dist), `SOL_SAFE_NUMERICS=1` and `SOL_PRINT_ERRORS=0`.
 - `SOL_PROPAGATE_EXCEPTIONS` is **not** defined. In sol2 3.5.0 that keeps the default trampoline (`sol/trampoline.hpp`), which catches `std::exception` thrown by a bound function and turns it into a Lua error with `e.what()` as the message. That is how `ScriptException` (§9.5.4) becomes a Lua error.
-- Only files under `Engine/Source/Engine/Scripting/` include `<sol/sol.hpp>` or Lua headers.
+- Only files under `Basalt/Source/Basalt/Scripting/` include `<sol/sol.hpp>` or Lua headers.
 - Compile time is contained by placing each API module's bindings in its own `.cpp` (`Scripting/Bindings/Bind<Module>.cpp`). Every binding file is excluded from the PCH and includes `ScriptBindingCommon.h`.
 
 **API verification:** every Lua C API name in this chapter (`luaL_loadbufferx`, `lua_sethook`, `LUA_MASKCOUNT`, `luaL_error`, `lua_gc`, `LUA_GCCOLLECT`, `LUA_GCSTEP`, `lua_Alloc`, `lua_close`, `luaL_traceback`) was checked against the `lua.h`/`lauxlib.h` headers at tag `v5.4.9`. Every sol2 name was checked against `include/sol/*.hpp` at tag `v3.5.0`:
@@ -144,7 +144,7 @@ The class-level `PausedUpdate` flag is read from the class table at load time; i
 
 ### 9.3.1 Types and public interface
 
-All types are in namespace `Engine`, in `Engine/Source/Engine/Scripting/`. sol2 types appear only in members of types private to that folder.
+All types are in namespace `Basalt`, in `Basalt/Source/Basalt/Scripting/`. sol2 types appear only in members of types private to that folder.
 
 **`ScriptSessionSettings`** (struct, passed to `BeginSession`):
 
@@ -157,7 +157,7 @@ All types are in namespace `Engine`, in `Engine/Source/Engine/Scripting/`. sol2 
 | `TimeBudgetMs` | uint32 | 2000 | watchdog budget per top-level call (§9.3.3); 0 = watchdog disabled |
 | `SoftMemoryLimitBytes` | size_t | 512 MiB | from `Scripting.SoftMemoryLimitMB` (§9.9) |
 | `HardMemoryLimitBytes` | size_t | 1024 MiB | from `Scripting.HardMemoryLimitMB` (§9.9) |
-| `StoragePath` | `std::filesystem::path` | empty | `user://Storage.json` in games, `<Project>/.engine/Storage.json` in the editor |
+| `StoragePath` | `std::filesystem::path` | empty | `user://Storage.json` in games, `<Project>/.basalt/Storage.json` in the editor |
 
 **`ScriptCallback`** (`enum class`, `uint8_t`), in this order: `OnCreate`, `OnEnable`, `OnDisable`, `OnFixedUpdate`, `OnUpdate`, `OnLateUpdate`, `OnCollisionEnter`, `OnCollisionExit`, `OnTriggerEnter`, `OnTriggerExit`, `OnDestroy`, `OnReload`, then `Count` (the number of callbacks).
 
@@ -299,7 +299,7 @@ Private state (§9.3–§9.5 refer to these names):
 8. Seed the PRNG: `Seed` if `Deterministic`, otherwise from `std::random_device`.
 9. Load `Storage` from `StoragePath` (a missing file is an empty store; a corrupt file → `Warn` + empty store; the corrupt file is renamed to `Storage.json.corrupt`).
 
-Any failure in steps 1–5 is an engine bug: `ENG_CORE_VERIFY`.
+Any failure in steps 1–5 is an engine bug: `BS_CORE_VERIFY`.
 
 ### 9.3.3 Watchdog and allocator
 
@@ -459,7 +459,7 @@ Every API element is registered through the `ScriptApiRegistry`, which records d
 | `GetUncovered` | → `std::vector<const ScriptApiEntry*>` | entries with `CallCount == 0`, excluding `Kind == Callback`, in ID order |
 | `GetEntries` | → `const std::vector<ScriptApiEntry>&` | index = ID |
 | `GenerateMarkdown` | optional module filter → string | `Docs/ScriptingAPI.md` and RPC `script.apiReference` (§9.5.6) |
-| `GenerateLuaLSStubs` | → string | `.engine/types/engine.d.lua` (§9.5.6) |
+| `GenerateLuaLSStubs` | → string | `.basalt/types/engine.d.lua` (§9.5.6) |
 
 **`Instrument(registry, id, callable)`** (function template): returns a callable with exactly the same parameters and return type as `callable`, which first calls `registry.Hit(id)` and then forwards every argument and the return value unchanged.
 
@@ -469,7 +469,7 @@ Every API element is registered through the `ScriptApiRegistry`, which records d
 |---|---|
 | Two functions per binding file | `void Describe<Module>(ScriptApiRegistry&)` registers the module's entries (name, kind, signature, description, example). `void Bind<Module>(sol::state&, const ScriptApiRegistry&, ScriptContext&)` binds the callables into a VM. |
 | Docs without a VM | `InitializeGlobal` calls every `Describe<Module>`, so docs and LuaLS stubs can be generated without a session. |
-| Registration macros | `ENG_SCRIPT_FUNCTION(registry, table, Module, Name, callable)`, `ENG_SCRIPT_METHOD(registry, usertype, Module, Name, callable)` and `ENG_SCRIPT_PROPERTY(registry, usertype, Module, Name, memberPointer)`. Each looks the ID up with `FindID` (asserting it was described), wraps the callable with `Instrument` and installs it (`set_function` on a table, or a usertype member). A property registers both its `PropertyRead` and `PropertyWrite` entry, or only `PropertyRead` when read-only. No callable is installed any other way. |
+| Registration macros | `BS_SCRIPT_FUNCTION(registry, table, Module, Name, callable)`, `BS_SCRIPT_METHOD(registry, usertype, Module, Name, callable)` and `BS_SCRIPT_PROPERTY(registry, usertype, Module, Name, memberPointer)`. Each looks the ID up with `FindID` (asserting it was described), wraps the callable with `Instrument` and installs it (`set_function` on a table, or a usertype member). A property registers both its `PropertyRead` and `PropertyWrite` entry, or only `PropertyRead` when read-only. No callable is installed any other way. |
 | Module tables | Global modules (`Physics`, `Audio`, …) are created with `create_named_table("<Module>")`. |
 | Value types | `Vec2`, `Vec3`, `Vec4`, `Quat` are `new_usertype<glm::…>` by value. Constructors use `sol::call_constructor` with `sol::factories`, one factory per constructor form in §9.6.2. Operators use `sol::meta_function::addition`, `subtraction`, `multiplication`, `division`, `unary_minus`, `equal_to` and `to_string`, with `sol::overload` where §9.6.2 lists several operand forms. `to_string` prints `Vec3(x, y, z)` with each component in `{:.4g}` format (the same pattern for the other types). |
 | Optional parameters | `sol::optional<T>`; the binding applies the default documented in §9.6. |
@@ -566,8 +566,8 @@ Two userdata types carry entity references. Both are plain value types private t
 ### 9.5.6 Coverage and documentation
 
 - Coverage counting is enabled only for test runs (`ScriptSessionSettings::TestMode`). The FeatureTest suite runs with it and fails on any uncovered entry ([13-Testing.md §13.4](13-Testing.md)).
-- `Docs/ScriptingAPI.md` is regenerated by the build target `GenerateScriptDocs` (it runs `EngineEditor --headless --null-gpu --generate-script-docs <out>`). CI fails if the committed file differs from the generated one.
-- **LuaLS stubs** are written to `<Project>/.engine/types/engine.d.lua` when a project opens. Every entry becomes `---@class` / `---@field` / `---@param` / `---@return` annotations with the description and example as comments.
+- `Docs/ScriptingAPI.md` is regenerated by the build target `GenerateScriptDocs` (it runs `BasaltEditor --headless --null-gpu --generate-script-docs <out>`). CI fails if the committed file differs from the generated one.
+- **LuaLS stubs** are written to `<Project>/.basalt/types/engine.d.lua` when a project opens. Every entry becomes `---@class` / `---@field` / `---@param` / `---@return` annotations with the description and example as comments.
 
 ## 9.6 Complete scripting API (1.0)
 
@@ -911,7 +911,7 @@ end
 
 ### 9.6.15 Storage (persistent per-user data)
 
-Values are booleans, numbers, strings, or tables nested at most 8 levels deep. Table keys must be strings, or form a 1..n array. The whole store is at most 1 MB serialized. It is backed by JSON at `user://Storage.json` in games and `<Project>/.engine/Storage.json` in the editor.
+Values are booleans, numbers, strings, or tables nested at most 8 levels deep. Table keys must be strings, or form a 1..n array. The whole store is at most 1 MB serialized. It is backed by JSON at `user://Storage.json` in games and `<Project>/.basalt/Storage.json` in the editor.
 
 | API | Returns | Details |
 |---|---|---|
@@ -983,7 +983,7 @@ Functions marked *yields* may only be called from the test's `Run` coroutine. Th
 | `Test.SetAction(action, value)` | non-yielding; `value` [−1, 1]; 0 releases |
 | `Test.MouseMove(x, y)` | non-yielding; logical pixels; the position takes effect next frame |
 | `Test.MouseClick(button, x, y)` *yields* | `x, y` in logical pixels; move, press for 1 frame, release; returns after 2 frames |
-| `Test.Screenshot(name)` | captures the game camera at the end of this frame to `<Project>/.engine/test-results/<test>/<name>.png`; `name` `[A-Za-z0-9_-]{1,64}` |
+| `Test.Screenshot(name)` | captures the game camera at the end of this frame to `<Project>/.basalt/test-results/<test>/<name>.png`; `name` `[A-Za-z0-9_-]{1,64}` |
 
 ## 9.7 Agent and editor support
 
@@ -1051,19 +1051,19 @@ Instead of `Run`, a file may define `Tests = { CaseName = function() … end, ..
    - any `Error`/`Critical` log record (including Vulkan validation);
    - `TimeoutFrames` frames elapse.
 6. Stop the session. Results:
-   - JUnit XML at `<Project>/.engine/test-results/junit.xml`;
+   - JUnit XML at `<Project>/.basalt/test-results/junit.xml`;
    - per test: name, status (`Passed`, `Failed`, `Error`), frames, duration, message, screenshots and log excerpt;
    - returned by RPC `test.run`.
 
-Command line: `EngineEditor --headless --project <P> --run-tests [--test-filter <glob>] [--test-report <file>]` ([01-Architecture.md §1.9.1](01-Architecture.md)).
+Command line: `BasaltEditor --headless --project <P> --run-tests [--test-filter <glob>] [--test-report <file>]` ([01-Architecture.md §1.9.1](01-Architecture.md)).
 - `--test-filter`: a glob on test names (`LineClear*`), or `tag:<Tag>`; default `*`.
-- `--test-report`: JUnit XML path; default `<Project>/.engine/test-results/junit.xml`.
+- `--test-report`: JUnit XML path; default `<Project>/.basalt/test-results/junit.xml`.
 - Exit code 0 if everything passed, 1 otherwise.
 - `--coverage` enables API coverage and fails the run if any entry is uncovered (used by FeatureTest).
 
 ## 9.9 Scripting project settings
 
-`<Game>.eproj` → `Settings.Scripting` and `Settings.Test`:
+`<Game>.bsproj` → `Settings.Scripting` and `Settings.Test`:
 
 ```json
 "Scripting": {

@@ -6,9 +6,9 @@
 
 **Decision:** a single **JSON-RPC 2.0** command API served by the editor, with three thin front-ends over it:
 
-1. **`enginectl` CLI** (§11.5). Every command can be called from a shell. This is what coding agents that drive tools through a shell use, and it is scriptable in CI.
-2. **MCP server mode (`enginectl mcp`)** (§11.5.6). A stdio Model Context Protocol server that exposes each RPC command as an MCP tool with its JSON Schema, so MCP-capable agents get native, typed tools.
-3. **Batch files** (`EngineEditor --run-batch file.json`, [§10.1.4.2](10-Editor.md)). A list of requests executed headlessly. This is the file-based mode, for reproducible scripted builds.
+1. **`basaltctl` CLI** (§11.5). Every command can be called from a shell. This is what coding agents that drive tools through a shell use, and it is scriptable in CI.
+2. **MCP server mode (`basaltctl mcp`)** (§11.5.6). A stdio Model Context Protocol server that exposes each RPC command as an MCP tool with its JSON Schema, so MCP-capable agents get native, typed tools.
+3. **Batch files** (`BasaltEditor --run-batch file.json`, [§10.1.4.2](10-Editor.md)). A list of requests executed headlessly. This is the file-based mode, for reproducible scripted builds.
 
 **Why this combination:**
 - RPC gives typed requests and responses, errors with codes, and low latency against a *running* editor that keeps the asset cache, the scene and the play session warm.
@@ -23,7 +23,7 @@ One `CommandRegistry` with JSON Schemas feeds all three front-ends and the gener
 
 ### 11.2.1 Components and threads
 
-All types below live in `Editor/Source/Editor/Rpc/`, namespace `Engine`. JSON values are `nlohmann::json`.
+All types below live in `Editor/Source/Editor/Rpc/`, namespace `Basalt`. JSON values are `nlohmann::json`.
 
 **`RpcCommandInfo`** — the static description of one command:
 
@@ -125,21 +125,21 @@ The command schemas are immutable after startup, so validation on HTTP threads n
   "Pid": 4242,
   "EngineVersion": "1.0.0",
   "ProtocolVersion": 1,
-  "ProjectPath": "/home/me/Games/Tetris/Tetris.eproj",
+  "ProjectPath": "/home/me/Games/Tetris/Tetris.bsproj",
   "StartTime": "2026-12-12T10:00:00Z"
 }
 ```
 
 | Copy | When written | When deleted |
 |---|---|---|
-| `<UserConfigDir>/EngineEditor/instances/<pid>.json` | always, at server start; rewritten when `ProjectPath` changes | clean shutdown |
-| `<Project>/.engine/rpc.json` | when a project is opened (at startup or by `project.open`/`project.new`) | when the project closes, and at clean shutdown |
+| `<UserConfigDir>/BasaltEditor/instances/<pid>.json` | always, at server start; rewritten when `ProjectPath` changes | clean shutdown |
+| `<Project>/.basalt/rpc.json` | when a project is opened (at startup or by `project.open`/`project.new`) | when the project closes, and at clean shutdown |
 | `--rpc-info-file <path>` | at server start, if the option is given; rewritten on project change | clean shutdown |
 
 **Rules:**
 - **Token:** 16 bytes from the OS CSPRNG (`BCryptGenRandom` on Windows, `getentropy` on macOS/Linux), written as 32 lowercase hex characters. It is generated once per editor process.
 - **File permissions:** POSIX mode `0600`. On Windows the file is created with a DACL that grants access to the current user's SID only.
-- **Startup cleanup:** the editor deletes `instances/*.json` files whose `Pid` is not alive. When opening a project it overwrites a stale `.engine/rpc.json`. The session lock ([§10.6.2](10-Editor.md)) guarantees that no live editor owns that project.
+- **Startup cleanup:** the editor deletes `instances/*.json` files whose `Pid` is not alive. When opening a project it overwrites a stale `.basalt/rpc.json`. The session lock ([§10.6.2](10-Editor.md)) guarantees that no live editor owns that project.
 - **Port:**
   - `auto` binds port 0 and reads back the assigned port;
   - an explicit port that is in use → `Start` fails → the editor exits with code 4 and the message "RPC port <n> is in use".
@@ -148,7 +148,7 @@ The command schemas are immutable after startup, so validation on HTTP threads n
   - the `Host` header must be `127.0.0.1:<port>` or `localhost:<port>`, else `403`. This defeats DNS-rebinding attacks from web pages;
   - requests with an `Origin` header are rejected with `403` (browsers always send one; legitimate clients don't).
 
-**Stale detection** (used by `enginectl`):
+**Stale detection** (used by `basaltctl`):
 - an info file is stale if its `Pid` is not alive;
 - if the `Pid` is alive but a TCP connect to `Port` fails for 5 s (10 attempts, 500 ms apart), the editor is "not responding" (exit code 3 with that message);
 - a `401` reply means the token is from an older process (stale file).
@@ -158,7 +158,7 @@ The command schemas are immutable after startup, so validation on HTTP threads n
 | Item | Rule |
 |---|---|
 | Endpoint | `POST /rpc` only. Any other path → `404`; any other method on `/rpc` → `405` |
-| Request headers | `Content-Type: application/json` (else `415`); `Authorization` as above; `User-Agent` recommended (`enginectl/1.0.0`, `enginectl-mcp/1.0.0`) and shown in Agent Activity |
+| Request headers | `Content-Type: application/json` (else `415`); `Authorization` as above; `User-Agent` recommended (`basaltctl/1.0.0`, `basaltctl-mcp/1.0.0`) and shown in Agent Activity |
 | Body limit | 64 MiB (else `413`) |
 | Shutting down (after `BeginShutdown`) | `200` with JSON-RPC error `−32009` `Busy`, `data.Reason: "ShuttingDown"` |
 | All JSON-RPC responses, including JSON-RPC errors | `200` with `Content-Type: application/json` |
@@ -218,7 +218,7 @@ While continuations are pending, other requests keep executing normally.
   - nothing is removed or renamed;
   - no default changes meaning.
 - Any breaking change increments `ProtocolVersion`.
-- `enginectl` refuses to talk to an editor with a different `ProtocolVersion`: exit code 3, message "protocol mismatch (enginectl 1, editor 2)".
+- `basaltctl` refuses to talk to an editor with a different `ProtocolVersion`: exit code 3, message "protocol mismatch (basaltctl 1, editor 2)".
 
 ## 11.3 Conventions
 
@@ -345,7 +345,7 @@ The common errors are: `ValidationFailed` (any command), `InvalidState` (P/E/R p
 {}
 { "EngineVersion": "1.0.0", "ProtocolVersion": 1, "BuildConfig": "Release", "Platform": "Linux", "Headless": true, "NullGpu": false,
   "Gpu": { "Name": "llvmpipe (LLVM 18.1.3, 256 bits)", "VendorID": 65541, "DriverVersion": "24.0.5", "ApiVersion": "1.3.274" },
-  "Project": { "Name": "Tetris", "Path": "/home/me/Games/Tetris/Tetris.eproj" }, "PlayState": "Edit", "Frame": 812 }
+  "Project": { "Name": "Tetris", "Path": "/home/me/Games/Tetris/Tetris.bsproj" }, "PlayState": "Edit", "Frame": 812 }
 ```
 
 **`engine.listCommands`**: no flags.
@@ -467,19 +467,19 @@ The common errors are: `ValidationFailed` (any command), `InvalidState` (P/E/R p
 | `Open` | bool | no | true | false = only write the files |
 | `Force` | bool | no | false | discard unsaved changes in the open project |
 
-- Result: `{ Path: string (the .eproj), Directory: string }`. Creates the skeleton of [§10.2.3](10-Editor.md).
+- Result: `{ Path: string (the .bsproj), Directory: string }`. Creates the skeleton of [§10.2.3](10-Editor.md).
 - Errors: `ValidationFailed` (directory not empty, bad name, write failure), `InvalidState` (unsaved changes, playing).
 
 ```json
 { "Directory": "/home/me/Games/Tetris", "Name": "Tetris" }
-{ "Path": "/home/me/Games/Tetris/Tetris.eproj", "Directory": "/home/me/Games/Tetris" }
+{ "Path": "/home/me/Games/Tetris/Tetris.bsproj", "Directory": "/home/me/Games/Tetris" }
 ```
 
 **`project.open`**: flag M.
 
 | Param | Type | Req | Default | Rules |
 |---|---|---|---|---|
-| `Path` | string | yes | — | `.eproj` file, or a directory with exactly one `.eproj` |
+| `Path` | string | yes | — | `.bsproj` file, or a directory with exactly one `.bsproj` |
 | `Force` | bool | no | false | |
 
 - Result: `{ Name, Path, OpenScene: { Handle, Path } }`.
@@ -487,7 +487,7 @@ The common errors are: `ValidationFailed` (any command), `InvalidState` (P/E/R p
 
 ```json
 { "Path": "/home/me/Games/Tetris" }
-{ "Name": "Tetris", "Path": "/home/me/Games/Tetris/Tetris.eproj", "OpenScene": { "Handle": "77aa00bb11cc22dd", "Path": "Scenes/Main.scene" } }
+{ "Name": "Tetris", "Path": "/home/me/Games/Tetris/Tetris.bsproj", "OpenScene": { "Handle": "77aa00bb11cc22dd", "Path": "Scenes/Main.scene" } }
 ```
 
 **`project.close`**: flags M, P. Params: `Force` (bool, default false). Result `{}`. Errors: `InvalidState`.
@@ -497,7 +497,7 @@ The common errors are: `ValidationFailed` (any command), `InvalidState` (P/E/R p
 {}
 ```
 
-**`project.save`**: flags M, P, E. Params: none. Saves the `.eproj` (if changed) and the edit scene (if dirty and it has a path).
+**`project.save`**: flags M, P, E. Params: none. Saves the `.bsproj` (if changed) and the edit scene (if dirty and it has a path).
 - Result: `{ SavedScene: AssetsPath|null, SavedProject: bool }`.
 - Errors: `InvalidState` ("scene has never been saved; use scene.save with Path").
 
@@ -511,7 +511,7 @@ The common errors are: `ValidationFailed` (any command), `InvalidState` (P/E/R p
 
 ```json
 {}
-{ "Name": "Tetris", "Path": "/home/me/Games/Tetris/Tetris.eproj", "Directory": "/home/me/Games/Tetris", "EngineVersion": "1.0.0",
+{ "Name": "Tetris", "Path": "/home/me/Games/Tetris/Tetris.bsproj", "Directory": "/home/me/Games/Tetris", "EngineVersion": "1.0.0",
   "StartupScene": "77aa00bb11cc22dd", "BuildScenes": [ "77aa00bb11cc22dd" ], "AssetCount": 14,
   "OpenScene": { "Handle": "77aa00bb11cc22dd", "Path": "Scenes/Main.scene", "Dirty": false }, "RecoverableAutosaves": [] }
 ```
@@ -523,7 +523,7 @@ The common errors are: `ValidationFailed` (any command), `InvalidState` (P/E/R p
 | `Section` | enum `Project`, `Window`, `Input`, `Physics`, `Rendering`, `Audio`, `Scripting`, `Test`, `Export` | no | all | `Project` = the top-level fields of [§10.2.2](10-Editor.md) (`Company`, `GameVersion`, `BundleIdentifier`, `Icon`, `StartupScene`, `BuildScenes`, `AlwaysInclude`) |
 
 - Result: `{ Document: object, _paths: { <handle>: <AssetsPath> } }`.
-  - `Document` is the **settings document**: the `.eproj` without `Format`, `Version`, `Name` and `EngineVersion`, with all defaults filled in, filtered to the requested section.
+  - `Document` is the **settings document**: the `.bsproj` without `Format`, `Version`, `Name` and `EngineVersion`, with all defaults filled in, filtered to the requested section.
   - `_paths` covers every asset handle in the returned document.
 
 ```json
@@ -537,7 +537,7 @@ The common errors are: `ValidationFailed` (any command), `InvalidState` (P/E/R p
 |---|---|---|---|
 | `Patch` | object | yes | JSON Merge Patch (RFC 7386) applied to the settings document (see `project.getSettings`): top-level fields plus `Settings`. Arrays are replaced whole. Asset fields accept `AssetRef`. The merged result is validated against [§10.2.2](10-Editor.md) before anything is applied. |
 
-- Result: `{ UndoIndex }`. Executes `SetProjectSettingsCommand`, which writes the `.eproj` immediately.
+- Result: `{ UndoIndex }`. Executes `SetProjectSettingsCommand`, which writes the `.bsproj` immediately.
 
 ```json
 { "Patch": { "GameVersion": "1.0.0", "Settings": { "Window": { "Title": "Tetris", "Width": 720, "Height": 900, "Resizable": false } } } }
@@ -1355,7 +1355,7 @@ At least one of `Position`, `Button` or `Scroll` is required.
 |---|---|---|---|---|
 | `Camera` | `"Editor"`, `"Game"` or EntityRef | no | `"Game"` while playing, else `"Editor"` | `Game` = the primary camera; an EntityRef must have `Camera` |
 | `Width` / `Height` | int | no | 1280 / 720 | 16–8192 **physical (output) pixels** (§11.3.1): the PNG is exactly this size, whatever the content scale |
-| `Path` | string | no | `.engine/screenshots/<yyyyMMdd-HHmmss-SSS>-<camera>.png` | absolute or project-relative; must end `.png` |
+| `Path` | string | no | `.basalt/screenshots/<yyyyMMdd-HHmmss-SSS>-<camera>.png` | absolute or project-relative; must end `.png` |
 | `Overlays` | bool | no | false | editor grid, icons, selection outline and collider lines (editor camera only) |
 | `DebugView` | enum `Lit`, `Normals`, `AmbientOcclusion`, `ShadowCascades`, `Overdraw`, `Wireframe` (the `DebugViewMode` names of [§6.17](06-Renderer.md)) | no | `Lit` | |
 | `ReturnBase64` | bool | no | false | also return the PNG bytes |
@@ -1367,13 +1367,13 @@ At least one of `Position`, `Button` or `Scroll` is required.
   3. Copy `LDR` to a staging texture and submit.
   4. The continuation polls the frame fence each frame (never blocking), then maps and copies the pixels.
   5. A worker encodes the PNG (stb_image_write); the request completes when the file exists.
-- `.engine/screenshots/` keeps at most 500 files; the oldest are deleted.
+- `.basalt/screenshots/` keeps at most 500 files; the oldest are deleted.
 - Result: `{ PngPath (absolute), Width, Height, Frame, PngBase64? }`.
 - Errors: `InvalidState` (`--null-gpu`), `NotFound` ("no primary camera", entity without `Camera`).
 
 ```json
 { "Camera": "Game", "Width": 720, "Height": 900 }
-{ "PngPath": "/home/me/Games/Tetris/.engine/screenshots/20261212-100512-031-Game.png", "Width": 720, "Height": 900, "Frame": 120 }
+{ "PngPath": "/home/me/Games/Tetris/.basalt/screenshots/20261212-100512-031-Game.png", "Width": 720, "Height": 900, "Frame": 120 }
 ```
 
 **`viewport.captureSequence`**: flags P, R, F.
@@ -1449,17 +1449,17 @@ At least one of `Position`, `Button` or `Scroll` is required.
 **`viewport.captureRenderDoc`**: flag F. Params: none (`{}`). Captures one full engine frame with the RenderDoc in-app API, for GPU debugging ([§15](15-AgentsAndSkills.md) debug-gpu skill). Works in `Edit` and in play mode, windowed or headless.
 - **Precondition:** the RenderDoc API is loaded. That happens only when the editor was started with `--renderdoc` ([§1.9.1](01-Architecture.md)), RenderDoc is installed, and the build is not Dist. Otherwise → `InvalidState` with `data.Reason: "RenderDocNotLoaded"` and message `"RenderDoc is not loaded (start the editor with --renderdoc)"`. With `--null-gpu` the API is never loaded, so the same error applies.
 - **Algorithm:**
-  1. Set the capture path template to `<Project>/.engine/renderdoc/<yyyyMMdd-HHmmss-SSS>` (with no project open: `<UserConfigDir>/EngineEditor/renderdoc/<yyyyMMdd-HHmmss-SSS>`). RenderDoc appends its own suffix and `.rdc`.
+  1. Set the capture path template to `<Project>/.basalt/renderdoc/<yyyyMMdd-HHmmss-SSS>` (with no project open: `<UserConfigDir>/BasaltEditor/renderdoc/<yyyyMMdd-HHmmss-SSS>`). RenderDoc appends its own suffix and `.rdc`.
   2. At the start of the next frame's rendering, call `StartFrameCapture` with the device pointer derived from the `VkInstance` (`RENDERDOC_DEVICEPOINTER_FROM_VKINSTANCE`) and a null window handle, so the capture works without a swapchain. After that frame's command lists are submitted, call `EndFrameCapture` with the same arguments.
   3. If `EndFrameCapture` returns 0 → `DeviceError` (`Device: "Gpu"`, message `"RenderDoc capture failed"`). Otherwise read the newest capture with `GetNumCaptures` / `GetCapture` and complete.
 - RenderDoc's own capture hotkeys are disabled at load (`SetCaptureKeys` with an empty list). The editor's F12 shortcut ([§10.3.12](10-Editor.md)) runs this command.
-- `.engine/renderdoc/` keeps at most 20 captures; the oldest are deleted.
+- `.basalt/renderdoc/` keeps at most 20 captures; the oldest are deleted.
 - RenderDoc API names verified against `renderdoc_app.h` on the RenderDoc `v1.x` branch (in-app API `1.6.0`, `eRENDERDOC_API_Version_1_6_0`), checked 2026-12-12. RenderDoc is a run-time tool, not a pinned dependency of [§2.3](02-RepoAndBuild.md).
 - Result: `{ CapturePath: string (absolute), Frame: int }`.
 
 ```json
 {}
-{ "CapturePath": "/home/me/Games/Tetris/.engine/renderdoc/20261212-101530-004_frame412.rdc", "Frame": 412 }
+{ "CapturePath": "/home/me/Games/Tetris/.basalt/renderdoc/20261212-101530-004_frame412.rdc", "Frame": 412 }
 ```
 
 ### 11.4.13 `selection`
@@ -1669,7 +1669,7 @@ Test files live in `<Project>/Tests/<Name>.test.lua` ([§9.8](09-Scripting.md)).
 | `Filter` | string | no | `*` | a glob over test names (`LineClear*`, `Board/*`), or `tag:<Tag>` |
 | `StopOnFailure` | bool | no | false | |
 | `Coverage` | bool | no | false | count script API calls; the job result gets `Coverage`, and the run counts as failed if any entry is uncovered (as `--coverage`) |
-| `JUnitPath` | string | no | `.engine/test-results/junit.xml` | project-relative or absolute |
+| `JUnitPath` | string | no | `.basalt/test-results/junit.xml` | project-relative or absolute |
 
 - Each test runs on its **own** `Scene` instance loaded from the test's scene file (not the edit scene), following the runner semantics of [§9.8.2](09-Scripting.md): deterministic unless the file says otherwise, seeded from `Settings.Test.Seed`, rendering offscreen. The editor state is unchanged afterwards.
 - While the job runs, the Busy rules of §11.2.4 apply.
@@ -1801,7 +1801,7 @@ key      = 1*( ALPHA / DIGIT / "_" )
 { "Results": [ { "ID": "f0f0f0f0f0f0f0f0", "Path": "Player", "Clamped": [] }, { "Clamped": [] }, { "Clamped": [] } ], "UndoIndex": 30 }
 ```
 
-## 11.5 `enginectl`
+## 11.5 `basaltctl`
 
 A small stand-alone C++ executable shipped next to the editor. It links only nlohmann/json and cpp-httplib ([§1.4](01-Architecture.md)).
 
@@ -1809,7 +1809,7 @@ A small stand-alone C++ executable shipped next to the editor. It links only nlo
 
 | Option | Env var | Meaning |
 |---|---|---|
-| `--project <path>` | `ENGINE_PROJECT` | project (`.eproj` or its directory) |
+| `--project <path>` | `ENGINE_PROJECT` | project (`.bsproj` or its directory) |
 | `--endpoint <host:port>` | `ENGINE_RPC_ENDPOINT` | explicit endpoint (host must be `127.0.0.1` or `localhost`) |
 | `--token <hex>` | `ENGINE_RPC_TOKEN` | required with `--endpoint` |
 | `--editor <path>` | `ENGINE_EDITOR` | editor binary for `start`/`new`/`mcp` |
@@ -1820,16 +1820,16 @@ A small stand-alone C++ executable shipped next to the editor. It links only nlo
 
 **Discovery order** (first match wins):
 1. `--endpoint` + `--token`, or the environment variables;
-2. `--project` or `ENGINE_PROJECT` → `<project dir>/.engine/rpc.json`;
-3. walk up from the current directory to the first directory that contains a `*.eproj` → its `.engine/rpc.json`;
-4. `<UserConfigDir>/EngineEditor/instances/*.json`: if exactly one has a live `Pid`, use it.
+2. `--project` or `ENGINE_PROJECT` → `<project dir>/.basalt/rpc.json`;
+3. walk up from the current directory to the first directory that contains a `*.bsproj` → its `.basalt/rpc.json`;
+4. `<UserConfigDir>/BasaltEditor/instances/*.json`: if exactly one has a live `Pid`, use it.
 
-The chosen info file is checked for staleness (§11.2.2). If nothing usable is found → exit 3 with "No running editor found. Start one with: enginectl start --project <path>".
+The chosen info file is checked for staleness (§11.2.2). If nothing usable is found → exit 3 with "No running editor found. Start one with: basaltctl start --project <path>".
 
 **Editor binary resolution** (for `start`, `new`, `mcp`):
 1. `--editor` or `ENGINE_EDITOR`;
-2. the sibling `EngineEditor[.exe]` next to `enginectl`;
-3. the `EngineEditor` found on `PATH`.
+2. the sibling `BasaltEditor[.exe]` next to `basaltctl`;
+3. the `BasaltEditor` found on `PATH`.
 
 If none is found → exit 3.
 
@@ -1837,25 +1837,25 @@ If none is found → exit 3.
 
 | Subcommand | Behaviour | Output |
 |---|---|---|
-| `enginectl version` | prints its own version and protocol | `{ "Version": "1.0.0", "ProtocolVersion": 1 }` |
-| `enginectl start --project <p> [--headless] [--wait <s>]` | §11.5.5 | `engine.info` result |
-| `enginectl new <dir> --name <N> [--headless] [--wait <s>]` | starts `EngineEditor --new-project <dir> --name <N>` and waits for readiness as `start` does | `engine.info` result |
-| `enginectl stop [--force] [--kill]` | `editor.quit { Force }`, then waits up to 30 s for the process to exit. With `--kill`, terminates it after the wait. | `{ "Stopped": true }` |
-| `enginectl status` | `engine.info` if reachable | the result, or exit 3 |
-| `enginectl call <method> [<json> \| @file.json]` | raw call; params default `{}` | the result |
-| `enginectl <namespace> <verb> [--Param value ...]` | generated, §11.5.3 | the result |
-| `enginectl batch <file.json> [--atomic]` | runs a batch file ([§10.1.4.2](10-Editor.md) format). Without `--atomic`, requests are sent one by one, with `$ref` resolved client-side, and job and frame-spanning commands are awaited. With `--atomic`, one `batch` RPC is sent. | `BatchResult` JSON |
-| `enginectl logs [--follow] [--level <L>] [--tag <T>]... [--after <seq>] [--json]` | `log.poll` (every 250 ms with `--follow`, until Ctrl+C) | one line per record: `[<seq>] <LEVEL> <Tag>: <message> (<file>:<line>)`, or NDJSON with `--json` |
-| `enginectl events [--follow] [--type <T>]...` | `events.poll` | NDJSON |
-| `enginectl screenshot [--camera <Editor\|Game\|id>] [--size WxH] [--out <file.png>] [--debug-view <V>]` | `viewport.screenshot`; `--out` copies the PNG there | the output path |
-| `enginectl test [<filter>] [--test-report <path>] [--stop-on-failure] [--coverage]` | `test.run` + `job.wait` | per-test lines and a summary as [§10.1.4.1](10-Editor.md); exit 0 only if all passed |
-| `enginectl export [--out <dir>] [--config Dist\|Release] [--smoke-frames <n>]` | `export.build`, polling `job.status` every 500 ms | progress lines as [§10.1.4.3](10-Editor.md); exit 0/1 |
-| `enginectl commands [<namespace>] [--schemas]` | `engine.listCommands` | a table (method, flags, description), or JSON with `--schemas` |
-| `enginectl mcp [--project <p>] [--windowed]` | MCP server (§11.5.6) | MCP on stdout |
+| `basaltctl version` | prints its own version and protocol | `{ "Version": "1.0.0", "ProtocolVersion": 1 }` |
+| `basaltctl start --project <p> [--headless] [--wait <s>]` | §11.5.5 | `engine.info` result |
+| `basaltctl new <dir> --name <N> [--headless] [--wait <s>]` | starts `BasaltEditor --new-project <dir> --name <N>` and waits for readiness as `start` does | `engine.info` result |
+| `basaltctl stop [--force] [--kill]` | `editor.quit { Force }`, then waits up to 30 s for the process to exit. With `--kill`, terminates it after the wait. | `{ "Stopped": true }` |
+| `basaltctl status` | `engine.info` if reachable | the result, or exit 3 |
+| `basaltctl call <method> [<json> \| @file.json]` | raw call; params default `{}` | the result |
+| `basaltctl <namespace> <verb> [--Param value ...]` | generated, §11.5.3 | the result |
+| `basaltctl batch <file.json> [--atomic]` | runs a batch file ([§10.1.4.2](10-Editor.md) format). Without `--atomic`, requests are sent one by one, with `$ref` resolved client-side, and job and frame-spanning commands are awaited. With `--atomic`, one `batch` RPC is sent. | `BatchResult` JSON |
+| `basaltctl logs [--follow] [--level <L>] [--tag <T>]... [--after <seq>] [--json]` | `log.poll` (every 250 ms with `--follow`, until Ctrl+C) | one line per record: `[<seq>] <LEVEL> <Tag>: <message> (<file>:<line>)`, or NDJSON with `--json` |
+| `basaltctl events [--follow] [--type <T>]...` | `events.poll` | NDJSON |
+| `basaltctl screenshot [--camera <Editor\|Game\|id>] [--size WxH] [--out <file.png>] [--debug-view <V>]` | `viewport.screenshot`; `--out` copies the PNG there | the output path |
+| `basaltctl test [<filter>] [--test-report <path>] [--stop-on-failure] [--coverage]` | `test.run` + `job.wait` | per-test lines and a summary as [§10.1.4.1](10-Editor.md); exit 0 only if all passed |
+| `basaltctl export [--out <dir>] [--config Dist\|Release] [--smoke-frames <n>]` | `export.build`, polling `job.status` every 500 ms | progress lines as [§10.1.4.3](10-Editor.md); exit 0/1 |
+| `basaltctl commands [<namespace>] [--schemas]` | `engine.listCommands` | a table (method, flags, description), or JSON with `--schemas` |
+| `basaltctl mcp [--project <p>] [--windowed]` | MCP server (§11.5.6) | MCP on stdout |
 
 ### 11.5.3 Generated subcommands and flag parsing
 
-- `enginectl <ns> <verb>` maps to the method `<ns>.<verb>`. The verb may be written as in the method (`createMany`) or in kebab-case (`create-many`).
+- `basaltctl <ns> <verb>` maps to the method `<ns>.<verb>`. The verb may be written as in the method (`createMany`) or in kebab-case (`create-many`).
 - `--help` after the verb prints the parameter table from the command schema.
 - **Base params:** `--params '<json>'` or `--params @file.json` supplies a base object. Individual flags override it.
 - **Flag names** are the param names: `--Name`, `--Components`. A dotted flag sets a nested value: `--Fields.Translation '[0,1,0]'` sets `Fields.Translation`.
@@ -1874,7 +1874,7 @@ If none is found → exit 3.
 - An unknown flag, or a required param that is missing → exit 2, printing the parameter table.
 
 ```bash
-enginectl entity create --Name Block --Components '{"Mesh":{"Mesh":"engine://Meshes/Cube"}}'
+basaltctl entity create --Name Block --Components '{"Mesh":{"Mesh":"engine://Meshes/Cube"}}'
 ```
 
 ### 11.5.4 Output and exit codes
@@ -1897,9 +1897,9 @@ enginectl entity create --Name Block --Components '{"Mesh":{"Mesh":"engine://Mes
 
 **`start`:**
 1. Resolve the project (required) and the editor binary.
-2. If `<project>/.engine/rpc.json` exists, is not stale, and `engine.ping` succeeds → print `engine.info` and exit 0. `start` is idempotent.
-3. Create a temporary info-file path `<tmp>/enginectl-<random>.json`.
-4. Spawn the editor detached from the console: `EngineEditor --project <p> --rpc-port auto --rpc-info-file <tmp> [--headless]`. Redirect its stdout and stderr to `<project>/.engine/logs/editor-stdout.log` (truncated at each start).
+2. If `<project>/.basalt/rpc.json` exists, is not stale, and `engine.ping` succeeds → print `engine.info` and exit 0. `start` is idempotent.
+3. Create a temporary info-file path `<tmp>/basaltctl-<random>.json`.
+4. Spawn the editor detached from the console: `BasaltEditor --project <p> --rpc-port auto --rpc-info-file <tmp> [--headless]`. Redirect its stdout and stderr to `<project>/.basalt/logs/editor-stdout.log` (truncated at each start).
 5. Every 100 ms until `--wait` seconds have passed (default 60, range 1–600):
    - if the child has exited → exit 3, printing its exit code and the last 50 lines of that log;
    - if the info file exists, its `Pid` is the child's, and `engine.ping` succeeds → print `engine.info`, delete the temp file, exit 0.
@@ -1914,7 +1914,7 @@ enginectl entity create --Name Block --Components '{"Mesh":{"Mesh":"engine://Mes
 
 ### 11.5.6 MCP mode
 
-`enginectl mcp` implements the Model Context Protocol over **stdio**: newline-delimited JSON-RPC 2.0 on stdin/stdout, with diagnostics on stderr only.
+`basaltctl mcp` implements the Model Context Protocol over **stdio**: newline-delimited JSON-RPC 2.0 on stdin/stdout, with diagnostics on stderr only.
 
 **Protocol revisions: dual-era.** The server supports:
 - the current **modern** revision `2026-07-28` (stateless; every request carries its version in `_meta`);
@@ -1923,13 +1923,13 @@ enginectl entity create --Name Block --Components '{"Mesh":{"Mesh":"engine://Mes
 It follows the dual-era rules of the MCP versioning page (`https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning`):
 - **Modern requests:** a request whose `_meta` carries `io.modelcontextprotocol/protocolVersion` is served statelessly under that revision.
   - If the version is not one of the three above, the server answers error `−32022` "Unsupported protocol version" with `data = { "supported": ["2026-07-28", "2025-11-25", "2025-06-18"], "requested": "<v>" }`.
-  - `server/discover` is implemented and returns the `DiscoverResult` defined by the `2026-07-28` schema: the supported versions above, capabilities `{ "tools": { "listChanged": false }, "resources": { "listChanged": false } }`, and identity `{ "name": "enginectl", "version": "<version>" }`.
+  - `server/discover` is implemented and returns the `DiscoverResult` defined by the `2026-07-28` schema: the supported versions above, capabilities `{ "tools": { "listChanged": false }, "resources": { "listChanged": false } }`, and identity `{ "name": "basaltctl", "version": "<version>" }`.
 - **Legacy session:** an `initialize` request selects legacy semantics for the rest of the process. The server answers with the requested revision if it is `2025-11-25` or `2025-06-18`, else with `2025-11-25`. It then expects `notifications/initialized`. The capabilities and identity are the same as for `server/discover`.
 - **Methods (both eras):** `tools/list`, `tools/call`, `resources/list`, `resources/read` and `ping`. Modern: `server/discover`. Legacy: `initialize` and `notifications/initialized`.
 
 **Editor session:**
-- On the first request (`server/discover`, `initialize` or any tool call), `enginectl` attaches to a running editor (discovery §11.5.1) or starts one with the `start` algorithm (§11.5.5). The editor is headless unless `--windowed` is given; without a project, it starts with none.
-- That first request waits up to 60 s for the editor. The editor then stays attached for the life of the `enginectl mcp` process.
+- On the first request (`server/discover`, `initialize` or any tool call), `basaltctl` attaches to a running editor (discovery §11.5.1) or starts one with the `start` algorithm (§11.5.5). The editor is headless unless `--windowed` is given; without a project, it starts with none.
+- That first request waits up to 60 s for the editor. The editor then stays attached for the life of the `basaltctl mcp` process.
 - If the editor dies, the next `tools/call` returns `isError: true` with "editor not running; it will be restarted on the next call", and the call after that restarts it.
 
 **Tools:** one per RPC command.
@@ -1989,7 +1989,7 @@ Both were checked on 2026-12-12. Re-check them when bumping either pin.
   - TestRun: `Running <Name>`;
   - Export: `Validate`, `Collect`, `Cook`, `Pak`, `Package`, `SmokeTest`.
 - Every finished job emits a `JobFinished` event. The last 100 finished jobs are kept for `job.status`.
-- `enginectl` waits on jobs by default (§11.5.2).
+- `basaltctl` waits on jobs by default (§11.5.2).
 
 ## 11.7 How an agent observes state
 
@@ -2013,14 +2013,14 @@ This sequence is the acceptance test for milestone M17 ([16-ImplementationPlan.m
 **1. Create the project** (headless editor, stays running):
 
 ```bash
-enginectl new ~/Games/Tetris --name Tetris --headless
+basaltctl new ~/Games/Tetris --name Tetris --headless
 ```
-→ `{"EngineVersion":"1.0.0", ..., "Project":{"Name":"Tetris","Path":"/home/me/Games/Tetris/Tetris.eproj"}}`
+→ `{"EngineVersion":"1.0.0", ..., "Project":{"Name":"Tetris","Path":"/home/me/Games/Tetris/Tetris.bsproj"}}`
 
 **2. Window and input actions.** Merge patch: the `Actions` array is replaced whole.
 
 ```bash
-enginectl call project.setSettings '{"Patch":{"GameVersion":"1.0.0","Settings":{
+basaltctl call project.setSettings '{"Patch":{"GameVersion":"1.0.0","Settings":{
   "Window":{"Title":"Tetris","Width":720,"Height":900,"Resizable":false},
   "Input":{"Actions":[
     {"Name":"MoveLeft","Bindings":[{"Type":"Key","Key":"Left"},{"Type":"Key","Key":"A"}]},
@@ -2046,7 +2046,7 @@ enginectl call project.setSettings '{"Patch":{"GameVersion":"1.0.0","Settings":{
 | `Materials/Frame.mat` | `[0.25, 0.25, 0.3, 1]` |
 
 ```bash
-enginectl asset create --Type Material --Path Materials/I.mat \
+basaltctl asset create --Type Material --Path Materials/I.mat \
   --Data '{"BaseColor":[0.0,0.9,0.9,1],"Roughness":0.35,"Emissive":[0.0,0.9,0.9],"EmissiveStrength":0.6}'
 ```
 → `{"Handle":"aa00000000000001","Path":"Materials/I.mat"}` (repeat for each row of the table)
@@ -2054,13 +2054,13 @@ enginectl asset create --Type Material --Path Materials/I.mat \
 **4. Block prefab:**
 
 ```bash
-enginectl entity create --Name Block --Components '{"Transform":{"Scale":[0.95,0.95,0.95]},"Mesh":{"Mesh":"engine://Meshes/Cube","Materials":["Materials/I.mat"]}}'
+basaltctl entity create --Name Block --Components '{"Transform":{"Scale":[0.95,0.95,0.95]},"Mesh":{"Mesh":"engine://Meshes/Cube","Materials":["Materials/I.mat"]}}'
 ```
 → `{"ID":"b10cb10cb10cb10c","Path":"Block","UndoIndex":2,"Clamped":[]}`
 
 ```bash
-enginectl prefab create --Entity b10cb10cb10cb10c --Path Prefabs/Block.prefab
-enginectl entity destroy --Entity b10cb10cb10cb10c
+basaltctl prefab create --Entity b10cb10cb10cb10c --Path Prefabs/Block.prefab
+basaltctl entity destroy --Entity b10cb10cb10cb10c
 ```
 → `{"Handle":"0f1e2d3c4b5a6978",...}` then `{"Destroyed":1,"UndoIndex":4}`
 
@@ -2075,7 +2075,7 @@ enginectl entity destroy --Entity b10cb10cb10cb10c
   { "Method": "component.set", "Params": { "Entity": { "Name": "Sky Light" }, "Component": "SkyLight", "Fields": { "Intensity": 0.3, "ShowSkybox": false } } } ] }
 ```
 
-Sent as `enginectl call batch @step5.json` → `{"Results":[...],"UndoIndex":5}`.
+Sent as `basaltctl call batch @step5.json` → `{"Results":[...],"UndoIndex":5}`.
 
 **6. Board script.** `script.write` with `Path` `Scripts/Board.lua`. The agent writes the game logic itself; what the script must contain, and the engine APIs it relies on ([09-Scripting.md](09-Scripting.md)), is:
 
@@ -2109,27 +2109,27 @@ If `Ok` is false, the agent fixes the reported lines and calls `script.write` ag
       "Properties": { "BlockPrefab": "Prefabs/Block.prefab", "ScoreText": { "Key": "score" } } } } } ] }
 ```
 
-Sent as `enginectl call entity.createMany @step7.json` → `{"IDs":[...6 ids...],"Keys":{"frame":"...","score":"9e9e9e9e9e9e9e9e"},"UndoIndex":6}`. Inside `entity.createMany`, an `Entity`-typed field (here the `ScoreText` script property) may also use `{ "Key": ... }`.
+Sent as `basaltctl call entity.createMany @step7.json` → `{"IDs":[...6 ids...],"Keys":{"frame":"...","score":"9e9e9e9e9e9e9e9e"},"UndoIndex":6}`. Inside `entity.createMany`, an `Entity`-typed field (here the `ScoreText` script property) may also use `{ "Key": ... }`.
 
 Then save:
 
 ```bash
-enginectl call project.save
+basaltctl call project.save
 ```
 → `{"SavedScene":"Scenes/Main.scene","SavedProject":true}`
 
 **8. Play and observe:**
 
 ```bash
-enginectl call play.start '{"Deterministic":true,"StartPaused":true}'      # → {"State":"Paused"}
-enginectl call play.runFrames '{"Frames":120}'                              # → {"Frame":120,"FramesRun":120,"Errors":[]}
-enginectl screenshot --camera Game --size 720x900 --out /tmp/tetris-120.png # → /tmp/tetris-120.png
-enginectl call log.poll '{"After":0,"MinLevel":"Warn"}'                     # → {"Records":[],"Next":57,"Dropped":false}
-enginectl call input.action '{"Action":"HardDrop"}'                         # → {"AppliesAtFrame":121}
-enginectl call play.runFrames '{"Frames":2}'
-enginectl call lua.eval '{"Code":"local b = Scene.FindByName(\"Board\"):GetScript()\nreturn { Score = b.Score, Locked = #Scene.FindAllByName(\"Block\") }"}'
+basaltctl call play.start '{"Deterministic":true,"StartPaused":true}'      # → {"State":"Paused"}
+basaltctl call play.runFrames '{"Frames":120}'                              # → {"Frame":120,"FramesRun":120,"Errors":[]}
+basaltctl screenshot --camera Game --size 720x900 --out /tmp/tetris-120.png # → /tmp/tetris-120.png
+basaltctl call log.poll '{"After":0,"MinLevel":"Warn"}'                     # → {"Records":[],"Next":57,"Dropped":false}
+basaltctl call input.action '{"Action":"HardDrop"}'                         # → {"AppliesAtFrame":121}
+basaltctl call play.runFrames '{"Frames":2}'
+basaltctl call lua.eval '{"Code":"local b = Scene.FindByName(\"Board\"):GetScript()\nreturn { Score = b.Score, Locked = #Scene.FindAllByName(\"Block\") }"}'
                                                                             # → {"Result":{"Score":0,"Locked":8},"Logs":[]}
-enginectl call play.stop                                                    # → {"State":"Edit","Frames":122,"ScriptErrors":0}
+basaltctl call play.stop                                                    # → {"State":"Edit","Frames":122,"ScriptErrors":0}
 ```
 
 The agent looks at the PNG and checks the logs. If anything is wrong, it fixes `Board.lua` with `script.write` (hot reload also applies during play) and repeats this step.
@@ -2145,16 +2145,16 @@ The agent looks at the PNG and checks the logs. If anything is wrong, it fixes `
 Then:
 
 ```bash
-enginectl test
+basaltctl test
 ```
 → `PASS LineClear (31 frames, 0.05 s)` … `Tests: 3 passed, 0 failed, 0 errored (3 total) in 0.40 s`, exit code 0.
 
 **10. Export:**
 
 ```bash
-enginectl call project.save
-enginectl call export.validate                 # → {"Ok":true,"Errors":[],"Warnings":[]}
-enginectl export                               # progress lines, then exit code 0
+basaltctl call project.save
+basaltctl call export.validate                 # → {"Ok":true,"Errors":[],"Warnings":[]}
+basaltctl export                               # progress lines, then exit code 0
 ```
 
 The last progress line names the package path, which the agent reports to the user.
@@ -2166,13 +2166,13 @@ The last progress line names the package path, which the agent reports to the us
 - RPC is localhost-only, with a bearer token and `Host`/`Origin` checks. The info files are readable only by the user.
 - `lua.eval` and scripts run in the sandbox ([§9.3](09-Scripting.md)): no file or OS access beyond `Storage`. `lua.eval` in `Edit` is read-only.
 - `asset.import` may **read** any file the editor's user can read (agents import downloaded files). Every command **writes** only inside the open project, except `project.new` (its own new directory), `viewport.screenshot` with an explicit `Path`, `export.build` with an explicit `OutputDir`, and `test.run` with an explicit `JUnitPath`.
-- `asset.delete` moves files to the OS trash. No command permanently deletes user files, except `project.clearCache` (the regenerable `Cache/`) and the rotation of `.engine/screenshots`.
+- `asset.delete` moves files to the OS trash. No command permanently deletes user files, except `project.clearCache` (the regenerable `Cache/`) and the rotation of `.basalt/screenshots`.
 - **Rate:** requests are serialised, with an 8 ms main-thread budget per frame (§11.2.4), so the windowed editor stays responsive while an agent floods it.
 - **Limits:** body 64 MiB; JSON-RPC batch 1000 entries; `batch.Requests` 1000; `createMany` 10000 entities; script and test sources 4 MiB; `lua.eval` code 1 MiB.
 
 ## 11.10 Tests for this chapter
 
-All in `EngineEditorTests` (headless, lavapipe):
+All in `BasaltEditorTests` (headless, lavapipe):
 1. **Coverage gate:** every registered command has at least one successful call and one error-path call ([§13.4](13-Testing.md)). The one exception is `viewport.captureRenderDoc`, which needs only its error-path call (`RenderDocNotLoaded`), because CI runners have no RenderDoc installation.
 2. **Transport:**
    - `401` (no token, wrong token);
@@ -2184,7 +2184,7 @@ All in `EngineEditorTests` (headless, lavapipe):
 3. **Dispatcher:** FIFO order across 4 concurrent clients; the 8 ms budget (a synthetic 3 ms handler lets at most 3 run per frame); continuations completing after N frames; `InvalidState` on play stop for pending `runFrames`; the pause-agent queueing behaviour.
 4. **`batch`:** atomic rollback restores a byte-identical scene; a non-A method is rejected before execution; every `$ref` grammar case, including errors.
 5. **Every `EntityRef`/`AssetRef` form**, including the `Ambiguous` and `NotFound` cases.
-6. **`enginectl`:** flag parsing table (every schema type); discovery order with fake info files; `start` readiness and timeout using a stub editor executable; exit codes.
+6. **`basaltctl`:** flag parsing table (every schema type); discovery order with fake info files; `start` readiness and timeout using a stub editor executable; exit codes.
 7. **MCP:**
    - both eras as listed in §11.5.6;
    - `tools/list` equals `engine.listCommands` (names, schemas);

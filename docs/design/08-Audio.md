@@ -7,19 +7,19 @@ Units in this chapter:
 - time in seconds;
 - sample rate in Hz.
 
-miniaudio's version is pinned in [02-RepoAndBuild.md §2.3](02-RepoAndBuild.md). It is vendored as `ThirdParty/miniaudio/miniaudio.h` (plus `miniaudio.c` if the pinned release splits the implementation). **No header outside `Engine/Source/Engine/Audio/` includes miniaudio.**
+miniaudio's version is pinned in [02-RepoAndBuild.md §2.3](02-RepoAndBuild.md). It is vendored as `ThirdParty/miniaudio/miniaudio.h` (plus `miniaudio.c` if the pinned release splits the implementation). **No header outside `Basalt/Source/Basalt/Audio/` includes miniaudio.**
 
 ## 8.1 Engine setup
 
 ### 8.1.1 Implementation translation unit
 
-miniaudio **0.11.26** is vendored as `ThirdParty/miniaudio/miniaudio.h` + `miniaudio.c` and compiled into the static C library target `miniaudio` from `miniaudio_impl.c`. That file includes `stb_vorbis.c` header-only, then `miniaudio.c`, then the `stb_vorbis.c` implementation, which is miniaudio's documented way to enable Ogg Vorbis. Its PUBLIC definitions are `MA_NO_ENCODING` and `MA_NO_GENERATION`. **The exact file, definitions and platform link libraries are owned by [02-RepoAndBuild.md §2.3](02-RepoAndBuild.md).** `Engine` links `miniaudio` PRIVATE.
+miniaudio **0.11.26** is vendored as `ThirdParty/miniaudio/miniaudio.h` + `miniaudio.c` and compiled into the static C library target `miniaudio` from `miniaudio_impl.c`. That file includes `stb_vorbis.c` header-only, then `miniaudio.c`, then the `stb_vorbis.c` implementation, which is miniaudio's documented way to enable Ogg Vorbis. Its PUBLIC definitions are `MA_NO_ENCODING` and `MA_NO_GENERATION`. **The exact file, definitions and platform link libraries are owned by [02-RepoAndBuild.md §2.3](02-RepoAndBuild.md).** `Basalt` links `miniaudio` PRIVATE.
 
 **API verification:** every `ma_*` function, struct member, flag and enum value in this chapter was checked against `miniaudio.h` at tag `0.11.26`.
 
 ### 8.1.2 Types and public interface
 
-All types live in namespace `Engine`, in `Engine/Source/Engine/Audio/`. miniaudio types appear only in private members.
+All types live in namespace `Basalt`, in `Basalt/Source/Basalt/Audio/`. miniaudio types appear only in private members.
 
 **`AudioGroup`** (`enum class`, `uint8_t`, serialized by name): `Master` = 0, `Music` = 1, `SFX` = 2.
 
@@ -162,7 +162,7 @@ Private state: `m_Engine` (`AudioEngine&`, non-owning; the engine outlives every
 
 1. `StopAll()`.
 2. Uninit every initialised one-shot voice (`ma_sound_uninit`).
-3. Every registered `AudioSourceInstance` must already be destroyed. Scenes are stopped before `Application` shuts audio down; `ENG_CORE_ASSERT(m_Sources.empty())`.
+3. Every registered `AudioSourceInstance` must already be destroyed. Scenes are stopped before `Application` shuts audio down; `BS_CORE_ASSERT(m_Sources.empty())`.
 4. `ma_sound_group_uninit(&m_SFXGroup)`, `ma_sound_group_uninit(&m_MusicGroup)`.
 5. `ma_engine_uninit(&m_Engine)`.
 6. `ma_resource_manager_uninit(&m_ResourceManager)`.
@@ -172,7 +172,7 @@ Private state: `m_Engine` (`AudioEngine&`, non-owning; the engine outlives every
 
 miniaudio reads files through `ma_vfs_callbacks`. The engine implements them over `VirtualFileSystem` so clips load from `Assets/` in the editor and from the `.pak` at runtime through the same code.
 
-`EngineAudioVfs` is a struct in `Engine/Source/Engine/Audio/`:
+`EngineAudioVfs` is a struct in `Basalt/Source/Basalt/Audio/`:
 - **`Callbacks`** (`ma_vfs_callbacks`) **must be its first member**, because miniaudio casts the `ma_vfs*` it is given to `ma_vfs_callbacks*`.
 - **`Vfs`** (`VirtualFileSystem*`, non-owning, default nullptr).
 - **`Initialize(VirtualFileSystem&)`** stores the pointer and fills `Callbacks` with static functions implementing the table below; **`Shutdown()`** clears the pointer.
@@ -271,7 +271,7 @@ In the editor in edit mode, only the content-browser preview voice exists. `Audi
 
 ## 8.7 Audio project settings
 
-`<Game>.eproj` → `Settings.Audio`:
+`<Game>.bsproj` → `Settings.Audio`:
 
 ```json
 "Audio": {

@@ -4,7 +4,7 @@ This chapter is the complete renderer specification. Every structure that the CP
 
 ## 6.1 Principles
 
-- **NVRHI is the RHI.** We do not wrap it in another abstraction. Engine code uses `nvrhi::` handles directly inside `Engine/Source/Engine/Renderer/`. Nothing outside `Renderer/` touches NVRHI, except the editor's ImGui backend and the editor render hooks (§6.12).
+- **NVRHI is the RHI.** We do not wrap it in another abstraction. Engine code uses `nvrhi::` handles directly inside `Basalt/Source/Basalt/Renderer/`. Nothing outside `Renderer/` touches NVRHI, except the editor's ImGui backend and the editor render hooks (§6.12).
 - **The renderer never reads the ECS.** Each frame the scene is *extracted* into a plain `RenderScene` (§6.4.3): camera, lights, draw items, environment, settings. `SceneRenderer` consumes only that, so render tests build `RenderScene`s by hand.
 - **One code path on all platforms**, within the MoltenVK constraints:
   - no geometry or tessellation shaders;
@@ -33,11 +33,11 @@ This chapter is the complete renderer specification. Every structure that the CP
 | Cube maps | Vulkan/D3D face order and orientation (§6.1.4). |
 | Angles in shaders | Radians. Component fields in degrees are converted during extraction (§6.4.4). |
 
-### 6.1.2 Projection matrices (`Engine/Math/Projection.h`)
+### 6.1.2 Projection matrices (`Basalt/Math/Projection.h`)
 
 glm stores matrices column-major: `m[c][r]` is column `c`, row `r`. All entries not listed are 0. `n` = near clip (> 0), `f` = far clip (> n), all in metres.
 
-| Function (namespace `Engine::Math`) | Parameters | Returns | Behaviour |
+| Function (namespace `Basalt::Math`) | Parameters | Returns | Behaviour |
 |---|---|---|---|
 | `PerspectiveReversedZ` | `float fovY` (radians, full vertical angle), `float aspect` (width / height), `float n`, `float f` | `glm::mat4` | entries in the first table below |
 | `OrthographicReversedZ` | `float height` (full vertical extent, metres), `float aspect`, `float n`, `float f` | `glm::mat4` | symmetric volume; second table below |
@@ -158,7 +158,7 @@ All operations are main-thread only (§6.1.6) unless the Thread column says othe
 |---|---|---|---|
 | `EnableValidation` | bool | false | Debug builds pass true; Release/Dist pass true only with `--vk-validation` |
 | `PreferredGpuIndex` | int32 | −1 | `--gpu N`; −1 = automatic choice (§6.2.4) |
-| `ApplicationName` | string | `"Engine"` | `VkApplicationInfo::pApplicationName` |
+| `ApplicationName` | string | `"Basalt"` | `VkApplicationInfo::pApplicationName` |
 
 **`GpuInfo`** (filled at creation, read-only afterwards)
 
@@ -224,8 +224,8 @@ Constant: `GraphicsDevice::FramesInFlight = 2` (`static constexpr uint32_t`).
    - **windowed:** everything `glfwGetRequiredInstanceExtensions` returns (required);
    - `VK_KHR_portability_enumeration` if the loader advertises it (required on macOS; if present, also set `vk::InstanceCreateFlagBits::eEnumeratePortabilityKHR`);
    - `VK_EXT_debug_utils` if available (optional; it enables object names in validation messages and in RenderDoc).
-3. Layers: `VK_LAYER_KHRONOS_validation` when `EnableValidation`. If the layer is missing: `ENG_CORE_WARN_TAG("Vulkan", "Validation requested but VK_LAYER_KHRONOS_validation is not installed")` and continue without it.
-4. `vk::ApplicationInfo`: `apiVersion = VK_API_VERSION_1_3`, `pApplicationName = ApplicationName`, `pEngineName = "Engine"`, engine version = the engine's semantic version packed with `VK_MAKE_API_VERSION(0, major, minor, patch)`.
+3. Layers: `VK_LAYER_KHRONOS_validation` when `EnableValidation`. If the layer is missing: `BS_CORE_WARN_TAG("Vulkan", "Validation requested but VK_LAYER_KHRONOS_validation is not installed")` and continue without it.
+4. `vk::ApplicationInfo`: `apiVersion = VK_API_VERSION_1_3`, `pApplicationName = ApplicationName`, `pEngineName = "Basalt"`, engine version = the engine's semantic version packed with `VK_MAKE_API_VERSION(0, major, minor, patch)`.
 5. If validation is on, create the debug messenger (§6.2.9).
 
 ### 6.2.4 Physical device selection
@@ -269,7 +269,7 @@ Log at Info, tag `Renderer`: chosen device name, driver version, API version and
 
 - **NVRHI device:**
   - `nvrhi::vulkan::DeviceDesc` is filled with the instance, physical device, device, queue and queue family index, and with the enabled instance/device extension name lists;
-  - `errorCB` = our `NvrhiMessageCallback`, which maps NVRHI `MessageSeverity::Info/Warning/Error/Fatal` to `ENG_CORE_INFO/WARN/ERROR/CRITICAL_TAG("Renderer", ...)`;
+  - `errorCB` = our `NvrhiMessageCallback`, which maps NVRHI `MessageSeverity::Info/Warning/Error/Fatal` to `BS_CORE_INFO/WARN/ERROR/CRITICAL_TAG("Renderer", ...)`;
   - then `nvrhi::vulkan::createDevice(desc)`;
   - when `EnableValidation`, wrap it: `m_Device = nvrhi::validation::createValidationLayer(m_DeviceVk)`.
 
@@ -339,15 +339,15 @@ Rendering: layers record and execute their command lists (each `SceneRenderer` e
 
 - Severities: `eWarning | eError`. Types: `eGeneral | eValidation | ePerformance`.
 - The callback maps:
-  - `eError` → `ENG_CORE_ERROR_TAG("Vulkan", "[{}] {}", pMessageIdName, pMessage)`, which increments the error counter (chapter 03 §3.2), so any validation error fails the running test;
-  - `eWarning` → `ENG_CORE_WARN_TAG("Vulkan", ...)`.
+  - `eError` → `BS_CORE_ERROR_TAG("Vulkan", "[{}] {}", pMessageIdName, pMessage)`, which increments the error counter (chapter 03 §3.2), so any validation error fails the running test;
+  - `eWarning` → `BS_CORE_WARN_TAG("Vulkan", ...)`.
 - It returns `VK_FALSE`.
 - **No message IDs are suppressed in 1.0.** Adding a suppression requires a code comment linking a tracked issue and a code review.
 
 ### 6.2.10 Device lost and fatal GPU errors
 
 - **Device lost** is detected by `eErrorDeviceLost` from present or acquire, or by an NVRHI `Fatal` message.
-  1. `ENG_CORE_CRITICAL_TAG("Vulkan", "Device lost during pass '{}'", Renderer::GetCurrentPassName())`. The renderer records the current pass name in a static string before each pass: a "breadcrumb".
+  1. `BS_CORE_CRITICAL_TAG("Vulkan", "Device lost during pass '{}'", Renderer::GetCurrentPassName())`. The renderer records the current pass name in a static string before each pass: a "breadcrumb".
   2. The editor tries to autosave the edit scene (chapter 10 §10.6). The runtime does nothing extra.
   3. Write the crash log.
   4. Show the native message box `"The graphics device stopped responding (device lost). The log was written to <path>."`.
@@ -386,13 +386,13 @@ Until an asset's upload has finished, the asset manager serves the placeholder o
 - Matrices: HLSL default `column_major` packing, `mul(matrix, columnVector)` everywhere, which matches glm's column-major memory.
 - Every `RWTexture*` declaration carries `[[vk::image_format("...")]]`, so the `shaderStorageImageWriteWithoutFormat` feature is never needed.
 - Output: `${CMAKE_BINARY_DIR}/Shaders/<dir>/<File>_<Entry>.spirv`. ShaderMake inserts the non-`main` entry-point suffix and appends the platform extension `.spirv`. Each file is a blob covering every permutation of that entry point. Keeping `<dir>` in the output path for shaders in subfolders is ShaderMake runtime behaviour that the README does not state, so it is **(unverified)** ([17-OpenQuestions.md](17-OpenQuestions.md) Q27). The GPU test `ShaderLibrary: every Shaders.cfg entry resolves` loads every (entry, permutation) pair listed in §6.3.3, so any naming mismatch fails CI.
-- Shader sources live in `Engine/Shaders/` (engine) and `Editor/Shaders/` (editor-only: grid, outline, icons, ImGui). Shared includes are `Engine/Shaders/Common/*.hlsli`.
+- Shader sources live in `Basalt/Shaders/` (engine) and `Editor/Shaders/` (editor-only: grid, outline, icons, ImGui). Shared includes are `Basalt/Shaders/Common/*.hlsli`.
 
 ### 6.3.2 `Shaders.cfg` format
 
 One line per entry point, in ShaderMake syntax: `<file> -T <stage> -E <entry> [-D NAME={v1,v2,...}]...`. Every combination of `-D` values is compiled. Defines are integers; names for the values are `#define`d in `Common/Permutations.hlsli` (e.g. `#define ALPHA_MODE_OPAQUE 0`).
 
-**`Engine/Shaders/Shaders.cfg`** (one row = one line of the file; every row compiles every combination of its defines):
+**`Basalt/Shaders/Shaders.cfg`** (one row = one line of the file; every row compiles every combination of its defines):
 
 | File | Stage (`-T`) | Entry (`-E`) | Permutation defines (`-D`) |
 |---|---|---|---|
@@ -963,7 +963,7 @@ It runs after `TransformSystem::Update` (chapter 05 §5.8, step 10). For edit-mo
   - `ShadowConstants`: 8;
   - `ShadowViewConstants`: 128 (≤ 4 cascades + 16 spot tiles + 24 cube faces = 44 writes per frame × 2 frames);
   - per-pass compute constants: 16.
-- **Instance capacity:** when the frame needs more instances than the capacity, the buffer is recreated at double size, up to 1,048,576 instances (128 MB). Beyond that, extra items are dropped and `ENG_CORE_ERROR_TAG("Renderer", "Instance limit (1048576) exceeded; {} draws dropped", n)` is logged once per second.
+- **Instance capacity:** when the frame needs more instances than the capacity, the buffer is recreated at double size, up to 1,048,576 instances (128 MB). Beyond that, extra items are dropped and `BS_CORE_ERROR_TAG("Renderer", "Instance limit (1048576) exceeded; {} draws dropped", n)` is logged once per second.
 - **Upload mechanics:** `nvrhi::ICommandList::writeBuffer` copies through NVRHI's internal upload ring. Copies run in command order on the single queue, so frame N+1's copy cannot overtake frame N's draws, and one buffer instance per resource is enough.
 - **Static data** (mesh buffers, material constants, textures) is uploaded at creation and when it changes. Each upload uses `GraphicsDevice::GetUploadCommandList()`: opened, written, closed and executed immediately, without waiting.
 - **Upload budget:** the editor finalises imported assets at most 64 MB of uploads per frame, deferring the rest to the next frame. Runtime scene preload has no budget.
@@ -1184,7 +1184,7 @@ Octahedral encoding (Cigolle et al. 2014):
 
 Sphere–AABB test (centre c, radius r, box min/max): `d² = Σ over x, y, z of (max(0, min − c) + max(0, c − max))²`; they intersect when `d² ≤ r²`.
 
-- **Overflow:** `RendererFeedback` is copied to a staging buffer each frame and read 2 frames later. A non-zero `[0]` logs `ENG_CORE_WARN_TAG("Renderer", "{} clusters exceeded 128 lights; extra lights ignored in those clusters")`, at most once per 5 seconds.
+- **Overflow:** `RendererFeedback` is copied to a staging buffer each frame and read 2 frames later. A non-zero `[0]` logs `BS_CORE_WARN_TAG("Renderer", "{} clusters exceeded 128 lights; extra lights ignored in those clusters")`, at most once per 5 seconds.
 - **Light list preparation (CPU, pass 0):**
   1. collect point and spot lights whose bounding sphere intersects the camera frustum;
   2. if more than 1024 remain, keep the 1024 with the highest `Intensity × max(Color) / max(distance², 1)` and Warn once per second;

@@ -48,15 +48,15 @@ Relative sizes (one engineer): S ≈ up to 1 week, M ≈ 1–2 weeks, L ≈ 3–
 
 | ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
 |---|---|---|---|
-| M0.1 | **Engine name applied.** The user picks the name (Open Question Q1). Replace every placeholder token from [01-Architecture.md §1.8](01-Architecture.md) in `docs/design/` and `DESIGN.md`. | `grep -rn "ENG_\|engpch\|enginectl\|EngineEditor\|\.eproj"` over the spec finds only the new name's tokens. | — (documentation) |
+| M0.1 | **Engine name applied.** The name is **Basalt** (Open Question Q1). Replace every placeholder token from [01-Architecture.md §1.8](01-Architecture.md) in `docs/design/` and `DESIGN.md`. | A case-sensitive grep over the spec for every pre-rename placeholder token of §1.8's old table finds none; only the new name's tokens remain. **Done 2026-12-12.** | — (documentation) |
 | M0.2 | **Style re-check.** Read Hazel's official naming guide page; record every difference from [14-CodeStyle.md](14-CodeStyle.md) and adopt it there. | The PR lists each checked rule as "same" or "changed". [14-CodeStyle.md](14-CodeStyle.md) and the source note are updated. | — |
 | M0.3 | **Repository skeleton.** Directories per [02-RepoAndBuild.md §2.1](02-RepoAndBuild.md); `.gitignore`, `.gitattributes`, `.editorconfig`, `.clang-format` and `.clang-tidy` with the exact contents of [14-CodeStyle.md §14.6](14-CodeStyle.md); `LICENSE` (MIT, per Q15); `README.md` (build quick start). | Every directory listed in §2.1 exists (empty folders hold a `.gitkeep`); `clang-format --dump-config` loads the file without errors. | — |
-| M0.4 | **CMake skeleton.** Top-level `CMakeLists.txt`, `CMakePresets.json` (every preset of [02-RepoAndBuild.md §2.2.4](02-RepoAndBuild.md); CI uses only those, see [13-Testing.md §13.8.2](13-Testing.md)), `cmake/CompilerOptions.cmake`, `cmake/Platform.cmake`. Empty targets `Engine`, `EngineEditorLib`, `EngineEditor`, `EngineRuntime`, `enginectl`, `EngineTests`, `EngineEditorTests`, each with one placeholder source file. | `cmake --preset debug && cmake --build --preset debug` succeeds on Windows, macOS and Ubuntu with zero warnings. | — |
-| M0.5 | **Dependencies.** `cmake/Dependencies.cmake` fetches every library in [02-RepoAndBuild.md §2.3](02-RepoAndBuild.md), pinned by full commit SHA; single-file libraries vendored in `ThirdParty/` with `VERSION` and `LICENSE`; `Docs/ThirdParty.md` lists every dependency with its licence. | `Engine` links every dependency on all three OSes; the offline rebuild (`-DFETCHCONTENT_FULLY_DISCONNECTED=ON`) works. | `Build: every dependency links` |
-| M0.6 | **Test harness.** `cmake/Testing.cmake`; doctest vendored; `Tests/Engine/TestMain.cpp` and `Tests/Editor/TestMain.cpp` with the flags of [13-Testing.md §13.1.2](13-Testing.md); `doctest_discover_tests` with labels. | `ctest --preset debug -L Unit` runs and passes. | `Build: every dependency links` |
+| M0.4 | **CMake skeleton.** Top-level `CMakeLists.txt`, `CMakePresets.json` (every preset of [02-RepoAndBuild.md §2.2.4](02-RepoAndBuild.md); CI uses only those, see [13-Testing.md §13.8.2](13-Testing.md)), `cmake/CompilerOptions.cmake`, `cmake/Platform.cmake`. Empty targets `Basalt`, `BasaltEditorLib`, `BasaltEditor`, `BasaltRuntime`, `basaltctl`, `BasaltTests`, `BasaltEditorTests`, each with one placeholder source file. | `cmake --preset debug && cmake --build --preset debug` succeeds on Windows, macOS and Ubuntu with zero warnings. | — |
+| M0.5 | **Dependencies.** `cmake/Dependencies.cmake` fetches every library in [02-RepoAndBuild.md §2.3](02-RepoAndBuild.md), pinned by full commit SHA; single-file libraries vendored in `ThirdParty/` with `VERSION` and `LICENSE`; `Docs/ThirdParty.md` lists every dependency with its licence. | `Basalt` links every dependency on all three OSes; the offline rebuild (`-DFETCHCONTENT_FULLY_DISCONNECTED=ON`) works. | `Build: every dependency links` |
+| M0.6 | **Test harness.** `cmake/Testing.cmake`; doctest vendored; `Tests/Basalt/TestMain.cpp` and `Tests/Editor/TestMain.cpp` with the flags of [13-Testing.md §13.1.2](13-Testing.md); `doctest_discover_tests` with labels. | `ctest --preset debug -L Unit` runs and passes. | `Build: every dependency links` |
 | M0.7 | **Agent docs.** `AGENTS.md`, `CLAUDE.md` and all skills from [15-AgentsAndSkills.md](15-AgentsAndSkills.md), with their full text and status markers. | The files exist with the specified content; the skills' frontmatter parses. | — |
-| M0.8 | **CI.** `Tools/ci/Dockerfile`, `IMAGE_VERSION`, `versions.env`, `vulkan-sdk.sha256`, `install_vulkan_sdk.{sh,ps1}`, `Tools/check_dist_symbols.py` (passes on an empty map); workflows `ci-image.yml` and `ci.yml` as in [13-Testing.md §13.8](13-Testing.md). Steps whose binaries don't exist yet are guarded with `if: hashFiles('Tests/Projects/FeatureTest/FeatureTest.eproj') != ''`. | Every `ci.yml` job is green on a PR. Branch protection is configured per §13.8.4. | `Build: every dependency links` |
-| M0.9 | **Scripts.** `Tools/run_all_tests.{sh,ps1}` and `Tools/check_includes.py` per [13-Testing.md §13.7.1](13-Testing.md). | `Tools/run_all_tests.sh` prints the summary table and exits 0. A deliberate `#include "Editor/..."` in `Engine/` makes `check_includes.py` fail. | — |
+| M0.8 | **CI.** `Tools/ci/Dockerfile`, `IMAGE_VERSION`, `versions.env`, `vulkan-sdk.sha256`, `install_vulkan_sdk.{sh,ps1}`, `Tools/check_dist_symbols.py` (passes on an empty map); workflows `ci-image.yml` and `ci.yml` as in [13-Testing.md §13.8](13-Testing.md). Steps whose binaries don't exist yet are guarded with `if: hashFiles('Tests/Projects/FeatureTest/FeatureTest.bsproj') != ''`. | Every `ci.yml` job is green on a PR. Branch protection is configured per §13.8.4. | `Build: every dependency links` |
+| M0.9 | **Scripts.** `Tools/run_all_tests.{sh,ps1}` and `Tools/check_includes.py` per [13-Testing.md §13.7.1](13-Testing.md). | `Tools/run_all_tests.sh` prints the summary table and exits 0. A deliberate `#include "Editor/..."` in `Basalt/` makes `check_includes.py` fail. | — |
 
 ### M1 — Core (M)
 
@@ -64,19 +64,19 @@ Relative sizes (one engineer): S ≈ up to 1 week, M ≈ 1–2 weeks, L ≈ 3–
 
 | ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
 |---|---|---|---|
-| M1.1 | **Base and asserts.** `Core/Base.h` (`Scope`, `Ref`, `WeakRef`, `BIT`, `ENG_DEFINE_ENUM_FLAG_OPERATORS`, platform and config macros); `Core/Assert.h` (`ENG_CORE_ASSERT`, `ENG_CORE_VERIFY`, `ENG_CORE_ASSERT_NOT_REACHED`, `ENG_DEBUGBREAK`). | Asserts compile out in Dist; `VERIFY` stays in Dist. | `Log: verify aborts in subprocess` |
+| M1.1 | **Base and asserts.** `Core/Base.h` (`Scope`, `Ref`, `WeakRef`, `BIT`, `BS_DEFINE_ENUM_FLAG_OPERATORS`, platform and config macros); `Core/Assert.h` (`BS_CORE_ASSERT`, `BS_CORE_VERIFY`, `BS_CORE_ASSERT_NOT_REACHED`, `BS_DEBUGBREAK`). | Asserts compile out in Dist; `VERIFY` stays in Dist. | `Log: verify aborts in subprocess` |
 | M1.2 | **Logging.** `Core/Log.h/.cpp`: Core and Script loggers, tagged macros, all four sinks, `LogRecord`. | Records reach console, file, ring buffer and error counter. | `Log: ring buffer sequence and cursor`, `Log: error counter counts per tag`, `Log: tagged macros set tag` |
 | M1.3 | **Test fixtures.** `TestEnvironment` (with its failed-assertion listener), `FakeClock` and the test utilities ([13-Testing.md §13.2](13-Testing.md)). | An unexpected error log fails a test; `ExpectLogError` counts are enforced. | `Testing: expected log errors are enforced` |
 | M1.4 | **UUID and Result.** `Core/UUID.h`, `Core/Result.h`, `ErrorCode` enum. | — | `Core: UUID generates unique values`, `Core: UUID hex round-trip`, `Core: Result carries value or error` |
 | M1.5 | **Application model.** Events (all types in §3.5), `EventDispatcher`, `Layer`, `LayerStack`, `Application` loop with the main-thread queue. | — | `Core: event dispatch stops at handled`, `Core: layer stack attach and detach order`, `Core: main thread queue preserves submission order` |
-| M1.6 | **Windows.** `Window` interface, `GlfwWindow`, `HeadlessWindow`. `EngineRuntime --size 800x600` opens an empty window. | Manual check on each OS: the window opens, resizes and closes cleanly; content scale is reported on a high-DPI display. | — |
+| M1.6 | **Windows.** `Window` interface, `GlfwWindow`, `HeadlessWindow`. `BasaltRuntime --size 800x600` opens an empty window. | Manual check on each OS: the window opens, resizes and closes cleanly; content scale is reported on a high-DPI display. | — |
 | M1.7 | **Input.** `InputState`, `InputCollector`, `Input::Inject`, input actions. | — | `Core: input pressed and released edges`, `Core: injected input equals real input`, `Core: input actions map keys buttons and axes` |
 | M1.8 | **Time.** `Timestep`, `Timer`, `IClock`, `SteadyClock`, `TimeState`, deterministic mode. | — | `Core: timestep clamps and scales` |
 | M1.9 | **Threads and allocator.** `ThreadPool`, `LinearAllocator`. | — | `Core: thread pool runs all tasks`, `Core: thread pool captures task exceptions`, `Core: linear allocator reset and growth` |
 | M1.10 | **File system.** `FileSystem` (atomic writes) and `VirtualFileSystem` (mounts and path validation). | — | `FileSystem: atomic write replaces file`, `FileSystem: interrupted write keeps old file`, `FileSystem: vfs resolves mount points`, `FileSystem: vfs rejects escaping paths` |
-| M1.11 | **Pak archive.** `PakArchive` reader and `PakWriter` (the writer lives in `Engine` so tests can use it; the exporter uses it later). | — | `FileSystem: pak round-trip`, `FileSystem: pak detects corruption`, `FileSystem: pak output is deterministic` |
+| M1.11 | **Pak archive.** `PakArchive` reader and `PakWriter` (the writer lives in `Basalt` so tests can use it; the exporter uses it later). | — | `FileSystem: pak round-trip`, `FileSystem: pak detects corruption`, `FileSystem: pak output is deterministic` |
 | M1.12 | **File watcher.** `FileWatcher` (polling, debounce, ignores). | — | `FileSystem: watcher debounces changes` |
-| M1.13 | **Crash handler.** Writes `Logs/crash-<timestamp>.txt` with a stack trace. | Manual check: a forced null dereference in a Debug build (`EngineRuntime --crash-test`) writes the file on each OS. | — |
+| M1.13 | **Crash handler.** Writes `Logs/crash-<timestamp>.txt` with a stack trace. | Manual check: a forced null dereference in a Debug build (`BasaltRuntime --crash-test`) writes the file on each OS. | — |
 | M1.14 | **Reflection and serialization core.** `FieldType`, `FieldFlags`, `ComponentDescriptor`, `ComponentRegistry` (no components yet; tests register a test component), JSON helpers, `BinaryStream`, migration framework. | — | `Reflection: every field type round-trips through JSON`, `Reflection: field set validates types`, `Reflection: field set clamps to range`, `Reflection: enum fields accept names only`, `Serialization: binary stream round-trip` |
 
 ### M2 — Vulkan/NVRHI bring-up (M)
@@ -140,7 +140,7 @@ From M4.3 on, the `[Editor]` asset tests need `HeadlessEditorFixture`. M4.3 intr
 | M5.4 | **Light culling.** Clustered light culling compute pass. | A debug test with 1,024 point lights shows the correct per-cluster light counts against a CPU reference. | `Renderer: every pass runs validation clean`, `Clusters: overflow` |
 | M5.5 | **Opaque lighting.** Forward opaque pass: BRDF with multiscatter, directional, point and spot lights, Lit/Unlit, alpha mask. | — | `Renderer: golden materials`, `Renderer: mirrored mesh` |
 | M5.6 | **Transparency.** Transparent pass with back-to-front sorting. | — | `Renderer: golden transparency` |
-| M5.7 | **Temporary output.** Linear-clamp tonemap and sRGB encode (replaced in M8); runtime blit to the swapchain. | Manual check: `EngineRuntime --demo-scene` (Debug only, removed in M15) shows lit glTF models on all three OSes. | all M5 tests |
+| M5.7 | **Temporary output.** Linear-clamp tonemap and sRGB encode (replaced in M8); runtime blit to the swapchain. | Manual check: `BasaltRuntime --demo-scene` (Debug only, removed in M15) shows lit glTF models on all three OSes. | all M5 tests |
 
 ### M6 — IBL (M)
 
@@ -186,7 +186,7 @@ From M4.3 on, the `[Editor]` asset tests need `HeadlessEditorFixture`. M4.3 intr
 | M9.5 | **Viewport.** Editor camera (fly, orbit, pan, focus), viewport panel, ImGuizmo with snapping. | Manual check. | — |
 | M9.6 | **Editor rendering.** Entity ID pass and picking, selection outline, grid, icons, collider/light debug draw. | — | `Picking` |
 | M9.7 | **Play mode.** Play, pause, step and stop with scene isolation. | — | `Editor: play stop leaves edit scene unchanged` (without physics and scripts until M11/M12) |
-| M9.8 | **Projects.** Project launcher, new, open and save; the project skeleton of §10.2; project settings panel; console; stats panel. | `EngineEditor --new-project /tmp/P --name P` creates the exact skeleton. | `Editor: unsaved quit is refused without force` |
+| M9.8 | **Projects.** Project launcher, new, open and save; the project skeleton of §10.2; project settings panel; console; stats panel. | `BasaltEditor --new-project /tmp/P --name P` creates the exact skeleton. | `Editor: unsaved quit is refused without force` |
 | M9.9 | **Autosave.** Autosave and crash recovery. | — | `Editor: autosave and recovery` |
 | M9.10 | **Human acceptance.** A static scene built from the imported DamagedHelmet + an HDRI + lights, saved and reloaded. | Manual check: a human builds the scene in under 10 minutes using only the UI; screenshot attached. | all Editor tests |
 
@@ -201,10 +201,10 @@ From M4.3 on, the `[Editor]` asset tests need `HeadlessEditorFixture`. M4.3 intr
 | M10.5 | **Assets.** Handlers for `asset.*`; jobs (`job.*`). | — | both `Rpc:` tests for each method |
 | M10.6 | **Play, input and observation.** Handlers for `play.*`, `input.*`, `viewport.*`, `log.*`, `events.*`, `stats.*`. | — | both `Rpc:` tests for each method |
 | M10.7 | **Batch.** `batch` with atomic rollback and `$ref`. | — | `Rpc: batch atomic rollback`, `Rpc: batch ref substitution` |
-| M10.8 | **CLI.** `enginectl` CLI: discovery, raw call, generated subcommands, convenience commands (`start`, `stop`, `new`, `logs`, `screenshot`), exit codes. | — | `Enginectl: argument parsing maps to requests`, `Enginectl: exit codes` |
-| M10.9 | **MCP.** `enginectl mcp`: tools/list, tools/call, image content, resources, auto-launch. | Manual check: an MCP client (e.g. Claude Code with an `.mcp.json` entry) lists the tools and creates an entity. | `Enginectl: mcp tools list matches registry`, `Enginectl: mcp call round trip` |
+| M10.8 | **CLI.** `basaltctl` CLI: discovery, raw call, generated subcommands, convenience commands (`start`, `stop`, `new`, `logs`, `screenshot`), exit codes. | — | `Enginectl: argument parsing maps to requests`, `Enginectl: exit codes` |
+| M10.9 | **MCP.** `basaltctl mcp`: tools/list, tools/call, image content, resources, auto-launch. | Manual check: an MCP client (e.g. Claude Code with an `.mcp.json` entry) lists the tools and creates an entity. | `Enginectl: mcp tools list matches registry`, `Enginectl: mcp call round trip` |
 | M10.10 | **Batch files, activity panel, docs.** `--run-batch`; Agent Activity panel; `--generate-docs` producing `Docs/AgentCommands.md`. | — | — |
-| M10.11 | **Coverage gate and demo.** RPC coverage gate switched on. **Demo:** an agent builds the M9.10 scene using only `enginectl` in a headless editor and shows screenshots. | Demo transcript attached to the PR. | the RPC coverage gate (`EngineEditorTests` exit code) |
+| M10.11 | **Coverage gate and demo.** RPC coverage gate switched on. **Demo:** an agent builds the M9.10 scene using only `basaltctl` in a headless editor and shows screenshots. | Demo transcript attached to the PR. | the RPC coverage gate (`BasaltEditorTests` exit code) |
 
 ### M11 — Scripting (L)
 
@@ -215,7 +215,7 @@ From M4.3 on, the `[Editor]` asset tests need `HeadlessEditorFixture`. M4.3 intr
 | M11.3 | **Script instances.** `ScriptComponent` instances: class model, typed properties, inspector property editing. | — | `Scripting: property schema`, `Scripting: property values are typed` |
 | M11.4 | **Lifecycle.** All callbacks, error faulting, `OnEnable`/`OnDisable`. | — | `Scripting: lifecycle order`, `Scripting: error faults instance and game continues`, `Scene: runtime update order`, `Scene: entities created during update start next frame`, `Scene: inactive entities receive no updates` |
 | M11.5 | **Value types and entities.** Bindings for math (`Vec*`, `Quat`, `Math`, `Random`), `Entity` and component proxies with reflected fields and the `Transform`/`Camera`/`Mesh`/`MaterialInstance` methods. | — | `Scripting: proxies`, `Scripting: vector semantics` |
-| M11.6 | **Engine modules.** Bindings for `Scene` (except `Instantiate`, added in M14), `Assets`, `Input`, `Time`, `Debug`, `Log`, `Application`, `Storage`, `Renderer`, coroutines, and `require` through the VFS. | — | `Scripting: coroutines`, `Scripting: require resolves through vfs` |
+| M11.6 | **Basalt modules.** Bindings for `Scene` (except `Instantiate`, added in M14), `Assets`, `Input`, `Time`, `Debug`, `Log`, `Application`, `Storage`, `Renderer`, coroutines, and `require` through the VFS. | — | `Scripting: coroutines`, `Scripting: require resolves through vfs` |
 | M11.7 | **Hot reload.** In-place class patching with state retention. | — | `Scripting: hot reload` |
 | M11.8 | **Test runner.** `Test` module, `*.test.lua` runner, `--run-tests`, JUnit, `--coverage-report`, `--coverage`; `test.*` RPC. | — | both `Rpc:` tests for `test.list` and `test.run` |
 | M11.9 | **Script commands and docs.** `script.*` RPC and `lua.eval`; LuaLS stubs and `Docs/ScriptingAPI.md` generation; script templates. | — | both `Rpc:` tests for each `script.*` method and `lua.eval` |
@@ -258,7 +258,7 @@ From M4.3 on, the `[Editor]` asset tests need `HeadlessEditorFixture`. M4.3 intr
 | ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
 |---|---|---|---|
 | M15.1 | **Validation.** `export.validate`. | — | `Export: validate reports missing assets`, both `Rpc:` tests for `export.validate` |
-| M15.2 | **Cooking.** Dependency collection, cookers per asset type, deterministic pak, `Engine.pak` build step. | — | `Export: pak is byte identical across runs` |
+| M15.2 | **Cooking.** Dependency collection, cookers per asset type, deterministic pak, `Basalt.pak` build step. | — | `Export: pak is byte identical across runs` |
 | M15.3 | **Runtime startup.** `game.json`, pak mounting, native error dialogs D10–D13, the runtime CLI, exit codes of [01-Architecture.md §1.9.3](01-Architecture.md). Remove `--demo-scene`. | Manual check: a missing pak shows dialog D11 and exits with code 3 on each OS. | — |
 | M15.4 | **Platform layouts.** Windows folder with the VC++ runtime DLLs; macOS `.app` with MoltenVK and ad-hoc signing; Linux folder with RPATH and `run.sh`. | — | `Export: macos bundle layout` |
 | M15.5 | **Smoke test and job.** Smoke-test mode in the runtime; the `export.build` job. | — | `Export: feature test smoke test passes`, both `Rpc:` tests for `export.build` |
@@ -280,7 +280,7 @@ From M4.3 on, the `[Editor]` asset tests need `HeadlessEditorFixture`. M4.3 intr
 
 | ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
 |---|---|---|---|
-| M17.1 | **Tetris by an agent.** A fresh agent session is given only "build me a Tetris game" plus `AGENTS.md` and the skills. Using only `enginectl`/MCP, it builds a playable Tetris: movement, rotation with SRS wall kicks, line clears, scoring, levels, game over, high score and sound. | No human intervention. The transcript is archived in `Docs/Acceptance/Tetris/`. At least 3 passing game tests. | the project's own `*.test.lua` |
+| M17.1 | **Tetris by an agent.** A fresh agent session is given only "build me a Tetris game" plus `AGENTS.md` and the skills. Using only `basaltctl`/MCP, it builds a playable Tetris: movement, rotation with SRS wall kicks, line clears, scoring, levels, game over, high score and sound. | No human intervention. The transcript is archived in `Docs/Acceptance/Tetris/`. At least 3 passing game tests. | the project's own `*.test.lua` |
 | M17.2 | **Export Tetris.** Export it on the host OS and pass the smoke test; repeat the export on the other two OSes from the same project. | Executables run on Windows, macOS and Ubuntu (manual check: a human plays one round on each). | `Export: sample games smoke test passes` (Tetris added to `Samples/`) |
 | M17.3 | **Generality check.** Repeat M17.1 for a physics game ("marble-maze tilt game"). | Same criteria as M17.1. | its own tests |
 | M17.4 | **Release candidate.** Tag `v1.0.0-rc1`. | All CI and nightly jobs green for 3 consecutive nights. | all |

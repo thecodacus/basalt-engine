@@ -1,6 +1,6 @@
 # 04 — Asset System
 
-This chapter defines how files on disk become engine objects: the editor imports source files, the runtime loads cooked data from `.pak` archives, and both hand out `Ref<Asset>` objects identified by handles. All code lives in `Engine/Source/Engine/Asset/` (runtime side) and `Editor/Source/Editor/AssetPipeline/` (import side).
+This chapter defines how files on disk become engine objects: the editor imports source files, the runtime loads cooked data from `.pak` archives, and both hand out `Ref<Asset>` objects identified by handles. All code lives in `Basalt/Source/Basalt/Asset/` (runtime side) and `Editor/Source/Editor/AssetPipeline/` (import side).
 
 ## 4.1 Concepts
 
@@ -87,7 +87,7 @@ Built-in engine assets are listed with their exact handles in §4.9. Agents can 
 
 ### 4.2.1 `AssetType` and asset base class
 
-All types in this chapter are in namespace `Engine`, with headers under `Engine/Asset/` unless stated.
+All types in this chapter are in namespace `Basalt`, with headers under `Basalt/Asset/` unless stated.
 
 **`AssetType`** (`uint16_t`, header `AssetTypes.h`). The values are written into `.pak` files and cooked blobs: never renumber, only append.
 
@@ -369,7 +369,7 @@ Glyphs are stored in a map keyed by code point; kerning in a map keyed by `(left
 
 Every concrete asset class has `static GetStaticType() → AssetType`. Two implementations follow.
 
-### 4.3.1 `EditorAssetManager` (in `EngineEditorLib`)
+### 4.3.1 `EditorAssetManager` (in `BasaltEditorLib`)
 
 Implements every `AssetManagerBase` operation, plus the operations below. All are main-thread calls; import work runs on the thread pool.
 
@@ -408,7 +408,7 @@ Implements every `AssetManagerBase` operation, plus the operations below. All ar
 
 **Shutdown:** cancel running import jobs and wait for them, clear the cache (drop all `Ref`s), clear the registry.
 
-### 4.3.2 `RuntimeAssetManager` (in `Engine`)
+### 4.3.2 `RuntimeAssetManager` (in `Basalt`)
 
 Implements only the `AssetManagerBase` operations, plus:
 
@@ -484,7 +484,7 @@ Importers are pure functions of `(source bytes, settings, existing sub-asset han
 
 Settings validation: unknown keys are ignored with a Warn. Values outside a range are clamped with a Warn. Wrong JSON types are an Error, and the default is used.
 
-**Where the importers live:** every importer and its third-party libraries (cgltf, mikktspace, tinyexr, meshoptimizer) are in `EngineEditorLib` ([02-RepoAndBuild.md §2.3](02-RepoAndBuild.md)). `Engine` contains no importer code. stb_image and stb_truetype are linked into `Engine` for other uses, but only the editor's importers call the image/font *decoding* paths described here.
+**Where the importers live:** every importer and its third-party libraries (cgltf, mikktspace, tinyexr, meshoptimizer) are in `BasaltEditorLib` ([02-RepoAndBuild.md §2.3](02-RepoAndBuild.md)). `Basalt` contains no importer code. stb_image and stb_truetype are linked into `Basalt` for other uses, but only the editor's importers call the image/font *decoding* paths described here.
 
 **API verified against** the pinned sources (headers read on GitHub, 2026-12-12):
 - cgltf `v1.15` (`cgltf.h`; commit `360db1a95480fe102ae9c69b27c5d101167ff5ba`, which the tag object `bbeb5b0b…` peels to): `cgltf_parse_file`, `cgltf_load_buffers`, `cgltf_validate`, `cgltf_free`, `cgltf_accessor_unpack_floats`, `cgltf_accessor_unpack_indices`, `cgltf_load_buffer_base64`, `cgltf_decode_uri`, `cgltf_buffer_view_data`, `cgltf_texture_view::has_transform`/`transform`, `cgltf_material::unlit`/`has_emissive_strength`/`emissive_strength`.
@@ -743,15 +743,15 @@ For JSON assets, dependencies are every non-zero value of reflected fields of ty
 ### 4.6.1 What is packed
 
 The exporter ([12-Export.md](12-Export.md)) computes the set of assets to pack:
-1. Start with every scene in the `.eproj` top-level `BuildScenes` array (the `StartupScene` is required to be among them, E002).
-2. Add every handle in the `.eproj` top-level `AlwaysInclude` array (asset handles; [10-Editor.md §10.2.2](10-Editor.md)).
+1. Start with every scene in the `.bsproj` top-level `BuildScenes` array (the `StartupScene` is required to be among them, E002).
+2. Add every handle in the `.bsproj` top-level `AlwaysInclude` array (asset handles; [10-Editor.md §10.2.2](10-Editor.md)).
 3. Add every asset referenced by a **string literal** passed to `Assets.Get`, `Scene.Instantiate` or `Scene.Load` in any `Script` asset. Found by the regular expression `(Assets\.Get|Scene\.Instantiate|Scene\.Load)\s*\(\s*["']([^"']+)["']`. Paths that don't resolve are export warnings (W003 in 12 §12.2.1).
 4. Add every `Script` asset (scripts are small, and `require` targets are not statically known).
 5. Take the transitive closure over `GetDependencies`.
 6. `Model` assets themselves are never packed. Their used sub-assets are.
 7. For every packed `AudioClip`, the encoded source file is added as a raw-file entry (stored uncompressed, §4.6.3).
 
-Built-in generated assets (meshes, textures, materials; §4.9) are not packed. The runtime creates them in code. File-backed engine assets (`DefaultFont`, `DefaultSky`) and the shader binaries go into `Engine.pak`, which the exporter writes on every export from `Engine/Resources` through the same cooker. The derived-data cache for engine resources lives in `<EditorBinaryDir>/EngineCache/`.
+Built-in generated assets (meshes, textures, materials; §4.9) are not packed. The runtime creates them in code. File-backed engine assets (`DefaultFont`, `DefaultSky`) and the shader binaries go into `Basalt.pak`, which the exporter writes on every export from `Basalt/Resources` through the same cooker. The derived-data cache for engine resources lives in `<EditorBinaryDir>/EngineCache/`.
 
 ### 4.6.2 Runtime blob layouts
 
@@ -846,7 +846,7 @@ All integers are little-endian. A pak is: the header, then the entry data, then 
 
 | Field | Type | Offset | Size | Value / meaning |
 |---|---|---|---|---|
-| `Magic` | char[4] | 0 | 4 | `"EPAK"` |
+| `Magic` | char[4] | 0 | 4 | `"BPAK"` |
 | `Version` | u32 | 4 | 4 | 1 |
 | `TocOffset` | u64 | 8 | 8 | byte offset of the TOC |
 | `TocSize` | u64 | 16 | 8 | bytes |
@@ -871,10 +871,10 @@ All integers are little-endian. A pak is: the header, then the entry data, then 
 | `Path` | char[`PathLength`] | 50 | `PathLength` | UTF-8, no terminator |
 
 Entry kinds:
-- **Asset entries** (`AssetType ≠ 0`): a runtime blob (§4.6.2), zstd-compressed. `Path` is the assets-relative path (`engine://` path in `Engine.pak`; sub-assets use `parent#key`), so `Assets.Get("Prefabs/Block.prefab")` works at runtime.
+- **Asset entries** (`AssetType ≠ 0`): a runtime blob (§4.6.2), zstd-compressed. `Path` is the assets-relative path (`engine://` path in `Basalt.pak`; sub-assets use `parent#key`), so `Assets.Get("Prefabs/Block.prefab")` works at runtime.
 - **Raw-file entries** (`AssetType = 0`): files read through the VFS by path rather than deserialized as assets.
   - The encoded audio file of every packed `AudioClip`. `Path` = the clip's assets-relative path (`Audio/LineClear.ogg`), the same string as the clip's asset entry. **Stored uncompressed** (`Compression = 0`): audio formats are already compressed, and streaming must seek and read byte ranges directly.
-  - The shader binaries in `Engine.pak`: ShaderMake blobs, one per entry point, at `engine://Shaders/<File>_<Entry>.spirv` ([02-RepoAndBuild.md §2.2](02-RepoAndBuild.md), [06-Renderer.md §6.3](06-Renderer.md)). zstd-compressed, read whole. Editor shaders (`engine://Shaders/Editor/...`) are never packed: they exist only next to the editor.
+  - The shader binaries in `Basalt.pak`: ShaderMake blobs, one per entry point, at `engine://Shaders/<File>_<Entry>.spirv` ([02-RepoAndBuild.md §2.2](02-RepoAndBuild.md), [06-Renderer.md §6.3](06-Renderer.md)). zstd-compressed, read whole. Editor shaders (`engine://Shaders/Editor/...`) are never packed: they exist only next to the editor.
   - A raw-file entry's `Handle` is `XXH3-64(Path) | 0x8000000000000000`. It can't collide with an asset handle, because the UUID generator never sets the top bit.
 
 **Writing — `PakWriter::Write(path outPath, span<const PakInput> inputs) → Result<void>`.** `PakInput` fields: `Handle` (AssetHandle), `Type` (`AssetType`), `Path` (string), `Blob` (bytes), `Store` (bool, default false; true for audio raw-file entries).
@@ -890,11 +890,11 @@ Entry kinds:
 
 The output is byte-identical for identical inputs: no timestamps, a fixed compression level, sorted entries.
 
-**Reading — `PakArchive`.** The API is defined in [03-CoreSystems.md §3.8.4](03-CoreSystems.md): `Open`, `FindByHandle`, `FindAssetByPath`, `FindRawFile`, `Read`, `OpenRawFile`. Handles and types cross that API as raw `uint64_t` (`AssetHandle` value) and `uint32_t` (`AssetType` value), because `Engine/FileSystem` sits below `Engine/Asset`; the asset system converts at the call site. Behaviour this chapter relies on:
+**Reading — `PakArchive`.** The API is defined in [03-CoreSystems.md §3.8.4](03-CoreSystems.md): `Open`, `FindByHandle`, `FindAssetByPath`, `FindRawFile`, `Read`, `OpenRawFile`. Handles and types cross that API as raw `uint64_t` (`AssetHandle` value) and `uint32_t` (`AssetType` value), because `Basalt/FileSystem` sits below `Basalt/Asset`; the asset system converts at the call site. Behaviour this chapter relies on:
 
 | Operation | Behaviour |
 |---|---|
-| `Open` | magic not `"EPAK"` → `CorruptAsset "Not a pak file"`; version > 1 → `VersionTooNew`; TOC outside the file → `CorruptAsset` |
+| `Open` | magic not `"BPAK"` → `CorruptAsset "Not a pak file"`; version > 1 → `VersionTooNew`; TOC outside the file → `CorruptAsset` |
 | `Read` | `Compression = 1` → decompress to `Size` bytes (a zstd error or a size mismatch → `CorruptAsset`); `Compression = 0` → the bytes as stored. Then verify `Checksum`; a mismatch → `CorruptAsset "Pak entry '<path>' failed checksum"`. |
 | `FindByHandle` | used by `RuntimeAssetManager` for asset entries |
 | `FindAssetByPath` | asset entries only; used by `RuntimeAssetManager::FindAssetByPath` |
@@ -965,7 +965,7 @@ All steps run on the main thread unless marked.
 
 ## 4.9 Built-in assets
 
-Built-ins are created in code by `BuiltinAssets::Register(AssetManagerBase&, GraphicsDevice*)` at application start, before any project asset is loaded, in both the editor and the runtime. File-backed built-ins (`DefaultFont`, `DefaultSky`) are imported from `Engine/Resources/` in the editor, and loaded from `Engine.pak` at runtime. Their `.meta` files in `Engine/Resources/` contain the fixed handles below. All built-ins carry `AssetFlags::Builtin`. They can't be edited, moved or deleted (attempts return `ValidationFailed "Built-in assets are read-only"`).
+Built-ins are created in code by `BuiltinAssets::Register(AssetManagerBase&, GraphicsDevice*)` at application start, before any project asset is loaded, in both the editor and the runtime. File-backed built-ins (`DefaultFont`, `DefaultSky`) are imported from `Basalt/Resources/` in the editor, and loaded from `Basalt.pak` at runtime. Their `.meta` files in `Basalt/Resources/` contain the fixed handles below. All built-ins carry `AssetFlags::Builtin`. They can't be edited, moved or deleted (attempts return `ValidationFailed "Built-in assets are read-only"`).
 
 | Handle | Path | Type | Definition |
 |---|---|---|---|
@@ -976,7 +976,7 @@ Built-ins are created in code by `BuiltinAssets::Register(AssetManagerBase&, Gra
 | `0000000000000005` | `engine://Meshes/Capsule` | Mesh | along Y, radius 0.5, cylinder half-height 0.5 (total height 2.0, matching the `CapsuleCollider` defaults); 32 segments, 8 rings per hemisphere |
 | `0000000000000006` | `engine://Meshes/Cylinder` | Mesh | along Y, radius 0.5, height 1.0, centred; 32 segments; capped (separate cap vertices with ±Y normals) |
 | `0000000000000007` | `engine://Meshes/Cone` | Mesh | along Y, base radius 0.5 at y = −0.5, apex at y = +0.5; 32 segments; capped base |
-| `000000000000000f` | `engine://HDRIs/DefaultSky` | EnvironmentMap | `Engine/Resources/HDRIs/DefaultSky.hdr`: Poly Haven "studio_small_09", 1K, CC0; default settings |
+| `000000000000000f` | `engine://HDRIs/DefaultSky` | EnvironmentMap | `Basalt/Resources/HDRIs/DefaultSky.hdr`: Poly Haven "studio_small_09", 1K, CC0; default settings |
 | `0000000000000010` | `engine://Materials/DefaultLit` | Material | Lit, BaseColor (1,1,1,1), Metallic 0, Roughness 0.5 |
 | `0000000000000011` | `engine://Materials/DefaultUnlit` | Material | Unlit, BaseColor (1,1,1,1) |
 | `0000000000000012` | `engine://Materials/ErrorMaterial` | Material | Unlit, BaseColor (1, 0, 1, 1) |
@@ -984,7 +984,7 @@ Built-ins are created in code by `BuiltinAssets::Register(AssetManagerBase&, Gra
 | `0000000000000021` | `engine://Textures/Black` | Texture2D | 1×1 RGBA8_SRGB (0,0,0,255) |
 | `0000000000000022` | `engine://Textures/FlatNormal` | Texture2D | 1×1 RGBA8_UNORM (128,128,255,255) |
 | `0000000000000023` | `engine://Textures/Checker` | Texture2D | 64×64 RGBA8_SRGB, 8-pixel squares of (255,0,255) and (0,0,0), Nearest filter, Repeat, no mips |
-| `0000000000000030` | `engine://Fonts/DefaultFont` | Font | `Engine/Resources/Fonts/Inter-Regular.ttf` (SIL OFL 1.1), default font settings |
+| `0000000000000030` | `engine://Fonts/DefaultFont` | Font | `Basalt/Resources/Fonts/Inter-Regular.ttf` (SIL OFL 1.1), default font settings |
 | `0000000000000050` | `engine://Audio/SilentClip` | AudioClip | `VfsPath` empty, `Duration` 0, flagged `Error`. The audio engine treats it as "no playable clip" (silent; 08 §8.3.2). |
 | `0000000000000060` | `engine://Scripts/EmptyScript` | Script | source `return {}` |
 | `0000000000000070` | `engine://Prefabs/EmptyPrefab` | Prefab | one entity named `"Empty"` |

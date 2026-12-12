@@ -18,7 +18,7 @@ When a rule here and a tool disagree, this chapter wins, and the tool configurat
 
 | Element | Rule | Example |
 |---|---|---|
-| Namespaces | PascalCase. One engine namespace `Engine`. Nested namespaces are allowed only for `Engine::Utils` (free helper functions), `Engine::Math`, `Engine::UI` and `Engine::Testing`. | `namespace Engine {` |
+| Namespaces | PascalCase. One engine namespace `Basalt`. Nested namespaces are allowed only for `Basalt::Utils` (free helper functions), `Basalt::Math`, `Basalt::UI` and `Basalt::Testing`. | `namespace Basalt {` |
 | Classes, structs, unions | PascalCase noun | `class SceneRenderer`, `struct QuadVertex` |
 | Type aliases | PascalCase, declared with `using` (never `typedef`) | `using AssetHandle = UUID;` |
 | Functions and methods | PascalCase, starting with a verb | `void BeginScene(const Camera& camera)`, `Ref<Texture2D> LoadTexture(...)` |
@@ -34,12 +34,12 @@ When a rule here and a tool disagree, this chapter wins, and the tool configurat
 | `static constexpr` / `static const` class members, and namespace-scope `constexpr` | PascalCase | `static constexpr uint32_t MaxQuads = 20000;` |
 | Local `constexpr` and local `const` | camelCase | `constexpr size_t quadVertexCount = 4;` |
 | Enums | **always `enum class`**; type and values PascalCase. An explicit underlying type is required when the enum is serialized, bit-packed or stored in GPU data. | `enum class BodyType : uint8_t { Static = 0, Dynamic, Kinematic };` |
-| Bit-flag enums | `enum class` + `ENG_DEFINE_ENUM_FLAG_OPERATORS(Type)` (defined in `Core/Base.h`); value names are PascalCase; `None = 0` is always the first value | `FieldFlags::Serialize \| FieldFlags::EditorVisible` |
-| Macros | `ENG_` + UPPER_SNAKE_CASE. The only exception is `BIT(x)`. | `ENG_CORE_ASSERT`, `ENG_PROFILE_FUNCTION` |
+| Bit-flag enums | `enum class` + `BS_DEFINE_ENUM_FLAG_OPERATORS(Type)` (defined in `Core/Base.h`); value names are PascalCase; `None = 0` is always the first value | `FieldFlags::Serialize \| FieldFlags::EditorVisible` |
+| Macros | `BS_` + UPPER_SNAKE_CASE. The only exception is `BIT(x)`. | `BS_CORE_ASSERT`, `BS_PROFILE_FUNCTION` |
 | Template parameters | `T`, `U`; or PascalCase descriptive names; packs are `Args` or `TArgs` | `template<typename T, typename... Args>` |
 | Concepts (C++20) | PascalCase adjective or noun | `template<typename T> concept Component = ...;` |
 | Files | PascalCase, matching the main class; extensions `.h` / `.cpp` | `SceneRenderer.h`, `SceneRenderer.cpp` |
-| Precompiled header | lowercase | `engpch.h`, `engpch.cpp` |
+| Precompiled header | lowercase | `bspch.h`, `bspch.cpp` |
 | Test files | `<Class>Tests.cpp` | `SceneSerializerTests.cpp` |
 
 ### 14.1.2 Other languages and formats
@@ -55,7 +55,7 @@ When a rule here and a tool disagree, this chapter wins, and the tool configurat
 | Lua game code (engine samples, FeatureTest, templates) | script classes PascalCase; locals and instance fields camelCase; callbacks `OnX`; constants UPPER_SNAKE_CASE at file scope | `local Board = {}`, `self.dropTimer`, `local GRID_WIDTH = 10` |
 | JSON keys (files and RPC) | PascalCase | `"Translation"`, `"UndoIndex"` |
 | RPC methods | `namespace.verb` in lowerCamel | `entity.create`, `play.runFrames` |
-| CMake | commands lowercase; target names PascalCase; cache options `ENG_` + UPPER_SNAKE; local variables lowercase_snake | `option(ENG_BUILD_EDITOR ...)`, `target_link_libraries(Engine PUBLIC glm)` |
+| CMake | commands lowercase; target names PascalCase; cache options `BS_` + UPPER_SNAKE; local variables lowercase_snake | `option(BS_BUILD_EDITOR ...)`, `target_link_libraries(Basalt PUBLIC glm)` |
 | Python tools | PEP 8 (4 spaces, snake_case functions, PascalCase classes) | `Tools/check_includes.py` |
 | Shell / PowerShell | file names `snake_case.sh` / `snake_case.ps1`; `set -euo pipefail` at the top of every bash script; `$ErrorActionPreference = 'Stop'` at the top of every PowerShell script | `Tools/run_all_tests.sh` |
 
@@ -79,9 +79,9 @@ All formatting is enforced by `.clang-format` (CI job `format`) and `.editorconf
   5. static data;
   6. data members.
 
-  The `friend` declarations and `ENG_` reflection macros go at the very end of the class.
+  The `friend` declarations and `BS_` reflection macros go at the very end of the class.
 - **Braces in control statements:** always used for multi-line bodies. A single-statement `if` without braces is allowed only when the whole statement fits on one line (`if (!entity) return;`) **(project rule)**. `else`, `for` and `while` always use braces.
-- **`switch`:** case labels are indented one level inside the switch. Every `switch` over an `enum class` lists all values and has no `default:`, so the compiler warns about missing cases. If a default is genuinely needed, it calls `ENG_CORE_ASSERT_NOT_REACHED()`.
+- **`switch`:** case labels are indented one level inside the switch. Every `switch` over an `enum class` lists all values and has no `default:`, so the compiler warns about missing cases. If a default is genuinely needed, it calls `BS_CORE_ASSERT_NOT_REACHED()`.
 - **Blank lines:**
   - one blank line between function definitions;
   - at most one consecutive blank line anywhere;
@@ -90,7 +90,7 @@ All formatting is enforced by `.clang-format` (CI job `format`) and `.editorconf
 
 A class header therefore reads, in order:
 1. `#pragma once`, then the include groups of §14.3.1;
-2. `namespace Engine {`, with its contents indented one tab;
+2. `namespace Basalt {`, with its contents indented one tab;
 3. each type with its brace on its own line, `public:` first, private methods, then a **second `private:` label** before the data members (Hazel practice, kept);
 4. a closing `}` for the namespace with no comment.
 
@@ -112,18 +112,18 @@ Tiny example of brace, indentation and member style:
 
 - `#pragma once` in every header. No include guards.
 - **Include order in a `.cpp`**, with one blank line between groups:
-  1. `"engpch.h"` (engine and editor sources; tests and tools don't use the PCH);
+  1. `"bspch.h"` (engine and editor sources; tests and tools don't use the PCH);
   2. the file's own header;
-  3. other first-party headers (`"Engine/..."`, `"Editor/..."`), using the full path from `Source/`;
+  3. other first-party headers (`"Basalt/..."`, `"Editor/..."`), using the full path from `Source/`;
   4. third-party headers in angle brackets (`<glm/...>`, `<nvrhi/...>`);
   5. C++ standard library headers.
 
   Within a group, includes are sorted case-sensitively. `.clang-format` regroups automatically.
 - **Include order in a header:** the same as above without the PCH, and the header has no "own header" group.
 - First-party headers use quotes; third-party and standard headers use angle brackets **(project rule; Hazel is inconsistent)**.
-- **Include what you use.** A file includes every header it uses symbols from, and doesn't rely on transitive includes. Exception: the standard and third-party headers in `engpch.h` may be assumed in `.cpp` files.
+- **Include what you use.** A file includes every header it uses symbols from, and doesn't rely on transitive includes. Exception: the standard and third-party headers in `bspch.h` may be assumed in `.cpp` files.
 - **Forward declarations** are preferred in headers whenever only pointers or references are needed.
-- Headers never include `engpch.h`.
+- Headers never include `bspch.h`.
 
 ### 14.3.2 Types, ownership and memory
 
@@ -150,7 +150,7 @@ Tiny example of brace, indentation and member style:
 - `const` correctness: methods that don't mutate observable state are `const`. Locals that never change are `const`.
 - `[[nodiscard]]` on every function returning `Result<T>`, a resource handle, or a value whose only purpose is to be used (`Create*`, `Find*`, `Try*`).
 - `noexcept` on move constructors, move assignments, destructors, and functions guaranteed not to throw that are called in hot paths.
-- No `using namespace` in headers. In `.cpp` files, `using namespace` is allowed only for `Engine` inside tests and `std::literals` inside function bodies.
+- No `using namespace` in headers. In `.cpp` files, `using namespace` is allowed only for `Basalt` inside tests and `std::literals` inside function bodies.
 - File-local functions and variables in `.cpp` files are `static` (Hazel practice), not in anonymous namespaces.
 - Lambdas: capture explicitly (`[this, &scene]`). `[=]` and `[&]` are only allowed in lambdas that don't outlive the enclosing scope and are at most 5 lines.
 - Exceptions: engine code never throws. `try`/`catch` appears only at third-party boundaries (nlohmann/json parse and access, sol2 calls, `std::filesystem` calls without an `error_code` overload), converting the exception into `Result` or a log error ([03-CoreSystems.md §3.1](03-CoreSystems.md)).
@@ -159,12 +159,12 @@ Tiny example of brace, indentation and member style:
   - clang-tidy 18 has no configurable banned-member check, so this is enforced by the banned-pattern pass of `Tools/check_includes.py`, which fails on the regex `\.string\(\)` in first-party code.
   - A genuine non-path use is suppressed with a trailing `// check-allow: string()` comment, which needs a reviewer's approval.
 - **Threading:** no detached `std::thread`. Use `ThreadPool` or `Application::SubmitToMainThread`. Every mutex-protected member is commented with `// Guarded by m_Mutex`.
-- **Profiling:** `ENG_PROFILE_FUNCTION();` is the first statement of every function that runs at least once per frame or is known to take more than 0.1 ms. `ENG_PROFILE_SCOPE("Name")` marks sub-sections.
+- **Profiling:** `BS_PROFILE_FUNCTION();` is the first statement of every function that runs at least once per frame or is known to take more than 0.1 ms. `BS_PROFILE_SCOPE("Name")` marks sub-sections.
 
 ### 14.3.3 Errors, asserts and logging
 
-- Use `ENG_CORE_ASSERT` for programmer errors only (invariants, preconditions inside the engine).
-- Use `ENG_CORE_VERIFY` for invariants whose violation would corrupt user data even in Dist.
+- Use `BS_CORE_ASSERT` for programmer errors only (invariants, preconditions inside the engine).
+- Use `BS_CORE_VERIFY` for invariants whose violation would corrupt user data even in Dist.
 - Never assert on user, agent or file input. Validate it and return a `Result` error ([03-CoreSystems.md §3.1](03-CoreSystems.md)).
 - **Log message style:**
   - start with a capital letter;
@@ -173,14 +173,14 @@ Tiny example of brace, indentation and member style:
   - put identifiers in single quotes;
   - include the asset path or entity name and UUID when one is involved.
 
-  Example: `ENG_CORE_ERROR_TAG("Asset", "Failed to import 'Models/Helmet.glb': {}", error.Message);`
+  Example: `BS_CORE_ERROR_TAG("Asset", "Failed to import 'Models/Helmet.glb': {}", error.Message);`
 - **Log levels:**
   - `Trace`: per-frame detail (off by default).
   - `Info`: lifecycle events (project opened, export finished).
   - `Warn`: recoverable problems the user should fix (a missing asset that fell back to a default).
   - `Error`: an operation failed.
   - `Critical`: the engine can't continue.
-- No `printf`, `std::cout`, `std::cerr` or `std::endl` in engine or editor code. `enginectl` (which has no engine logger) writes to stdout/stderr with `std::fputs`/`fmt::print`.
+- No `printf`, `std::cout`, `std::cerr` or `std::endl` in engine or editor code. `basaltctl` (which has no engine logger) writes to stdout/stderr with `std::fputs`/`fmt::print`.
 
 ## 14.4 Comments
 
@@ -195,9 +195,9 @@ Tiny example of brace, indentation and member style:
 ## 14.5 Engine-specific rules
 
 - No global constructors with side effects. Registration (components, script APIs, RPC commands, importers) is explicit, in `Register*()` functions called from `Application`/`EditorApplication` ([03-CoreSystems.md §3.10](03-CoreSystems.md)).
-- No platform `#ifdef`s outside `Engine/Source/Engine/Platform/`, `Core/Base.h`, `Core/Assert.h` and the CMake files. Platform macros are `ENG_PLATFORM_WINDOWS`, `ENG_PLATFORM_MACOS` and `ENG_PLATFORM_LINUX`, defined by CMake.
-- Build-configuration macros are `ENG_DEBUG`, `ENG_RELEASE` and `ENG_DIST` (exactly one is defined, by CMake). Code tests them with `#if ENG_DEBUG` (always defined as 0 or 1), never `#ifdef`.
-- `Engine/` never includes `Editor/` ([01-Architecture.md §1.4](01-Architecture.md)), checked by `Tools/check_includes.py`.
+- No platform `#ifdef`s outside `Basalt/Source/Basalt/Platform/`, `Core/Base.h`, `Core/Assert.h` and the CMake files. Platform macros are `BS_PLATFORM_WINDOWS`, `BS_PLATFORM_MACOS` and `BS_PLATFORM_LINUX`, defined by CMake.
+- Build-configuration macros are `BS_DEBUG`, `BS_RELEASE` and `BS_DIST` (exactly one is defined, by CMake). Code tests them with `#if BS_DEBUG` (always defined as 0 or 1), never `#ifdef`.
+- `Basalt/` never includes `Editor/` ([01-Architecture.md §1.4](01-Architecture.md)), checked by `Tools/check_includes.py`.
 - Every new component, Lua binding and RPC command comes with tests, and the coverage gates ([13-Testing.md §13.6](13-Testing.md)) enforce it.
 - **Commit messages:**
   - an imperative subject line of at most 72 characters, without a trailing period, e.g. `Add PCSS blocker search to CSM shadows`;
@@ -359,8 +359,8 @@ Targets clang-format 18 (the version in the CI image). The repository file `.cla
 
 | Order | Regex | Priority | Meaning |
 |---|---|---|---|
-| 1 | `^"engpch\.h"$` | -1 | the precompiled header |
-| 2 | `^"(Engine\|Editor\|Runtime\|Testing\|enginectl)/` | 2 | first-party headers by path |
+| 1 | `^"bspch\.h"$` | -1 | the precompiled header |
+| 2 | `^"(Basalt\|Editor\|Runtime\|Testing\|basaltctl)/` | 2 | first-party headers by path |
 | 3 | `^"` | 2 | any other quoted header |
 | 4 | `^<(glm\|nvrhi\|entt\|Jolt\|sol\|spdlog\|fmt\|nlohmann\|GLFW\|imgui\|ImGuizmo\|httplib\|miniaudio\|cgltf\|stb_\|tinyexr\|zstd\|meshoptimizer\|mikktspace\|doctest\|vulkan\|tracy\|nfd\|lua)` | 3 | listed third-party libraries |
 | 5 | `^<.*\.h>$` | 3 | any other `.h` in angle brackets (third-party) |
@@ -374,7 +374,7 @@ Targets clang-tidy 18. In clang-tidy terms, `CamelCase` means PascalCase and `ca
 |---|---|
 | `Checks` | all checks off (`-*`), then the enabled list below, minus the disabled list |
 | `WarningsAsErrors` | `'*'` |
-| `HeaderFilterRegex` | `'.*/(Engine\|Editor\|Runtime)/Source/.*\|.*/Tools/enginectl/.*'` |
+| `HeaderFilterRegex` | `'.*/(Basalt\|Editor\|Runtime)/Source/.*\|.*/Tools/basaltctl/.*'` |
 | `FormatStyle` | `file` |
 
 **Enabled checks:** `bugprone-*`, `bugprone-assert-side-effect`, `clang-analyzer-*`, `concurrency-mt-unsafe`, `cppcoreguidelines-avoid-goto`, `cppcoreguidelines-no-malloc`, `cppcoreguidelines-pro-type-cstyle-cast`, `cppcoreguidelines-pro-type-member-init`, `cppcoreguidelines-slicing`, `cppcoreguidelines-virtual-class-destructor`, `misc-definitions-in-headers`, `misc-redundant-expression`, `misc-unused-using-decls`, `misc-unused-parameters`, `modernize-deprecated-headers`, `modernize-loop-convert`, `modernize-make-shared`, `modernize-make-unique`, `modernize-redundant-void-arg`, `modernize-use-emplace`, `modernize-use-equals-default`, `modernize-use-equals-delete`, `modernize-use-nullptr`, `modernize-use-override`, `modernize-use-using`, `performance-*`, `readability-container-size-empty`, `readability-delete-null-pointer`, `readability-identifier-naming`, `readability-misleading-indentation`, `readability-redundant-smartptr-get`, `readability-redundant-string-cstr`, `readability-static-accessed-through-instance`.
@@ -418,11 +418,11 @@ Targets clang-tidy 18. In clang-tidy terms, `CamelCase` means PascalCase and `ca
 | `readability-identifier-naming.MacroDefinitionIgnoredRegexp` | `^BIT$` |
 | `performance-unnecessary-value-param.AllowedTypes` | `Ref;WeakRef;Entity;UUID;AssetHandle;.*Handle$;.*RefCountPtr$` |
 | `misc-unused-parameters.StrictMode` | `false` |
-| `bugprone-assert-side-effect.AssertMacros` | `assert,ENG_CORE_ASSERT` |
+| `bugprone-assert-side-effect.AssertMacros` | `assert,BS_CORE_ASSERT` |
 | `bugprone-assert-side-effect.CheckFunctionCalls` | `true` |
 
 
-`bugprone-assert-side-effect` is configured for `ENG_CORE_ASSERT` because its condition is not evaluated in Dist ([03-CoreSystems.md §3.3](03-CoreSystems.md)). `ENG_CORE_VERIFY` is deliberately not listed: it evaluates its condition in every configuration.
+`bugprone-assert-side-effect` is configured for `BS_CORE_ASSERT` because its condition is not evaluated in Dist ([03-CoreSystems.md §3.3](03-CoreSystems.md)). `BS_CORE_VERIFY` is deliberately not listed: it evaluates its condition in every configuration.
 
 `readability-identifier-naming` can't tell a public field of a plain struct (PascalCase) from a public field of a class. We use `PublicMemberCase: CamelCase` for both, which fits, because classes have no public data members (§14.2).
 
@@ -433,7 +433,7 @@ The repository file `.editorconfig` has `root = true` and these sections, in thi
 | Section | Settings |
 |---|---|
 | `[*]` | `charset=utf-8`, `end_of_line=lf`, `insert_final_newline=true`, `trim_trailing_whitespace=true`, `indent_style=tab`, `indent_size=4`, `tab_width=4` |
-| `[*.{json,eproj,scene,prefab,mat,meta,yml,yaml}]` | `indent_style=space`, `indent_size=2` |
+| `[*.{json,bsproj,scene,prefab,mat,meta,yml,yaml}]` | `indent_style=space`, `indent_size=2` |
 | `[*.md]` | `indent_style=space`, `indent_size=2`, `trim_trailing_whitespace=false` |
 | `[*.py]` | `indent_style=space`, `indent_size=4` |
 | `[*.{sh,ps1}]` | `indent_style=space`, `indent_size=4` |
@@ -449,14 +449,14 @@ The repository file `.gitattributes` has these entries, with the catch-all line 
 |---|---|
 | `*` | `text=auto eol=lf` |
 | `*.bat`, `*.cmd` | `text eol=crlf` |
-| `*.eproj`, `*.scene`, `*.prefab`, `*.mat`, `*.meta`, `*.lua`, `*.hlsl`, `*.hlsli` | `text eol=lf` |
+| `*.bsproj`, `*.scene`, `*.prefab`, `*.mat`, `*.meta`, `*.lua`, `*.hlsl`, `*.hlsli` | `text eol=lf` |
 | `*.png`, `*.jpg`, `*.jpeg`, `*.tga`, `*.bmp`, `*.hdr`, `*.exr`, `*.glb`, `*.bin`, `*.wav`, `*.ogg`, `*.mp3`, `*.flac`, `*.ttf`, `*.otf`, `*.ico`, `*.icns`, `*.pak`, `*.spv` | `binary` |
 
 **No Git LFS in 1.0.** The largest committed files are the 1K test HDRIs and the glTF samples, each under 5 MB. The code-review checklist rejects any newly committed file over 5 MB ([15-AgentsAndSkills.md](15-AgentsAndSkills.md), skill `code-review`).
 
 ### 14.6.5 `.gitignore`
 
-The repository file `.gitignore` has exactly these entries: `/build/`, `/out/`, `/.vs/`, `/.vscode/`, `/.idea/`, `*.user`, `.DS_Store`, `compile_commands.json`, `/Tests/Projects/**/Cache/`, `/Tests/Projects/**/Build/`, `/Tests/Projects/**/.engine/`, `/Tests/Goldens/CHANGES.md`, `__pycache__/`.
+The repository file `.gitignore` has exactly these entries: `/build/`, `/out/`, `/.vs/`, `/.vscode/`, `/.idea/`, `*.user`, `.DS_Store`, `compile_commands.json`, `/Tests/Projects/**/Cache/`, `/Tests/Projects/**/Build/`, `/Tests/Projects/**/.basalt/`, `/Tests/Goldens/CHANGES.md`, `__pycache__/`.
 
 ## 14.7 Review checklist (style subset)
 

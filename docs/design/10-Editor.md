@@ -1,10 +1,10 @@
 # 10 — Editor
 
-This chapter specifies the `EngineEditor` executable: its classes, its lifecycle, the project file, every panel and shortcut, undo/redo, play mode, autosave and the batch command-line modes. The agent-facing RPC API built on top of it is in [11-AgentControl.md](11-AgentControl.md).
+This chapter specifies the `BasaltEditor` executable: its classes, its lifecycle, the project file, every panel and shortcut, undo/redo, play mode, autosave and the batch command-line modes. The agent-facing RPC API built on top of it is in [11-AgentControl.md](11-AgentControl.md).
 
 ## 10.1 Structure
 
-`EngineEditor` = `Application` + `EditorLayer`, plus `ImGuiLayer` as an overlay in windowed mode.
+`BasaltEditor` = `Application` + `EditorLayer`, plus `ImGuiLayer` as an overlay in windowed mode.
 - UI: Dear ImGui (docking branch, the version pinned in [§2.3](02-RepoAndBuild.md)) with an in-house **NVRHI renderer backend** (§10.1.5) and ImGui's stock GLFW platform backend (`imgui_impl_glfw.cpp`).
 - **In `--headless` mode there is no ImGui at all.** `ImGuiLayer` is not pushed, panels are not created, and `OnImGuiRender` is never called. Everything an agent needs is reachable through RPC.
 - `EditorContext` (§10.1.2) is the single editor state object, owned by `EditorLayer` through a `Scope`. Panels and RPC handlers receive `EditorContext&` and never own editor state.
@@ -13,15 +13,15 @@ This chapter specifies the `EngineEditor` executable: its classes, its lifecycle
 - `ImGuiConfigFlags_DockingEnable` and `ImGuiConfigFlags_NavEnableKeyboard` are on.
 - `ImGuiConfigFlags_ViewportsEnable` (multi-viewport, floating OS windows) is **off**. It doubles the swapchain/surface work and is unreliable on Wayland and macOS. All panels dock inside the main window.
 - `io.ConfigMacOSXBehaviors = true` on macOS, so `Ctrl` in shortcuts means `Cmd`.
-- `io.IniFilename` = `<Project>/.engine/layout.ini`. With no project open (launcher only), `io.IniFilename = nullptr`, so nothing is saved.
+- `io.IniFilename` = `<Project>/.basalt/layout.ini`. With no project open (launcher only), `io.IniFilename = nullptr`, so nothing is saved.
 
 ### 10.1.1 Lifecycle and frame order
 
 **Init order** (`EditorLayer::OnAttach`, main thread):
-1. Load the per-user recent-projects list `<UserConfigDir>/EngineEditor/RecentProjects.json` (§10.7.3). `EditorSettings` starts with defaults; the project's own file replaces them when a project opens (step 4).
+1. Load the per-user recent-projects list `<UserConfigDir>/BasaltEditor/RecentProjects.json` (§10.7.3). `EditorSettings` starts with defaults; the project's own file replaces them when a project opens (step 4).
 2. Create `EditorContext` and register all editor commands in `CommandRegistry` (§11.4).
 3. Windowed only: create `ImGuiLayer` (ImGui context, GLFW backend, `ImGuiRendererNvrhi`, fonts, theme), then create the panels (§10.3).
-4. Load per-project editor files when a project is opened (in `OpenProject`, after the asset manager is created): `.engine/EditorSettings.json` (§10.7.1) and `.engine/EditorState.json` (§10.7.2).
+4. Load per-project editor files when a project is opened (in `OpenProject`, after the asset manager is created): `.basalt/EditorSettings.json` (§10.7.1) and `.basalt/EditorState.json` (§10.7.2).
 5. Process project CLI options:
    - `--new-project <dir> --name <N>` → `NewProject(dir, N)`, which also opens it;
    - otherwise `--project <path>` → `OpenProject(path)`.
@@ -53,15 +53,15 @@ This chapter specifies the `EngineEditor` executable: its classes, its lifecycle
    - stop the listener;
    - join the HTTP threads.
 3. Cancel all jobs and wait up to 10 s for them to finish. Jobs still running after that are abandoned; their worker tasks are told to cancel and their results are discarded.
-4. Write `.engine/EditorState.json` and `.engine/EditorSettings.json` (§10.7).
+4. Write `.basalt/EditorState.json` and `.basalt/EditorSettings.json` (§10.7).
 5. `CloseProject(force = true)`: the asset manager is destroyed, then the scenes.
-6. Delete `.engine/rpc.json` and `.engine/session.lock` (§11.2.2, §10.6).
+6. Delete `.basalt/rpc.json` and `.basalt/session.lock` (§11.2.2, §10.6).
 7. Windowed only: destroy panels, `ImGuiRendererNvrhi`, ImGui context.
 8. Write `RecentProjects.json`. (`EditorSettings.json` was written in step 4, before the project closed.)
 
 ### 10.1.2 Core editor types
 
-All of these live in `Editor/Source/Editor/`, in namespace `Engine`. They are used on the **main thread only**, except where the threading table (§10.1.3) says otherwise. Field names below are exact; structs have public PascalCase fields ([§14.1](14-CodeStyle.md)).
+All of these live in `Editor/Source/Editor/`, in namespace `Basalt`. They are used on the **main thread only**, except where the threading table (§10.1.3) says otherwise. Field names below are exact; structs have public PascalCase fields ([§14.1](14-CodeStyle.md)).
 
 **Enumerations** (all `uint8_t`, first value = 0):
 
@@ -130,9 +130,9 @@ The RPC command named in the last column calls the operation directly, so its pa
 | Operation | Inputs | Output | Behaviour | Contract |
 |---|---|---|---|---|
 | `NewProject` | directory, name, `Open` (default true), `Force` (default false) | — | writes the skeleton of §10.2.3; opens it when `Open` | `project.new` |
-| `OpenProject` | `.eproj` path or its folder, `Force` (default false) | — | closes the current project first, then opens it and its startup scene | `project.open` |
+| `OpenProject` | `.bsproj` path or its folder, `Force` (default false) | — | closes the current project first, then opens it and its startup scene | `project.open` |
 | `CloseProject` | `Force` (default false) | — | closes the project; play must already be stopped | `project.close` |
-| `SaveProject` | — | — | writes the `.eproj` if changed and the edit scene if dirty and saved before | `project.save` |
+| `SaveProject` | — | — | writes the `.bsproj` if changed and the edit scene if dirty and saved before | `project.save` |
 | `NewScene` | assets-relative path, `SceneTemplate`, `Open`, `Overwrite`, `Force` | new scene `AssetHandle` | creates and imports the scene file; opens it when `Open` | `scene.new` |
 | `OpenScene` | scene `AssetHandle`, `Force` (default false) | — | replaces `EditScene`; clears the selection and the undo stack | `scene.open` |
 | `SaveScene` | optional save-as assets-relative path, `Overwrite` | saved scene `AssetHandle` | without a path saves to `EditScenePath`; a never-saved scene needs a path | `scene.save` |
@@ -172,23 +172,23 @@ The RPC command named in the last column calls the operation directly, so its pa
 
 ### 10.1.4 Command-line options and batch modes
 
-**[01-Architecture.md §1.9.1](01-Architecture.md) is the authoritative list** of `EngineEditor` options, their value kinds, defaults and cross-option rules, and §1.9.3 gives the exit codes. This section specifies only the **editor behaviour** behind them, plus the editor-only options below, which §1.9.1 must also list.
+**[01-Architecture.md §1.9.1](01-Architecture.md) is the authoritative list** of `BasaltEditor` options, their value kinds, defaults and cross-option rules, and §1.9.3 gives the exit codes. This section specifies only the **editor behaviour** behind them, plus the editor-only options below, which §1.9.1 must also list.
 
 | Option | Value | Default | Behaviour |
 |---|---|---|---|
-| `--rpc-info-file <path>` | NewPath | none | Also write the RPC connection info here (§11.2.2). Used by `enginectl start/new/mcp`. Incompatible with `--no-rpc`. |
+| `--rpc-info-file <path>` | NewPath | none | Also write the RPC connection info here (§11.2.2). Used by `basaltctl start/new/mcp`. Incompatible with `--no-rpc`. |
 | `--batch-output <path>` | NewPath | stdout | Where `--run-batch` writes its result JSON. Requires `--run-batch`. |
 | `--export-config <Dist\|Release>` | Choice | `Dist` | Runtime configuration packaged by `--export`. Requires `--export`. |
 | `--coverage` | Flag | off | With `--run-tests`: count script API calls and fail the run if any `ScriptApiRegistry` entry is uncovered ([§9.8.2](09-Scripting.md), [§13.4](13-Testing.md)). Requires `--run-tests`. |
 | `--generate-script-docs <dir>` | NewPath | — | Batch mode: write `ScriptingAPI.md` and `engine.d.lua` from `ScriptApiRegistry` into the directory, then exit ([§9.7](09-Scripting.md)). Needs no project; normally run with `--headless --null-gpu`. Mutually exclusive with the other batch modes. |
-| `--generate-docs <dir>` | NewPath | — | Batch mode: write the generated documentation into the directory, then exit: `AgentCommands.md` (every `CommandRegistry` entry sorted by method: description, params schema, result schema, and the command's `Example`, [§11.2.1](11-AgentControl.md)) plus the two files of `--generate-script-docs` (`ScriptingAPI.md`, `engine.d.lua`). Needs no project; normally run with `--headless --null-gpu`. Runs as a post-build step of the `EngineEditor` target with `<dir>` = `Docs/` ([§15.4](15-AgentsAndSkills.md)). |
+| `--generate-docs <dir>` | NewPath | — | Batch mode: write the generated documentation into the directory, then exit: `AgentCommands.md` (every `CommandRegistry` entry sorted by method: description, params schema, result schema, and the command's `Example`, [§11.2.1](11-AgentControl.md)) plus the two files of `--generate-script-docs` (`ScriptingAPI.md`, `engine.d.lua`). Needs no project; normally run with `--headless --null-gpu`. Runs as a post-build step of the `BasaltEditor` target with `<dir>` = `Docs/` ([§15.4](15-AgentsAndSkills.md)). |
 | `--coverage-report <path>` | NewPath | none (no file) | Write the `ScriptApiCoverage` JSON of [§13.6.1](13-Testing.md) after the run, whether or not the gate passed. Requires `--coverage`. |
 | `--benchmark <frames>` | Integer [1, 100000] | — | Batch mode: the performance run of [§13.9](13-Testing.md) (steps below). Requires `--project` and a GPU (not `--null-gpu`). |
-| `--benchmark-report <path>` | NewPath | `<Project>/.engine/perf.json` | Where `--benchmark` writes its `PerfReport` JSON (below). Requires `--benchmark`. |
+| `--benchmark-report <path>` | NewPath | `<Project>/.basalt/perf.json` | Where `--benchmark` writes its `PerfReport` JSON (below). Requires `--benchmark`. |
 
 **`--size <W>x<H>`** (defined in [§1.9.1](01-Architecture.md): default `1600x900` windowed, `1280x720` headless). Windowed: the initial main-window size in screen coordinates. Headless: the size of the offscreen backbuffer ([§6.2](06-Renderer.md)), which is also the output size of the Game view render in `--benchmark`. Each dimension is 64–7680 (a value outside is a usage error, exit 2).
 
-**`--demo-scene` is not an editor option.** It is a temporary `EngineRuntime` flag (Debug only) that exists from milestone M5 until it is removed in M15 ([16-ImplementationPlan.md](16-ImplementationPlan.md) M5.7, M15.3); `EngineEditor` rejects it as an unknown option (exit 2).
+**`--demo-scene` is not an editor option.** It is a temporary `BasaltRuntime` flag (Debug only) that exists from milestone M5 until it is removed in M15 ([16-ImplementationPlan.md](16-ImplementationPlan.md) M5.7, M15.3); `BasaltEditor` rejects it as an unknown option (exit 2).
 
 **`--benchmark <frames>` steps:**
 1. Open the project and its `StartupScene` (not `LastScene`).
@@ -221,7 +221,7 @@ The RPC command named in the last column calls the operation directly, so its pa
 - They are mutually exclusive, and each exits when done.
 - They work with or without `--headless`. CI and agents always pass `--headless`.
 - `--test-filter` accepts a glob over test names (`*`, `?`) or `tag:<Tag>` ([§9.8.2](09-Scripting.md)).
-- The default `--test-report` path is `<Project>/.engine/test-results/junit.xml`, as in [§9.8.2](09-Scripting.md).
+- The default `--test-report` path is `<Project>/.basalt/test-results/junit.xml`, as in [§9.8.2](09-Scripting.md).
 
 **Exit codes** (the meanings of [§1.9.3](01-Architecture.md), applied to the editor):
 
@@ -279,7 +279,7 @@ ERROR Broken             (0 frames, 0.00 s)     Tests/Broken.test.lua: test file
   "Version": 1,
   "Ok": false,
   "Results": [
-    { "Index": 0, "Method": "project.new", "Ok": true, "Result": { "Path": "/home/ci/Games/Demo/Demo.eproj", "Directory": "/home/ci/Games/Demo" } },
+    { "Index": 0, "Method": "project.new", "Ok": true, "Result": { "Path": "/home/ci/Games/Demo/Demo.bsproj", "Directory": "/home/ci/Games/Demo" } },
     { "Index": 1, "Method": "entity.create", "Ok": true, "Result": { "ID": "4f0c2a9b8d7e6f51", "Path": "Floor", "UndoIndex": 1 } },
     { "Index": 2, "Method": "component.set", "Ok": false, "Error": { "code": -32003, "message": "Field 'Scale' expects Vec3", "data": { "Name": "ValidationFailed", "Errors": [ { "Path": "Fields.Scale", "Message": "expected array of 3 numbers" } ] } } }
   ]
@@ -358,7 +358,7 @@ API verified against: NVRHI `main` (`648f745`) — `include/nvrhi/nvrhi.h`.
 | `ImTextureStatus_WantUpdates` | Upload the **whole** texture again with `writeTexture` (NVRHI writes whole subresources; `tex->UpdateRect` and `tex->Updates` are not used), then `tex->SetStatus(ImTextureStatus_OK)`. |
 | `ImTextureStatus_WantDestroy` | Only when `tex->UnusedFrames ≥ 2` (frames in flight): erase the cache entry, `tex->SetTexID(ImTextureID_Invalid)`, `tex->SetStatus(ImTextureStatus_Destroyed)`. Otherwise wait for a later frame. |
 
-**Engine textures** shown through `GetTextureID`: the Viewport and Game View `Output` targets (RGBA8_UNORM, already sRGB-encoded), thumbnails (RGBA8_UNORM) and editor icons (RGBA8_UNORM). Because a cache entry holds a `TextureHandle`, a texture shown by a panel stays alive for at least 3 frames after its last use.
+**Basalt textures** shown through `GetTextureID`: the Viewport and Game View `Output` targets (RGBA8_UNORM, already sRGB-encoded), thumbnails (RGBA8_UNORM) and editor icons (RGBA8_UNORM). Because a cache entry holds a `TextureHandle`, a texture shown by a panel stays alive for at least 3 frames after its last use.
 
 **`Render` steps:**
 1. Process ImGui-owned texture requests (table above).
@@ -383,9 +383,9 @@ API verified against: NVRHI `main` (`648f745`) — `include/nvrhi/nvrhi.h`.
 - `ImGuiLayer` calls `NFD_Init()` at creation (windowed only) and `NFD_Quit()` at shutdown. On Linux it calls `NFD_SetDisplayPropertiesFromGLFW()` after `NFD_Init()`.
 - Every dialog uses the UTF-8 `_With` variants (`NFD_OpenDialogU8_With`, `NFD_PickFolderU8_With`), with `parentWindow` filled by `NFD_GetNativeWindowFromGLFWWindow` (from `nfd_glfw3.h`, included with the platform's `GLFW_EXPOSE_NATIVE_*` define). Returned paths are freed with `NFD_FreePathU8`.
 - Results: `NFD_OKAY` → use the path; `NFD_CANCEL` → do nothing; `NFD_ERROR` → log Error with `NFD_GetError()` and show it in the status bar.
-- Uses: Open Project… (filter name "Engine Project", spec `eproj`), New Project… (folder picker for the parent directory) and Export… (folder picker for `OutputDir`, then the same job as `export.build` with its defaults, §11.4.20).
+- Uses: Open Project… (filter name "Basalt Project", spec `bsproj`), New Project… (folder picker for the parent directory) and Export… (folder picker for `OutputDir`, then the same job as `export.build` with its defaults, §11.4.20).
 
-**Tests** (in `EngineEditorTests`, `Gpu` suite):
+**Tests** (in `BasaltEditorTests`, `Gpu` suite):
 - `ImGuiRenderer: golden frame`: given a fixed ImGui frame (a window with text, a coloured button and an image), when it is rendered through the backend into an offscreen target, then it matches the golden image.
 - `ImGuiRenderer: buffer growth`: given a draw list with more than 65,536 vertices, when it is rendered, then the buffers grow to the next power of two and no validation error occurs.
 - `ImGuiRenderer: texture cache ageing`: given an engine texture shown once, when 3 more frames pass, then the cache still holds it; after the 4th frame it is released.
@@ -397,7 +397,7 @@ API verified against: NVRHI `main` (`648f745`) — `include/nvrhi/nvrhi.h`.
 
 ```
 MyGame/
-├── MyGame.eproj            # project file (§10.2.2)
+├── MyGame.bsproj            # project file (§10.2.2)
 ├── Assets/                 # every asset the game uses, each with a .meta sidecar (§4.1)
 │   ├── Scenes/  Prefabs/  Scripts/  Materials/  Models/  Textures/  HDRIs/  Audio/  Fonts/
 ├── Tests/                  # *.test.lua (§9.8); not assets, not exported
@@ -405,7 +405,7 @@ MyGame/
 ├── .gitignore              # generated
 ├── Cache/                  # derived data and thumbnails (gitignored)
 ├── Build/                  # export output (gitignored)
-└── .engine/                # per-machine editor state (gitignored)
+└── .basalt/                # per-machine editor state (gitignored)
     ├── rpc.json            # RPC connection info (§11.2.2)
     ├── session.lock        # editor instance lock (§10.6.2)
     ├── EditorState.json    # last scene, camera per scene, panel state (§10.7)
@@ -414,15 +414,15 @@ MyGame/
     ├── autosave/           # autosaves (§10.6.1)
     ├── screenshots/        # viewport.screenshot output
     ├── test-results/       # junit.xml and test screenshots (§9.8)
-    ├── logs/               # editor log files; editor-stdout.log when started by enginectl
+    ├── logs/               # editor log files; editor-stdout.log when started by basaltctl
     └── types/engine.d.lua  # generated LuaLS type stubs (§9.7)
 ```
 
-### 10.2.2 `.eproj` file
+### 10.2.2 `.bsproj` file
 
-The `.eproj` is JSON, written with the rules in [§3.11](03-CoreSystems.md): pretty-printed, keys in this order, fields equal to their default omitted on save. Asset references are 16-hex-digit handles.
+The `.bsproj` is JSON, written with the rules in [§3.11](03-CoreSystems.md): pretty-printed, keys in this order, fields equal to their default omitted on save. Asset references are 16-hex-digit handles.
 
-This chapter owns the file. The semantics of each section belong to the subsystem that consumes it, so the tables below point to the owning chapter. **The exporter copies the sections `Window`, `Input`, `Physics`, `Rendering`, `Audio` and `Scripting` verbatim into `game.json`** ([§12.4](12-Export.md)), so their keys must be identical in both files. `Settings.Test` and `Settings.Export` are not copied. `Settings.Test`'s `Seed` is written instead as the manifest-only top-level `game.json` key `SmokeTestSeed` (int, used only with `--smoke-test`, [§12.4](12-Export.md)). `SmokeTestSeed` is never a `.eproj` key.
+This chapter owns the file. The semantics of each section belong to the subsystem that consumes it, so the tables below point to the owning chapter. **The exporter copies the sections `Window`, `Input`, `Physics`, `Rendering`, `Audio` and `Scripting` verbatim into `game.json`** ([§12.4](12-Export.md)), so their keys must be identical in both files. `Settings.Test` and `Settings.Export` are not copied. `Settings.Test`'s `Seed` is written instead as the manifest-only top-level `game.json` key `SmokeTestSeed` (int, used only with `--smoke-test`, [§12.4](12-Export.md)). `SmokeTestSeed` is never a `.bsproj` key.
 
 **Top-level fields:**
 
@@ -537,7 +537,7 @@ A binding object has exactly the fields of the binding JSON schema in [§3.6.4](
 
 `NewProject(directory, name)` creates the following. Handles shown as `<new>` are fresh random UUIDs.
 
-1. `<directory>/<name>.eproj`:
+1. `<directory>/<name>.bsproj`:
 
 ```json
 {
@@ -621,7 +621,7 @@ A binding object has exactly the fields of the binding JSON schema in [§3.6.4](
 ```
 Cache/
 Build/
-.engine/
+.basalt/
 ```
 
 6. `.luarc.json`:
@@ -629,13 +629,13 @@ Build/
 ```json
 {
   "runtime.version": "Lua 5.4",
-  "workspace.library": [ ".engine/types" ],
+  "workspace.library": [ ".basalt/types" ],
   "workspace.checkThirdParty": false,
-  "workspace.ignoreDir": [ "Cache", "Build", ".engine/autosave" ]
+  "workspace.ignoreDir": [ "Cache", "Build", ".basalt/autosave" ]
 }
 ```
 
-7. `.engine/` with `types/engine.d.lua`, generated from `ScriptApiRegistry` ([§9.7](09-Scripting.md)).
+7. `.basalt/` with `types/engine.d.lua`, generated from `ScriptApiRegistry` ([§9.7](09-Scripting.md)).
 
 **Failure handling:**
 - If the directory exists and is not empty → `ValidationFailed` ("directory is not empty"), and nothing is written.
@@ -840,7 +840,7 @@ One collapsible section per `Settings` group of §10.2.2, using the field widget
 - **Physics:** `Layers` as an editable list (first two fixed) and the collision matrix as a triangular checkbox grid.
 - **Project** (the top-level fields of §10.2.2): `Company`, `GameVersion`, `BundleIdentifier` and `Icon` as fields; `StartupScene` as an asset slot; `BuildScenes` and `AlwaysInclude` as asset lists with add/remove/reorder.
 
-Each change issues one `SetProjectSettingsCommand` and writes the `.eproj` immediately.
+Each change issues one `SetProjectSettingsCommand` and writes the `.bsproj` immediately.
 
 ### 10.3.8 Render Stats
 
@@ -872,7 +872,7 @@ Edits `EditorSettings` (§10.7.1) with the field widgets of §10.3.4. Changes ap
 
 Shown in windowed mode when no project is open:
 - the recent projects list (`RecentProjects.json`, §10.7.3, newest first; missing paths are shown greyed out with a "Remove" button);
-- buttons: New Project… (name field + folder picker), Open Project… (`.eproj` file dialog).
+- buttons: New Project… (name field + folder picker), Open Project… (`.bsproj` file dialog).
 
 ### 10.3.12 Keyboard shortcuts (complete list for 1.0)
 
@@ -970,7 +970,7 @@ While the game has input focus (state `Playing`, Viewport or Game View focused),
   - target = the centre of the selection's combined world AABB (a 1 m box around entities without bounds);
   - distance = `max(radius, 0.5) / sin(FOV/2) × 1.2`;
   - the position lerps with ease-out (`1 − (1 − t)³`) over 0.2 s, keeping orientation.
-- The camera pose is saved per scene in `.engine/EditorState.json` (§10.7.2) when the scene is closed and at shutdown. A scene opened for the first time uses the defaults above.
+- The camera pose is saved per scene in `.basalt/EditorState.json` (§10.7.2) when the scene is closed and at shutdown. A scene opened for the first time uses the defaults above.
 
 ## 10.4 Commands, undo and redo
 
@@ -1062,7 +1062,7 @@ Every command stores only the data listed. "Scene" is always the **edit scene**.
 | `RevertPrefabOverridesCommand` | `UUID m_InstanceEntity`; `std::vector<std::string> m_Paths` (empty = all); `json m_OldSubtree` | Set each listed field back to the prefab's value and remove it from `Overrides` | Restore `m_OldSubtree` |
 | `UnpackPrefabCommand` | `UUID m_InstanceRoot`; `json m_RemovedPrefabComponents` (UUID → component JSON) | Remove `PrefabComponent` from every entity of the instance | Re-add them |
 | `SetAssetDataCommand` | `AssetHandle m_Asset`; `json m_OldData, m_NewData` | Validate and write the asset file atomically; hot reload it; prefabs propagate | Write `m_OldData`; hot reload; propagate |
-| `SetProjectSettingsCommand` | `json m_OldSettings, m_NewSettings` (the whole project document except `Format`, `Version`, `Name` and `EngineVersion`) | Validate, write the `.eproj`, apply live (input actions, physics layers, quality, volumes) | Write and apply `m_OldSettings` |
+| `SetProjectSettingsCommand` | `json m_OldSettings, m_NewSettings` (the whole project document except `Format`, `Version`, `Name` and `EngineVersion`) | Validate, write the `.bsproj`, apply live (input actions, physics layers, quality, volumes) | Write and apply `m_OldSettings` |
 | `SetSceneSettingsCommand` | `json m_Old, m_New` | Set scene `Settings` | Restore |
 | `CompositeCommand` | `std::vector<Scope<EditorCommand>> m_Commands`; `std::string m_Description` | Execute in order. If one fails, undo the ones already executed in reverse order and return that failure, with the failing index in the error data (`FailedIndex`). | Undo in reverse order |
 
@@ -1139,8 +1139,8 @@ While not in `Edit`, these are refused with `InvalidState` ("stop play mode firs
 - **When:** every `EditorSettings.AutosaveIntervalSeconds` seconds of wall time (default 120, range 30–3600, 0 = disabled), checked once per frame (§10.1.1 step 8). It runs only when `State == Edit`, `Undo.IsDirty()` is true, and no autosave write is already in flight.
 - **What:**
   1. Serialize `EditScene` to a JSON string on the main thread with `SceneSerializer`.
-  2. Hand the string to one `ThreadPool` task, which writes it atomically (tmp + rename) to `.engine/autosave/<key>.scene`. `<key>` is the scene handle hex, or `untitled` for a never-saved scene.
-  3. The same task writes `.engine/autosave/<key>.autosave.json` = `{ "Format": "Autosave", "Version": 1, "Scene": "<handle or null>", "ScenePath": "<assets-relative or null>", "Time": "<ISO-8601 UTC>", "SessionPid": <pid>, "UndoIndex": <n> }`.
+  2. Hand the string to one `ThreadPool` task, which writes it atomically (tmp + rename) to `.basalt/autosave/<key>.scene`. `<key>` is the scene handle hex, or `untitled` for a never-saved scene.
+  3. The same task writes `.basalt/autosave/<key>.autosave.json` = `{ "Format": "Autosave", "Version": 1, "Scene": "<handle or null>", "ScenePath": "<assets-relative or null>", "Time": "<ISO-8601 UTC>", "SessionPid": <pid>, "UndoIndex": <n> }`.
 - **Failure:** log `Warn` "Autosave failed: <reason>" under tag `Editor`. Retry at the next interval.
 - **Cleanup:**
   - a successful explicit save of a scene deletes that scene's two autosave files;
@@ -1149,9 +1149,9 @@ While not in `Edit`, these are refused with `InvalidState` ("stop play mode firs
 ### 10.6.2 Session lock and crash recovery
 
 **Session lock:**
-- `OpenProject` creates `.engine/session.lock` = `{ "Pid": <pid>, "StartTime": "<ISO-8601 UTC>", "Executable": "EngineEditor" }`.
+- `OpenProject` creates `.basalt/session.lock` = `{ "Pid": <pid>, "StartTime": "<ISO-8601 UTC>", "Executable": "BasaltEditor" }`.
 - **If a lock already exists:**
-  - if its `Pid` is alive **and** that process's executable name starts with `EngineEditor` → open fails with `ValidationFailed` ("Project is already open in another editor (pid N)"). In the CLI this is exit code 3;
+  - if its `Pid` is alive **and** that process's executable name starts with `BasaltEditor` → open fails with `ValidationFailed` ("Project is already open in another editor (pid N)"). In the CLI this is exit code 3;
   - otherwise the previous session ended without a clean shutdown (a crash). Overwrite the lock and run the recovery check.
 - Clean shutdown deletes the lock.
 - Process liveness: `OpenProcess` + `GetExitCodeProcess` on Windows; `kill(pid, 0)` plus the executable name from `/proc/<pid>/exe` (Linux) or `proc_pidpath` (macOS).
@@ -1184,9 +1184,9 @@ Imports, exports and test runs run as **jobs** (§11.6). In windowed mode, a non
 
 ## 10.7 Editor settings and state files
 
-### 10.7.1 `.engine/EditorSettings.json` (per project, per machine)
+### 10.7.1 `.basalt/EditorSettings.json` (per project, per machine)
 
-Location: `<Project>/.engine/EditorSettings.json` ([§3.11](03-CoreSystems.md) format `"EditorSettings"`). It is gitignored with the rest of `.engine/`, so preferences are per machine.
+Location: `<Project>/.basalt/EditorSettings.json` ([§3.11](03-CoreSystems.md) format `"EditorSettings"`). It is gitignored with the rest of `.basalt/`, so preferences are per machine.
 
 ```json
 {
@@ -1216,7 +1216,7 @@ Location: `<Project>/.engine/EditorSettings.json` ([§3.11](03-CoreSystems.md) f
 
 An invalid file is renamed to `EditorSettings.json.bad` and defaults are used, with `Warn` "EditorSettings.json was invalid and has been reset (<reason>)". With no project open, defaults are used and nothing is written.
 
-### 10.7.2 `.engine/EditorState.json` (per project, per machine)
+### 10.7.2 `.basalt/EditorState.json` (per project, per machine)
 
 ```json
 {
@@ -1235,12 +1235,12 @@ An invalid file is renamed to `EditorSettings.json.bad` and defaults are used, w
 
 ### 10.7.3 `RecentProjects.json` (per user)
 
-Location: `<UserConfigDir>/EngineEditor/RecentProjects.json`.
+Location: `<UserConfigDir>/BasaltEditor/RecentProjects.json`.
 
 ```json
-{ "Format": "RecentProjects", "Version": 1, "Projects": [ "/home/me/Games/Tetris/Tetris.eproj" ] }
+{ "Format": "RecentProjects", "Version": 1, "Projects": [ "/home/me/Games/Tetris/Tetris.bsproj" ] }
 ```
 
-- `Projects` holds at most 10 absolute `.eproj` paths, newest first. Opening a project moves it to the front.
+- `Projects` holds at most 10 absolute `.bsproj` paths, newest first. Opening a project moves it to the front.
 - The launcher (§10.3.11) reads it.
 - An invalid file is replaced by an empty list, with `Warn`.

@@ -29,10 +29,10 @@ Implement the tests exactly as listed here. Adding tests beyond this list is enc
 - **Test suites** (doctest test suites). Every test case is in exactly one of:
   - `Unit`: no GPU device and no window; under 1 s each; no network; no files outside the test's temp directory.
   - `Gpu`: needs a Vulkan device (lavapipe is enough). Always runs with Vulkan validation enabled.
-  - `Editor`: lives in `EngineEditorTests` and uses `HeadlessEditorFixture` (§13.2.3). Needs a Vulkan device unless the fixture is started with `NullGpu`.
+  - `Editor`: lives in `BasaltEditorTests` and uses `HeadlessEditorFixture` (§13.2.3). Needs a Vulkan device unless the fixture is started with `NullGpu`.
   - `Slow`: any test taking more than 5 s (fuzz replay, export round trips). Runs in CI; developers may skip it locally.
 - **CTest labels** equal suite names: test discovery is configured with `ADD_LABELS` ([02-RepoAndBuild.md §2.2.8](02-RepoAndBuild.md)), so `ctest -L Unit` runs exactly the `Unit` suite.
-- **One test file per class or feature**, mirroring the source path. For example, `Engine/Source/Engine/Scene/SceneSerializer.cpp` is tested in `Tests/Engine/Scene/SceneSerializerTests.cpp`.
+- **One test file per class or feature**, mirroring the source path. For example, `Basalt/Source/Basalt/Scene/SceneSerializer.cpp` is tested in `Tests/Basalt/Scene/SceneSerializerTests.cpp`.
 - Each test name listed in §13.3 is one doctest test case. Variants inside it (doctest subcases) are free-form.
 - **No wall-clock time.** Tests never sleep on real time. Anything time-dependent uses `FakeClock` (§13.2.5) or deterministic frame stepping. The one exception is the watchdog test, which measures a bounded wall time by design.
 - **No order dependence.** Tests never depend on execution order. CI runs doctest with `--order-by=rand --rand-seed=<GitHub run number>` to catch hidden coupling.
@@ -43,16 +43,16 @@ Implement the tests exactly as listed here. Adding tests beyond this list is enc
 
 ### 13.1.2 Test binaries
 
-**`EngineTests`**
-- Sources: `Tests/Engine/**/*.cpp` and `Tests/Common/*.cpp`. Links `Engine` and doctest.
-- Its entry point is `Tests/Engine/TestMain.cpp`, which uses doctest's custom-main mode. In order, it:
+**`BasaltTests`**
+- Sources: `Tests/Basalt/**/*.cpp` and `Tests/Common/*.cpp`. Links `Basalt` and doctest.
+- Its entry point is `Tests/Basalt/TestMain.cpp`, which uses doctest's custom-main mode. In order, it:
   1. removes the engine's own flags (table below) from the command line;
-  2. initialises engine logging with the test log file `<build>/test-results/EngineTests.log` ([03-CoreSystems.md §3.2](03-CoreSystems.md));
+  2. initialises engine logging with the test log file `<build>/test-results/BasaltTests.log` ([03-CoreSystems.md §3.2](03-CoreSystems.md));
   3. runs doctest with the remaining arguments;
   4. shuts logging down and exits with the exit code below.
 
-**`EngineEditorTests`**
-- Sources: `Tests/Editor/**/*.cpp` and `Tests/Common/*.cpp`. Links `EngineEditorLib` and doctest.
+**`BasaltEditorTests`**
+- Sources: `Tests/Editor/**/*.cpp` and `Tests/Common/*.cpp`. Links `BasaltEditorLib` and doctest.
 - Its entry point, `Tests/Editor/TestMain.cpp`, does the same, and also accepts `--rpc-coverage-report` and applies the RPC coverage gate (§13.6.3) after the run.
 
 **Engine flags** (accepted by both binaries unless stated):
@@ -63,14 +63,14 @@ Implement the tests exactly as listed here. Adding tests beyond this list is enc
 | `--golden-mode` | `strict` or `loose` | Golden thresholds (§13.5.3). Default `strict`. |
 | `--update-goldens` | directory | Golden checks write the captured image to `<dir>/<GoldenName>.png` and pass, instead of comparing. |
 | `--list-gpus` | — | Prints one line per Vulkan physical device, `<index>: <name> (<type>)`, and exits 0. Prints nothing when there is no device. |
-| `--death-test` | name | Runs only the named built-in death scenario (`verify`: triggers a failing `ENG_CORE_VERIFY`) and terminates the way that scenario terminates. Used by `Log: verify aborts in subprocess`. `EngineTests` only. |
-| `--rpc-coverage-report` | path | Writes the RPC coverage report (§13.6.3). `EngineEditorTests` only. |
+| `--death-test` | name | Runs only the named built-in death scenario (`verify`: triggers a failing `BS_CORE_VERIFY`) and terminates the way that scenario terminates. Used by `Log: verify aborts in subprocess`. `BasaltTests` only. |
+| `--rpc-coverage-report` | path | Writes the RPC coverage report (§13.6.3). `BasaltEditorTests` only. |
 
 **Exit codes** (both binaries): `0` all executed tests passed; `1` any failure, including a coverage gate; `2` bad command line.
 
 ## 13.2 Test infrastructure (`Tests/Common/`)
 
-All test helpers live in `namespace Engine::Testing`. Shared helpers are in `Tests/Common/` (`TestEnvironment`, `GpuTestContext`, `ImageCompare`, `TestUtils`, `FakeClock`). Editor-only helpers are in `Tests/Editor/Common/` (`HeadlessEditorFixture`, `RpcTestClient`).
+All test helpers live in `namespace Basalt::Testing`. Shared helpers are in `Tests/Common/` (`TestEnvironment`, `GpuTestContext`, `ImageCompare`, `TestUtils`, `FakeClock`). Editor-only helpers are in `Tests/Editor/Common/` (`HeadlessEditorFixture`, `RpcTestClient`).
 
 The fixtures below are specified by responsibility and operations. Their exact C++ signatures are up to the implementer, as long as every operation exists with the stated behaviour.
 
@@ -159,10 +159,10 @@ Vulkan validation messages are logged under tag `Vulkan` at `Error` level ([03-C
 
 | Layer | Binary / runner | Needs GPU | Content |
 |---|---|---|---|
-| 1. Unit | `EngineTests`, suites `Unit` and `Slow` | no | pure logic per system |
-| 2. GPU | `EngineTests`, suite `Gpu` | yes (lavapipe in CI) | renderer passes, IBL, picking, golden images of hand-built render scenes |
-| 3. Editor/RPC | `EngineEditorTests`, suites `Editor` and `Slow` | yes, headless | every RPC command, undo/redo, importers, prefabs, play mode, export |
-| 4. Feature scene | `EngineEditor --headless --run-tests` on `Tests/Projects/FeatureTest` | yes | the Lua test suite over the every-feature scene, with the script-API coverage gate |
+| 1. Unit | `BasaltTests`, suites `Unit` and `Slow` | no | pure logic per system |
+| 2. GPU | `BasaltTests`, suite `Gpu` | yes (lavapipe in CI) | renderer passes, IBL, picking, golden images of hand-built render scenes |
+| 3. Editor/RPC | `BasaltEditorTests`, suites `Editor` and `Slow` | yes, headless | every RPC command, undo/redo, importers, prefabs, play mode, export |
+| 4. Feature scene | `BasaltEditor --headless --run-tests` on `Tests/Projects/FeatureTest` | yes | the Lua test suite over the every-feature scene, with the script-API coverage gate |
 | 5. Sample games | same runner on `Tests/Projects/Samples/<Name>` | yes | small complete games with their own tests and an export smoke test |
 
 ### 13.3.1 Test data (`Tests/Data/`)
@@ -198,27 +198,27 @@ Vulkan validation messages are logged under tag `Vulkan` at `Error` level ([03-C
 - `Fuzz/Scenes/*.scene`: 200 mutated scenes, generated once by `Tools/generate_fuzz_corpus.py` with seed 1234 and committed. They are also the `SceneFuzzer` corpus.
 - `Fuzz/Rpc/*.json`: mutated JSON-RPC requests (valid requests for every command plus mutations), generated by the same script; the `JsonRpcFuzzer` corpus.
 
-Both test binaries receive the absolute path of `Tests/Data` through the compile definition `ENG_TEST_DATA_DIR` ([02-RepoAndBuild.md §2.2](02-RepoAndBuild.md)).
+Both test binaries receive the absolute path of `Tests/Data` through the compile definition `BS_TEST_DATA_DIR` ([02-RepoAndBuild.md §2.2](02-RepoAndBuild.md)).
 - `Lua/*.lua`: scripting fixtures, hand-written. They include the sandbox probes, `Spin.lua`, and the hot-reload pairs `Counter_v1.lua`/`Counter_v2.lua` and `Broken_v2.lua`.
 
-### 13.3.2 Required test cases — `EngineTests` (`Tests/Engine/`)
+### 13.3.2 Required test cases — `BasaltTests` (`Tests/Basalt/`)
 
 Each row is one doctest test case. The suite is in brackets after the name. Columns follow **Given / When / Then**; "(expected)" marks an error log the test declares with the expect-log-error operation of §13.2.1.
 
-**Build** (`Tests/Engine/Build/`)
+**Build** (`Tests/Basalt/Build/`)
 
 | Test name | Given | When | Then |
 |---|---|---|---|
 | `Build: every dependency links` [Unit] | the test binary, linked against every third-party library | one trivial call is made into each library: GLFW version query, a glm vector operation, EnTT registry create/destroy, Jolt default allocator + factory registration, Lua state open/close, a sol2 state, miniaudio version string, an spdlog logger, an nlohmann parse, a cgltf parse of `glTF/Box`, an stb image info query on `Checker_256.png`, the tinyexr version, the zstd version number, meshoptimizer vertex-cache optimisation on a quad, MikkTSpace on a quad, an NVRHI format-info query | every call succeeds and returns the documented value |
 
-**Testing** (`Tests/Engine/Testing/`)
+**Testing** (`Tests/Basalt/Testing/`)
 
 | Test name | Given | When | Then |
 |---|---|---|---|
-| `Testing: expected log errors are enforced` [Unit] | two internal probe tests in the skipped doctest suite `SelfTestProbe` (`Tests/Engine/Testing/SelfTestProbes.cpp`, compiled when `ENG_TEST_SELF_TEST_PROBES` is ON, [02-RepoAndBuild.md §2.2](02-RepoAndBuild.md)): one logs an error it didn't declare; one declares 2 expected errors and logs 1 | the probes are run in a nested doctest run | both probes fail, with exactly the messages of §13.2.1 |
+| `Testing: expected log errors are enforced` [Unit] | two internal probe tests in the skipped doctest suite `SelfTestProbe` (`Tests/Basalt/Testing/SelfTestProbes.cpp`, compiled when `BS_TEST_SELF_TEST_PROBES` is ON, [02-RepoAndBuild.md §2.2](02-RepoAndBuild.md)): one logs an error it didn't declare; one declares 2 expected errors and logs 1 | the probes are run in a nested doctest run | both probes fail, with exactly the messages of §13.2.1 |
 | `Testing: image compare thresholds` [Unit] | a 640×360 reference image | it is compared in strict mode with: itself; a copy with 0.4% of pixels off by 9; with 0.6% off by 9; with every channel +1; with every channel +2; an image of another size | itself and the 0.4% copy pass; the 0.6% copy fails; +1 passes; +2 fails on mean error; the size mismatch fails; the diff image marks exactly the differing pixels red |
 
-**Core** (`Tests/Engine/Core/`)
+**Core** (`Tests/Basalt/Core/`)
 
 | Test name | Given | When | Then |
 |---|---|---|---|
@@ -236,16 +236,16 @@ Each row is one doctest test case. The suite is in brackets after the name. Colu
 | `Core: input actions map keys buttons and axes` [Unit] | an action bound to `Left` and to gamepad axis `LeftX < −0.5` | each binding is triggered separately; the axis is moved inside and outside the 0.15 dead zone | either binding triggers the action; the action value stays in [−1, 1]; values inside the dead zone read 0 |
 | `Core: timestep clamps and scales` [Unit] | a real frame delta of 0.5 s | the timestep is computed with time scale 1, then 0.5, then in deterministic mode | delta time is 0.1 (the clamp), then 0.05, then exactly `FixedDeltaTime` |
 
-**Log** (`Tests/Engine/Core/`)
+**Log** (`Tests/Basalt/Core/`)
 
 | Test name | Given | When | Then |
 |---|---|---|---|
 | `Log: ring buffer sequence and cursor` [Unit] | an initialised log | 10,050 records are written, then queried after sequence `n` | sequence numbers strictly increase; the query returns only records after `n`; the 50 oldest records were evicted and the query reports truncation |
 | `Log: error counter counts per tag` [Unit] | 3 expected errors declared | 2 `Renderer` errors and 1 `Script` critical are logged, then the counter is reset | the per-tag counts are 2 and 1; after reset both are 0 |
 | `Log: tagged macros set tag` [Unit] | — | a tagged core info macro with tag `Physics` and an untagged core macro are used | the records' tags are `Physics` and `Core` |
-| `Log: verify aborts in subprocess` [Unit] | — | `EngineTests --death-test verify` is run as a child process | its exit code is non-zero and its stderr contains the verify message |
+| `Log: verify aborts in subprocess` [Unit] | — | `BasaltTests --death-test verify` is run as a child process | its exit code is non-zero and its stderr contains the verify message |
 
-**FileSystem** (`Tests/Engine/FileSystem/`)
+**FileSystem** (`Tests/Basalt/FileSystem/`)
 
 | Test name | Given | When | Then |
 |---|---|---|---|
@@ -256,9 +256,9 @@ Each row is one doctest test case. The suite is in brackets after the name. Colu
 | `FileSystem: pak round-trip` [Unit] | 50 random blobs from 0 B to 4 MB | they are written to a pak and read back by handle and by path | every blob is byte-identical |
 | `FileSystem: pak detects corruption` [Unit] | a valid pak with one entry byte flipped | that entry is read | the read returns `ErrorCode::ChecksumMismatch` and logs exactly one `Asset` error (expected) |
 | `FileSystem: pak output is deterministic` [Unit] | a set of entries | the pak is written twice, with the entries in shuffled order the second time | the two files are byte-identical |
-| `FileSystem: watcher debounces changes` [Unit] | a file watcher on a `FakeClock` | a file is written 3 times within 100 ms; files under `.tmp`, `Cache/` and `.engine/` change; the clock advances | exactly one change set is reported, 300 ms after the last write, and it contains none of the ignored paths |
+| `FileSystem: watcher debounces changes` [Unit] | a file watcher on a `FakeClock` | a file is written 3 times within 100 ms; files under `.tmp`, `Cache/` and `.basalt/` change; the clock advances | exactly one change set is reported, 300 ms after the last write, and it contains none of the ignored paths |
 
-**Reflection** (`Tests/Engine/Reflection/`)
+**Reflection** (`Tests/Basalt/Reflection/`)
 
 | Test name | Given | When | Then |
 |---|---|---|---|
@@ -269,7 +269,7 @@ Each row is one doctest test case. The suite is in brackets after the name. Colu
 | `Reflection: every field type round-trips through JSON` [Unit] | a non-default value of every field type | each is converted to JSON and back | each value is unchanged |
 | `Reflection: test values change every field` [Unit] | for every registered component, `ComponentRegistry::GetTestValues(descriptor)` ([03-CoreSystems.md §3.10](03-CoreSystems.md)) | the patch is applied with `PatchSource::Internal` to a default-constructed component | every `Serialize` field is reported in `ChangedFields` and none in `ClampedFields`; every `Custom` field declares a `TestValue` meta |
 
-**Serialization** (`Tests/Engine/Serialization/`)
+**Serialization** (`Tests/Basalt/Serialization/`)
 
 | Test name | Given | When | Then |
 |---|---|---|---|
@@ -281,7 +281,7 @@ Each row is one doctest test case. The suite is in brackets after the name. Colu
 | `Serialization: fuzz corpus never crashes` [Slow] | the 200 files in `Fuzz/Scenes/` | each is loaded | each load either succeeds or returns an error, with no crash; in the ASan job, with no sanitizer report |
 | `Serialization: binary stream round-trip` [Unit] | every primitive, string and array type | each is written to a binary stream and read back; then a read goes past the end | each value is unchanged; the read past the end returns an error |
 
-**Scene** (`Tests/Engine/Scene/`)
+**Scene** (`Tests/Basalt/Scene/`)
 
 | Test name | Given | When | Then |
 |---|---|---|---|
@@ -299,7 +299,7 @@ Each row is one doctest test case. The suite is in brackets after the name. Colu
 | `Scene: entities created during update start next frame` [Unit] | a script that creates an entity in `OnUpdate` of frame 1 | frames 1 and 2 run | the new entity's `OnCreate` runs immediately; its first `OnUpdate` runs in frame 2 |
 | `Scene: inactive entities receive no updates` [Unit] | a parent with scripted children | the parent is made inactive, frames run, then it is re-activated | the children get no callbacks while inactive; re-activation calls `OnEnable` |
 
-**Prefab** (`Tests/Engine/Scene/`)
+**Prefab** (`Tests/Basalt/Scene/`)
 
 | Test name | Given | When | Then |
 |---|---|---|---|
@@ -312,7 +312,7 @@ Each row is one doctest test case. The suite is in brackets after the name. Colu
 | `Prefab: nested instances are unpacked on create` [Unit] | a subtree containing a prefab instance | a prefab is created from it | the inner instance is unpacked and one `Warn` is logged |
 | `Prefab: runtime instantiate calls OnCreate after subtree exists` [Unit] | a prefab whose child script looks up its parent and siblings in `OnCreate` | it is instantiated at runtime | the lookups succeed |
 
-**Asset** (`Tests/Engine/Asset/`). Rows marked [Editor] need importers, which live in `EngineEditorLib`, so they are in `Tests/Editor/AssetPipeline/` inside `EngineEditorTests`.
+**Asset** (`Tests/Basalt/Asset/`). Rows marked [Editor] need importers, which live in `BasaltEditorLib`, so they are in `Tests/Editor/AssetPipeline/` inside `BasaltEditorTests`.
 
 | Test name | Given | When | Then |
 |---|---|---|---|
@@ -332,7 +332,7 @@ Each row is one doctest test case. The suite is in brackets after the name. Colu
 | `Asset: font import builds sdf atlas` [Editor] | `Fonts/TestFont.ttf` | it is imported | the atlas is at most 2048×2048 and every printable ASCII and Latin-1 glyph is present with a positive advance |
 | `Asset: audio import records metadata` [Editor] | the `Sine440_1s.*` clips and one corrupt file | each is imported | each clip records 1.0 s (±1 ms), 1 channel, 48,000 Hz; the corrupt file becomes an errored asset (expected) |
 
-**Renderer** (`Tests/Engine/Renderer/`). All rows are [Gpu] unless marked otherwise. The tests named in [06-Renderer.md §6.18](06-Renderer.md) come first, with that chapter's exact names; 06 defines their setups and assertions in full, and the rows below summarise them.
+**Renderer** (`Tests/Basalt/Renderer/`). All rows are [Gpu] unless marked otherwise. The tests named in [06-Renderer.md §6.18](06-Renderer.md) come first, with that chapter's exact names; 06 defines their setups and assertions in full, and the rows below summarise them.
 
 | Test name | Given | When | Then |
 |---|---|---|---|
@@ -376,7 +376,7 @@ The following tests are added by this chapter:
 
 The scene-level goldens listed in [06-Renderer.md §6.18](06-Renderer.md) (`Cam_Materials`, `Cam_Shadows`, `Cam_IBL`, `Cam_AO`, `Cam_Transparency`, `Cam_Text`, `Cam_Bloom`) are the FeatureTest camera goldens `FeatureTest_Cam_*`, checked by `FeatureTest: goldens` (§13.3.3).
 
-**Physics** (`Tests/Engine/Physics/`). All rows are [Unit]. The tests of [07-Physics.md §7.11](07-Physics.md) come first, with that chapter's exact names; 07 defines them in full.
+**Physics** (`Tests/Basalt/Physics/`). All rows are [Unit]. The tests of [07-Physics.md §7.11](07-Physics.md) come first, with that chapter's exact names; 07 defines them in full.
 
 | Test name | Given | When | Then |
 |---|---|---|---|
@@ -402,7 +402,7 @@ The following tests are added by this chapter:
 | `Physics: triggers report enter and exit` | a body moving through a trigger | the simulation runs | one `TriggerEnter` and one `TriggerExit` are reported, and the body's motion is unaffected |
 | `Physics: destroyed entity contacts are skipped` | an entity whose script destroys it in its own `OnCollisionEnter` | it collides with several bodies in one step | it receives no further callbacks and nothing crashes |
 
-**Audio** (`Tests/Engine/Audio/`). All rows are [Unit] and use the null backend. These are the tests of [08-Audio.md §8.11](08-Audio.md), with that chapter's exact names; 08 defines them in full.
+**Audio** (`Tests/Basalt/Audio/`). All rows are [Unit] and use the null backend. These are the tests of [08-Audio.md §8.11](08-Audio.md), with that chapter's exact names; 08 defines them in full.
 
 | Test name | Given | When | Then |
 |---|---|---|---|
@@ -416,7 +416,7 @@ The following tests are added by this chapter:
 | `Audio: pak VFS` | a clip packed into a test pak | it plays through `assets://` | it produces signal |
 | `Audio: missing clip` | a source without a clip | `Play()` is called | exactly one warning is logged and it stays silent |
 
-**Scripting** (`Tests/Engine/Scripting/`). All rows are [Unit]. The tests of [09-Scripting.md §9.10](09-Scripting.md) come first, with that chapter's exact names; 09 defines them in full.
+**Scripting** (`Tests/Basalt/Scripting/`). All rows are [Unit]. The tests of [09-Scripting.md §9.10](09-Scripting.md) come first, with that chapter's exact names; 09 defines them in full.
 
 | Test name | Given | When | Then |
 |---|---|---|---|
@@ -444,7 +444,7 @@ The following tests are added by this chapter:
 | `Scripting: require resolves through vfs` | a module `Utils/Math.lua` inside a test pak | `require("Utils.Math")` is called twice | the module loads through the VFS and the second call returns the cached table |
 | `Scripting: api registry entries are documented` | the script API registry | its entries are listed | every entry has a non-empty signature and doc string |
 
-### 13.3.3 Required test cases — `EngineEditorTests` (`Tests/Editor/`)
+### 13.3.3 Required test cases — `BasaltEditorTests` (`Tests/Editor/`)
 
 **Editor** (`Tests/Editor/Editor/`). All rows are [Editor].
 
@@ -486,13 +486,13 @@ Cross-cutting tests:
 
 | Test name | Given | When | Then |
 |---|---|---|---|
-| `Enginectl: argument parsing maps to requests` | the CLI parser, with no server | `enginectl entity create --Name Block --Components '<json>'` and a flag of every schema type are parsed | each produces the expected JSON-RPC request |
+| `Enginectl: argument parsing maps to requests` | the CLI parser, with no server | `basaltctl entity create --Name Block --Components '<json>'` and a flag of every schema type are parsed | each produces the expected JSON-RPC request |
 | `Enginectl: exit codes` | a headless editor; then none | a successful call, an RPC error, a usage error and a call with no running editor are made | the exit codes are 0, 1, 2 and 3 |
-| `Enginectl: mcp tools list matches registry` | `enginectl mcp` against a headless editor | `tools/list` is requested | the tools are `engine_<namespace>_<verb>` for every registered command, with identical schemas |
-| `Enginectl: mcp call round trip` | `enginectl mcp` against a headless editor | `tools/call` for `engine_entity_create`, an invalid call, the screenshot tool, and `resources/read` for the agent guide | the entity is created; the invalid call returns `isError: true`; the screenshot returns image content; the guide is returned |
-| `Enginectl: mcp protocol revisions` | `enginectl mcp` | `initialize` is sent with each protocol revision listed in [11-AgentControl.md §11.5.6](11-AgentControl.md) | each handshake succeeds and reports the negotiated revision |
-| `Enginectl: endpoint discovery and start` | fake connection-info files and a stub editor executable | discovery runs; `enginectl start` runs against a stub that becomes ready and one that never does | discovery follows the documented order; `start` returns on readiness and times out otherwise |
-| `Enginectl: tetris workflow` [Slow] | a headless editor and the full Tetris sample sources | the steps of [11-AgentControl.md §11.8](11-AgentControl.md) run through `enginectl` | the game's three tests pass and the export smoke test passes |
+| `Enginectl: mcp tools list matches registry` | `basaltctl mcp` against a headless editor | `tools/list` is requested | the tools are `engine_<namespace>_<verb>` for every registered command, with identical schemas |
+| `Enginectl: mcp call round trip` | `basaltctl mcp` against a headless editor | `tools/call` for `engine_entity_create`, an invalid call, the screenshot tool, and `resources/read` for the agent guide | the entity is created; the invalid call returns `isError: true`; the screenshot returns image content; the guide is returned |
+| `Enginectl: mcp protocol revisions` | `basaltctl mcp` | `initialize` is sent with each protocol revision listed in [11-AgentControl.md §11.5.6](11-AgentControl.md) | each handshake succeeds and reports the negotiated revision |
+| `Enginectl: endpoint discovery and start` | fake connection-info files and a stub editor executable | discovery runs; `basaltctl start` runs against a stub that becomes ready and one that never does | discovery follows the documented order; `start` returns on readiness and times out otherwise |
+| `Enginectl: tetris workflow` [Slow] | a headless editor and the full Tetris sample sources | the steps of [11-AgentControl.md §11.8](11-AgentControl.md) run through `basaltctl` | the game's three tests pass and the export smoke test passes |
 
 **Export** (`Tests/Editor/Export/`)
 
@@ -515,7 +515,7 @@ Cross-cutting tests:
 
 ## 13.4 The FeatureTest project (every feature, every API)
 
-Location: `Tests/Projects/FeatureTest/FeatureTest.eproj`. It is a normal game project ([10-Editor.md §10.2](10-Editor.md)), opened, tested and exported with the normal tools.
+Location: `Tests/Projects/FeatureTest/FeatureTest.bsproj`. It is a normal game project ([10-Editor.md §10.2](10-Editor.md)), opened, tested and exported with the normal tools.
 
 ### 13.4.1 Project settings (non-default where possible)
 
@@ -622,7 +622,7 @@ Every test uses `Scene = "Scenes/AllFeatures.scene"`. Script error faulting can'
 | `Log.test.lua` | `Log`, `print` | Records appear in the log with tag `Script` and the correct level. |
 | `Renderer.test.lua` | `Renderer.Settings` | Setting each quality preset, `RenderScale` and `VSync` reads back. |
 | `Application.test.lua` | `Application` | `IsEditor` is true, the platform string is valid, and `GetWindowSize` works. `Quit` stops play; it is the last step of the test. |
-| `Storage.test.lua` | `Storage` | Set, get, has and delete for each value type. `Save` writes `.engine/Storage.json`. |
+| `Storage.test.lua` | `Storage` | Set, get, has and delete for each value type. `Save` writes `.basalt/Storage.json`. |
 | `Lifecycle.test.lua` | callbacks | The callback log equals the documented order, and `MustNotRun.lua` never runs. |
 | `TestModule.test.lua` | the `Test` module itself | Every `Test.*` function is used at least once. |
 
@@ -632,9 +632,9 @@ The runner is specified in [09-Scripting.md §9.8](09-Scripting.md) and [10-Edit
 - test names are file stems, e.g. `Physics` for `Physics.test.lua`, or `<stem>/<case>` for files with several cases;
 - `--test-filter <glob>` is a glob over test names, or `tag:<Tag>` ([01-Architecture.md §1.9.1](01-Architecture.md));
 - the output lines are `PASS`/`FAIL`/`TIME`/`ERROR`;
-- the JUnit XML goes to `--test-report <file>` (default `<Project>/.engine/test-results/junit.xml`).
+- the JUnit XML goes to `--test-report <file>` (default `<Project>/.basalt/test-results/junit.xml`).
 
-The test infrastructure uses two more flags of `EngineEditor --headless --project <eproj> --run-tests [--test-filter <glob>] [--test-report <file>]` ([01-Architecture.md §1.9.1](01-Architecture.md)), both used by CI:
+The test infrastructure uses two more flags of `BasaltEditor --headless --project <bsproj> --run-tests [--test-filter <glob>] [--test-report <file>]` ([01-Architecture.md §1.9.1](01-Architecture.md)), both used by CI:
 
 - `--coverage`: enables script-API coverage counting for every session, and after the run applies the gate of §13.6.1. If any entry is uncovered, it prints the gate message and the exit code is 1.
 - `--coverage-report <path>`: writes the coverage JSON of §13.6.1. Valid only together with `--coverage`.
@@ -646,7 +646,7 @@ CI always passes `--test-report` explicitly, so it doesn't depend on the default
 ### 13.5.1 Naming and files
 
 - **Golden names** follow `<Source>_<Subject>`:
-  - `<Source>` is `Renderer` (hand-built render scenes in `EngineTests`) or `FeatureTest` (cameras in `AllFeatures.scene`);
+  - `<Source>` is `Renderer` (hand-built render scenes in `BasaltTests`) or `FeatureTest` (cameras in `AllFeatures.scene`);
   - examples: `Renderer_Shadows`, `FeatureTest_Cam_IBL`.
 - **Files:** `Tests/Goldens/<GoldenName>.png`, RGBA8 PNG, 640×360.
 - **Manifest:** `Tests/Goldens/manifest.json`, a JSON object with these fields:
@@ -695,7 +695,7 @@ CI always passes `--test-report` explicitly, so it doesn't depend on the default
 `Tools/update_goldens.sh`:
 1. Runs the `engine-ci` container (§13.8.1) with the repository mounted.
 2. Builds the `release` preset.
-3. Runs `EngineTests -ts=Gpu --update-goldens Tests/Goldens` and `EngineEditorTests -tc="FeatureTest: goldens" --update-goldens Tests/Goldens`.
+3. Runs `BasaltTests -ts=Gpu --update-goldens Tests/Goldens` and `BasaltEditorTests -tc="FeatureTest: goldens" --update-goldens Tests/Goldens`.
 4. Rewrites `manifest.json`.
 5. Writes `Tests/Goldens/CHANGES.md`: a table of changed goldens with before and after image paths.
 
@@ -752,9 +752,9 @@ The rule comes from [11-AgentControl.md §11.10](11-AgentControl.md): every regi
 **Counting:** the command registry keeps two counters per method, `Success` and `Error`.
 - Every dispatch that returns a result increments `Success`.
 - Every dispatch that returns a JSON-RPC error, other than a parse error or an unknown-method error, increments `Error`.
-- Counting is switched on by `EngineEditorTests` at startup.
+- Counting is switched on by `BasaltEditorTests` at startup.
 
-**Gate:** after the doctest run, `EngineEditorTests` checks that every registered method has `Success ≥ 1` and `Error ≥ 1`. It does this only when no test filter was given (none of `-tc`, `-tce`, `-ts`, `-tse`, `-sf`, `-sfe`).
+**Gate:** after the doctest run, `BasaltEditorTests` checks that every registered method has `Success ≥ 1` and `Error ≥ 1`. It does this only when no test filter was given (none of `-tc`, `-tce`, `-ts`, `-tse`, `-sf`, `-sfe`).
 
 On failure it:
 1. prints `RPC coverage gate FAILED: <n> of <total> commands incomplete:`, then one line per command, such as `  - prefab.unpack (no error-path call)`;
@@ -773,8 +773,8 @@ The pair of tests per command required by §13.3.3 (`succeeds` and `rejects inva
 |---|---|
 | Configure and build | `cmake --preset debug`, then `cmake --build --preset debug` |
 | One suite | `ctest --preset debug -L <Unit\|Gpu\|Editor\|Slow>` |
-| FeatureTest with the coverage gate | `build/debug/bin/EngineEditor --headless --project Tests/Projects/FeatureTest/FeatureTest.eproj --run-tests --coverage` |
-| One doctest case | `build/debug/bin/EngineTests -tc="Scene: reparent keeps world transform"` |
+| FeatureTest with the coverage gate | `build/debug/bin/BasaltEditor --headless --project Tests/Projects/FeatureTest/FeatureTest.bsproj --run-tests --coverage` |
+| One doctest case | `build/debug/bin/BasaltTests -tc="Scene: reparent keeps world transform"` |
 
 ### 13.7.1 `Tools/run_all_tests.sh` and `Tools/run_all_tests.ps1`
 
@@ -786,7 +786,7 @@ The pair of tests per command required by §13.3.3 (`succeeds` and `rejects inva
 
 **Steps,** in order. The script stops at the first failing step unless `--keep-going` is given.
 1. **Build:** `cmake --preset <preset>`, then `cmake --build --preset <preset>`.
-2. **Static checks:** `clang-format --dry-run --Werror` over the first-party sources (`Engine/`, `Editor/`, `Runtime/`, `Tools/enginectl/`, `Tests/` excluding `Tests/Data/`), then `python3 Tools/check_includes.py`.
+2. **Static checks:** `clang-format --dry-run --Werror` over the first-party sources (`Basalt/`, `Editor/`, `Runtime/`, `Tools/basaltctl/`, `Tests/` excluding `Tests/Data/`), then `python3 Tools/check_includes.py`.
 3. **Unit tests:** `ctest --preset <preset> -L Unit --output-on-failure`.
 4. **GPU and editor tests** (skipped with `--skip-gpu`): `ctest -L Gpu`, then `ctest -L Editor`.
 5. **Project tests** (skipped with `--skip-gpu`): the FeatureTest runner with `--coverage`, then the runner for every sample project.
@@ -796,7 +796,7 @@ The pair of tests per command required by §13.3.3 (`succeeds` and `rejects inva
 `AGENTS.md` requires a full run, with no skips, before every commit, on a machine with a Vulkan device (lavapipe is enough).
 
 `Tools/check_includes.py` runs two passes and prints the offending file and line for every failure:
-1. **Include boundary:** fails if any file under `Engine/` has an `#include` naming a path under `Editor/`, or a header that only exists in `Editor/Source`.
+1. **Include boundary:** fails if any file under `Basalt/` has an `#include` naming a path under `Editor/`, or a header that only exists in `Editor/Source`.
 2. **Banned patterns:** fails on the regex `\.string\(\)` in first-party sources, unless the line carries `// check-allow: string()` ([14-CodeStyle.md §14.3.2](14-CodeStyle.md)).
 
 `Tools/check_shader_permutations.py` ([02-RepoAndBuild.md §2.2.7](02-RepoAndBuild.md)) runs in the same `format` job. It compares both `Shaders.cfg` files with the define table of [06-Renderer.md §6.3.3](06-Renderer.md). It exits 0 when they are consistent, 1 on a mismatch (one line per problem on stderr), and 2 when a file can't be read or parsed. Any non-zero exit fails the job.
@@ -822,7 +822,7 @@ Goldens are bound to the image tag (the manifest's `CiImage`). A PR that changes
 
 **Triggers:** pushes to `main`, and every pull request. **Concurrency:** group `ci-<git ref>`, with in-progress runs cancelled. **Pinned tool versions** (workflow environment): CMake 3.31.6 and Ninja 1.12.1 on the hosted Windows and macOS runners (the container has its own).
 
-**Presets.** CI uses only the configure presets of [02-RepoAndBuild.md §2.2.4](02-RepoAndBuild.md): `ci-linux-gcc` (GCC 13, Release), `ci-linux-clang` (Clang 18, Debug + ASan/UBSan), `ci-windows` (MSVC, Release), `ci-macos` (Apple Clang, Release) and `dist`. Every build directory is `build/<preset>`, and binaries are in `build/<preset>/bin`. Warnings are errors (`ENG_WARNINGS_AS_ERRORS` defaults to ON) and `compile_commands.json` is always exported. CI runs CTest with `ctest --test-dir build/<preset>`, so it needs no test presets.
+**Presets.** CI uses only the configure presets of [02-RepoAndBuild.md §2.2.4](02-RepoAndBuild.md): `ci-linux-gcc` (GCC 13, Release), `ci-linux-clang` (Clang 18, Debug + ASan/UBSan), `ci-windows` (MSVC, Release), `ci-macos` (Apple Clang, Release) and `dist`. Every build directory is `build/<preset>`, and binaries are in `build/<preset>/bin`. Warnings are errors (`BS_WARNINGS_AS_ERRORS` defaults to ON) and `compile_commands.json` is always exported. CI runs CTest with `ctest --test-dir build/<preset>`, so it needs no test presets.
 
 **Jobs:**
 
@@ -841,12 +841,12 @@ The container is `ghcr.io/<repository owner>/engine-ci:<tag>` (§13.8.1). GitHub
 
 | Job | Steps |
 |---|---|
-| `format` | 1. Check out. 2. Run `clang-format-18 --dry-run --Werror` on every tracked `.h`/`.cpp` under `Engine/`, `Editor/`, `Runtime/`, `Tools/enginectl/` and `Tests/` (excluding `Tests/Data/`). 3. `python3 Tools/check_includes.py`. 4. `python3 Tools/check_shader_permutations.py`. |
-| `linux-gcc` | 1. Check out. 2. Restore the dependency cache. 3. Configure and build `ci-linux-gcc`. 4. CTest label `Unit`, then `Gpu` (lavapipe), then `Editor`, each with JUnit output. 5. The FeatureTest runner with `--coverage`, `--test-report build/ci-linux-gcc/test-results/junit-featuretest.xml` and `--coverage-report build/ci-linux-gcc/test-results/script-coverage.json`. 6. The runner (`--run-tests`) for every `Tests/Projects/Samples/*/*.eproj`; the first failure fails the step. 7. CTest label `Slow` (exports, smoke tests, strip check). |
+| `format` | 1. Check out. 2. Run `clang-format-18 --dry-run --Werror` on every tracked `.h`/`.cpp` under `Basalt/`, `Editor/`, `Runtime/`, `Tools/basaltctl/` and `Tests/` (excluding `Tests/Data/`). 3. `python3 Tools/check_includes.py`. 4. `python3 Tools/check_shader_permutations.py`. |
+| `linux-gcc` | 1. Check out. 2. Restore the dependency cache. 3. Configure and build `ci-linux-gcc`. 4. CTest label `Unit`, then `Gpu` (lavapipe), then `Editor`, each with JUnit output. 5. The FeatureTest runner with `--coverage`, `--test-report build/ci-linux-gcc/test-results/junit-featuretest.xml` and `--coverage-report build/ci-linux-gcc/test-results/script-coverage.json`. 6. The runner (`--run-tests`) for every `Tests/Projects/Samples/*/*.bsproj`; the first failure fails the step. 7. CTest label `Slow` (exports, smoke tests, strip check). |
 | `linux-clang-asan` | 1. Check out. 2. Restore the dependency cache. 3. Configure and build `ci-linux-clang`. 4. With `ASAN_OPTIONS=detect_leaks=1:abort_on_error=1:strict_string_checks=1` and `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`: CTest label `Unit`, CTest label `Editor`, the test `Serialization: fuzz corpus never crashes`, and the FeatureTest runner. |
-| `linux-clang-tidy` | 1. Check out with full history. 2. Restore the dependency cache. 3. Configure `ci-linux-clang` and build the `EngineShaders` target (generated headers that analysis needs). 4. Run `clang-tidy-18 -p build/ci-linux-clang --warnings-as-errors='*'` on every `.cpp` under `Engine/`, `Editor/`, `Runtime/` or `Tools/enginectl/` changed between the PR base and `HEAD`. |
-| `windows` | 1. Check out. 2. Install Python 3.12, then CMake and Ninja at the pinned versions with pip. 3. Install the Vulkan SDK (`Tools/ci/install_vulkan_sdk.ps1`). 4. Enter the MSVC x64 developer environment (`ilammy/msvc-dev-cmd@v1`). 5. Restore the dependency cache. 6. Configure and build `ci-windows`. 7. CTest label `Unit`. 8. Configure `dist`, build the `EngineRuntime` target, and run `python Tools/check_dist_symbols.py build/dist/bin/EngineRuntime.map`. |
-| `macos` | 1. Check out. 2. Install Python 3.12, CMake and Ninja as on Windows. 3. Install the Vulkan SDK (`Tools/ci/install_vulkan_sdk.sh`). 4. Restore the dependency cache. 5. Configure and build `ci-macos`. 6. CTest label `Unit`. 7. If `EngineTests --list-gpus` prints a line starting with `0:`, run CTest label `Gpu` excluding tests whose name contains `golden` (strict goldens are lavapipe-only); otherwise print a notice that GPU tests were skipped. 8. Configure `dist`, build `EngineRuntime`, and run `python3 Tools/check_dist_symbols.py build/dist/bin/EngineRuntime.map`. |
+| `linux-clang-tidy` | 1. Check out with full history. 2. Restore the dependency cache. 3. Configure `ci-linux-clang` and build the `BasaltShaders` target (generated headers that analysis needs). 4. Run `clang-tidy-18 -p build/ci-linux-clang --warnings-as-errors='*'` on every `.cpp` under `Basalt/`, `Editor/`, `Runtime/` or `Tools/basaltctl/` changed between the PR base and `HEAD`. |
+| `windows` | 1. Check out. 2. Install Python 3.12, then CMake and Ninja at the pinned versions with pip. 3. Install the Vulkan SDK (`Tools/ci/install_vulkan_sdk.ps1`). 4. Enter the MSVC x64 developer environment (`ilammy/msvc-dev-cmd@v1`). 5. Restore the dependency cache. 6. Configure and build `ci-windows`. 7. CTest label `Unit`. 8. Configure `dist`, build the `BasaltRuntime` target, and run `python Tools/check_dist_symbols.py build/dist/bin/BasaltRuntime.map`. |
+| `macos` | 1. Check out. 2. Install Python 3.12, CMake and Ninja as on Windows. 3. Install the Vulkan SDK (`Tools/ci/install_vulkan_sdk.sh`). 4. Restore the dependency cache. 5. Configure and build `ci-macos`. 6. CTest label `Unit`. 7. If `BasaltTests --list-gpus` prints a line starting with `0:`, run CTest label `Gpu` excluding tests whose name contains `golden` (strict goldens are lavapipe-only); otherwise print a notice that GPU tests were skipped. 8. Configure `dist`, build `BasaltRuntime`, and run `python3 Tools/check_dist_symbols.py build/dist/bin/BasaltRuntime.map`. |
 
 **Caches:** one cache of `build/_deps` per job family, keyed by OS and compiler plus the hash of `cmake/Dependencies.cmake`: `deps-linux-gcc-<hash>`, `deps-linux-clang-<hash>` (shared by `linux-clang-asan` and `linux-clang-tidy`), `deps-windows-<hash>`, `deps-macos-<hash>`.
 
@@ -862,7 +862,7 @@ The container is `ghcr.io/<repository owner>/engine-ci:<tag>` (§13.8.1). GitHub
 ### 13.8.3 Dist symbol check (`Tools/check_dist_symbols.py`)
 
 The rule is defined in [01-Architecture.md §1.5](01-Architecture.md).
-- The Dist runtime is linked with a linker map, written next to the binary as `bin/EngineRuntime.map`:
+- The Dist runtime is linked with a linker map, written next to the binary as `bin/BasaltRuntime.map`:
   - `/MAP` with MSVC;
   - `-Wl,-Map=<file>` with GNU ld or lld;
   - `-Wl,-map,<file>` with ld64.
@@ -878,7 +878,7 @@ Jobs:
 2. **`gpu-macos-moltenvk`**, on `[self-hosted, macos, arm64, gpu]`: the same steps, with the MoltenVK ICD.
 3. **`gpu-macos-kosmickrisp`**, on the same runner: the same steps with `VK_DRIVER_FILES` set to the KosmicKrisp ICD shipped in the Vulkan SDK. The job has `continue-on-error: true` until Open Question Q2 is decided.
 4. **`perf-baseline`**, on both self-hosted GPU runners:
-   - runs `EngineEditor --headless --project Tests/Projects/FeatureTest/FeatureTest.eproj --benchmark 600 --size 1920x1080 --benchmark-report perf.json`;
+   - runs `BasaltEditor --headless --project Tests/Projects/FeatureTest/FeatureTest.bsproj --benchmark 600 --size 1920x1080 --benchmark-report perf.json`;
    - compares the result with the previous nightly's artifact using `Tools/ci/compare_perf.py`;
    - a regression of more than 10% in CPU frame time, or in any pass's GPU time, creates an issue labelled `perf-regression` via `gh issue create`.
 5. **`fuzz`**, in the container: builds the `ci-linux-clang-fuzz` preset (libFuzzer + ASan) and runs `SceneFuzzer` and `JsonRpcFuzzer` for 10 minutes each, starting from the committed corpora. Crashing inputs are uploaded as artifacts and fail the job.
@@ -893,7 +893,7 @@ Jobs:
 
 **Scenario:** `AllFeatures.scene` at 1920×1080 with the Medium preset, on the nightly runners: 600 measured frames after a 120-frame warm-up.
 
-**Recorded per run** in `perf.json`, written by `EngineEditor --benchmark 600 --benchmark-report <path>` in the `PerfReport` format of [10-Editor.md §10.1.4](10-Editor.md):
+**Recorded per run** in `perf.json`, written by `BasaltEditor --benchmark 600 --benchmark-report <path>` in the `PerfReport` format of [10-Editor.md §10.1.4](10-Editor.md):
 - CPU frame time: mean, p95 and p99;
 - mean GPU time per pass;
 - draw calls, instances and triangles;

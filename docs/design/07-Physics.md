@@ -1,6 +1,6 @@
 # 07 — Physics (Jolt)
 
-Conventions used in this chapter: right-handed, +Y up, metres, seconds, kilograms, Newtons. Angles in components and in Lua are **degrees**; everything handed to Jolt is **radians**. Jolt types (`JPH::Vec3`, `JPH::Quat`, `JPH::RVec3`) are converted from and to glm only inside `Engine/Source/Engine/Physics/` through `JoltUtils.h` (`ToJolt(glm::vec3)`, `ToGlm(JPH::Vec3)`, `ToJolt(glm::quat)`, `ToGlm(JPH::Quat)`). **No other folder includes a Jolt header.**
+Conventions used in this chapter: right-handed, +Y up, metres, seconds, kilograms, Newtons. Angles in components and in Lua are **degrees**; everything handed to Jolt is **radians**. Jolt types (`JPH::Vec3`, `JPH::Quat`, `JPH::RVec3`) are converted from and to glm only inside `Basalt/Source/Basalt/Physics/` through `JoltUtils.h` (`ToJolt(glm::vec3)`, `ToGlm(JPH::Vec3)`, `ToJolt(glm::quat)`, `ToGlm(JPH::Quat)`). **No other folder includes a Jolt header.**
 
 ## 7.1 Library choice: Jolt Physics (decision)
 
@@ -28,7 +28,7 @@ Conventions used in this chapter: right-handed, +Y up, metres, seconds, kilogram
 | `USE_ASSERTS` | `ON` in Debug, `OFF` otherwise | Jolt asserts route to our assert handler (§7.2.1) |
 | `OBJECT_LAYER_BITS` | `16` (Jolt default, not set by us) | we use 32 object layers (§7.2.4) |
 
-The `Engine` target links `Jolt` **PRIVATE**. No Jolt symbol appears in any public engine header.
+The `Basalt` target links `Jolt` **PRIVATE**. No Jolt symbol appears in any public engine header.
 
 **Why Jolt:**
 - It is modern, actively maintained and shipped in AAA titles (Horizon Forbidden West).
@@ -72,7 +72,7 @@ Jolt's global state is owned by two static functions of `PhysicsSystem`. `Applic
 
 ### 7.2.2 Types and public interface
 
-All types are in namespace `Engine`, in `Engine/Source/Engine/Physics/`.
+All types are in namespace `Basalt`, in `Basalt/Source/Basalt/Physics/`.
 
 **`PhysicsSettings`** (struct): built from the project settings (§7.9) with the scene overrides applied, and passed to the `PhysicsSystem` constructor.
 
@@ -113,7 +113,7 @@ All types are in namespace `Engine`, in `Engine/Source/Engine/Physics/`.
 
 For Exit events `Point`, `Normal` and `Impulse` are zero.
 
-**`BodyChange`** (flag `enum class`, `uint8_t`, bitwise operators from `ENG_DEFINE_ENUM_FLAG_OPERATORS`):
+**`BodyChange`** (flag `enum class`, `uint8_t`, bitwise operators from `BS_DEFINE_ENUM_FLAG_OPERATORS`):
 
 | Value | Bit | Set when these change |
 |---|---|---|
@@ -209,7 +209,7 @@ The character operations on an entity without a character return `ErrorCode::Phy
 - Jolt `Shape` objects are reference-counted by Jolt (`JPH::Ref<JPH::Shape>`). The body holds the last reference.
 - No entity, component or script holds a Jolt pointer. Everything goes through `Entity` → `m_Bodies`.
 
-**Threading:** every public method is main-thread only and asserts it (`ENG_CORE_ASSERT(Application::IsMainThread())`). Jolt worker threads run only inside `m_JoltSystem->Update` (§7.4.3) and only call back into `JoltContactListener` (§7.4.4).
+**Threading:** every public method is main-thread only and asserts it (`BS_CORE_ASSERT(Application::IsMainThread())`). Jolt worker threads run only inside `m_JoltSystem->Update` (§7.4.3) and only call back into `JoltContactListener` (§7.4.4).
 
 ### 7.2.3 Initialize
 
@@ -691,7 +691,7 @@ All return `Result`. Lua converts errors into raised errors ([09-Scripting.md §
 
 ## 7.9 Physics project settings
 
-Stored in `<Game>.eproj` under `Settings.Physics`. A scene may override `Gravity` in its own `Settings` ([05-ECS-Scene.md §5.5](05-ECS-Scene.md)); when it does, the scene value wins while that scene runs.
+Stored in `<Game>.bsproj` under `Settings.Physics`. A scene may override `Gravity` in its own `Settings` ([05-ECS-Scene.md §5.5](05-ECS-Scene.md)); when it does, the scene value wins while that scene runs.
 
 ```json
 "Physics": {

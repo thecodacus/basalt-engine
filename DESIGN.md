@@ -1,9 +1,9 @@
-# Engine — Design Specification (index)
+# Basalt — Design Specification (index)
 
 **Status:** draft for owner review · **Spec version:** 0.2 (contract-level detail; implementation code removed) · **Date:** 2026-12-12
 **Source requirements:** [REQUIREMENTS.md](REQUIREMENTS.md)
 
-`Engine` is a placeholder for the engine's name. The token table in [01-Architecture.md §1.8](docs/design/01-Architecture.md) lists every token to replace.
+The engine is named **Basalt** (decided in milestone M0; see [01-Architecture.md §1.8](docs/design/01-Architecture.md) for the token table).
 
 This spec describes a production-grade, simple 3D game engine in C++20/CMake for Windows, macOS and Ubuntu 24+:
 - rendering on NVRHI over Vulkan;
@@ -17,11 +17,11 @@ It is written so that an engineer or agent can build the engine from it without 
 
 ## Engine name
 
-The requirement asks for name suggestions. Candidates (pick one; the rename happens in milestone M0):
+**Chosen: Basalt** (milestone M0, task M0.1; Open Question Q1). Hard volcanic rock: "solid as a rock" is the brief. Short, easy to say, no major engine with this name. The rename from the placeholder tokens was applied to the whole spec in M0. Candidates that were considered:
 
 | Name | Namespace / macro prefix | Rationale |
 |---|---|---|
-| **Basalt** (recommended) | `Basalt` / `BS_` | Hard volcanic rock: "solid as a rock" is the brief. Short, easy to say, no major engine with this name. |
+| **Basalt** (chosen) | `Basalt` / `BS_` | Hard volcanic rock: "solid as a rock" is the brief. Short, easy to say, no major engine with this name. |
 | **Kiln** | `Kiln` / `KN_` | Where raw material is fired into something durable. Fits an engine that turns agent-written assets into shipped games. |
 | **Lodestone** | `Lode` / `LD_` | A natural magnet: the editor is the point that agents, tools and assets are drawn to. |
 | **Tessera** | `Tessera` / `TS_` | A single mosaic tile: games built from small composable entities and components. |
@@ -32,7 +32,7 @@ The requirement asks for name suggestions. Candidates (pick one; the rename happ
 
 | Area | Decision | Where |
 |---|---|---|
-| Editor model | **Standalone `EngineEditor` executable.** Games run on `EngineRuntime`, which never links editor code (stripping by link graph, verified by a CI symbol check). | [01](docs/design/01-Architecture.md) |
+| Editor model | **Standalone `BasaltEditor` executable.** Games run on `BasaltRuntime`, which never links editor code (stripping by link graph, verified by a CI symbol check). | [01](docs/design/01-Architecture.md) |
 | Configs | Debug / Release (editor + runtime), Dist (runtime only: no asserts, no editor, no RPC) | [01](docs/design/01-Architecture.md) |
 | Dependencies | FetchContent pinned to commit SHAs; single-file libs vendored; the Vulkan SDK is the only system dependency | [02](docs/design/02-RepoAndBuild.md) |
 | Serialization | JSON everywhere (scenes, prefabs, materials, `.meta`, project, RPC), versioned with migrations; binary only for cooked assets | [03](docs/design/03-CoreSystems.md) |
@@ -50,7 +50,7 @@ The requirement asks for name suggestions. Candidates (pick one; the rename happ
 | Audio | miniaudio `ma_engine` with a VFS hook; sources, listener, groups, one-shot pool; null backend for tests | [08](docs/design/08-Audio.md) |
 | Scripting | **Lua 5.4 + sol2**; one class-table script per entity; sandbox + watchdog; coroutines; hot reload preserving state; complete API with a coverage gate | [09](docs/design/09-Scripting.md) |
 | Editor | ImGui docking + ImGuizmo; every mutation is an undoable `EditorCommand`; play mode on a scene copy | [10](docs/design/10-Editor.md) |
-| **Agent control** | **JSON-RPC 2.0 over localhost HTTP (token auth)** served by the editor (headless capable), with three front-ends: the **`enginectl` CLI**, **`enginectl mcp`** (MCP stdio server), and **batch files**. 110 commands covering project, scene, entity, component, asset, prefab, script, play, input injection, screenshots, logs, tests and export. | [11](docs/design/11-AgentControl.md) |
+| **Agent control** | **JSON-RPC 2.0 over localhost HTTP (token auth)** served by the editor (headless capable), with three front-ends: the **`basaltctl` CLI**, **`basaltctl mcp`** (MCP stdio server), and **batch files**. 110 commands covering project, scene, entity, component, asset, prefab, script, play, input injection, screenshots, logs, tests and export. | [11](docs/design/11-AgentControl.md) |
 | Export | Validate → collect → cook → deterministic pak → platform layout (`.app` with MoltenVK on macOS) → headless smoke test | [12](docs/design/12-Export.md) |
 | Testing | **doctest**; 5 test layers; FeatureTest project; **coverage gates** for script API, components, RPC commands and goldens; lavapipe GPU tests in CI | [13](docs/design/13-Testing.md) |
 | Style | Hazel conventions (PascalCase types and functions, `m_`/`s_` prefixes, camelCase locals, tabs, Allman braces, `Ref`/`Scope`) | [14](docs/design/14-CodeStyle.md) |
@@ -67,7 +67,7 @@ The requirement asks for name suggestions. Candidates (pick one; the rename happ
 8. [Audio](docs/design/08-Audio.md): miniaudio engine, components, API
 9. [Scripting](docs/design/09-Scripting.md): Lua, class model, lifecycle, sandbox, hot reload, binding approach, **full API**, script tests
 10. [Editor](docs/design/10-Editor.md): structure, project format, panels, commands/undo, play mode
-11. [AI-agent control](docs/design/11-AgentControl.md): interface decision, transport, conventions, **full command set**, `enginectl`, MCP, observation, Tetris walkthrough, safety
+11. [AI-agent control](docs/design/11-AgentControl.md): interface decision, transport, conventions, **full command set**, `basaltctl`, MCP, observation, Tetris walkthrough, safety
 12. [Export and packaging](docs/design/12-Export.md)
 13. [Testing strategy and CI](docs/design/13-Testing.md): fixtures, the normative test list (given/when/then), FeatureTest project, goldens, coverage gates, CI and nightly workflows
 14. [Code style](docs/design/14-CodeStyle.md): naming, formatting, language rules, and every `.clang-format`, `.clang-tidy`, `.editorconfig`, `.gitattributes` and `.gitignore` setting
@@ -81,7 +81,7 @@ The requirement asks for name suggestions. Candidates (pick one; the rename happ
 
 The full list with defaults is in [17-OpenQuestions.md](docs/design/17-OpenQuestions.md). These need the owner's call:
 
-1. **Engine name** (default: Basalt).
+1. **Engine name**: **Basalt** (decided in M0).
 2. **macOS driver**: ship MoltenVK as the requirements say (default), while tracking KosmicKrisp, which Khronos now recommends for Apple Silicon.
 3. **Skeletal animation** out of 1.0 (default: yes, out).
 4. **Signing/notarisation** for exported games (default: ad-hoc only until certificates are provided).
