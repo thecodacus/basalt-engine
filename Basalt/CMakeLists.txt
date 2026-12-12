@@ -18,7 +18,8 @@ configure_file(Source/Basalt/Core/Version.h.in "${CMAKE_BINARY_DIR}/generated/Ba
 add_library(Basalt STATIC
 	Source/Basalt/Core/Assert.cpp
 	Source/Basalt/Core/Clock.cpp
-	Source/Basalt/Core/Log.cpp)
+	Source/Basalt/Core/Log.cpp
+	Source/Basalt/Core/UUID.cpp)
 
 bs_set_compiler_options(Basalt)
 

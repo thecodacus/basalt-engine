@@ -5,6 +5,8 @@ add_executable(BasaltTests
 	Basalt/TestMain.cpp
 	Basalt/Build/DependencyLinkTests.cpp
 	Basalt/Core/LogTests.cpp
+	Basalt/Core/ResultTests.cpp
+	Basalt/Core/UUIDTests.cpp
 	Basalt/Testing/DeathTests.cpp
 	Common/EngineTestArgs.cpp
 	Common/FakeClock.cpp
