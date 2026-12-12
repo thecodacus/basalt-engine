@@ -1,0 +1,213 @@
+{
+	"version": 6,
+	"cmakeMinimumRequired": {
+		"major": 3,
+		"minor": 30,
+		"patch": 0
+	},
+	"configurePresets": [
+		{
+			"name": "base",
+			"hidden": true,
+			"generator": "Ninja",
+			"binaryDir": "${sourceDir}/build/${presetName}",
+			"cacheVariables": {
+				"FETCHCONTENT_BASE_DIR": "${sourceDir}/build/_deps"
+			}
+		},
+		{
+			"name": "debug",
+			"displayName": "Debug",
+			"inherits": "base",
+			"cacheVariables": {
+				"CMAKE_BUILD_TYPE": "Debug"
+			}
+		},
+		{
+			"name": "release",
+			"displayName": "Release",
+			"inherits": "base",
+			"cacheVariables": {
+				"CMAKE_BUILD_TYPE": "Release"
+			}
+		},
+		{
+			"name": "dist",
+			"displayName": "Dist (runtime only)",
+			"inherits": "base",
+			"cacheVariables": {
+				"CMAKE_BUILD_TYPE": "Dist",
+				"BS_BUILD_EDITOR": "OFF",
+				"BS_BUILD_TESTS": "OFF"
+			}
+		},
+		{
+			"name": "asan",
+			"displayName": "Debug + ASan/UBSan (Linux/macOS)",
+			"inherits": "base",
+			"condition": {
+				"type": "not",
+				"condition": {
+					"type": "equals",
+					"lhs": "${hostSystemName}",
+					"rhs": "Windows"
+				}
+			},
+			"cacheVariables": {
+				"CMAKE_BUILD_TYPE": "Debug",
+				"BS_ENABLE_SANITIZERS": "ON"
+			}
+		},
+		{
+			"name": "ci-linux-gcc",
+			"inherits": "base",
+			"condition": {
+				"type": "equals",
+				"lhs": "${hostSystemName}",
+				"rhs": "Linux"
+			},
+			"cacheVariables": {
+				"CMAKE_BUILD_TYPE": "Release",
+				"CMAKE_C_COMPILER": "gcc-13",
+				"CMAKE_CXX_COMPILER": "g++-13"
+			}
+		},
+		{
+			"name": "ci-linux-clang",
+			"inherits": "base",
+			"condition": {
+				"type": "equals",
+				"lhs": "${hostSystemName}",
+				"rhs": "Linux"
+			},
+			"cacheVariables": {
+				"CMAKE_BUILD_TYPE": "Debug",
+				"CMAKE_C_COMPILER": "clang-18",
+				"CMAKE_CXX_COMPILER": "clang++-18",
+				"BS_ENABLE_SANITIZERS": "ON"
+			}
+		},
+		{
+			"name": "ci-windows",
+			"inherits": "base",
+			"condition": {
+				"type": "equals",
+				"lhs": "${hostSystemName}",
+				"rhs": "Windows"
+			},
+			"cacheVariables": {
+				"CMAKE_BUILD_TYPE": "Release",
+				"CMAKE_C_COMPILER": "cl",
+				"CMAKE_CXX_COMPILER": "cl"
+			}
+		},
+		{
+			"name": "ci-macos",
+			"inherits": "base",
+			"condition": {
+				"type": "equals",
+				"lhs": "${hostSystemName}",
+				"rhs": "Darwin"
+			},
+			"cacheVariables": {
+				"CMAKE_BUILD_TYPE": "Release"
+			}
+		},
+		{
+			"name": "ci-linux-clang-fuzz",
+			"inherits": "base",
+			"condition": {
+				"type": "equals",
+				"lhs": "${hostSystemName}",
+				"rhs": "Linux"
+			},
+			"cacheVariables": {
+				"CMAKE_BUILD_TYPE": "Debug",
+				"CMAKE_C_COMPILER": "clang-18",
+				"CMAKE_CXX_COMPILER": "clang++-18",
+				"BS_ENABLE_SANITIZERS": "ON",
+				"BS_BUILD_FUZZERS": "ON"
+			}
+		},
+		{
+			"name": "ci-linux-clang-tsan",
+			"inherits": "base",
+			"condition": {
+				"type": "equals",
+				"lhs": "${hostSystemName}",
+				"rhs": "Linux"
+			},
+			"cacheVariables": {
+				"CMAKE_BUILD_TYPE": "Debug",
+				"CMAKE_C_COMPILER": "clang-18",
+				"CMAKE_CXX_COMPILER": "clang++-18",
+				"BS_ENABLE_TSAN": "ON"
+			}
+		}
+	],
+	"buildPresets": [
+		{
+			"name": "debug",
+			"configurePreset": "debug"
+		},
+		{
+			"name": "release",
+			"configurePreset": "release"
+		},
+		{
+			"name": "dist",
+			"configurePreset": "dist"
+		},
+		{
+			"name": "asan",
+			"configurePreset": "asan"
+		},
+		{
+			"name": "ci-linux-gcc",
+			"configurePreset": "ci-linux-gcc"
+		},
+		{
+			"name": "ci-linux-clang",
+			"configurePreset": "ci-linux-clang"
+		},
+		{
+			"name": "ci-windows",
+			"configurePreset": "ci-windows"
+		},
+		{
+			"name": "ci-macos",
+			"configurePreset": "ci-macos"
+		},
+		{
+			"name": "ci-linux-clang-fuzz",
+			"configurePreset": "ci-linux-clang-fuzz"
+		},
+		{
+			"name": "ci-linux-clang-tsan",
+			"configurePreset": "ci-linux-clang-tsan"
+		}
+	],
+	"testPresets": [
+		{
+			"name": "debug",
+			"configurePreset": "debug",
+			"output": {
+				"outputOnFailure": true
+			}
+		},
+		{
+			"name": "release",
+			"configurePreset": "release",
+			"output": {
+				"outputOnFailure": true
+			}
+		},
+		{
+			"name": "asan",
+			"configurePreset": "asan",
+			"output": {
+				"outputOnFailure": true
+			}
+		}
+	]
+}
