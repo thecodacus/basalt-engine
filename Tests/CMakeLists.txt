@@ -10,6 +10,7 @@ add_executable(BasaltTests
 	Basalt/Core/InputTests.cpp
 	Basalt/Core/LogTests.cpp
 	Basalt/Core/ResultTests.cpp
+	Basalt/Core/TimeTests.cpp
 	Basalt/Core/UUIDTests.cpp
 	Basalt/Platform/HeadlessWindowTests.cpp
 	Basalt/Testing/DeathTests.cpp
