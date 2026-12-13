@@ -18,8 +18,13 @@ configure_file(Source/Basalt/Core/Version.h.in "${CMAKE_BINARY_DIR}/generated/Ba
 add_library(Basalt STATIC
 	Source/Basalt/Core/Assert.cpp
 	Source/Basalt/Core/Clock.cpp
+	Source/Basalt/Core/CommandLine.cpp
 	Source/Basalt/Core/Log.cpp
-	Source/Basalt/Core/UUID.cpp)
+	Source/Basalt/Core/UUID.cpp
+	Source/Basalt/Core/Window.cpp
+	Source/Basalt/Platform/GlfwWindow.cpp
+	Source/Basalt/Platform/HeadlessWindow.cpp
+	Source/Basalt/Platform/PlatformUtils.cpp)
 
 bs_set_compiler_options(Basalt)
 
@@ -37,6 +42,10 @@ target_link_libraries(Basalt PUBLIC
 
 # Everything else is PRIVATE: hidden behind Scope<Impl> members or forward
 # declarations, so Editor and Runtime do not inherit their compile cost.
+# GLFW headers are never pulled into Basalt's own headers (GlfwWindow.h
+# forward-declares GLFWwindow), so the compile-time include guard is on.
+target_compile_definitions(Basalt PRIVATE GLFW_INCLUDE_NONE)
+
 target_link_libraries(Basalt PRIVATE
 	glfw
 	Vulkan::Vulkan

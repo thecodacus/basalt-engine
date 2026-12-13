@@ -1,0 +1,20 @@
+// Platform utilities implementation, docs/design/03-CoreSystems.md
+// section 3.14. Platform #ifdefs are allowed here (14 section 14.5).
+
+#include "Basalt/Platform/PlatformUtils.h"
+
+namespace Basalt
+{
+	std::string PlatformUtils::GetPlatformName()
+	{
+#if defined(BS_PLATFORM_WINDOWS)
+		return "Windows";
+#elif defined(BS_PLATFORM_MACOS)
+		return "macOS";
+#elif defined(BS_PLATFORM_LINUX)
+		return "Linux";
+#else
+#error "unknown platform"
+#endif
+	}
+}
