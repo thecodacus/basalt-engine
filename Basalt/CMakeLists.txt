@@ -22,7 +22,9 @@ add_library(Basalt STATIC
 	Source/Basalt/Core/CommandLine.cpp
 	Source/Basalt/Core/Input.cpp
 	Source/Basalt/Core/KeyCodes.cpp
+	Source/Basalt/Core/LinearAllocator.cpp
 	Source/Basalt/Core/Log.cpp
+	Source/Basalt/Core/ThreadPool.cpp
 	Source/Basalt/Core/Time.cpp
 	Source/Basalt/Core/UUID.cpp
 	Source/Basalt/Core/Window.cpp

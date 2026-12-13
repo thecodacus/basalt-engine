@@ -8,8 +8,10 @@ add_executable(BasaltTests
 	Basalt/Core/CommandLineTests.cpp
 	Basalt/Core/EventTests.cpp
 	Basalt/Core/InputTests.cpp
+	Basalt/Core/LinearAllocatorTests.cpp
 	Basalt/Core/LogTests.cpp
 	Basalt/Core/ResultTests.cpp
+	Basalt/Core/ThreadPoolTests.cpp
 	Basalt/Core/TimeTests.cpp
 	Basalt/Core/UUIDTests.cpp
 	Basalt/Platform/HeadlessWindowTests.cpp
