@@ -423,8 +423,12 @@ target_link_libraries(tinyexr_impl PRIVATE stb)
 target_compile_options(tinyexr_impl PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w> $<$<CXX_COMPILER_ID:MSVC>:/w>)
 
 # xxHash: header-only, inlined into every user (XXH3, no separate TU).
+# The vendored header is C-style code, so it is a SYSTEM include: like the -w
+# given to the other vendored implementation TUs (02 section 2.3.2), the
+# compiler suppresses diagnostics from it instead of the vendored file being
+# edited.
 add_library(xxhash INTERFACE)
-target_include_directories(xxhash INTERFACE ThirdParty/xxhash)
+target_include_directories(xxhash SYSTEM INTERFACE ThirdParty/xxhash)
 target_compile_definitions(xxhash INTERFACE XXH_INLINE_ALL)
 
 # doctest: header-only. One test TU per test executable defines

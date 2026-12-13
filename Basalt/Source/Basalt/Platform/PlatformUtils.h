@@ -1,16 +1,18 @@
 // Platform utilities, docs/design/03-CoreSystems.md section 3.14.
 //
-// NOTE (M1.13): GetPlatformName, SleepMilliseconds and
-// SetCurrentThreadName land here for now (BasaltRuntime --version, the
-// Application frame pacing and the M1.9 ThreadPool need them; the frame
-// sequence of 01 section 1.6.3 step 12 paces with
-// PlatformUtils::SleepMilliseconds, and ThreadPool names its workers with
-// SetCurrentThreadName); the rest of section 3.14 arrives with the
-// milestones that need it.
+// NOTE (M1.13): GetPlatformName, SleepMilliseconds, SetCurrentThreadName,
+// GetProcessId, FlushFile, OpenFileForRead and OpenFileForWrite land here for
+// now (BasaltRuntime --version, the Application frame pacing, the M1.9
+// ThreadPool, and the M1.10 atomic file write and VFS streaming read need
+// them; platform #ifdefs are confined to Platform/ per 14 section 14.5, so the
+// FileSystem delegates its fsync, process id and Unicode-safe file opens
+// here); the rest of section 3.14 arrives with the milestones that need it.
 
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
+#include <filesystem>
 #include <string>
 #include <string_view>
 
@@ -30,5 +32,25 @@ namespace Basalt
 		// 3.14): Windows SetThreadDescription; elsewhere pthread_setname_np
 		// (Linux truncates to 15 characters).
 		static void SetCurrentThreadName(std::string_view name);
+
+		// The process id, used for unique temporary file names (03 section
+		// 3.8.2 atomic write).
+		static uint64_t GetProcessId();
+
+		// Flushes the stdio buffers and syncs the file's contents to disk
+		// (fsync; _commit on Windows) (03 section 3.8.2 atomic write).
+		static void FlushFile(std::FILE* file);
+
+		// Opens (creating or truncating) a file for writing and returns a
+		// std::FILE* the caller writes, syncs with FlushFile and closes;
+		// nullptr on failure. The path is opened with the platform's Unicode
+		// API on Windows, avoiding the ANSI code page (03 section 3.8.2 atomic
+		// write; 14 section 14.3.2).
+		static std::FILE* OpenFileForWrite(const std::filesystem::path& path);
+
+		// Opens a file for reading and returns a std::FILE* the caller reads and
+		// closes; nullptr on failure. Unicode-safe on Windows like
+		// OpenFileForWrite (03 section 3.8.3 OpenRead; 14 section 14.3.2).
+		static std::FILE* OpenFileForRead(const std::filesystem::path& path);
 	};
 }

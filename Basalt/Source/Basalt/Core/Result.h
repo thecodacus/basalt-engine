@@ -221,24 +221,25 @@ namespace Basalt
 }
 
 // Returns the error of `expr` (any Result) from the enclosing function, which
-// must return some Result<U>; `expr` is evaluated exactly once
-// (03 section 3.1.3).
-#define BS_RETURN_IF_ERROR(expr)                 \
-	do                                           \
-	{                                            \
-		auto&& basaltResult = (expr);            \
-		if (basaltResult.IsError()) [[unlikely]] \
-			return basaltResult.GetError();      \
+// must return some Result<U>; `expr` is evaluated exactly once. The error is
+// rebuilt from its code and message rather than copied out of the source
+// Result's variant (03 section 3.1.3).
+#define BS_RETURN_IF_ERROR(expr)                                                                           \
+	do                                                                                                     \
+	{                                                                                                      \
+		auto&& basaltResult = (expr);                                                                      \
+		if (basaltResult.IsError()) [[unlikely]]                                                           \
+			return Basalt::MakeError(basaltResult.GetError().Code, "{}", basaltResult.GetError().Message); \
 	} while (false)
 
-// Evaluates `expr` (a Result<T>) once; on error it returns the error from the
-// enclosing function, on success it move-assigns the value to the already
-// declared `var` (03 section 3.1.3).
-#define BS_TRY_ASSIGN(var, expr)                    \
-	do                                              \
-	{                                               \
-		auto&& basaltResult = (expr);               \
-		if (basaltResult.IsError()) [[unlikely]]    \
-			return basaltResult.GetError();         \
-		(var) = std::move(basaltResult).GetValue(); \
+// Evaluates `expr` (a Result<T>) once; on error it rebuilds the error from its
+// code and message and returns it from the enclosing function, on success it
+// move-assigns the value to the already declared `var` (03 section 3.1.3).
+#define BS_TRY_ASSIGN(var, expr)                                                                           \
+	do                                                                                                     \
+	{                                                                                                      \
+		auto&& basaltResult = (expr);                                                                      \
+		if (basaltResult.IsError()) [[unlikely]]                                                           \
+			return Basalt::MakeError(basaltResult.GetError().Code, "{}", basaltResult.GetError().Message); \
+		(var) = std::move(basaltResult).GetValue();                                                        \
 	} while (false)

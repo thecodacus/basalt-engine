@@ -8,9 +8,11 @@
 #include <thread>
 
 #if defined(BS_PLATFORM_WINDOWS)
+#include <io.h>
 #include <windows.h>
 #else
 #include <pthread.h>
+#include <unistd.h>
 #endif
 
 namespace Basalt
@@ -55,6 +57,59 @@ namespace Basalt
 		char buffer[16] = {};
 		std::copy(name.begin(), name.begin() + std::min(name.size(), size_t{ 15 }), buffer);
 		::pthread_setname_np(::pthread_self(), buffer);
+#else
+#error "unknown platform"
+#endif
+	}
+
+	uint64_t PlatformUtils::GetProcessId()
+	{
+#if defined(BS_PLATFORM_WINDOWS)
+		return static_cast<uint64_t>(::GetCurrentProcessId());
+#elif defined(BS_PLATFORM_MACOS) || defined(BS_PLATFORM_LINUX)
+		return static_cast<uint64_t>(::getpid());
+#else
+#error "unknown platform"
+#endif
+	}
+
+	void PlatformUtils::FlushFile(std::FILE* file)
+	{
+		std::fflush(file);
+#if defined(BS_PLATFORM_WINDOWS)
+		// _commit is the file-descriptor equivalent of fsync: it flushes the
+		// CRT buffer and writes it to the device. FlushFileBuffers would need
+		// the OS HANDLE behind the descriptor, an integer-to-pointer cast the
+		// style rules avoid.
+		const int fileDescriptor = ::_fileno(file);
+		if (fileDescriptor != -1) ::_commit(fileDescriptor);
+#elif defined(BS_PLATFORM_MACOS) || defined(BS_PLATFORM_LINUX)
+		::fsync(::fileno(file));
+#else
+#error "unknown platform"
+#endif
+	}
+
+	std::FILE* PlatformUtils::OpenFileForWrite(const std::filesystem::path& path)
+	{
+#if defined(BS_PLATFORM_WINDOWS)
+		// _wfopen takes the native (UTF-16) path; fopen's char* would use the
+		// ANSI code page (14 section 14.3.2).
+		return ::_wfopen(path.c_str(), L"wb");
+#elif defined(BS_PLATFORM_MACOS) || defined(BS_PLATFORM_LINUX)
+		// On POSIX the native path representation is UTF-8 char*.
+		return std::fopen(path.c_str(), "wb");
+#else
+#error "unknown platform"
+#endif
+	}
+
+	std::FILE* PlatformUtils::OpenFileForRead(const std::filesystem::path& path)
+	{
+#if defined(BS_PLATFORM_WINDOWS)
+		return ::_wfopen(path.c_str(), L"rb");
+#elif defined(BS_PLATFORM_MACOS) || defined(BS_PLATFORM_LINUX)
+		return std::fopen(path.c_str(), "rb");
 #else
 #error "unknown platform"
 #endif

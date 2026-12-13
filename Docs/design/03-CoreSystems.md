@@ -791,10 +791,11 @@ Used by tests, `play.step` and `play.runFrames`:
 - All functions are **thread-safe**: no shared state. Concurrent writes to the *same* path are the caller's bug.
 - A missing file gives `ErrorCode::FileNotFound`, message `File not found: '<utf8 path>'`. Any other OS error gives `ErrorCode::IoError`, message `<operation> failed for '<path>': <std::error_code message>`.
 - **Atomic write:**
-  1. write to `<path>.tmp-<pid>-<counter>` in the same directory;
-  2. flush and `fsync` (`FlushFileBuffers` on Windows);
-  3. rename over the target: `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` on Windows, `rename(2)` elsewhere;
-  4. on any failure, delete the temp file and return the error. The original file is untouched.
+  1. remove stale `<filename>.tmp-*` files left by an earlier crash (same directory, exact prefix `<filename>.tmp-`);
+  2. write to `<path>.tmp-<pid>-<counter>` in the same directory;
+  3. flush and `fsync` (`PlatformUtils::FlushFile`: `FlushFileBuffers`/`_commit` on Windows);
+  4. rename over the target: `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` on Windows, `rename(2)` elsewhere;
+  5. on any failure, delete the temp file and return the error. The original file is untouched.
 - `ListDirectory` skips entries it cannot stat (logging a Warn with tag `FileSystem`) and sorts results by path (byte order of the UTF-8 string), so results are deterministic.
 - `Remove`/`RemoveAll` exist only for cache and temp management. User assets are never hard-deleted (`MoveToTrash` is used instead). This is enforced in code review.
 
@@ -1392,6 +1393,10 @@ The option tables and the cross-option rules for each executable are in [01-Arch
 | `OpenWithDefaultApplication(const std::filesystem::path& path)` | `Result<void>` | opens the file in the OS default app (editor console "open file") |
 | `GetPlatformName()` | `std::string` | `"Windows"`, `"macOS"` or `"Linux"` |
 | `SleepMilliseconds(uint32_t milliseconds)` | `void` | |
+| `GetProcessId()` | `uint64_t` | the process id; used for unique temp file names (§3.8.2) |
+| `FlushFile(std::FILE* file)` | `void` | flushes the stdio buffers and syncs the contents to disk (`_commit` on Windows, `fsync` elsewhere) (§3.8.2) |
+| `OpenFileForWrite(const std::filesystem::path& path)` | `std::FILE*` | opens (creating or truncating) for writing; Unicode-safe on Windows, `nullptr` on failure; the caller closes it (§3.8.2) |
+| `OpenFileForRead(const std::filesystem::path& path)` | `std::FILE*` | opens for reading; Unicode-safe, `nullptr` on failure; the caller closes it (§3.8.3 `OpenRead`) |
 
 **Implementations:**
 
