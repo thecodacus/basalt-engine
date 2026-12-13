@@ -4,6 +4,7 @@
 add_executable(BasaltTests
 	Basalt/TestMain.cpp
 	Basalt/Build/DependencyLinkTests.cpp
+	Basalt/Core/ApplicationTests.cpp
 	Basalt/Core/CommandLineTests.cpp
 	Basalt/Core/EventTests.cpp
 	Basalt/Core/LogTests.cpp

@@ -75,6 +75,11 @@ CheckOptions:
     value: CamelCase
   - key: readability-identifier-naming.MethodCase
     value: CamelCase
+  # STL container-protocol names keep their lowercase spelling: range-for
+  # and the algorithms look up begin/end/rbegin/rend by exactly those names
+  # (03-CoreSystems.md section 3.5.2 specifies them for LayerStack).
+  - key: readability-identifier-naming.MethodIgnoredRegexp
+    value: '^(begin|end|rbegin|rend)$'
   - key: readability-identifier-naming.PrivateMemberPrefix
     value: m_
   - key: readability-identifier-naming.PrivateMemberCase

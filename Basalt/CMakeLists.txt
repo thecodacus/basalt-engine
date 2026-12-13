@@ -16,10 +16,12 @@ endif()
 configure_file(Source/Basalt/Core/Version.h.in "${CMAKE_BINARY_DIR}/generated/Basalt/Core/Version.h" @ONLY)
 
 add_library(Basalt STATIC
+	Source/Basalt/Core/Application.cpp
 	Source/Basalt/Core/Assert.cpp
 	Source/Basalt/Core/Clock.cpp
 	Source/Basalt/Core/CommandLine.cpp
 	Source/Basalt/Core/Log.cpp
+	Source/Basalt/Core/Time.cpp
 	Source/Basalt/Core/UUID.cpp
 	Source/Basalt/Core/Window.cpp
 	Source/Basalt/Platform/GlfwWindow.cpp

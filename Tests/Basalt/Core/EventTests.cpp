@@ -2,6 +2,7 @@
 // lists no named test for the event base (M1.5 owns the full set); these
 // cover the pieces the M1.6 Window dispatches.
 
+#include "Basalt/Core/Events/EventDispatcher.h"
 #include "Basalt/Core/Events/WindowEvents.h"
 
 #include <doctest.h>
@@ -51,5 +52,47 @@ TEST_SUITE("Unit")
 		CHECK_FALSE(resizeEvent.Handled);
 		resizeEvent.Handled = true;
 		CHECK(resizeEvent.Handled);
+	}
+
+	TEST_CASE("Core: event dispatcher matches type and ors handled")
+	{
+		// Dispatch returns false for a non-matching type and calls nothing;
+		// for a match it casts, ORs the result into Handled and returns true
+		// (03 section 3.5.3).
+		Basalt::WindowResizeEvent event(800, 600);
+		Basalt::EventDispatcher dispatcher(event);
+
+		bool closeHandlerCalled = false;
+		const bool closeDispatched = dispatcher.Dispatch<Basalt::WindowCloseEvent>(
+			[&closeHandlerCalled](Basalt::WindowCloseEvent&)
+			{
+				closeHandlerCalled = true;
+				return true;
+			});
+		CHECK_FALSE(closeDispatched);
+		CHECK_FALSE(closeHandlerCalled);
+
+		// No CHECK inside the lambda: doctest's assertion locals would nest
+		// lexically inside the outer assertion and trip -Wshadow.
+		bool resizeHandlerCalled = false;
+		uint32_t observedWidth = 0;
+		uint32_t observedHeight = 0;
+		const bool resizeDispatched = dispatcher.Dispatch<Basalt::WindowResizeEvent>(
+			[&resizeHandlerCalled, &observedWidth, &observedHeight](Basalt::WindowResizeEvent& resizeEvent)
+			{
+				resizeHandlerCalled = true;
+				observedWidth = resizeEvent.GetWidth();
+				observedHeight = resizeEvent.GetHeight();
+				return true;
+			});
+		CHECK(resizeDispatched);
+		CHECK(resizeHandlerCalled);
+		CHECK(observedWidth == 800);
+		CHECK(observedHeight == 600);
+		CHECK(event.Handled);
+
+		// A handler returning false does not clear an existing Handled.
+		CHECK(dispatcher.Dispatch<Basalt::WindowResizeEvent>([](Basalt::WindowResizeEvent&) { return false; }));
+		CHECK(event.Handled);
 	}
 }

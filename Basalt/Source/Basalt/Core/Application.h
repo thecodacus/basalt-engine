@@ -1,0 +1,166 @@
+// Application, docs/design/03-CoreSystems.md section 3.5.1.
+//
+// One instance per process. The constructor runs the initialisation order of
+// 01-Architecture.md section 1.6.1 and the destructor the shutdown order of
+// section 1.6.2; Run() is the main loop of section 1.6.3. Steps that belong
+// to subsystems that do not exist yet are marked with NOTE comments.
+
+#pragma once
+
+#include "Basalt/Core/CommandLine.h"
+#include "Basalt/Core/Layer.h"
+#include "Basalt/Core/LayerStack.h"
+#include "Basalt/Core/Window.h"
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+namespace Basalt
+{
+	// The application parameters (03 section 3.5.1).
+	struct ApplicationSpecification
+	{
+		// Default window title; user-data folder name.
+		std::string Name = "Basalt";
+		// User-data folder is <UserData>/<Company>/<Name>.
+		std::string Company = "Basalt";
+		// 03 section 3.13.
+		ParsedCommandLine CommandLine;
+		// 03 section 3.6.1.
+		WindowSpecification Window;
+		// --headless.
+		bool Headless = false;
+		// --null-gpu (requires Headless).
+		bool NullGpu = false;
+		// true in Debug; Release/Dist only with --vk-validation.
+		bool EnableVulkanValidation = false;
+		// --renderdoc (not in Dist).
+		bool EnableRenderDoc = false;
+		// --gpu; -1 = automatic choice.
+		int32_t GpuIndex = -1;
+		// Hz; 0 = unlimited (VSync paces). Headless default 60.
+		float FrameRateLimit = 0.0f;
+		// Resolved before Log::Init.
+		std::filesystem::path LogFile;
+	};
+
+	// The engine application (03 section 3.5.1).
+	class Application
+	{
+	public:
+		explicit Application(const ApplicationSpecification& specification);
+		virtual ~Application();
+
+		Application(const Application&) = delete;
+		void operator=(const Application&) = delete;
+
+		// The main loop (01 section 1.6.3) until Close(); returns normally.
+		void Run();
+
+		// The loop exits after the current frame. Thread-safe.
+		void Close();
+
+		// The value main returns. Thread-safe.
+		void SetExitCode(int32_t exitCode);
+		int32_t GetExitCode() const;
+
+		// 03 section 3.5.2; deferred to frame step 11 if called during a
+		// frame. Main thread only.
+		void PushLayer(Scope<Layer> layer);
+		void PushOverlay(Scope<Layer> overlay);
+		// Immediate outside a frame (returns ownership); during a frame it
+		// is deferred and returns nullptr.
+		Scope<Layer> PopLayer(Layer* layer);
+
+		// Queued; runs at the next frame step 5 (03 section 3.9.2). Thread-safe.
+		void SubmitToMainThread(std::function<void()> function);
+
+		// Runs every queued cross-thread function in submission order (frame
+		// step 5). Public so tests can execute the queue directly.
+		void ExecuteMainThreadQueue();
+
+		Window& GetWindow() { return *m_Window; }
+
+		// NOTE (M2): false until GraphicsDevice exists; --null-gpu keeps it
+		// false for the life of the process.
+		bool HasGraphicsDevice() const { return false; }
+		// NOTE (M2): GetGraphicsDevice arrives with GraphicsDevice.
+
+		const ApplicationSpecification& GetSpecification() const { return m_Specification; }
+
+		// Starts at 0; increments once per completed frame.
+		uint64_t GetFrameIndex() const { return m_FrameIndex; }
+
+		// false while minimized or with --null-gpu.
+		bool IsRenderingEnabled() const { return m_IsRenderingEnabled; }
+
+		// 0 = unlimited.
+		void SetFrameRateLimit(float hz) { m_FrameRateLimit = hz; }
+
+		// Asserts that an instance exists.
+		static Application& Get();
+
+		// Compares with the thread id captured in the constructor.
+		static bool IsMainThread();
+
+	protected:
+		// Handles WindowClose, WindowResize and WindowMinimize (03 section
+		// 3.5.3), then the layer stack top-down.
+		virtual void OnEvent(Event& event);
+
+	private:
+		// A layer-stack change requested during a frame (03 section 3.5.1).
+		struct PendingLayerOperation
+		{
+			enum class Kind
+			{
+				Push,
+				PushOverlay,
+				Pop,
+			};
+			Kind Type = Kind::Push;
+			// The layer for Push and PushOverlay; the raw pointer for Pop.
+			// OwnedLayer, not Layer: a member named Layer changes the meaning
+			// of the type name inside the struct (-Wchanges-meaning).
+			Scope<Layer> OwnedLayer;
+			Layer* LayerPointer = nullptr;
+		};
+
+		// Applies one pending layer-stack change (frame step 11) without
+		// re-queueing; the Scope moves out of the operation.
+		void ApplyPendingLayerOperation(PendingLayerOperation& operation);
+
+		ApplicationSpecification m_Specification;
+
+		Scope<Window> m_Window;
+		LayerStack m_LayerStack;
+
+		// True while the Run() loop body executes; layer-stack changes made
+		// then are queued instead of applied.
+		bool m_InFrame = false;
+		std::vector<PendingLayerOperation> m_PendingLayerOperations;
+
+		// Guarded by m_MainThreadQueueMutex (03 section 3.9.2).
+		mutable std::mutex m_MainThreadQueueMutex;
+		std::vector<std::function<void()>> m_MainThreadQueue;
+
+		std::atomic<bool> m_ShouldClose{ false };
+		std::atomic<int32_t> m_ExitCode{ 0 };
+
+		uint64_t m_FrameIndex = 0;
+		float m_FrameRateLimit = 0.0f;
+		bool m_IsRenderingEnabled = true;
+		// True when the Application constructor called Log::Init itself; the
+		// shutdown order only shuts the log down then (the test harness owns
+		// the log otherwise).
+		bool m_OwnedLog = false;
+
+		// One instance per process (03 section 3.5.1).
+		static inline Application* s_Instance = nullptr;
+		static inline std::thread::id s_MainThreadId;
+	};
+}

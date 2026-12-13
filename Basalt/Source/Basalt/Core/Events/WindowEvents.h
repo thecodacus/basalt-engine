@@ -1,13 +1,17 @@
 // The window event classes, docs/design/03-CoreSystems.md section 3.5.3.
 //
-// NOTE (M1.5): FileDropEvent, the input events and EventDispatcher arrive
-// with M1.5/M1.7; these six are the ones GlfwWindow dispatches today.
+// NOTE (M1.5): these are the events the window and the OS deliver today;
+// the input events live in InputEvents.h and EventDispatcher in
+// EventDispatcher.h.
 
 #pragma once
 
 #include "Basalt/Core/Events/Event.h"
 
 #include <spdlog/fmt/fmt.h>
+
+#include <filesystem>
+#include <vector>
 
 namespace Basalt
 {
@@ -89,5 +93,34 @@ namespace Basalt
 
 	private:
 		bool m_Minimized = false;
+	};
+
+	// Files were dropped on the window (03 section 3.5.3).
+	class FileDropEvent final : public Event
+	{
+	public:
+		explicit FileDropEvent(std::vector<std::filesystem::path> paths) : m_Paths(std::move(paths)) {}
+
+		const std::vector<std::filesystem::path>& GetPaths() const { return m_Paths; }
+
+		std::string ToString() const override
+		{
+			// NOTE (M1.10): FileSystem::ToUtf8 is the reviewed replacement
+			// for the per-path conversions below (14 section 14.3.2).
+			std::string joined;
+			for (size_t index = 0; index < m_Paths.size(); ++index)
+			{
+				if (index > 0) joined += ", ";
+				const std::u8string text = m_Paths[index].u8string();
+				joined.append(reinterpret_cast<const char*>(text.data()), text.size());
+			}
+			return fmt::format("FileDrop: Paths={}", joined);
+		}
+
+		BS_EVENT_CLASS_TYPE(FileDrop)
+		BS_EVENT_CLASS_CATEGORY(EventCategory::Application)
+
+	private:
+		std::vector<std::filesystem::path> m_Paths;
 	};
 }

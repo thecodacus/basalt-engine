@@ -3,6 +3,9 @@
 
 #include "Basalt/Platform/PlatformUtils.h"
 
+#include <chrono>
+#include <thread>
+
 namespace Basalt
 {
 	std::string PlatformUtils::GetPlatformName()
@@ -16,5 +19,10 @@ namespace Basalt
 #else
 #error "unknown platform"
 #endif
+	}
+
+	void PlatformUtils::SleepMilliseconds(uint32_t milliseconds)
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
 	}
 }

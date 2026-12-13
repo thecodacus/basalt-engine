@@ -1,0 +1,341 @@
+// Application implementation, docs/design/03-CoreSystems.md section 3.5.1.
+// The init order is 01-Architecture.md section 1.6.1, the frame sequence is
+// section 1.6.3 and the shutdown order is section 1.6.2; steps that belong
+// to subsystems that do not exist yet are marked with NOTE comments.
+
+#include "Basalt/Core/Application.h"
+
+#include "Basalt/Core/Events/EventDispatcher.h"
+#include "Basalt/Core/Events/WindowEvents.h"
+#include "Basalt/Core/Log.h"
+#include "Basalt/Core/Time.h"
+#include "Basalt/Core/Version.h"
+#include "Basalt/Platform/PlatformUtils.h"
+
+#include <thread>
+
+namespace Basalt
+{
+	Application::Application(const ApplicationSpecification& specification) : m_Specification(specification)
+	{
+		// 01 section 1.6.1 step 4: capture the main thread id. NOTE (M1.13):
+		// CrashHandler::Install arrives with the crash handler.
+		s_MainThreadId = std::this_thread::get_id();
+		s_Instance = this;
+
+		// 01 section 1.6.1 step 3: resolve the log file, Log::Init. The test
+		// harness has already initialised logging, so only init when nobody
+		// else owns the log. NOTE (M15): the default log-file path
+		// (<UserData>/<Company>/<Name>/Logs/...) needs game.json and
+		// PlatformUtils::GetUserDataDirectory.
+		if (!Log::IsInitialized())
+		{
+			LogSpecification logSpecification;
+			if (!specification.LogFile.empty()) logSpecification.LogFile = specification.LogFile;
+			Log::Init(logSpecification);
+			m_OwnedLog = true;
+		}
+
+		// 01 section 1.6.1 step 5: the banner, the command line and the CPU
+		// thread count.
+		std::string commandLineText;
+		for (const std::string& argument : specification.CommandLine.GetRawArguments())
+			commandLineText += (commandLineText.empty() ? "" : " ") + argument;
+		BS_CORE_INFO("Basalt {} ({}, {}, commit {}); command line: '{}'; CPU threads: {}", EngineVersionString, EngineBuildConfig,
+			PlatformUtils::GetPlatformName(), EngineGitCommit, commandLineText, std::thread::hardware_concurrency());
+
+		// NOTE (M1.14): steps 6 and 7 (ComponentRegistry, ScriptEngine) and
+		// NOTE (M1.9): step 8 (ThreadPool) and NOTE (M1.10): step 9 (VFS
+		// mounts) arrive with their milestones.
+
+		// 01 section 1.6.1 step 10: the window. Window creation failure is a
+		// fatal startup error (exit 3, 01 section 1.9.3); NOTE (M1.13): the
+		// message box arrives with PlatformUtils::ShowMessageBox.
+		Result<Scope<Window>> window = Window::Create(specification.Window, specification.Headless);
+		if (window.IsError())
+		{
+			BS_CORE_ERROR_TAG("Platform", "Window creation failed: {}", window.GetError().Message);
+			BS_CORE_VERIFY(false, "window creation failed: {}", window.GetError().Message);
+		}
+		m_Window = std::move(window).GetValue();
+		m_Window->SetEventCallback([this](Event& event) { OnEvent(event); });
+
+		// NOTE (M2): steps 11 and 12 (GraphicsDevice, Renderer), NOTE (M8):
+		// step 13 (AudioEngine), NOTE (M7): step 14 (PhysicsSystem) and
+		// NOTE (M3): step 15 (BuiltinAssets) arrive with their milestones.
+
+		m_FrameRateLimit = specification.FrameRateLimit;
+		if (m_FrameRateLimit <= 0.0f && specification.Headless) m_FrameRateLimit = 60.0f; // 01 section 1.6.3
+		m_IsRenderingEnabled = !specification.NullGpu;
+	}
+
+	Application::~Application()
+	{
+		// 01 section 1.6.2 step 1: detach layers, top to bottom. PopLayer
+		// misses the overlays and PopOverlay misses the normal layers, so
+		// trying both pops whatever is on top.
+		while (m_LayerStack.begin() != m_LayerStack.end())
+		{
+			Layer* top = m_LayerStack.rbegin()->get();
+			Scope<Layer> popped = m_LayerStack.PopLayer(top);
+			if (!popped) popped = m_LayerStack.PopOverlay(top);
+			BS_CORE_ASSERT(popped != nullptr, "layer stack corruption");
+			popped->OnDetach();
+		}
+
+		// NOTE (M1.13): the rest of the shutdown order (steps 2-13: thread
+		// pool, graphics, asset manager, audio, renderer, window, VFS,
+		// scripting, "Shutdown complete") arrives with its subsystem. The
+		// window member destructs with the Application, which runs
+		// glfwTerminate for the last GlfwWindow.
+		if (m_OwnedLog)
+		{
+			BS_CORE_INFO("Shutdown complete (exit code {})", m_ExitCode.load());
+			Log::Shutdown();
+			m_OwnedLog = false;
+		}
+
+		s_Instance = nullptr;
+	}
+
+	void Application::Run()
+	{
+		// 01 section 1.6.3. Steps 2 (profiler), 4 (input), 6, 8 and 9
+		// (graphics and ImGui) are skipped until their milestones arrive.
+		Timer frameTimer;
+		bool firstFrame = true;
+		bool windowShown = false;
+
+		while (!m_ShouldClose.load())
+		{
+			// Step 1: realDelta since the previous iteration's step 1; the
+			// first frame uses 1/60 s.
+			const float realDelta = firstFrame ? (1.0f / 60.0f) : frameTimer.Elapsed();
+			frameTimer.Reset();
+			firstFrame = false;
+			m_InFrame = true;
+
+			// Step 3: poll OS events; GLFW callbacks build events that reach
+			// OnEvent, which dispatches them top-down through the layers.
+			m_Window->PollEvents();
+
+			// Step 4: input snapshot. NOTE (M1.7).
+
+			// Step 5: drain cross-thread work in submission order.
+			ExecuteMainThreadQueue();
+
+			// Steps 6 and 9: GraphicsDevice BeginFrame/EndFrame/Present.
+			// NOTE (M2).
+
+			// Step 7: every layer, bottom to top.
+			for (auto& layer : m_LayerStack)
+				layer->OnUpdate(Timestep(realDelta));
+
+			// Step 8: the ImGui frame. NOTE: editor only.
+
+			// Step 10: show the window after the first frame (avoids a white
+			// flash, 01 section 1.6.1 step 17). HeadlessWindow::Show is a
+			// no-op.
+			if (!windowShown)
+			{
+				m_Window->Show();
+				windowShown = true;
+			}
+
+			// Step 11: apply deferred layer-stack changes in request order.
+			for (PendingLayerOperation& operation : m_PendingLayerOperations)
+				ApplyPendingLayerOperation(operation);
+			m_PendingLayerOperations.clear();
+
+			m_InFrame = false;
+
+			// Step 12: the frame counter and the pacing.
+			++m_FrameIndex;
+			float frameLimit = m_FrameRateLimit;
+			if (frameLimit <= 0.0f && !m_IsRenderingEnabled && m_Window->IsMinimized())
+				frameLimit = 30.0f; // a minimized game must not spin a core
+			if (frameLimit > 0.0f)
+			{
+				const double targetSeconds = 1.0 / static_cast<double>(frameLimit);
+				while (true)
+				{
+					const double elapsed = frameTimer.ElapsedMillis() / 1000.0;
+					if (elapsed >= targetSeconds) break;
+					const double remainingMilliseconds = (targetSeconds - elapsed) * 1000.0;
+					// Sleep to 1 ms before the deadline, then spin.
+					if (remainingMilliseconds > 1.0) PlatformUtils::SleepMilliseconds(static_cast<uint32_t>(remainingMilliseconds - 1.0));
+				}
+			}
+		}
+	}
+
+	void Application::Close()
+	{
+		m_ShouldClose.store(true);
+	}
+
+	void Application::SetExitCode(int32_t exitCode)
+	{
+		m_ExitCode.store(exitCode);
+	}
+
+	int32_t Application::GetExitCode() const
+	{
+		return m_ExitCode.load();
+	}
+
+	void Application::PushLayer(Scope<Layer> layer)
+	{
+		if (m_InFrame)
+		{
+			m_PendingLayerOperations.push_back(PendingLayerOperation{
+				.Type = PendingLayerOperation::Kind::Push,
+				.OwnedLayer = std::move(layer),
+				.LayerPointer = nullptr,
+			});
+			return;
+		}
+		Layer* raw = layer.get();
+		m_LayerStack.PushLayer(std::move(layer));
+		raw->OnAttach();
+	}
+
+	void Application::PushOverlay(Scope<Layer> overlay)
+	{
+		if (m_InFrame)
+		{
+			m_PendingLayerOperations.push_back(PendingLayerOperation{
+				.Type = PendingLayerOperation::Kind::PushOverlay,
+				.OwnedLayer = std::move(overlay),
+				.LayerPointer = nullptr,
+			});
+			return;
+		}
+		Layer* raw = overlay.get();
+		m_LayerStack.PushOverlay(std::move(overlay));
+		raw->OnAttach();
+	}
+
+	Scope<Layer> Application::PopLayer(Layer* layer)
+	{
+		if (m_InFrame)
+		{
+			m_PendingLayerOperations.push_back(PendingLayerOperation{
+				.Type = PendingLayerOperation::Kind::Pop,
+				.OwnedLayer = nullptr,
+				.LayerPointer = layer,
+			});
+			return nullptr;
+		}
+		Scope<Layer> popped = m_LayerStack.PopLayer(layer);
+		if (!popped) popped = m_LayerStack.PopOverlay(layer);
+		if (popped) popped->OnDetach();
+		return popped;
+	}
+
+	void Application::ApplyPendingLayerOperation(PendingLayerOperation& operation)
+	{
+		switch (operation.Type)
+		{
+			case PendingLayerOperation::Kind::Push:
+			{
+				Layer* raw = operation.OwnedLayer.get();
+				m_LayerStack.PushLayer(std::move(operation.OwnedLayer));
+				raw->OnAttach();
+				break;
+			}
+			case PendingLayerOperation::Kind::PushOverlay:
+			{
+				Layer* raw = operation.OwnedLayer.get();
+				m_LayerStack.PushOverlay(std::move(operation.OwnedLayer));
+				raw->OnAttach();
+				break;
+			}
+			case PendingLayerOperation::Kind::Pop:
+			{
+				// The deferred PopLayer returned nullptr; detach and drop the
+				// layer here (03 section 3.5.1).
+				Scope<Layer> popped = m_LayerStack.PopLayer(operation.LayerPointer);
+				if (!popped) popped = m_LayerStack.PopOverlay(operation.LayerPointer);
+				if (popped) popped->OnDetach();
+				break;
+			}
+		}
+	}
+
+	void Application::SubmitToMainThread(std::function<void()> function)
+	{
+		std::lock_guard lock(m_MainThreadQueueMutex);
+		m_MainThreadQueue.push_back(std::move(function));
+	}
+
+	void Application::ExecuteMainThreadQueue()
+	{
+		// Swap the queue out under the lock; functions submitted while it
+		// drains run in the next frame (03 section 3.9.2).
+		std::vector<std::function<void()>> queue;
+		{
+			std::lock_guard lock(m_MainThreadQueueMutex);
+			queue.swap(m_MainThreadQueue);
+		}
+		for (std::function<void()>& function : queue)
+			function();
+	}
+
+	void Application::OnEvent(Event& event)
+	{
+		EventDispatcher dispatcher(event);
+
+		dispatcher.Dispatch<WindowCloseEvent>(
+			[this](WindowCloseEvent&)
+			{
+				// 03 section 3.5.3: the editor may mark the event Handled
+				// first (unsaved-changes prompt) by overriding OnEvent; the
+				// base implementation closes. NOTE: the editor arrives with
+				// M10.
+				Close();
+				return true;
+			});
+
+		dispatcher.Dispatch<WindowResizeEvent>(
+			[this](WindowResizeEvent& resizeEvent)
+			{
+				// A 0x0 framebuffer means minimized. NOTE (M2): tell
+				// GraphicsDevice to recreate the swapchain.
+				const bool minimized = resizeEvent.GetWidth() == 0 && resizeEvent.GetHeight() == 0;
+				m_IsRenderingEnabled = !m_Specification.NullGpu && !minimized;
+				return true;
+			});
+
+		dispatcher.Dispatch<WindowMinimizeEvent>(
+			[this](WindowMinimizeEvent& minimizeEvent)
+			{
+				// NOTE (M2): tell GraphicsDevice to recreate the swapchain.
+				m_IsRenderingEnabled = !m_Specification.NullGpu && !minimizeEvent.GetMinimized();
+				return true;
+			});
+
+		// Forward to the layer stack, top (last overlay) first; propagation
+		// stops when an event is handled (03 section 3.5.2). A while loop,
+		// not a for: reverse iteration is not expressible as a range-for
+		// (modernize-loop-convert).
+		auto it = m_LayerStack.rbegin();
+		while (it != m_LayerStack.rend())
+		{
+			(*it)->OnEvent(event);
+			if (event.Handled) break;
+			++it;
+		}
+	}
+
+	Application& Application::Get()
+	{
+		BS_CORE_ASSERT(s_Instance != nullptr, "Application::Get() called before an Application exists");
+		return *s_Instance;
+	}
+
+	bool Application::IsMainThread()
+	{
+		return std::this_thread::get_id() == s_MainThreadId;
+	}
+}

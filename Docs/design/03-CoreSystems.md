@@ -388,7 +388,7 @@ The handler:
 
 **Factory:** `Scope<Application> CreateApplication(int argc, char** argv, int32_t& outExitCode)` is implemented by `EditorApp.cpp` and `RuntimeApp.cpp`. When startup must abort (usage error, fatal startup error) it prints to stderr, sets `outExitCode` and returns `nullptr`.
 
-**`main()`** lives in `Core/EntryPoint.h`, included by exactly one `.cpp` per executable. It:
+**`main()`** is a one-line wrapper in each executable's entry `.cpp` (`RuntimeApp.cpp` today) that calls the shared inline `Basalt::RunMain(argc, argv)` in `Core/EntryPoint.h`. The body lives in the header as an `inline` function so the definition stays ODR-safe (`misc-definitions-in-headers` forbids non-inline definitions in headers, and `main` cannot itself be `inline`). `RunMain`:
 1. calls `CreateApplication(argc, argv, exitCode)`; if that returns `nullptr`, returns `exitCode`;
 2. calls `Run()`;
 3. reads `GetExitCode()`;
@@ -448,7 +448,7 @@ Each concrete event class also has `static EventType GetStaticType()`. Two helpe
 1. returns `false` if the event's type is not `T::GetStaticType()`;
 2. otherwise calls `function` with the event cast to `T&`, ORs its result into `Handled`, and returns `true`.
 
-**Event classes (complete).** All fields are private with `Get...()` accessors of the same name; the constructor takes them in the listed order.
+**Event classes (complete).** All fields are private with `Get...()` accessors of the same name; the constructor takes them in the listed order. The one exception is the `Name` field of the gamepad events: `Event::GetName` is the event-name virtual, so the accessor is `GetGamepadName()` (a same-named accessor would hide the virtual).
 
 | Class | Fields (type) | Category |
 |---|---|---|

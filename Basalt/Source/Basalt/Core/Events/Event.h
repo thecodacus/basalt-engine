@@ -74,25 +74,25 @@ namespace Basalt
 
 // Defines GetStaticType(), GetEventType() and GetName() (returning "type")
 // for an event class (03 section 3.5.3).
-#define BS_EVENT_CLASS_TYPE(type)           \
-	static EventType GetStaticType()        \
-	{                                       \
-		return EventType::type;             \
-	}                                       \
-	EventType GetEventType() const override \
-	{                                       \
-		return GetStaticType();             \
-	}                                       \
-	const char* GetName() const override    \
-	{                                       \
-		return #type;                       \
+#define BS_EVENT_CLASS_TYPE(type)                   \
+	static Basalt::EventType GetStaticType()        \
+	{                                               \
+		return Basalt::EventType::type;             \
+	}                                               \
+	Basalt::EventType GetEventType() const override \
+	{                                               \
+		return GetStaticType();                     \
+	}                                               \
+	const char* GetName() const override            \
+	{                                               \
+		return #type;                               \
 	}
 
 // Defines GetCategoryFlags() for an event class. `category` is any
 // EventCategory expression, e.g. `EventCategory::Input |
 // EventCategory::Keyboard` (03 section 3.5.3).
-#define BS_EVENT_CLASS_CATEGORY(category)           \
-	EventCategory GetCategoryFlags() const override \
-	{                                               \
-		return (category);                          \
+#define BS_EVENT_CLASS_CATEGORY(category)                   \
+	Basalt::EventCategory GetCategoryFlags() const override \
+	{                                                       \
+		return (category);                                  \
 	}

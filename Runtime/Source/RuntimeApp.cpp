@@ -1,20 +1,21 @@
 // BasaltRuntime entry point, docs/design/02-RepoAndBuild.md section 2.1 and
 // 01-Architecture.md section 1.9.2.
 //
-// M1.6 opens an empty window: --size WxH, --headless, --help and --version.
-// NOTE (M1.5): the Application model, the layer stack and Log::Init with the
-// default log file arrive with M1.5; NOTE (M15): game.json, the paks and the
-// remaining options of 01 section 1.9.2 arrive with M15. Until then engine
-// errors go to stderr (03 section 3.2.4) and the loop below is a stopgap.
+// M1.5/M1.6: the command-line subset --size, --headless, --help and
+// --version; the Application runs the window loop of 01 section 1.6.3.
+// NOTE (M15): game.json, the paks and the remaining options of 01 section
+// 1.9.2 (--smoke-test, --windowed, --fullscreen, --gpu, --log-file,
+// --log-level, --game-dir, --vk-validation, --null-gpu, --renderdoc,
+// --crash-test, --demo-scene) arrive with their milestones.
 
+#include "Basalt/Core/Application.h"
 #include "Basalt/Core/CommandLine.h"
+#include "Basalt/Core/EntryPoint.h"
 #include "Basalt/Core/Version.h"
-#include "Basalt/Core/Window.h"
 #include "Basalt/Platform/PlatformUtils.h"
 
-#include <chrono>
 #include <cstdio>
-#include <thread>
+#include <string>
 
 // Builds one option. Brace-init that skips fields trips GCC's
 // -Wmissing-field-initializers even on a named variable, so the fields are
@@ -29,86 +30,64 @@ static Basalt::CommandLineOption MakeOption(std::string name, Basalt::OptionKind
 	return option;
 }
 
-int main(int argc, char** argv)
+Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** argv, int32_t& outExitCode)
 {
 	Basalt::CommandLineParser parser("BasaltRuntime", "the exported game");
-
-	// NOTE: the options are named variables because GCC's
-	// -Wmissing-field-initializers fires on brace-init passed straight as a
-	// function argument.
 	parser.AddOption(MakeOption("size", Basalt::OptionKind::Size, "<WxH>", "window size"));
 	parser.AddOption(MakeOption("headless", Basalt::OptionKind::Flag, "", "no window"));
 	parser.AddOption(MakeOption("help", Basalt::OptionKind::Flag, "", "print usage"));
 	parser.AddOption(MakeOption("version", Basalt::OptionKind::Flag, "", "print version"));
 
-	const Basalt::Result<Basalt::ParsedCommandLine> parsed = parser.Parse(argc, argv);
+	// Not const: the parse result is moved out below (the move-const-arg
+	// check would flag std::move of a const variable).
+	Basalt::Result<Basalt::ParsedCommandLine> parsed = parser.Parse(argc, argv);
 	if (parsed.IsError())
 	{
 		// Usage errors exit 2 (01 section 1.9.3).
 		std::fprintf(stderr, "error: %s\n%s", parsed.GetError().Message.c_str(), parser.GetUsage().c_str());
-		return 2;
+		outExitCode = 2;
+		return nullptr;
 	}
 
-	const Basalt::ParsedCommandLine& commandLine = parsed.GetValue();
+	Basalt::ParsedCommandLine commandLine = std::move(parsed).GetValue();
 
 	if (commandLine.Has("help"))
 	{
 		std::fputs(parser.GetUsage().c_str(), stdout);
-		return 0;
+		outExitCode = 0;
+		return nullptr;
 	}
 
 	if (commandLine.Has("version"))
 	{
 		std::printf("BasaltRuntime %s (%s, %s, commit %s)\n", Basalt::EngineVersionString, Basalt::EngineBuildConfig,
 			Basalt::PlatformUtils::GetPlatformName().c_str(), Basalt::EngineGitCommit);
-		return 0;
+		outExitCode = 0;
+		return nullptr;
 	}
 
-	Basalt::WindowSpecification specification;
-	if (commandLine.Has("size"))
+	Basalt::ApplicationSpecification specification;
+	specification.CommandLine = std::move(commandLine);
+	specification.Headless = specification.CommandLine.Has("headless");
+	if (specification.CommandLine.Has("size"))
 	{
-		const glm::uvec2 size = commandLine.GetSize("size");
-		specification.Width = size.x;
-		specification.Height = size.y;
+		const glm::uvec2 size = specification.CommandLine.GetSize("size");
+		specification.Window.Width = size.x;
+		specification.Window.Height = size.y;
 	}
-	else if (commandLine.Has("headless"))
+	else if (specification.Headless)
 	{
-		// The headless default is 1280x720 (01 section 1.9.2).
-		specification.Width = 1280;
-		specification.Height = 720;
+		// The headless default is 1280x720 (03 section 3.6.1).
+		specification.Window.Width = 1280;
+		specification.Window.Height = 720;
 	}
 
-	Basalt::Result<Basalt::Scope<Basalt::Window>> windowResult = Basalt::Window::Create(specification, commandLine.Has("headless"));
-	if (windowResult.IsError())
-	{
-		// Window creation failed: fatal startup error, exit 3
-		// (01 section 1.9.3).
-		std::fprintf(stderr, "error: window creation failed: %s\n", windowResult.GetError().Message.c_str());
-		return 3;
-	}
-	Basalt::Scope<Basalt::Window> window = std::move(windowResult).GetValue();
+	return CreateScope<Basalt::Application>(specification);
+}
 
-	bool running = true;
-	window->SetEventCallback(
-		[&running](Basalt::Event& event)
-		{
-			if (event.GetEventType() == Basalt::EventType::WindowClose) running = false;
-		});
-
-	bool shown = false;
-	while (running)
-	{
-		window->PollEvents();
-		if (!shown)
-		{
-			// Windows are shown after the first frame (01 section 1.6.3
-			// step 10).
-			window->Show();
-			shown = true;
-		}
-		// NOTE (M1.8): the Timestep replaces this stopgap sleep.
-		std::this_thread::sleep_for(std::chrono::milliseconds(16));
-	}
-
-	return 0;
+// The one-line main of 03 section 3.5.1: the body lives in EntryPoint.h so
+// the definition stays ODR-safe.
+int main(int argc, char** argv)
+{
+	return Basalt::RunMain(argc, argv);
 }
