@@ -11,6 +11,7 @@
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/Time.h"
 #include "Basalt/Core/Version.h"
+#include "Basalt/Platform/CrashHandler.h"
 #include "Basalt/Platform/PlatformUtils.h"
 
 #include <thread>
@@ -19,8 +20,8 @@ namespace Basalt
 {
 	Application::Application(const ApplicationSpecification& specification) : m_Specification(specification)
 	{
-		// 01 section 1.6.1 step 4: capture the main thread id. NOTE (M1.13):
-		// CrashHandler::Install arrives with the crash handler.
+		// 01 section 1.6.1 step 4: capture the main thread id (the crash
+		// handler install below completes the step).
 		s_MainThreadId = std::this_thread::get_id();
 		s_Instance = this;
 
@@ -35,6 +36,19 @@ namespace Basalt
 			if (!specification.LogFile.empty()) logSpecification.LogFile = specification.LogFile;
 			Log::Init(logSpecification);
 			m_OwnedLog = true;
+		}
+
+		// 01 section 1.6.1 step 4: CrashHandler::Install(<log dir>); the crash
+		// directory is the directory of the log file, and with no log file
+		// configured (NOTE M15: the default path needs game.json) it is
+		// Logs/ next to the executable.
+		{
+			std::filesystem::path crashDirectory;
+			if (!specification.LogFile.empty())
+				crashDirectory = specification.LogFile.parent_path();
+			else
+				crashDirectory = PlatformUtils::GetExecutableDirectory() / "Logs";
+			CrashHandler::Install(crashDirectory);
 		}
 
 		// 01 section 1.6.1 step 5: the banner, the command line and the CPU
@@ -84,14 +98,16 @@ namespace Basalt
 			popped->OnDetach();
 		}
 
-		// NOTE (M1.13): the rest of the shutdown order (steps 2-13: thread
-		// pool, graphics, asset manager, audio, renderer, window, VFS,
-		// scripting, "Shutdown complete") arrives with its subsystem. The
-		// window member destructs with the Application, which runs
-		// glfwTerminate for the last GlfwWindow.
+		// NOTE: the rest of the shutdown order (steps 2-12: thread pool,
+		// graphics, asset manager, audio, renderer, window, VFS, scripting)
+		// arrives with its subsystem. The window member destructs with the
+		// Application, which runs glfwTerminate for the last GlfwWindow.
+		// Step 13 runs here: "Shutdown complete", then
+		// CrashHandler::Uninstall(), then Log::Shutdown().
+		if (m_OwnedLog) BS_CORE_INFO("Shutdown complete (exit code {})", m_ExitCode.load());
+		CrashHandler::Uninstall();
 		if (m_OwnedLog)
 		{
-			BS_CORE_INFO("Shutdown complete (exit code {})", m_ExitCode.load());
 			Log::Shutdown();
 			m_OwnedLog = false;
 		}

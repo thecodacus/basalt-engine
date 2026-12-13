@@ -32,6 +32,7 @@ add_library(Basalt STATIC
 	Source/Basalt/FileSystem/PakArchive.cpp
 	Source/Basalt/FileSystem/PakWriter.cpp
 	Source/Basalt/FileSystem/VirtualFileSystem.cpp
+	Source/Basalt/Platform/CrashHandler.cpp
 	Source/Basalt/Platform/FileWatcher.cpp
 	Source/Basalt/Platform/GlfwWindow.cpp
 	Source/Basalt/Platform/HeadlessWindow.cpp
@@ -78,7 +79,7 @@ if(WIN32)
 	# engine's own "Vulkan is not installed" message box instead of a Windows
 	# "DLL not found" dialog before main(). It is an INTERFACE link option so
 	# it propagates from the static library to every executable.
-	target_link_libraries(Basalt PRIVATE delayimp)
+	target_link_libraries(Basalt PRIVATE delayimp dbghelp)
 	target_link_options(Basalt INTERFACE "/DELAYLOAD:vulkan-1.dll")
 endif()
 

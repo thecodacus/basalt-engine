@@ -6,7 +6,7 @@
 // NOTE (M15): game.json, the paks and the remaining options of 01 section
 // 1.9.2 (--smoke-test, --windowed, --fullscreen, --gpu, --log-file,
 // --log-level, --game-dir, --vk-validation, --null-gpu, --renderdoc,
-// --crash-test, --demo-scene) arrive with their milestones.
+// --demo-scene) arrive with their milestones.
 
 #include "Basalt/Core/Application.h"
 #include "Basalt/Core/CommandLine.h"
@@ -37,6 +37,9 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 	parser.AddOption(MakeOption("headless", Basalt::OptionKind::Flag, "", "no window"));
 	parser.AddOption(MakeOption("help", Basalt::OptionKind::Flag, "", "print usage"));
 	parser.AddOption(MakeOption("version", Basalt::OptionKind::Flag, "", "print version"));
+	// The M1.13 manual check: a forced null dereference once the Application
+	// (log and crash handler) exists.
+	parser.AddOption(MakeOption("crash-test", Basalt::OptionKind::Flag, "", "crash on purpose (crash handler check)"));
 
 	// Not const: the parse result is moved out below (the move-const-arg
 	// check would flag std::move of a const variable).
@@ -82,7 +85,27 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 		specification.Window.Height = 720;
 	}
 
-	return CreateScope<Basalt::Application>(specification);
+	Basalt::Scope<Basalt::Application> application = CreateScope<Basalt::Application>(specification);
+
+	if (specification.CommandLine.Has("crash-test"))
+	{
+		// The Application exists, so the log and the crash handler are
+		// installed; the null dereference must produce
+		// Logs/crash-<timestamp>.txt before the process dies. The warning is
+		// silenced for these two statements only: the crash is the feature
+		// here, and everywhere else -Wnull-dereference stays on.
+		volatile int* nullPointer = nullptr;
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wnull-dereference"
+#endif
+		*nullPointer = 42;
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+	}
+
+	return application;
 }
 
 // The one-line main of 03 section 3.5.1: the body lives in EntryPoint.h so

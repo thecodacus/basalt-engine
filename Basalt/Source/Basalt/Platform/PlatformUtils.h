@@ -1,12 +1,19 @@
 // Platform utilities, docs/design/03-CoreSystems.md section 3.14.
 //
-// NOTE (M1.13): GetPlatformName, SleepMilliseconds, SetCurrentThreadName,
-// GetProcessId, FlushFile, OpenFileForRead and OpenFileForWrite land here for
-// now (BasaltRuntime --version, the Application frame pacing, the M1.9
-// ThreadPool, and the M1.10 atomic file write and VFS streaming read need
-// them; platform #ifdefs are confined to Platform/ per 14 section 14.5, so the
-// FileSystem delegates its fsync, process id and Unicode-safe file opens
-// here); the rest of section 3.14 arrives with the milestones that need it.
+// GetPlatformName, SleepMilliseconds, SetCurrentThreadName, GetProcessId,
+// FlushFile, OpenFileForRead, OpenFileForWrite, GetExecutablePath,
+// GetExecutableDirectory and IsDebuggerAttached land here (the last three
+// with the M1.13 crash handler).
+//
+// The first group lands here for BasaltRuntime --version, the Application
+// frame pacing, the M1.9 ThreadPool, the M1.10 atomic file write and VFS
+// streaming read, and the M1.13 crash handler; platform #ifdefs are confined
+// to Platform/ per 14 section 14.5, so the FileSystem delegates its fsync,
+// process id and Unicode-safe file opens here.
+//
+// NOTE: the rest of section 3.14 (ShowMessageBox, MoveToTrash,
+// OpenWithDefaultApplication, GetUserDataDirectory, GetUserConfigDirectory)
+// arrives with the milestones that need it.
 
 #pragma once
 
@@ -32,6 +39,16 @@ namespace Basalt
 		// 3.14): Windows SetThreadDescription; elsewhere pthread_setname_np
 		// (Linux truncates to 15 characters).
 		static void SetCurrentThreadName(std::string_view name);
+
+		// The absolute path of the running executable, and its directory
+		// (03 section 3.14).
+		static std::filesystem::path GetExecutablePath();
+		static std::filesystem::path GetExecutableDirectory();
+
+		// Whether a debugger is attached (03 section 3.14): Windows
+		// IsDebuggerPresent; macOS sysctl P_TRACED; Linux a non-zero
+		// TracerPid in /proc/self/status.
+		static bool IsDebuggerAttached();
 
 		// The process id, used for unique temporary file names (03 section
 		// 3.8.2 atomic write).

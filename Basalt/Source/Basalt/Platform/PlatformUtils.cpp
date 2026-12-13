@@ -4,12 +4,19 @@
 #include "Basalt/Platform/PlatformUtils.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <thread>
 
 #if defined(BS_PLATFORM_WINDOWS)
 #include <io.h>
 #include <windows.h>
+#elif defined(BS_PLATFORM_MACOS)
+#include <mach-o/dyld.h>
+#include <sys/sysctl.h>
+#include <sys/types.h>
+
+#include <cstddef>
 #else
 #include <pthread.h>
 #include <unistd.h>
@@ -59,6 +66,60 @@ namespace Basalt
 		::pthread_setname_np(::pthread_self(), buffer);
 #else
 #error "unknown platform"
+#endif
+	}
+
+	std::filesystem::path PlatformUtils::GetExecutablePath()
+	{
+#if defined(BS_PLATFORM_WINDOWS)
+		wchar_t buffer[4096];
+		const DWORD length = ::GetModuleFileNameW(nullptr, buffer, static_cast<DWORD>(std::size(buffer)));
+		if (length == 0 || length >= std::size(buffer)) return {};
+		return std::filesystem::path(buffer);
+#elif defined(BS_PLATFORM_MACOS)
+		char buffer[4096];
+		uint32_t bufferSize = static_cast<uint32_t>(std::size(buffer));
+		if (_NSGetExecutablePath(buffer, &bufferSize) != 0) return {};
+		return std::filesystem::absolute(std::filesystem::path(buffer));
+#else
+		char buffer[4096];
+		const ssize_t length = ::readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
+		if (length <= 0) return {};
+		buffer[length] = '\0';
+		return std::filesystem::path(buffer);
+#endif
+	}
+
+	std::filesystem::path PlatformUtils::GetExecutableDirectory()
+	{
+		const std::filesystem::path executable = GetExecutablePath();
+		if (executable.empty()) return {};
+		return executable.parent_path();
+	}
+
+	bool PlatformUtils::IsDebuggerAttached()
+	{
+#if defined(BS_PLATFORM_WINDOWS)
+		return ::IsDebuggerPresent() != 0;
+#elif defined(BS_PLATFORM_MACOS)
+		// P_TRACED via sysctl KERN_PROC, as 03 section 3.14 specifies.
+		int name[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, ::getpid() };
+		struct kinfo_proc info;
+		std::size_t infoSize = sizeof(info);
+		if (::sysctl(name, 4, &info, &infoSize, nullptr, 0) != 0) return false;
+		return (info.kp_proc.p_flag & P_TRACED) != 0;
+#else
+		// Linux: a non-zero TracerPid in /proc/self/status.
+		std::FILE* file = std::fopen("/proc/self/status", "r");
+		if (file == nullptr) return false;
+		char line[256];
+		unsigned int tracerPid = 0;
+		while (std::fgets(line, sizeof(line), file) != nullptr)
+		{
+			if (std::sscanf(line, "TracerPid: %u", &tracerPid) == 1) break;
+		}
+		std::fclose(file);
+		return tracerPid != 0;
 #endif
 	}
 
