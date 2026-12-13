@@ -20,6 +20,8 @@ add_library(Basalt STATIC
 	Source/Basalt/Core/Assert.cpp
 	Source/Basalt/Core/Clock.cpp
 	Source/Basalt/Core/CommandLine.cpp
+	Source/Basalt/Core/Input.cpp
+	Source/Basalt/Core/KeyCodes.cpp
 	Source/Basalt/Core/Log.cpp
 	Source/Basalt/Core/Time.cpp
 	Source/Basalt/Core/UUID.cpp

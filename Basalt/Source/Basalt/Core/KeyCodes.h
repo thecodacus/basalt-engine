@@ -10,6 +10,8 @@
 #include "Basalt/Core/Base.h"
 
 #include <cstdint>
+#include <optional>
+#include <string_view>
 
 namespace Basalt
 {
@@ -206,4 +208,19 @@ namespace Basalt
 		NumLock = BIT(5),
 	};
 	BS_DEFINE_ENUM_FLAG_OPERATORS(KeyModifiers)
+
+	// The name conversions (03 section 3.6.2): the names used in JSON, Lua
+	// and RPC are the enumerator names; FromString is a case-sensitive exact
+	// match.
+	std::string_view KeyCodeToString(KeyCode key);
+	std::optional<KeyCode> KeyCodeFromString(std::string_view name);
+
+	std::string_view MouseButtonToString(MouseButton button);
+	std::optional<MouseButton> MouseButtonFromString(std::string_view name);
+
+	std::string_view GamepadButtonToString(GamepadButton button);
+	std::optional<GamepadButton> GamepadButtonFromString(std::string_view name);
+
+	std::string_view GamepadAxisToString(GamepadAxis axis);
+	std::optional<GamepadAxis> GamepadAxisFromString(std::string_view name);
 }

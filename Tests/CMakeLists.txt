@@ -7,6 +7,7 @@ add_executable(BasaltTests
 	Basalt/Core/ApplicationTests.cpp
 	Basalt/Core/CommandLineTests.cpp
 	Basalt/Core/EventTests.cpp
+	Basalt/Core/InputTests.cpp
 	Basalt/Core/LogTests.cpp
 	Basalt/Core/ResultTests.cpp
 	Basalt/Core/UUIDTests.cpp

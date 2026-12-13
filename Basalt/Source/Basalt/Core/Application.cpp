@@ -7,6 +7,7 @@
 
 #include "Basalt/Core/Events/EventDispatcher.h"
 #include "Basalt/Core/Events/WindowEvents.h"
+#include "Basalt/Core/Input.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/Time.h"
 #include "Basalt/Core/Version.h"
@@ -119,7 +120,13 @@ namespace Basalt
 			// OnEvent, which dispatches them top-down through the layers.
 			m_Window->PollEvents();
 
-			// Step 4: input snapshot. NOTE (M1.7).
+			// Step 4: input snapshot (01 section 1.6.3). The runtime's input
+			// viewport is the full framebuffer and focus follows the window;
+			// NOTE (M10): the editor sets the game view's image rect.
+			Input::SetViewport(glm::vec2(0.0f),
+				glm::vec2(static_cast<float>(m_Window->GetFramebufferWidth()), static_cast<float>(m_Window->GetFramebufferHeight())),
+				m_Window->IsFocused());
+			Input::BeginFrame();
 
 			// Step 5: drain cross-thread work in submission order.
 			ExecuteMainThreadQueue();
@@ -284,6 +291,9 @@ namespace Basalt
 
 	void Application::OnEvent(Event& event)
 	{
+		// Window events feed the input collector (03 section 3.6.3).
+		Input::OnEvent(event);
+
 		EventDispatcher dispatcher(event);
 
 		dispatcher.Dispatch<WindowCloseEvent>(

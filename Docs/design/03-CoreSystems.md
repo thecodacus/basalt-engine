@@ -608,6 +608,7 @@ Gamepad conventions:
 | Function | Signature | Behaviour |
 |---|---|---|
 | `BeginFrame` | `void BeginFrame()` | frame step 4: turns the collected events into the frame's snapshot (rules below) |
+| `OnEvent` | `void OnEvent(const Event& event)` | feeds one window event into the collector; called by `Application::OnEvent` (03 section 3.6.3 collection rule) |
 | `SetActions` | `void SetActions(std::vector<InputAction> actions)` | replaces all actions (from `ProjectSettings`) |
 | `SetViewport` | `void SetViewport(const glm::vec2& topLeft, const glm::vec2& size, bool gameHasFocus)` | input viewport in framebuffer pixels, and focus gating |
 | `Inject` | `void Inject(const InjectedEvent& event)` | RPC/test input (§3.6.5); applied at the next `BeginFrame` |
