@@ -78,13 +78,13 @@ set(CMAKE_MAP_IMPORTED_CONFIG_DIST "Release;RelWithDebInfo;" CACHE STRING "" FOR
 
 # 9. Sanitizers.
 if(BS_ENABLE_SANITIZERS)
-	if(MSVC OR CMAKE_BUILD_TYPE NOT STREQUAL "Debug")
+	if(MSVC OR NOT "${CMAKE_BUILD_TYPE}" STREQUAL "Debug")
 		message(FATAL_ERROR "BS_ENABLE_SANITIZERS requires Linux/macOS and CMAKE_BUILD_TYPE=Debug")
 	endif()
 	add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined)
 	add_link_options(-fsanitize=address,undefined)
 elseif(BS_ENABLE_TSAN)
-	if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR NOT UNIX OR CMAKE_BUILD_TYPE NOT STREQUAL "Debug")
+	if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR NOT UNIX OR NOT "${CMAKE_BUILD_TYPE}" STREQUAL "Debug")
 		message(FATAL_ERROR "BS_ENABLE_TSAN requires Clang on Linux and CMAKE_BUILD_TYPE=Debug")
 	endif()
 	add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)

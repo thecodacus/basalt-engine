@@ -31,7 +31,7 @@ This chapter is the build contract. A developer who follows it exactly gets a tr
 │   │       │                  # Timestep, Timer, ThreadPool, Events/, Input, Window, CommandLine,
 │   │       │                  # LinearAllocator, Math
 │   │       ├── Platform/      # GlfwWindow, HeadlessWindow, FileWatcher, PlatformUtils, CrashHandler
-│   │       ├── FileSystem/    # FileSystem, VirtualFileSystem, PakArchive
+│   │       ├── FileSystem/    # FileSystem, VirtualFileSystem, PakArchive, PakWriter
 │   │       ├── Reflection/    # FieldDescriptor, ComponentDescriptor, ComponentRegistry, ReflectionMacros
 │   │       ├── Serialization/ # JsonUtils, JsonMigrations, BinaryStream, SceneSerializer
 │   │       ├── Asset/         # AssetHandle, AssetMetadata, AssetManagerBase, RuntimeAssetManager,
@@ -61,7 +61,7 @@ This chapter is the build contract. A developer who follows it exactly gets a tr
 │           ├── AssetPipeline/ # EditorAssetManager, Importers/, Cooker, DerivedDataCache
 │           ├── Gizmos/        # ImGuizmo integration, picking pass, outline pass
 │           ├── Testing/       # Lua test runner, coverage tracking
-│           └── Export/        # Exporter, PakWriter, platform packagers
+│           └── Export/        # Exporter, platform packagers
 ├── Runtime/
 │   ├── CMakeLists.txt
 │   ├── Resources/             # Runtime.rc, DefaultIcon.ico (Windows resources)

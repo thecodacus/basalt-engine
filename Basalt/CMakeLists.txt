@@ -29,6 +29,8 @@ add_library(Basalt STATIC
 	Source/Basalt/Core/UUID.cpp
 	Source/Basalt/Core/Window.cpp
 	Source/Basalt/FileSystem/FileSystem.cpp
+	Source/Basalt/FileSystem/PakArchive.cpp
+	Source/Basalt/FileSystem/PakWriter.cpp
 	Source/Basalt/FileSystem/VirtualFileSystem.cpp
 	Source/Basalt/Platform/GlfwWindow.cpp
 	Source/Basalt/Platform/HeadlessWindow.cpp

@@ -254,7 +254,7 @@ Each row is one doctest test case. The suite is in brackets after the name. Colu
 | `FileSystem: vfs resolves mount points` [Unit] | `assets://`, `engine://` and `user://` mounted on temp directories | `assets://A/b.png`, `engine://Meshes/Cube`, `user://Storage.json` and `foo://x` are resolved | the first three map into their roots; the unknown scheme returns an error |
 | `FileSystem: vfs rejects escaping paths` [Unit] | the same mounts | `assets://../secret` and an absolute path are resolved | both return `ErrorCode::InvalidArgument` |
 | `FileSystem: pak round-trip` [Unit] | 50 random blobs from 0 B to 4 MB | they are written to a pak and read back by handle and by path | every blob is byte-identical |
-| `FileSystem: pak detects corruption` [Unit] | a valid pak with one entry byte flipped | that entry is read | the read returns `ErrorCode::ChecksumMismatch` and logs exactly one `Asset` error (expected) |
+| `FileSystem: pak detects corruption` [Unit] | a valid pak with one entry byte flipped | that entry is read | the read returns `ErrorCode::CorruptAsset` and logs exactly one `Asset` error (expected) |
 | `FileSystem: pak output is deterministic` [Unit] | a set of entries | the pak is written twice, with the entries in shuffled order the second time | the two files are byte-identical |
 | `FileSystem: watcher debounces changes` [Unit] | a file watcher on a `FakeClock` | a file is written 3 times within 100 ms; files under `.tmp`, `Cache/` and `.basalt/` change; the clock advances | exactly one change set is reported, 300 ms after the last write, and it contains none of the ignored paths |
 

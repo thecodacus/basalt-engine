@@ -5,9 +5,6 @@
 // during startup, project open and close, while no worker reads the VFS. After
 // mounting, all read functions are thread-safe. Every virtualPath parameter is
 // a std::string_view and lookups are case-sensitive on every platform.
-//
-// NOTE (M1.11): MountPak and the pak branch of OpenRead arrive with
-// PakArchive; until then every mount is a directory mount.
 
 #pragma once
 
@@ -24,6 +21,8 @@
 
 namespace Basalt
 {
+	class PakArchive;
+
 	// The seek origin for IFileReader::Seek (03 section 3.8.3).
 	enum class SeekOrigin : uint8_t
 	{
@@ -60,6 +59,10 @@ namespace Basalt
 		// scheme gives AlreadyExists.
 		Result<void> MountDirectory(std::string_view scheme, const std::filesystem::path& root, bool writable);
 
+		// Maps `<scheme>://` to a pak; pak mounts are read-only (03 section
+		// 3.8.3). The VFS holds the pak for as long as it is mounted.
+		Result<void> MountPak(std::string_view scheme, Ref<PakArchive> pak);
+
 		void Unmount(std::string_view scheme);
 
 		bool IsMounted(std::string_view scheme) const;
@@ -93,18 +96,21 @@ namespace Basalt
 	private:
 		struct MountPoint
 		{
-			std::filesystem::path Root;
-			bool Writable = false;
+			std::filesystem::path Root;    // directory mounts only
+			Ref<PakArchive> Pak = nullptr; // pak mounts; never null there
+			bool Writable = false;         // pak mounts are always read-only
 		};
 
-		// A validated virtual path split into its mount and disk path. The
-		// pointer stays valid while the mount table is unchanged, which holds
-		// for every read (mounts are main-thread only, at startup).
+		// A validated virtual path split into its mount and, for directory
+		// mounts, the disk path. The pointer stays valid while the mount table
+		// is unchanged, which holds for every read (mounts are main-thread
+		// only, at startup).
 		struct ResolvedPath
 		{
 			const MountPoint* Point = nullptr;
 			std::string Scheme;
-			std::filesystem::path DiskPath;
+			std::filesystem::path DiskPath; // directory mounts only
+			std::string_view Relative;      // the part after `<scheme>://`, into the caller's string
 		};
 
 		// Validates and resolves a virtual path to a mount and disk path.
