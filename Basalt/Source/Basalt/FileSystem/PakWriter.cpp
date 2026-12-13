@@ -121,8 +121,9 @@ namespace Basalt
 			sorted.push_back(&input);
 		std::sort(sorted.begin(), sorted.end(), [](const PakInput* lhs, const PakInput* rhs) { return lhs->Handle < rhs->Handle; });
 
-		const bool hasDuplicateHandle = std::adjacent_find(sorted.begin(), sorted.end(), [](const PakInput* lhs, const PakInput* rhs)
-											{ return lhs->Handle == rhs->Handle; }) != sorted.end();
+		[[maybe_unused]] const bool hasDuplicateHandle =
+			std::adjacent_find(sorted.begin(), sorted.end(),
+				[](const PakInput* lhs, const PakInput* rhs) { return lhs->Handle == rhs->Handle; }) != sorted.end();
 		BS_CORE_ASSERT(!hasDuplicateHandle, "Duplicate handles in pak input");
 
 		// The atomic-write temp file, a sibling of the target (04 section

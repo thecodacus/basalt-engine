@@ -16,6 +16,7 @@ add_executable(BasaltTests
 	Basalt/Core/UUIDTests.cpp
 	Basalt/FileSystem/FileSystemTests.cpp
 	Basalt/FileSystem/PakArchiveTests.cpp
+	Basalt/Platform/FileWatcherTests.cpp
 	Basalt/Platform/HeadlessWindowTests.cpp
 	Basalt/Testing/DeathTests.cpp
 	Common/EngineTestArgs.cpp

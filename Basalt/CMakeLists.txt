@@ -32,6 +32,7 @@ add_library(Basalt STATIC
 	Source/Basalt/FileSystem/PakArchive.cpp
 	Source/Basalt/FileSystem/PakWriter.cpp
 	Source/Basalt/FileSystem/VirtualFileSystem.cpp
+	Source/Basalt/Platform/FileWatcher.cpp
 	Source/Basalt/Platform/GlfwWindow.cpp
 	Source/Basalt/Platform/HeadlessWindow.cpp
 	Source/Basalt/Platform/PlatformUtils.cpp)
