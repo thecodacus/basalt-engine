@@ -57,4 +57,47 @@ TEST_SUITE("Gpu")
 
 		device->WaitIdle();
 	}
+
+	// The windowed path: a surface and swapchain are created and frames acquire,
+	// render and present (06-Renderer.md sections 6.2.6 and 6.2.7). It needs a
+	// display server. On a headless runner GLFW cannot initialise, Window::Create
+	// reports that as an error and the test completes without exercising the path;
+	// a window created on a reachable display that still fails is an unexpected
+	// log that TestEnvironment turns into a failure. The resize behaviour stays a
+	// manual check on each OS (16-ImplementationPlan.md M2.2).
+	TEST_CASE("Renderer: windowed device creation and swapchain")
+	{
+		Basalt::Testing::TestEnvironment env;
+
+		Basalt::WindowSpecification windowSpec;
+		windowSpec.Title = "GraphicsDeviceWindowedTest";
+		windowSpec.Width = 640;
+		windowSpec.Height = 480;
+		Basalt::Result<Basalt::Scope<Basalt::Window>> windowResult = Basalt::Window::Create(windowSpec, false);
+		if (!windowResult.IsOk()) return; // No display server reachable; nothing to test.
+		Basalt::Scope<Basalt::Window> window = std::move(windowResult).GetValue();
+
+		Basalt::GraphicsDeviceSpecification deviceSpec;
+		deviceSpec.EnableValidation = true;
+
+		Basalt::Result<Basalt::Scope<Basalt::GraphicsDevice>> deviceResult = Basalt::GraphicsDevice::Create(*window, deviceSpec);
+		REQUIRE(deviceResult.IsOk());
+		Basalt::Scope<Basalt::GraphicsDevice> device = std::move(deviceResult).GetValue();
+
+		CHECK_FALSE(device->IsHeadless());
+
+		for (int frame = 0; frame < 10; ++frame)
+		{
+			REQUIRE(device->BeginFrame());
+			CHECK(device->GetBackbuffer() != nullptr);
+			CHECK(device->GetBackbufferFramebuffer() != nullptr);
+			device->EndFrame();
+			device->Present();
+		}
+		CHECK(device->GetFrameIndex() == 10);
+		CHECK(device->GetBackbufferWidth() > 0);
+		CHECK(device->GetBackbufferHeight() > 0);
+
+		device->WaitIdle();
+	}
 }

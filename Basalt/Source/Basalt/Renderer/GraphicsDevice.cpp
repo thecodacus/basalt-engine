@@ -19,6 +19,9 @@
 // exactly one translation unit defines the storage (06 section 6.2.2). The
 // storage macro is a statement, not a #define.
 #define VULKAN_HPP_DISPATCH_LOADER_DYNAMIC 1
+// GLFW declares glfwCreateWindowSurface only when it is told to pull in the
+// Vulkan headers (glfw3.h includes vulkan/vulkan.h under this define).
+#define GLFW_INCLUDE_VULKAN 1
 
 #include <GLFW/glfw3.h>
 #include <nvrhi/nvrhi.h>
@@ -30,6 +33,7 @@ VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 
 #include <array>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -183,6 +187,36 @@ namespace Basalt
 			return false;
 		}
 
+		// Maps an nvrhi format to its VkFormat for the swapchain surface format
+		// (06 section 6.2.6).
+		vk::Format NvrhiFormatToVulkan(nvrhi::Format format)
+		{
+			switch (format)
+			{
+				case nvrhi::Format::BGRA8_UNORM:
+					return vk::Format::eB8G8R8A8Unorm;
+				case nvrhi::Format::RGBA8_UNORM:
+					return vk::Format::eR8G8B8A8Unorm;
+				default:
+					return vk::Format::eUndefined;
+			}
+		}
+
+		// True when `name` is among the physical device's extensions.
+		bool HasDeviceExtension(vk::PhysicalDevice device, const char* name)
+		{
+			uint32_t count = 0;
+			vk::Result result = device.enumerateDeviceExtensionProperties(nullptr, &count, nullptr);
+			if (result != vk::Result::eSuccess) return false;
+			std::vector<vk::ExtensionProperties> extensions(count);
+			(void)device.enumerateDeviceExtensionProperties(nullptr, &count, extensions.data());
+			for (const vk::ExtensionProperties& extension : extensions)
+			{
+				if (std::strcmp(extension.extensionName.data(), name) == 0) return true;
+			}
+			return false;
+		}
+
 		// Creates the debug messenger when validation is on (06 section 6.2.9).
 		Result<vk::DebugUtilsMessengerEXT> CreateDebugMessenger(vk::Instance instance)
 		{
@@ -238,6 +272,219 @@ namespace Basalt
 		uint32_t BackbufferWidth = 0;
 		uint32_t BackbufferHeight = 0;
 
+		// The windowed swapchain (06 section 6.2.6). Headless leaves these empty.
+		// NOTE (M2.2): verified under Xvfb — surface and swapchain creation, acquire and
+		// present of empty frames, and the UNDEFINED->PRESENT_SRC barrier, run with no
+		// validation errors. The M2.2 acceptance check (resize for 30 s under a real
+		// window manager with no validation errors or crashes) and the real-hardware
+		// VSync/present behaviour remain manual checks on each OS (16-ImplementationPlan).
+		vk::SurfaceKHR Surface;
+		vk::SwapchainKHR Swapchain;
+		std::vector<vk::Image> SwapchainImages;
+		std::vector<nvrhi::TextureHandle> SwapchainTextures;
+		std::vector<nvrhi::FramebufferHandle> SwapchainFramebuffers;
+		std::vector<vk::Semaphore> AcquireSemaphores;
+		std::vector<vk::Semaphore> PresentSemaphores;
+		nvrhi::Format SwapchainFormat = nvrhi::Format::RGBA8_UNORM;
+		uint32_t SwapchainWidth = 0;
+		uint32_t SwapchainHeight = 0;
+		uint32_t CurrentImageIndex = 0;
+		uint32_t CurrentAcquireSemaphore = 0;
+		bool SwapchainRecreatePending = false;
+		// The VSync state the swapchain was created with; a change recreates it
+		// (06 section 6.2.6).
+		bool VSyncAtCreation = true;
+
+		// Picks the surface format (06 section 6.2.6): B8G8R8A8_UNORM with
+		// SRGB_NONLINEAR, else R8G8B8A8_UNORM with SRGB_NONLINEAR, else the first
+		// 8-bit UNORM format. _SRGB surface formats are never used (06 6.10.5).
+		Result<nvrhi::Format> ChooseSurfaceFormat()
+		{
+			std::vector<vk::SurfaceFormatKHR> formats = PhysicalDevice.getSurfaceFormatsKHR(Surface);
+			if (formats.empty()) return MakeError(ErrorCode::GraphicsUnavailable, "The surface reports no formats");
+
+			auto matches = [&formats](vk::Format fmt, vk::ColorSpaceKHR colorSpace)
+			{
+				for (const vk::SurfaceFormatKHR& available : formats)
+					if (available.format == fmt && available.colorSpace == colorSpace) return true;
+				return false;
+			};
+			if (matches(vk::Format::eB8G8R8A8Unorm, vk::ColorSpaceKHR::eSrgbNonlinear)) return nvrhi::Format::BGRA8_UNORM;
+			if (matches(vk::Format::eR8G8B8A8Unorm, vk::ColorSpaceKHR::eSrgbNonlinear)) return nvrhi::Format::RGBA8_UNORM;
+			for (const vk::SurfaceFormatKHR& available : formats)
+			{
+				const bool is8BitUnorm = available.format == vk::Format::eB8G8R8A8Unorm || available.format == vk::Format::eR8G8B8A8Unorm;
+				if (is8BitUnorm)
+					return available.format == vk::Format::eB8G8R8A8Unorm ? nvrhi::Format::BGRA8_UNORM : nvrhi::Format::RGBA8_UNORM;
+			}
+			return MakeError(ErrorCode::GraphicsUnavailable, "No UNORM swapchain format available");
+		}
+
+		// Picks the present mode (06 section 6.2.6): FIFO with VSync on; otherwise
+		// MAILBOX, else IMMEDIATE, else FIFO.
+		vk::PresentModeKHR ChoosePresentMode()
+		{
+			std::vector<vk::PresentModeKHR> modes = PhysicalDevice.getSurfacePresentModesKHR(Surface);
+			auto has = [&modes](vk::PresentModeKHR mode)
+			{
+				for (const vk::PresentModeKHR& available : modes)
+					if (available == mode) return true;
+				return false;
+			};
+			if (WindowPtr->IsVSync() || !has(vk::PresentModeKHR::eMailbox)) return vk::PresentModeKHR::eFifo;
+			if (has(vk::PresentModeKHR::eImmediate)) return vk::PresentModeKHR::eImmediate;
+			return vk::PresentModeKHR::eFifo;
+		}
+
+		// Creates the Vulkan surface from the GLFW window (06 section 6.2.6).
+		Result<void> CreateSurfaceImpl()
+		{
+			GLFWwindow* glfwWindow = static_cast<GLFWwindow*>(WindowPtr->GetNativeWindow());
+			VkSurfaceKHR surface = VK_NULL_HANDLE;
+			const VkResult result = glfwCreateWindowSurface(static_cast<VkInstance>(Instance), glfwWindow, nullptr, &surface);
+			if (result != VK_SUCCESS) return VkError(static_cast<vk::Result>(result), "glfwCreateWindowSurface");
+			Surface = vk::SurfaceKHR(surface);
+			return {};
+		}
+
+		// Releases the NVRHI image handles, framebuffers and per-image present
+		// semaphores; the VkSwapchainKHR and its images are destroyed separately
+		// (06 section 6.2.6 recreation step 2).
+		void ReleaseSwapchainResources()
+		{
+			SwapchainTextures.clear();
+			SwapchainFramebuffers.clear();
+			for (vk::Semaphore semaphore : PresentSemaphores)
+				VkDevice.destroySemaphore(semaphore);
+			PresentSemaphores.clear();
+		}
+
+		// Creates the swapchain, wraps its images and creates the semaphores
+		// (06 section 6.2.6). OldSwapchain, when non-null, is the swapchain being
+		// replaced; it stays valid until the caller destroys it.
+		Result<void> CreateSwapchain(vk::SwapchainKHR oldSwapchain)
+		{
+			const vk::SurfaceCapabilitiesKHR capabilities = PhysicalDevice.getSurfaceCapabilitiesKHR(Surface);
+
+			uint32_t imageCount = capabilities.minImageCount + 1;
+			if (capabilities.maxImageCount > 0 && imageCount > capabilities.maxImageCount) imageCount = capabilities.maxImageCount;
+			if (imageCount < 3) imageCount = 3;
+
+			uint32_t width = WindowPtr->GetFramebufferWidth();
+			uint32_t height = WindowPtr->GetFramebufferHeight();
+			if (width < capabilities.minImageExtent.width) width = capabilities.minImageExtent.width;
+			if (height < capabilities.minImageExtent.height) height = capabilities.minImageExtent.height;
+			if (capabilities.maxImageExtent.width != std::numeric_limits<uint32_t>::max() && width > capabilities.maxImageExtent.width)
+				width = capabilities.maxImageExtent.width;
+			if (capabilities.maxImageExtent.height != std::numeric_limits<uint32_t>::max() && height > capabilities.maxImageExtent.height)
+				height = capabilities.maxImageExtent.height;
+
+			// Use the format ChooseSurfaceFormat picked, not whichever the surface
+			// reports first, so the _SRGB-never-used rule (06 6.10.5) holds.
+			const Result<nvrhi::Format> chosenFormat = ChooseSurfaceFormat();
+			if (!chosenFormat.IsOk()) return MakeError(chosenFormat.GetError().Code, "{}", chosenFormat.GetError().Message);
+			const vk::Format surfaceFormat = NvrhiFormatToVulkan(chosenFormat.GetValue());
+			const vk::ColorSpaceKHR surfaceColorSpace = vk::ColorSpaceKHR::eSrgbNonlinear;
+			const vk::PresentModeKHR presentMode = ChoosePresentMode();
+
+			vk::SwapchainCreateInfoKHR createInfo{};
+			createInfo.setSurface(Surface);
+			createInfo.setMinImageCount(imageCount);
+			createInfo.setImageFormat(surfaceFormat);
+			createInfo.setImageColorSpace(surfaceColorSpace);
+			createInfo.setImageExtent(vk::Extent2D{ width, height });
+			createInfo.setImageArrayLayers(1);
+			createInfo.setImageUsage(vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferDst);
+			createInfo.setImageSharingMode(vk::SharingMode::eExclusive);
+			createInfo.setPreTransform(capabilities.currentTransform);
+			createInfo.setCompositeAlpha(vk::CompositeAlphaFlagBitsKHR::eOpaque);
+			createInfo.setPresentMode(presentMode);
+			createInfo.setClipped(VK_TRUE);
+			createInfo.setOldSwapchain(oldSwapchain);
+
+			const vk::Result result = VkDevice.createSwapchainKHR(&createInfo, nullptr, &Swapchain);
+			if (result != vk::Result::eSuccess) return VkError(result, "vkCreateSwapchainKHR");
+
+			uint32_t actualImageCount = 0;
+			const vk::Result countResult = VkDevice.getSwapchainImagesKHR(Swapchain, &actualImageCount, nullptr);
+			if (countResult != vk::Result::eSuccess) return VkError(countResult, "vkGetSwapchainImagesKHR");
+			SwapchainImages.resize(actualImageCount);
+			const vk::Result imagesResult = VkDevice.getSwapchainImagesKHR(Swapchain, &actualImageCount, SwapchainImages.data());
+			if (imagesResult != vk::Result::eSuccess) return VkError(imagesResult, "vkGetSwapchainImagesKHR");
+
+			// Map the surface format back to nvrhi for the wrapped images.
+			SwapchainFormat = surfaceFormat == vk::Format::eB8G8R8A8Unorm ? nvrhi::Format::BGRA8_UNORM : nvrhi::Format::RGBA8_UNORM;
+			SwapchainWidth = width;
+			SwapchainHeight = height;
+			VSyncAtCreation = WindowPtr->IsVSync();
+
+			SwapchainTextures.resize(actualImageCount);
+			SwapchainFramebuffers.resize(actualImageCount);
+			for (uint32_t i = 0; i < actualImageCount; ++i)
+			{
+				nvrhi::TextureDesc textureDesc;
+				textureDesc.width = width;
+				textureDesc.height = height;
+				textureDesc.format = SwapchainFormat;
+				textureDesc.isShaderResource = false;
+				textureDesc.isRenderTarget = true;
+				textureDesc.debugName = "Swapchain image";
+				const nvrhi::Object imageObject(static_cast<void*>(static_cast<VkImage>(SwapchainImages[i])));
+				SwapchainTextures[i] = Device->createHandleForNativeTexture(nvrhi::ObjectTypes::VK_Image, imageObject, textureDesc);
+
+				nvrhi::FramebufferDesc framebufferDesc;
+				framebufferDesc.addColorAttachment(SwapchainTextures[i].Get());
+				SwapchainFramebuffers[i] = Device->createFramebuffer(framebufferDesc);
+			}
+
+			// The per-image present semaphores (06 section 6.2.7).
+			vk::SemaphoreCreateInfo semaphoreCreateInfo{};
+			PresentSemaphores.resize(actualImageCount);
+			for (uint32_t i = 0; i < actualImageCount; ++i)
+			{
+				const vk::Result semaphoreResult = VkDevice.createSemaphore(&semaphoreCreateInfo, nullptr, &PresentSemaphores[i]);
+				if (semaphoreResult != vk::Result::eSuccess) return VkError(semaphoreResult, "vkCreateSemaphore");
+			}
+			return {};
+		}
+
+		// Destroys the swapchain and its images; the NVRHI wrappers must already
+		// be released (06 section 6.2.6 recreation step 4).
+		void DestroySwapchain()
+		{
+			if (Swapchain)
+			{
+				VkDevice.destroySwapchainKHR(Swapchain);
+				Swapchain = vk::SwapchainKHR();
+			}
+			SwapchainImages.clear();
+		}
+
+		// Rebuilds the swapchain after a resize, VSync change or out-of-date
+		// (06 section 6.2.6): idle, release, create with oldSwapchain, destroy the
+		// old one.
+		Result<void> RecreateSwapchain()
+		{
+			Device->waitForIdle();
+			ReleaseSwapchainResources();
+			const vk::SwapchainKHR oldSwapchain = Swapchain;
+			Result<void> created = CreateSwapchain(oldSwapchain);
+			if (!created.IsOk()) return created;
+			if (oldSwapchain) VkDevice.destroySwapchainKHR(oldSwapchain);
+			SwapchainRecreatePending = false;
+			return {};
+		}
+
+		// True when the swapchain must be rebuilt: a recreation is pending, the
+		// VSync state changed, or the framebuffer size differs from the extent
+		// (06 section 6.2.6).
+		bool SwapchainNeedsRecreate() const
+		{
+			if (SwapchainRecreatePending) return true;
+			if (WindowPtr->IsVSync() != VSyncAtCreation) return true;
+			return WindowPtr->GetFramebufferWidth() != SwapchainWidth || WindowPtr->GetFramebufferHeight() != SwapchainHeight;
+		}
+
 		// (Re)creates the headless backbuffer when the window size changed
 		// (06 section 6.2.8).
 		void RecreateHeadlessBackbuffer()
@@ -278,9 +525,21 @@ namespace Basalt
 		{
 			m_Impl->Device->waitForIdle();
 			m_Impl->Device->runGarbageCollection();
-			// The backbuffer and the NVRHI device are released with m_Impl; the
-			// VkDevice, messenger and VkInstance follow in reverse declaration
-			// order (06 section 6.1.7).
+			// The windowed swapchain is torn down before the VkDevice and instance
+			// die: release the NVRHI image handles, destroy the swapchain (and its
+			// images), the per-image present semaphores and the surface (06 section
+			// 6.2.6). The headless backbuffer and the NVRHI device are released with
+			// m_Impl; the VkDevice, messenger and VkInstance follow in reverse
+			// declaration order (06 section 6.1.7).
+			if (!m_Impl->Headless)
+			{
+				m_Impl->ReleaseSwapchainResources();
+				m_Impl->DestroySwapchain();
+				for (vk::Semaphore acquire : m_Impl->AcquireSemaphores)
+					m_Impl->VkDevice.destroySemaphore(acquire);
+				m_Impl->AcquireSemaphores.clear();
+				if (m_Impl->Surface) m_Impl->Instance.destroySurfaceKHR(m_Impl->Surface, nullptr);
+			}
 		}
 	}
 
@@ -543,8 +802,36 @@ namespace Basalt
 		for (uint32_t i = 0; i < FramesInFlight; ++i)
 			d.FrameFence[i] = d.Device->createEventQuery();
 
-		// The headless backbuffer (06 section 6.2.8).
-		if (d.Headless) d.RecreateHeadlessBackbuffer();
+		if (d.Headless)
+		{
+			// The headless backbuffer (06 section 6.2.8).
+			d.RecreateHeadlessBackbuffer();
+		}
+		else
+		{
+			// The windowed path: the surface, the swapchain and the acquire
+			// semaphores (06 sections 6.2.6 and 6.2.7).
+			const Result<void> surfaceResult = d.CreateSurfaceImpl();
+			if (!surfaceResult.IsOk()) return MakeError(surfaceResult.GetError().Code, "{}", surfaceResult.GetError().Message);
+
+			if (!HasDeviceExtension(chosen, VK_KHR_SWAPCHAIN_EXTENSION_NAME))
+				return MakeError(ErrorCode::GraphicsUnavailable, "The chosen device does not support VK_KHR_swapchain");
+
+			const Result<void> swapchainResult = d.CreateSwapchain(vk::SwapchainKHR());
+			if (!swapchainResult.IsOk()) return MakeError(swapchainResult.GetError().Code, "{}", swapchainResult.GetError().Message);
+
+			// One acquire semaphore per image plus one, used round-robin (06 section
+			// 6.2.7). The count depends on the swapchain, so it is created after it.
+			const vk::SemaphoreCreateInfo acquireSemaphoreCreateInfo{};
+			const uint32_t acquireSemaphoreCount = static_cast<uint32_t>(d.SwapchainImages.size()) + 1;
+			d.AcquireSemaphores.resize(acquireSemaphoreCount);
+			for (uint32_t i = 0; i < acquireSemaphoreCount; ++i)
+			{
+				const vk::Result semaphoreResult =
+					d.VkDevice.createSemaphore(&acquireSemaphoreCreateInfo, nullptr, &d.AcquireSemaphores[i]);
+				if (semaphoreResult != vk::Result::eSuccess) return VkError(semaphoreResult, "vkCreateSemaphore");
+			}
+		}
 
 		return CreateScope<GraphicsDevice>(std::move(impl));
 	}
@@ -563,7 +850,41 @@ namespace Basalt
 		d.Device->waitEventQuery(d.FrameFence[slot].Get());
 		d.Device->runGarbageCollection();
 		if (d.FrameBeginCallback) d.FrameBeginCallback(slot);
-		if (d.Headless) d.RecreateHeadlessBackbuffer();
+		if (d.Headless)
+		{
+			d.RecreateHeadlessBackbuffer();
+		}
+		else
+		{
+			// Recreate the swapchain on a pending recreation, a VSync change or a
+			// framebuffer size change (06 section 6.2.7 step 6).
+			if (d.SwapchainNeedsRecreate())
+			{
+				const Result<void> recreated = d.RecreateSwapchain();
+				if (!recreated.IsOk()) return false;
+			}
+
+			// Acquire the next image (06 section 6.2.7 step 7). An out-of-date
+			// swapchain is recreated and the acquire retried once.
+			const uint32_t acquireCount = static_cast<uint32_t>(d.AcquireSemaphores.size());
+			const uint32_t acquireIndex = d.FrameIndex % acquireCount;
+			d.CurrentAcquireSemaphore = acquireIndex;
+			vk::Result acquireResult = d.VkDevice.acquireNextImageKHR(
+				d.Swapchain, std::numeric_limits<uint64_t>::max(), d.AcquireSemaphores[acquireIndex], nullptr, &d.CurrentImageIndex);
+			if (acquireResult == vk::Result::eErrorOutOfDateKHR)
+			{
+				const Result<void> recreated = d.RecreateSwapchain();
+				if (!recreated.IsOk()) return false;
+				acquireResult = d.VkDevice.acquireNextImageKHR(
+					d.Swapchain, std::numeric_limits<uint64_t>::max(), d.AcquireSemaphores[acquireIndex], nullptr, &d.CurrentImageIndex);
+			}
+			if (acquireResult != vk::Result::eSuccess && acquireResult != vk::Result::eSuboptimalKHR) return false;
+
+			// The next submission waits for the acquired image (06 6.2.7 step 7).
+			nvrhi::vulkan::IDevice* vulkanDevice = static_cast<nvrhi::vulkan::IDevice*>(d.DeviceVk.Get());
+			vulkanDevice->queueWaitForSemaphore(
+				nvrhi::CommandQueue::Graphics, static_cast<VkSemaphore>(d.AcquireSemaphores[acquireIndex]), 0);
+		}
 		d.Device->resetEventQuery(d.FrameFence[slot].Get());
 		return true;
 	}
@@ -571,6 +892,44 @@ namespace Basalt
 	void GraphicsDevice::EndFrame()
 	{
 		Impl& d = *m_Impl;
+		if (!d.Headless)
+		{
+			// Signal the present semaphore, then execute an empty command list so
+			// the signal is attached to a submission after all of the frame's work
+			// (06 section 6.2.7 step 1).
+			nvrhi::vulkan::IDevice* vulkanDevice = static_cast<nvrhi::vulkan::IDevice*>(d.DeviceVk.Get());
+			vulkanDevice->queueSignalSemaphore(
+				nvrhi::CommandQueue::Graphics, static_cast<VkSemaphore>(d.PresentSemaphores[d.CurrentImageIndex]), 0);
+			// An empty command list is opened and closed so the submission carries
+			// the queued acquire wait and present signal after all of the frame's
+			// work (06 section 6.2.7 EndFrame step 1).
+			nvrhi::CommandListHandle commandList = d.Device->createCommandList();
+			commandList->open();
+
+			// NVRHI has no swapchain support, so it never transitions a swapchain
+			// image to VK_IMAGE_LAYOUT_PRESENT_SRC_KHR. The engine records that
+			// barrier into the command list's VkCommandBuffer itself, before the
+			// present signal, so vkQueuePresentKHR sees a presentable image.
+			if (d.CurrentImageIndex < d.SwapchainImages.size())
+			{
+				vk::CommandBuffer commandBuffer =
+					static_cast<vk::CommandBuffer>(commandList->getNativeObject(nvrhi::ObjectTypes::VK_CommandBuffer));
+				vk::ImageMemoryBarrier barrier{};
+				barrier.setSrcAccessMask(vk::AccessFlagBits::eNone);
+				barrier.setDstAccessMask(vk::AccessFlagBits::eMemoryRead);
+				barrier.setOldLayout(vk::ImageLayout::eUndefined);
+				barrier.setNewLayout(vk::ImageLayout::ePresentSrcKHR);
+				barrier.setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+				barrier.setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
+				barrier.setImage(d.SwapchainImages[d.CurrentImageIndex]);
+				barrier.setSubresourceRange(vk::ImageSubresourceRange(vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1));
+				commandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eAllCommands,
+					vk::DependencyFlags(), nullptr, nullptr, barrier);
+			}
+
+			commandList->close();
+			d.Device->executeCommandList(commandList);
+		}
 		// Signal the fence so the next BeginFrame on this slot waits for this
 		// frame's GPU work (06 section 6.2.7).
 		d.Device->setEventQuery(d.FrameFence[d.FrameIndex % FramesInFlight].Get(), nvrhi::CommandQueue::Graphics);
@@ -578,7 +937,21 @@ namespace Basalt
 
 	void GraphicsDevice::Present()
 	{
-		++m_Impl->FrameIndex;
+		Impl& d = *m_Impl;
+		if (!d.Headless)
+		{
+			vk::PresentInfoKHR presentInfo{};
+			presentInfo.setWaitSemaphoreCount(1);
+			presentInfo.setPWaitSemaphores(&d.PresentSemaphores[d.CurrentImageIndex]);
+			presentInfo.setSwapchainCount(1);
+			presentInfo.setPSwapchains(&d.Swapchain);
+			presentInfo.setPImageIndices(&d.CurrentImageIndex);
+			const vk::Result result = d.Queue.presentKHR(&presentInfo);
+			// An out-of-date or suboptimal present marks the swapchain for
+			// recreation at the next BeginFrame (06 section 6.2.7).
+			if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR) d.SwapchainRecreatePending = true;
+		}
+		++d.FrameIndex;
 	}
 
 	void GraphicsDevice::SetFrameBeginCallback(std::function<void(uint32_t)> callback)
@@ -598,27 +971,36 @@ namespace Basalt
 
 	nvrhi::ITexture* GraphicsDevice::GetBackbuffer() const
 	{
-		return m_Impl->Headless ? m_Impl->BackbufferTexture.Get() : nullptr;
+		const Impl& d = *m_Impl;
+		if (d.Headless) return d.BackbufferTexture.Get();
+		if (d.CurrentImageIndex < d.SwapchainTextures.size()) return d.SwapchainTextures[d.CurrentImageIndex].Get();
+		return nullptr;
 	}
 
 	nvrhi::IFramebuffer* GraphicsDevice::GetBackbufferFramebuffer() const
 	{
-		return m_Impl->Headless ? m_Impl->BackbufferFramebuffer.Get() : nullptr;
+		const Impl& d = *m_Impl;
+		if (d.Headless) return d.BackbufferFramebuffer.Get();
+		if (d.CurrentImageIndex < d.SwapchainFramebuffers.size()) return d.SwapchainFramebuffers[d.CurrentImageIndex].Get();
+		return nullptr;
 	}
 
 	nvrhi::Format GraphicsDevice::GetBackbufferFormat() const
 	{
-		return nvrhi::Format::RGBA8_UNORM;
+		const Impl& d = *m_Impl;
+		return d.Headless ? nvrhi::Format::RGBA8_UNORM : d.SwapchainFormat;
 	}
 
 	uint32_t GraphicsDevice::GetBackbufferWidth() const
 	{
-		return m_Impl->BackbufferWidth;
+		const Impl& d = *m_Impl;
+		return d.Headless ? d.BackbufferWidth : d.SwapchainWidth;
 	}
 
 	uint32_t GraphicsDevice::GetBackbufferHeight() const
 	{
-		return m_Impl->BackbufferHeight;
+		const Impl& d = *m_Impl;
+		return d.Headless ? d.BackbufferHeight : d.SwapchainHeight;
 	}
 
 	uint32_t GraphicsDevice::GetFrameIndex() const

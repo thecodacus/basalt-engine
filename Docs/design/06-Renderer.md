@@ -319,7 +319,7 @@ State:
 Rendering: layers record and execute their command lists (each `SceneRenderer` executes its own, §6.6.1; the editor's ImGui renderer executes last).
 
 `EndFrame()`:
-1. Windowed: `device->queueSignalSemaphore(Graphics, m_PresentSemaphores[imageIndex], 0)`, then execute an empty command list (`open()`, `close()`, `executeCommandList`), so the signal is attached to a submission after all of the frame's work.
+1. Windowed: `device->queueSignalSemaphore(Graphics, m_PresentSemaphores[imageIndex], 0)`. NVRHI has no swapchain support, so it never moves a swapchain image to `VK_IMAGE_LAYOUT_PRESENT_SRC_KHR`; `EndFrame` opens an empty command list, records a `vkCmdPipelineBarrier` that transitions the acquired image from `VK_IMAGE_LAYOUT_UNDEFINED` (the layout `acquireNextImageKHR` leaves it in) to `VK_IMAGE_LAYOUT_PRESENT_SRC_KHR` into the command list's `VkCommandBuffer` (`getNativeObject(VK_CommandBuffer)`), then `close()` and `executeCommandList`. The barrier and the present signal ride the same submission, after all of the frame's work, so the image is presentable when `Present()` runs.
 2. `device->setEventQuery(m_FrameFence[slot], nvrhi::CommandQueue::Graphics)`.
 
 `Present()`:

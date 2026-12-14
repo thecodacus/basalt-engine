@@ -78,11 +78,14 @@ namespace Basalt
 		// The validation-wrapped device when validation is on (06 section 6.2.5).
 		nvrhi::IDevice* GetDevice() const;
 
-		// The current swapchain image, or the headless backbuffer (06 sections
+		// The current swapchain image when windowed (the image acquired by the
+		// current frame's BeginFrame), or the headless backbuffer (06 sections
 		// 6.2.6 and 6.2.8).
 		nvrhi::ITexture* GetBackbuffer() const;
 		nvrhi::IFramebuffer* GetBackbufferFramebuffer() const;
+		// The swapchain surface format when windowed, RGBA8_UNORM headless.
 		nvrhi::Format GetBackbufferFormat() const;
+		// The swapchain extent when windowed, the backbuffer size headless.
 		uint32_t GetBackbufferWidth() const;
 		uint32_t GetBackbufferHeight() const;
 
