@@ -18,6 +18,9 @@ add_executable(BasaltTests
 	Basalt/FileSystem/PakArchiveTests.cpp
 	Basalt/Platform/FileWatcherTests.cpp
 	Basalt/Platform/HeadlessWindowTests.cpp
+	Basalt/Reflection/ReflectionTests.cpp
+	Basalt/Serialization/BinaryStreamTests.cpp
+	Basalt/Serialization/JsonMigrationsTests.cpp
 	Basalt/Testing/DeathTests.cpp
 	Common/EngineTestArgs.cpp
 	Common/FakeClock.cpp

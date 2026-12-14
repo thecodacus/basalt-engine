@@ -36,7 +36,11 @@ add_library(Basalt STATIC
 	Source/Basalt/Platform/FileWatcher.cpp
 	Source/Basalt/Platform/GlfwWindow.cpp
 	Source/Basalt/Platform/HeadlessWindow.cpp
-	Source/Basalt/Platform/PlatformUtils.cpp)
+	Source/Basalt/Platform/PlatformUtils.cpp
+	Source/Basalt/Reflection/ComponentRegistry.cpp
+	Source/Basalt/Reflection/FieldDescriptor.cpp
+	Source/Basalt/Serialization/JsonMigrations.cpp
+	Source/Basalt/Serialization/JsonUtils.cpp)
 
 bs_set_compiler_options(Basalt)
 

@@ -1017,6 +1017,7 @@ One reflection system is the **single source of truth** for every component type
 | `Meta` | `FieldMeta` | |
 | `Access` | `void* (*)(void* component)` | returns the member's address inside a component |
 | `DefaultValue` | `const void*` | the member's address inside a static default-constructed instance |
+| `MemberSize` | `size_t` | implementation detail beyond this table: the member's storage size. `Get` needs it to widen enum underlying integers into the `int32_t` variant slot and `IsDefault` to compare bytes |
 | `CustomSerialize` | `std::function<nlohmann::ordered_json(const void* member)>` | `Custom` fields only |
 | `CustomDeserialize` | `std::function<Result<void>(void* member, const nlohmann::ordered_json& value)>` | `Custom` fields only |
 | `CustomIsDefault` | `std::function<bool(const void* member)>` | `Custom` fields only |

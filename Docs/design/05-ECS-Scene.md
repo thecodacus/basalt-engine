@@ -770,14 +770,15 @@ Loading never crashes on malformed input (fuzz-tested, 13 §13.3).
 
 ### 5.5.4 Migrations
 
-`MigrationRegistry` (`Basalt/Serialization/Migrations.h`). A migration step is a function that takes the whole JSON document by mutable reference and returns `Result<void>`.
-
-| Operation | Contract |
-|---|---|
-| `Register(string_view format, uint32_t fromVersion, step)` | registers the step `fromVersion → fromVersion + 1` for a `Format` (`"Scene"`, `"Prefab"`, `"Material"`, …); registering the same pair twice asserts |
-| `Migrate(string_view format, ordered_json& document, uint32_t currentVersion) → Result<void>` | below |
-
-`Migrate` applies each registered step from the document's version up to `currentVersion` and sets `Version` after each step. A missing step returns `VersionUnsupported "No migration for <format> v<n>"`. Migrations operate on JSON only, never on live objects. Each migration has a unit test with a before/after fixture in `Tests/Basalt/Serialization/Migrations/`.
+Migrations are implemented by `JsonMigrations` (`Basalt/Serialization/JsonMigrations.h`), the
+single migration mechanism specified in full in [03-CoreSystems.md §3.11.2](03-CoreSystems.md):
+`SetCurrentVersion`/`GetCurrentVersion`/`Register`/`Upgrade`. A migration step is a
+`MigrationFunction`, a function that takes the whole JSON document by mutable reference and
+returns `Result<void>`; it edits the document in place from version N to N+1. `Upgrade` applies
+each registered step from the document's `"Version"` up to the format's current version and sets
+`"Version"` after each step; a missing step returns `VersionUnsupported`. Migrations operate on
+JSON only, never on live objects. Each migration has a unit test with a before/after fixture in
+`Tests/Basalt/Serialization/Migrations/`.
 
 **Example** (hypothetical v1 → v2: `Camera.FieldOfView` changed from horizontal to vertical degrees, assuming 16:9):
 
