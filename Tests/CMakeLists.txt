@@ -19,6 +19,7 @@ add_executable(BasaltTests
 	Basalt/Platform/FileWatcherTests.cpp
 	Basalt/Platform/HeadlessWindowTests.cpp
 	Basalt/Reflection/ReflectionTests.cpp
+	Basalt/Renderer/GraphicsDeviceTests.cpp
 	Basalt/Serialization/BinaryStreamTests.cpp
 	Basalt/Serialization/JsonMigrationsTests.cpp
 	Basalt/Testing/DeathTests.cpp

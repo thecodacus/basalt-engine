@@ -39,6 +39,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Platform/PlatformUtils.cpp
 	Source/Basalt/Reflection/ComponentRegistry.cpp
 	Source/Basalt/Reflection/FieldDescriptor.cpp
+	Source/Basalt/Renderer/GraphicsDevice.cpp
 	Source/Basalt/Serialization/JsonMigrations.cpp
 	Source/Basalt/Serialization/JsonUtils.cpp)
 
@@ -52,8 +53,12 @@ target_link_libraries(Basalt PUBLIC
 	EnTT::EnTT
 	spdlog::spdlog
 	nlohmann_json::nlohmann_json
-	nvrhi
+	# nvrhi_vk (the Vulkan backend) references symbols in the common nvrhi lib,
+	# and NVRHI's static targets declare no inter-target dependency, so the
+	# backend must be listed first or the linker cannot resolve them back into
+	# the common library.
 	nvrhi_vk
+	nvrhi
 	Vulkan::Headers)
 
 # Everything else is PRIVATE: hidden behind Scope<Impl> members or forward

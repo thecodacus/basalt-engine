@@ -331,7 +331,7 @@ Rendering: layers record and execute their command lists (each `SceneRenderer` e
 ### 6.2.8 Headless path
 
 - No surface, no swapchain, and no `VK_KHR_swapchain`.
-- The "backbuffer" is an `RGBA8_UNORM` texture (`isRenderTarget = true`, copy source) sized to `window.GetFramebufferWidth/Height()` (the `HeadlessWindow` size, `--size WxH`), with a framebuffer. It is recreated in `BeginFrame` step 6 when the size changes.
+- The "backbuffer" is an `RGBA8_UNORM` texture (`isShaderResource = false`, `isRenderTarget = true`) sized to `window.GetFramebufferWidth/Height()` (the `HeadlessWindow` size, `--size WxH`), with a framebuffer. It is recreated in `BeginFrame` step 6 when the size changes. It is not a copy source: `nvrhi::TextureDesc` has no `usage` field and `SharedResourceFlags` has no `CopySource` (that is a `TextureUsage` flag), and nothing reads the headless backbuffer back — screenshots copy the `SceneRenderer` output instead (§6.14.4).
 - `BeginFrame` skips step 7. `EndFrame` skips step 1. `Present` only advances the frame index.
 - Screenshots copy the `SceneRenderer` output, not the backbuffer (§6.14.4).
 
