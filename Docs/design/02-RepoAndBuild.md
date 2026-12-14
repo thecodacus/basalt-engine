@@ -166,7 +166,7 @@ The root `CMakeLists.txt` does the following, **in this order**. The order matte
 1. Require CMake **3.30**.
 2. Set `CMAKE_POLICY_DEFAULT_CMP0077` to `NEW` (§2.2.2).
 3. On an Apple host only, set two cache variables: `CMAKE_OSX_DEPLOYMENT_TARGET = "13.0"` and `CMAKE_OSX_ARCHITECTURES = "arm64"` (arm64 only in 1.0).
-4. `project(Basalt)` with version **0.1.0**, description `"Basalt - 3D game engine"`, languages C and CXX.
+4. `project(Basalt)` with version **0.1.0**, description `"Basalt - 3D game engine"`, languages C and CXX — plus **OBJC on Apple hosts**: nfd (`nfd_cocoa.m`) and GLFW (`cocoa_*.m`) ship Objective-C sources and neither enables the language project-wide, so without OBJC in `project()` the generate step fails with `Missing variable is: CMAKE_OBJC_COMPILE_OBJECT` (seen on the first macOS configure).
 5. Check the build type:
    - top-level project with no `CMAKE_BUILD_TYPE` → fatal error `Use a preset: cmake --preset debug | release | dist | asan (see CMakePresets.json)`;
    - a build type other than `Debug`, `Release` or `Dist` → fatal error `CMAKE_BUILD_TYPE must be one of: Debug;Release;Dist`.

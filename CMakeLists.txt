@@ -17,11 +17,19 @@ if(APPLE)
 	set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Architectures to build")
 endif()
 
-# 4. The project.
+# 4. The project. On Apple hosts OBJC is enabled too: nfd (nfd_cocoa.m) and
+# GLFW (cocoa_*.m) ship Objective-C sources and neither enables the language
+# project-wide, so a target with .m files elsewhere would fail to generate
+# ("Missing variable is: CMAKE_OBJC_COMPILE_OBJECT").
+if(APPLE)
+	set(BS_PROJECT_LANGUAGES C CXX OBJC)
+else()
+	set(BS_PROJECT_LANGUAGES C CXX)
+endif()
 project(Basalt
 	VERSION 0.1.0
 	DESCRIPTION "Basalt - 3D game engine"
-	LANGUAGES C CXX)
+	LANGUAGES ${BS_PROJECT_LANGUAGES})
 
 # 5. Build type check. One build directory per preset, single-config Ninja.
 if(CMAKE_PROJECT_NAME STREQUAL PROJECT_NAME AND CMAKE_BUILD_TYPE STREQUAL "")
