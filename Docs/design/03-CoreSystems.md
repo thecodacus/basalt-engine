@@ -1218,7 +1218,7 @@ Namespace `Basalt::Json`. `Json::Document` is an alias of `nlohmann::ordered_jso
 - `GetMember(const Document& object, std::string_view key, std::string_view context)` returns `Result<const Document*>`: `NotFound` if `key` is missing, `ValidationFailed` if `object` is not an object.
 - `FindMember(const Document& object, std::string_view key)` returns `const Document*`, or `nullptr` if missing.
 
-- **Float formatting:** `FromFloat` uses `std::to_chars(float)` (shortest round-trip), parses that with `std::from_chars` into a `double`, and stores the double. nlohmann prints doubles in their shortest form, so `0.1f` is written as `0.1`, not `0.10000000149011612`.
+- **Float formatting:** `FromFloat` produces the shortest decimal that round-trips to the same `float` — a rising `%.*g` precision search with `strtof`, because `std::to_chars(float)` is unavailable in libc++ before macOS 13.3 and libc++ has no floating-point `std::from_chars` at all — then parses the winner into a `double` with `strtod` and stores the double. nlohmann prints doubles in their shortest form, so `0.1f` is written as `0.1`, not `0.10000000149011612`.
 - **Errors** are `ParseError` for malformed text and `ValidationFailed` for well-formed but wrong types or values. Messages always include the context path, e.g. `/Entities/3/Components/Transform/Scale: expected array of 3 numbers`.
 - **Exceptions:** `Parse` catches `nlohmann::json::parse_error` and converts its byte offset to line and column.
 

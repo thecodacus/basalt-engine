@@ -5,10 +5,10 @@
 #include "Basalt/FileSystem/FileSystem.h"
 
 #include <array>
-#include <charconv>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
-#include <tuple>
 
 namespace Basalt::Json
 {
@@ -84,13 +84,23 @@ namespace Basalt::Json
 	{
 		// The shortest round-tripping decimal, parsed as a double so
 		// nlohmann prints 0.1 rather than 0.10000000149011612
-		// (03 section 3.11.1).
+		// (03 section 3.11.1). std::to_chars(float) is unavailable in
+		// libc++ before macOS 13.3 and libc++ has no floating-point
+		// std::from_chars at all, so the shortest round-trip is searched
+		// with rising %.*g precision + strtof and the winner is parsed
+		// with strtod.
+		if (!std::isfinite(value)) return Document(static_cast<double>(value));
 		char buffer[32];
-		const std::to_chars_result formatted = std::to_chars(buffer, buffer + sizeof(buffer), value);
-		double asDouble = 0.0;
-		// The buffer always holds a valid number, so from_chars succeeds.
-		std::ignore = std::from_chars(buffer, formatted.ptr, asDouble);
-		return Document(asDouble);
+		// FLT_DECIMAL_DIG digits always round-trip a float, so precision
+		// 9 is the guaranteed last round.
+		for (int precision = 1; precision <= 9; ++precision)
+		{
+			const int written = std::snprintf(buffer, sizeof(buffer), "%.*g", precision, static_cast<double>(value));
+			if (written <= 0 || std::strtof(buffer, nullptr) != value) continue;
+			return Document(std::strtod(buffer, nullptr));
+		}
+		// Unreachable for finite values; kept so every path returns.
+		return Document(static_cast<double>(value));
 	}
 
 	namespace

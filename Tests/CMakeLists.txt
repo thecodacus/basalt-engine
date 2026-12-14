@@ -22,6 +22,7 @@ add_executable(BasaltTests
 	Basalt/Renderer/GraphicsDeviceTests.cpp
 	Basalt/Serialization/BinaryStreamTests.cpp
 	Basalt/Serialization/JsonMigrationsTests.cpp
+	Basalt/Serialization/JsonUtilsTests.cpp
 	Basalt/Testing/DeathTests.cpp
 	Common/EngineTestArgs.cpp
 	Common/FakeClock.cpp
