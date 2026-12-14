@@ -1,7 +1,7 @@
 # Third-party dependencies
 
 Every dependency of the engine, with its pinned version, licence and reason. Pinned commits are
-listed in `cmake/Dependencies.cmake` (FetchContent) or `ThirdParty/<lib>/VERSION` (vendored);
+listed in `cmake/Dependencies.cmake` (FetchContent) or `ThirdParty/<lib>/VERSION.txt` (vendored);
 the normative table is docs/design/02-RepoAndBuild.md §2.3.1. Upgrade procedure: same chapter,
 §2.3.4 — one PR per library, licence check, this file updated, full CI run.
 
@@ -30,7 +30,7 @@ Licences allowed by the policy: MIT, MIT-0, BSD-2/3, zlib, Apache-2.0, public do
 | cpp-httplib | v0.70.0 | MIT | The localhost HTTP transport of the agent RPC (header-only) |
 | Tracy | v0.15.0, only with `BS_ENABLE_PROFILING=ON` | BSD-3-Clause | Profiler |
 
-## Vendored (byte-for-byte from the pinned commit, with `VERSION` and `LICENSE`)
+## Vendored (byte-for-byte from the pinned commit, with `VERSION.txt` and `LICENSE`)
 
 | Library | Version | Licence | Why |
 |---|---|---|---|

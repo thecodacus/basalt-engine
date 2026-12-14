@@ -20,7 +20,7 @@ This chapter is the build contract. A developer who follows it exactly gets a tr
 │   ├── Shaders.cmake          # ShaderMake invocation, shader blob install (§2.2.7)
 │   ├── Platform.cmake         # per-OS settings, macOS bundle helpers (§2.4)
 │   └── Testing.cmake          # doctest discovery, CTest labels (§2.2.8)
-├── ThirdParty/                # Vendored libraries, each folder has VERSION + LICENSE (§2.3.2)
+├── ThirdParty/                # Vendored libraries, each folder has VERSION.txt + LICENSE (§2.3.2)
 │   ├── stb/  cgltf/  miniaudio/  mikktspace/  tinyexr/  doctest/  xxhash/  imgui-cmake/  imguizmo-cmake/
 ├── Basalt/
 │   ├── CMakeLists.txt
@@ -459,7 +459,7 @@ All versions were resolved on 2026-12-12 with `git ls-remote` against the upstre
 
 ### 2.3.2 Vendored libraries (`ThirdParty/`)
 
-Each folder contains the upstream file(s) copied byte-for-byte from the pinned commit, the upstream `LICENSE`, and a plain-text `VERSION` file. `VERSION` has six `Key: value` lines, in this order:
+Each folder contains the upstream file(s) copied byte-for-byte from the pinned commit, the upstream `LICENSE`, and a plain-text `VERSION.txt` file. It is named `.txt` because these folders are compiler include directories and a bare `VERSION` shadows the C++20 `<version>` standard header on case-insensitive file systems (macOS, Windows), breaking any translation unit that includes it. `VERSION.txt` has six `Key: value` lines, in this order:
 
 | Key | Meaning | miniaudio example |
 |---|---|---|
@@ -609,7 +609,7 @@ Every third-party function, type, enum, macro, CMake option and target name used
 3. `FETCHCONTENT_BASE_DIR` is `build/_deps`, shared by all presets. CI caches `build/_deps` keyed on `hashFiles('cmake/Dependencies.cmake')`. Offline rebuild: `cmake --preset debug -DFETCHCONTENT_FULLY_DISCONNECTED=ON`.
 4. Allowed licenses: MIT, MIT-0, BSD-2/3, zlib, Apache-2.0, public domain. Anything else (GPL, LGPL, MPL, CC-BY-SA, proprietary) is rejected.
 5. **Upgrade procedure:** one PR per library containing:
-   1. the new SHA/tag in `Dependencies.cmake` or `VERSION`;
+   1. the new SHA/tag in `Dependencies.cmake` or `VERSION.txt`;
    2. the updated row in §2.3.1 of this chapter;
    3. a `Docs/ThirdParty.md` entry;
    4. a full green CI run, including GPU and golden tests.

@@ -5,7 +5,7 @@
 # commit SHA from section 2.3.1 with the tag name in a trailing comment,
 # GIT_SHALLOW is FALSE (a shallow fetch cannot check out an arbitrary SHA),
 # SYSTEM and EXCLUDE_FROM_ALL. Single-file libraries are vendored under
-# ThirdParty/ with VERSION and LICENSE (section 2.3.2).
+# ThirdParty/ with VERSION.txt and LICENSE (section 2.3.2).
 
 include(FetchContent)
 set(FETCHCONTENT_QUIET OFF)
