@@ -6,8 +6,11 @@
 #include "Basalt/Core/Events/WindowEvents.h"
 #include "Basalt/Core/Log.h"
 
+// vulkan.h comes first: GLFW_INCLUDE_NONE leaves PFN_vkGetInstanceProcAddr
+// to the real header, and glfwInitVulkanLoader only exists with it.
 #include <GLFW/glfw3.h>
 #include <stb_image.h>
+#include <vulkan/vulkan.h>
 
 namespace Basalt
 {
@@ -55,6 +58,13 @@ namespace Basalt
 	{
 		if (!s_GlfwInitialized)
 		{
+#if defined(BS_PLATFORM_MACOS)
+			// macOS: GLFW dlopens "libvulkan.1.dylib" by name and only falls
+			// back to the app bundle's Frameworks; that search misses the Vulkan
+			// SDK lib directory the loader was linked from (06 section 6.2.2).
+			// Hand GLFW the loader the engine already links instead.
+			glfwInitVulkanLoader(vkGetInstanceProcAddr);
+#endif
 			if (glfwInit() == GLFW_FALSE)
 			{
 				const char* description = nullptr;

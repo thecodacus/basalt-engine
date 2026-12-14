@@ -214,7 +214,7 @@ Constant: `GraphicsDevice::FramesInFlight = 2` (`static constexpr uint32_t`).
 - We use **vulkan.hpp with the dynamic dispatcher**, as NVRHI's Vulkan backend expects. Exactly one translation unit (`GraphicsDevice.cpp`) contains `VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE`.
 - The engine **links the Vulkan loader** (`Vulkan::Vulkan` from `find_package(Vulkan)`). `VULKAN_HPP_DEFAULT_DISPATCHER.init(vkGetInstanceProcAddr)` runs before instance creation, `.init(instance)` after it, and `.init(device)` after device creation.
 - **Windows:** the loader DLL is **delay-loaded** (`/DELAYLOAD:vulkan-1.dll`, linking `delayimp.lib`). Before any Vulkan call, `GraphicsDevice::Create` does `LoadLibraryW(L"vulkan-1.dll")`. If that fails it returns `Error{ErrorCode::GraphicsUnavailable, "Vulkan is not installed. Update your graphics driver."}`, so a missing loader produces our message box instead of a Windows loader error.
-- **macOS:** the loader is linked with `@rpath/libvulkan.1.dylib`, rpath `@executable_path/../Frameworks` (exported app) plus the SDK lib directory (development).
+- **macOS:** the loader is linked with `@rpath/libvulkan.1.dylib`, rpath `@executable_path/../Frameworks` (exported app) plus the SDK lib directory (development). GLFW uses the same linked loader via `glfwInitVulkanLoader` (03 section 3.6.1); its own `dlopen` by name would miss the SDK lib directory.
 - **Linux:** links `libvulkan.so.1` from the system.
 
 ### 6.2.3 Instance creation

@@ -514,6 +514,7 @@ Each concrete event class also has `static EventType GetStaticType()`. Two helpe
 - `glfwInit()` runs once per process (the first `Create`). Failure → `ErrorCode::DeviceError`, `"GLFW initialization failed: <description>"`.
 - `glfwSetErrorCallback` logs `BS_CORE_ERROR_TAG("Platform", "GLFW error {}: {}", code, description)`.
 - Hints: `GLFW_CLIENT_API=GLFW_NO_API`, `GLFW_VISIBLE=GLFW_FALSE`, `GLFW_RESIZABLE`, `GLFW_MAXIMIZED`, `GLFW_SCALE_TO_MONITOR=GLFW_TRUE` (Windows/Linux), `GLFW_SCALE_FRAMEBUFFER=GLFW_TRUE` (macOS Retina).
+- macOS: before `glfwInit()`, `glfwInitVulkanLoader(vkGetInstanceProcAddr)` hands GLFW the loader the engine links directly (06 section 6.2.2). GLFW's own `dlopen("libvulkan.1.dylib")` search does not reach the Vulkan SDK lib directory the loader was linked from, so window creation would fail with `GLFW_API_UNAVAILABLE` ("Vulkan: Loader not found") even though the engine's own instance creation works.
 - Fullscreen = borderless: undecorated and sized to the monitor containing the window centre, at that monitor's video mode. No exclusive mode changes.
 - Cursor `Locked` → `GLFW_CURSOR_DISABLED` + `GLFW_RAW_MOUSE_MOTION` when `glfwRawMouseMotionSupported()`.
 - `glfwTerminate()` runs when the last `GlfwWindow` is destroyed.

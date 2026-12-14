@@ -24,8 +24,10 @@ add_executable(BasaltTests
 	Basalt/Serialization/JsonMigrationsTests.cpp
 	Basalt/Serialization/JsonUtilsTests.cpp
 	Basalt/Testing/DeathTests.cpp
+	Basalt/Testing/ListGpusTests.cpp
 	Common/EngineTestArgs.cpp
 	Common/FakeClock.cpp
+	Common/GpuListing.cpp
 	Common/TestEnvironment.cpp
 	Common/TestUtils.cpp)
 

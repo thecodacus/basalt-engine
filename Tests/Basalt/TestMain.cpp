@@ -11,6 +11,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT
 #include "Basalt/Core/Log.h"
 #include "Common/EngineTestArgs.h"
+#include "Common/GpuListing.h"
 
 #include <doctest.h>
 
@@ -30,9 +31,21 @@ int main(int argc, char** argv)
 
 	if (flags.ListGpus)
 	{
-		// Prints one line per Vulkan physical device once the graphics
-		// device exists (M2); today there is no GPU subsystem, so nothing
-		// is printed.
+		// One line per Vulkan physical device, "<index>: <name> (<type>)",
+		// and nothing when there is none (13 section 13.1.2).
+		try
+		{
+			for (const std::string& line : Basalt::Testing::ListPhysicalDeviceLines())
+				std::printf("%s\n", line.c_str());
+		}
+		catch (const std::exception& error)
+		{
+			// No loader (the Vulkan-HPP DynamicLoader throws) or no instance:
+			// no devices to print, and empty output is what CI reads as "no
+			// GPU" (13 section 13.1.2). The reason goes to stderr, which CI
+			// does not read.
+			std::fprintf(stderr, "--list-gpus: no Vulkan devices: %s\n", error.what());
+		}
 		return 0;
 	}
 
