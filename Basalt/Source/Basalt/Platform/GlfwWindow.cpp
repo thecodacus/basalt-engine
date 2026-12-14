@@ -17,6 +17,7 @@ namespace Basalt
 		BS_CORE_ERROR_TAG("Platform", "GLFW error {}: {}", code, description);
 	}
 
+#if !defined(BS_PLATFORM_MACOS)
 	// NOTE (M1.10): FileSystem::ToUtf8 is the reviewed replacement for the
 	// path-to-string conversion below (14 section 14.3.2); until it lands,
 	// u8string() gives the UTF-8 bytes on every OS.
@@ -27,7 +28,9 @@ namespace Basalt
 	}
 
 	// Loads the PNG icon and hands it to GLFW (03 section 3.6.1). Failures
-	// are warnings: a missing icon never stops the window.
+	// are warnings: a missing icon never stops the window. macOS ignores
+	// IconPath and uses the bundle icon, so the function exists only where
+	// it is called.
 	static void ApplyIcon(GLFWwindow* window, const std::filesystem::path& iconPath)
 	{
 		const std::string iconPathText = PathToUtf8(iconPath);
@@ -46,6 +49,7 @@ namespace Basalt
 		glfwSetWindowIcon(window, 1, &image);
 		stbi_image_free(pixels);
 	}
+#endif
 
 	Result<Scope<GlfwWindow>> GlfwWindow::Create(const WindowSpecification& specification)
 	{

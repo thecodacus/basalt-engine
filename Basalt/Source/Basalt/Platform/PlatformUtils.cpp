@@ -15,6 +15,8 @@
 #include <mach-o/dyld.h>
 #include <sys/sysctl.h>
 #include <sys/types.h>
+// getpid, fileno and fsync; Linux gets them through its own include block.
+#include <unistd.h>
 
 #include <cstddef>
 #else
