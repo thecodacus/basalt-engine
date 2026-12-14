@@ -171,7 +171,10 @@ namespace Basalt
 		}
 
 		// The first queue family that supports graphics and compute (06 6.2.5).
-		// The surface-present check is deferred to M2.2 (no surface yet).
+		// NOTE (M2.3): the surface-present half of 06 section 6.2.4 criterion 2 is
+		// deferred: every device CI and development uses (llvmpipe, MoltenVK) has a
+		// single family carrying all flags, so it cannot mis-select today. Closing it
+		// needs the surface created before device selection.
 		bool FindQueueFamily(vk::PhysicalDevice physicalDevice, uint32_t& outFamily)
 		{
 			const std::vector<vk::QueueFamilyProperties> families = physicalDevice.getQueueFamilyProperties();
@@ -573,7 +576,9 @@ namespace Basalt
 
 		// The instance extensions: the windowing extensions when windowed, the
 		// debug extension when validation is on, and the portability extension
-		// when it is advertised (06 section 6.2.3).
+		// when it is advertised (06 section 6.2.3). The portability extension and
+		// the create flag below go together: without the flag a macOS loader does
+		// not enumerate MoltenVK devices even with the extension enabled.
 		std::vector<const char*> instanceExtensions;
 		if (!d.Headless)
 		{
@@ -584,8 +589,8 @@ namespace Basalt
 		}
 		if (specification.EnableValidation && HasInstanceExtension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME))
 			instanceExtensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-		if (HasInstanceExtension(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME))
-			instanceExtensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+		const bool portabilityEnumeration = HasInstanceExtension(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+		if (portabilityEnumeration) instanceExtensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
 
 		std::vector<const char*> instanceLayers;
 		if (specification.EnableValidation)
@@ -600,6 +605,7 @@ namespace Basalt
 
 		vk::InstanceCreateInfo instanceCreateInfo{};
 		instanceCreateInfo.setPApplicationInfo(&applicationInfo);
+		if (portabilityEnumeration) instanceCreateInfo.setFlags(vk::InstanceCreateFlagBits::eEnumeratePortabilityKHR);
 		if (!instanceExtensions.empty())
 		{
 			instanceCreateInfo.setPEnabledExtensionNames(instanceExtensions);
