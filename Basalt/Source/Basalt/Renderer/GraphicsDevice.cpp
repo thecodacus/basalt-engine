@@ -274,10 +274,11 @@ namespace Basalt
 
 		// The windowed swapchain (06 section 6.2.6). Headless leaves these empty.
 		// NOTE (M2.2): verified under Xvfb — surface and swapchain creation, acquire and
-		// present of empty frames, and the UNDEFINED->PRESENT_SRC barrier, run with no
-		// validation errors. The M2.2 acceptance check (resize for 30 s under a real
-		// window manager with no validation errors or crashes) and the real-hardware
-		// VSync/present behaviour remain manual checks on each OS (16-ImplementationPlan).
+		// present of empty frames, the UNDEFINED->PRESENT_SRC barrier, and repeated
+		// resize-driven recreation ("Renderer: windowed swapchain survives repeated
+		// resize") run with no validation errors. The remaining manual checks are the
+		// 30 s resize run under a real window manager and the real-hardware
+		// VSync/present behaviour, on each OS (16-ImplementationPlan).
 		vk::SurfaceKHR Surface;
 		vk::SwapchainKHR Swapchain;
 		std::vector<vk::Image> SwapchainImages;
