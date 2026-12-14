@@ -146,6 +146,16 @@ TEST_SUITE("Gpu")
 			glfwSetWindowSize(native, static_cast<int>(width), static_cast<int>(height));
 			window->PollEvents();
 
+			// The sizes above are window coordinates, not framebuffer pixels:
+			// on a HiDPI display the framebuffer is the window size times the
+			// content scale (2x on a Retina Mac, 03-CoreSystems.md section 3.6.1).
+			// The swapchain follows the framebuffer pixels (06-Renderer.md
+			// section 6.2.6), so the expectation is the window's live framebuffer
+			// size, which is also what guards against a window manager clamping.
+			int framebufferWidth = 0;
+			int framebufferHeight = 0;
+			glfwGetFramebufferSize(native, &framebufferWidth, &framebufferHeight);
+
 			// A few frames per size: the first runs the recreation, the rest present
 			// on the new swapchain.
 			for (int frame = 0; frame < 3; ++frame)
@@ -155,9 +165,9 @@ TEST_SUITE("Gpu")
 				device->Present();
 			}
 
-			INFO("resize to " << width << "x" << height);
-			CHECK(device->GetBackbufferWidth() == width);
-			CHECK(device->GetBackbufferHeight() == height);
+			INFO("resize to " << width << "x" << height << " (" << framebufferWidth << "x" << framebufferHeight << " px)");
+			CHECK(device->GetBackbufferWidth() == static_cast<uint32_t>(framebufferWidth));
+			CHECK(device->GetBackbufferHeight() == static_cast<uint32_t>(framebufferHeight));
 		}
 
 		device->WaitIdle();
