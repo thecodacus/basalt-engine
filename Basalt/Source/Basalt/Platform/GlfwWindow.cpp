@@ -6,11 +6,15 @@
 #include "Basalt/Core/Events/WindowEvents.h"
 #include "Basalt/Core/Log.h"
 
-// vulkan.h comes first: GLFW_INCLUDE_NONE leaves PFN_vkGetInstanceProcAddr
-// to the real header, and glfwInitVulkanLoader only exists with it.
+// clang-format off
+// vulkan.h must precede glfw3.h: GLFW_INCLUDE_NONE leaves
+// PFN_vkGetInstanceProcAddr to the real header, and glfwInitVulkanLoader
+// is only declared once VK_VERSION_1_0 exists.
+#include <vulkan/vulkan.h>
+// clang-format on
+
 #include <GLFW/glfw3.h>
 #include <stb_image.h>
-#include <vulkan/vulkan.h>
 
 namespace Basalt
 {
