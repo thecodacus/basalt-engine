@@ -20,7 +20,14 @@
 #include <lua.h>
 #include <meshoptimizer.h>
 #include <mikktspace.h>
+// miniaudio.h is a C header whose inline helpers use C-style casts. The
+// engine compiles it as C with warnings off (02 section 2.3.2), but this
+// test includes it as C++, where clang diagnoses the casts while GCC does
+// not; scope the diagnostic to the include so both compilers stay quiet.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wold-style-cast"
 #include <miniaudio.h>
+#pragma GCC diagnostic pop
 #include <nlohmann/json.hpp>
 #include <nvrhi/nvrhi.h>
 #include <sol/sol.hpp>
@@ -154,76 +161,76 @@ TEST_SUITE("Unit")
 			unsigned int indices[6] = { 0, 1, 2, 2, 3, 0 };
 			unsigned int remapped[6];
 			meshopt_optimizeVertexCache(remapped, indices, 6, 4);
-			for (int i = 0; i < 6; ++i)
-				CHECK(remapped[i] < 4);
+			for (const unsigned int remappedIndex : remapped)
+				CHECK(remappedIndex < 4);
 		}
 
 		// MikkTSpace: tangent generation on a quad.
 		{
 			struct QuadData
 			{
-				float positions[4][3] = {
+				float Positions[4][3] = {
 					{ 0, 0, 0 },
                     { 1, 0, 0 },
                     { 1, 0, 1 },
                     { 0, 0, 1 }
 				};
-				float normals[4][3] = {
+				float Normals[4][3] = {
 					{ 0, 1, 0 },
                     { 0, 1, 0 },
                     { 0, 1, 0 },
                     { 0, 1, 0 }
 				};
-				float texcoords[4][2] = {
+				float Texcoords[4][2] = {
 					{ 0, 0 },
                     { 1, 0 },
                     { 1, 1 },
                     { 0, 1 }
 				};
-				float tangents[4][4];
+				float Tangents[4][4] = {};
 			} quad;
 
-			SMikkTSpaceInterface interface_ = {};
-			interface_.m_getNumFaces = [](const SMikkTSpaceContext*) -> int { return 2; };
-			interface_.m_getNumVerticesOfFace = [](const SMikkTSpaceContext*, const int) -> int { return 3; };
-			interface_.m_getPosition = [](const SMikkTSpaceContext* context, float out[], const int face, const int vertex)
+			SMikkTSpaceInterface spaceInterface = {};
+			spaceInterface.m_getNumFaces = [](const SMikkTSpaceContext*) -> int { return 2; };
+			spaceInterface.m_getNumVerticesOfFace = [](const SMikkTSpaceContext*, const int) -> int { return 3; };
+			spaceInterface.m_getPosition = [](const SMikkTSpaceContext* context, float out[], const int face, const int vertex)
 			{
-				static const int quadIndices[2][3] = {
+				static const int QuadIndices[2][3] = {
 					{ 0, 1, 2 },
                     { 0, 2, 3 }
 				};
-				std::memcpy(out, static_cast<QuadData*>(context->m_pUserData)->positions[quadIndices[face][vertex]], sizeof(float) * 3);
+				std::memcpy(out, static_cast<QuadData*>(context->m_pUserData)->Positions[QuadIndices[face][vertex]], sizeof(float) * 3);
 			};
-			interface_.m_getNormal = [](const SMikkTSpaceContext* context, float out[], const int face, const int vertex)
+			spaceInterface.m_getNormal = [](const SMikkTSpaceContext* context, float out[], const int face, const int vertex)
 			{
-				static const int quadIndices[2][3] = {
+				static const int QuadIndices[2][3] = {
 					{ 0, 1, 2 },
                     { 0, 2, 3 }
 				};
-				std::memcpy(out, static_cast<QuadData*>(context->m_pUserData)->normals[quadIndices[face][vertex]], sizeof(float) * 3);
+				std::memcpy(out, static_cast<QuadData*>(context->m_pUserData)->Normals[QuadIndices[face][vertex]], sizeof(float) * 3);
 			};
-			interface_.m_getTexCoord = [](const SMikkTSpaceContext* context, float out[], const int face, const int vertex)
+			spaceInterface.m_getTexCoord = [](const SMikkTSpaceContext* context, float out[], const int face, const int vertex)
 			{
-				static const int quadIndices[2][3] = {
+				static const int QuadIndices[2][3] = {
 					{ 0, 1, 2 },
                     { 0, 2, 3 }
 				};
-				std::memcpy(out, static_cast<QuadData*>(context->m_pUserData)->texcoords[quadIndices[face][vertex]], sizeof(float) * 2);
+				std::memcpy(out, static_cast<QuadData*>(context->m_pUserData)->Texcoords[QuadIndices[face][vertex]], sizeof(float) * 2);
 			};
-			interface_.m_setTSpaceBasic =
+			spaceInterface.m_setTSpaceBasic =
 				[](const SMikkTSpaceContext* context, const float tangent[], const float sign, const int face, const int vertex)
 			{
-				static const int quadIndices[2][3] = {
+				static const int QuadIndices[2][3] = {
 					{ 0, 1, 2 },
                     { 0, 2, 3 }
 				};
 				auto* data = static_cast<QuadData*>(context->m_pUserData);
-				std::memcpy(data->tangents[quadIndices[face][vertex]], tangent, sizeof(float) * 3);
-				data->tangents[quadIndices[face][vertex]][3] = sign;
+				std::memcpy(data->Tangents[QuadIndices[face][vertex]], tangent, sizeof(float) * 3);
+				data->Tangents[QuadIndices[face][vertex]][3] = sign;
 			};
 
 			SMikkTSpaceContext context = {};
-			context.m_pInterface = &interface_;
+			context.m_pInterface = &spaceInterface;
 			context.m_pUserData = &quad;
 			CHECK(genTangSpaceDefault(&context));
 		}
