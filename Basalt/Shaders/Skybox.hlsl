@@ -15,7 +15,7 @@ float4 SkyboxPS(SkyboxPSInput input) : SV_Target0
 {
 	// uv 0..1 with +Y down; ViewRayScale carries the cone half-angles.
 	float2 ndc = input.UV * 2.0 - 1.0;
-	float3 direction = normalize(mul((float3x3)View.InverseView, float3(ndc * View.ViewRayScale, 1.0)));
+	float3 direction = normalize(mul(float3(ndc * View.ViewRayScale, 1.0), (float3x3)View.InverseView));
 	float3 radiance = SkyRadiance.Sample(LinearClamp, direction).rgb;
 	return float4(radiance, 1.0);
 }

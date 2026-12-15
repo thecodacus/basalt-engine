@@ -24,11 +24,11 @@ ShadowVSOutput ShadowVS(ShadowVSInput input, uint instanceId : SV_InstanceID)
 	InstanceData instance = Instances[g_Draw.InstanceOffset + instanceId];
 
 	ShadowVSOutput output;
-	float4 world = mul(instance.World, float4(input.Position, 1.0));
+	float4 world = mul(float4(input.Position, 1.0), instance.World);
 	output.WorldPosition = world.xyz;
 	// NOTE (M7): the cascade view-projection comes from ShadowConstants
 	// (b1) per directional light, not from the view.
-	output.Position = mul(View.ViewProjection, world);
+	output.Position = mul(world, View.ViewProjection);
 	output.UV = input.TexCoord;
 	return output;
 }

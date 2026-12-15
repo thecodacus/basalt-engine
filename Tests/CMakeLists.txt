@@ -20,6 +20,8 @@ add_executable(BasaltTests
 	Basalt/Platform/HeadlessWindowTests.cpp
 	Basalt/Reflection/ReflectionTests.cpp
 	Basalt/Renderer/GraphicsDeviceTests.cpp
+	Basalt/Renderer/OrientationTests.cpp
+	Basalt/Renderer/ProjectionTests.cpp
 	Basalt/Renderer/ShaderInteropTests.cpp
 	Basalt/Renderer/ShaderLibraryTests.cpp
 	Basalt/Serialization/BinaryStreamTests.cpp

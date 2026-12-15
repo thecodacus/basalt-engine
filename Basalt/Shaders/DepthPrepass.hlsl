@@ -25,9 +25,9 @@ MeshVSOutput TransformMeshVertex(MeshVSInput input, uint instanceId : SV_Instanc
 	InstanceData instance = Instances[g_Draw.InstanceOffset + instanceId];
 
 	MeshVSOutput output;
-	float4 world = mul(instance.World, float4(input.Position, 1.0));
+	float4 world = mul(float4(input.Position, 1.0), instance.World);
 	output.WorldPosition = world.xyz;
-	output.Position = mul(View.ViewProjection, world);
+	output.Position = mul(world, View.ViewProjection);
 	output.Normal = normalize(float3(
 		dot(instance.NormalRow0.xyz, input.Normal),
 		dot(instance.NormalRow1.xyz, input.Normal),

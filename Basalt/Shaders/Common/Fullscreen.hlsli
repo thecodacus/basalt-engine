@@ -1,6 +1,10 @@
 // The fullscreen triangle vertex shader, docs/design/06-Renderer.md section
-// 6.3.8. Emits one triangle covering the viewport; UV runs 0..1 with the
-// origin at the top-left (Vulkan NDC +Y is down).
+// 6.3.8. Emits one triangle covering the viewport. UV runs 0..1 with the
+// origin at the top-left. NVRHI's Vulkan backend uses a negative viewport
+// height, which normalizes Vulkan's Y-down NDC to the Y-up convention: NDC
+// y = +1 is the top row (sections 6.1.1, 6.1.3). The classic form below maps
+// UV (0, 0) to NDC (-1, +1) = the top-left pixel, so the texture's first row
+// lands on the first window row with no Y flip anywhere.
 
 struct FullscreenVSOutput
 {

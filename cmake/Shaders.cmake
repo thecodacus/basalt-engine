@@ -17,11 +17,17 @@ endif()
 
 # bs_shadermake_add_target(<target> <config> <out> INCLUDES <dirs...> SOURCES <files...>)
 #
-# A custom target that runs ShaderMake over <config> into <out>. ShaderMake
-# tracks every include per permutation, so changing one shader rebuilds only
-# that shader (16-ImplementationPlan.md M2.4). SOURCES are listed explicitly
-# (no file(GLOB), 02-RepoAndBuild.md section 2.1) purely as CMake dependencies
-# so a new file re-runs ShaderMake.
+# A custom target that runs ShaderMake over <config> into <out>. SOURCES are
+# listed explicitly (no file(GLOB), 02-RepoAndBuild.md section 2.1) as CMake
+# dependencies: every source and shared .hlsli must appear, so ninja re-runs
+# ShaderMake when any of them changes. ShaderMake itself (pinned d7550f0)
+# records only the top-level source file in each permutation's .deps file for
+# DXC - compiler-reported dependencies exist for Slang and Metal only - so a
+# .hlsli change alone would never recompile the permutations that include it.
+# Before ShaderMake runs, cmake/invalidate_shader_deps.cmake hashes the inputs
+# and deletes those .deps files when they changed, which forces one full
+# recompile; top-level source edits stay per-permutation incremental
+# (16-ImplementationPlan.md M2.4).
 function(bs_shadermake_add_target TARGET CONFIG_FILE OUTPUT_DIR)
 	cmake_parse_arguments(SHADERS "" "" "INCLUDES;SOURCES" ${ARGN})
 
@@ -38,9 +44,30 @@ function(bs_shadermake_add_target TARGET CONFIG_FILE OUTPUT_DIR)
 		set(PDB_ARGS --embedPDB)
 	endif()
 
+	# The input list and its hash live next to the build tree, not in
+	# ${OUTPUT_DIR}: ShaderMake owns that folder, and the runtime-file copy
+	# stages it next to the executables.
+	set(INPUTS_FILE "${CMAKE_BINARY_DIR}/shader-inputs-${TARGET}.txt")
+	set(INPUTS_HASH "${CMAKE_BINARY_DIR}/shader-inputs-${TARGET}.md5")
+	string(REPLACE ";" "\n" INPUTS_TEXT "${SHADERS_SOURCES}")
+	file(WRITE "${INPUTS_FILE}" "${INPUTS_TEXT}")
+
 	set(STAMP "${OUTPUT_DIR}/.shaders-stamp")
+	# Publish the stamp path for the runtime-file copies (bs_copy_runtime_files
+	# and bs_copy_editor_files in Basalt/CMakeLists.txt), which depend on it as
+	# a real file. A dependency on the shader *target* alone is order-only in
+	# Ninja (the target is phony), so a shader-only change - a new or updated
+	# blob without any C++ recompile - would never refresh the staged copy in
+	# bin/Shaders/. Shaders.cmake is included before every add_subdirectory,
+	# so the variable reaches all of them.
+	set(BS_SHADER_STAMP_${TARGET} "${STAMP}" PARENT_SCOPE)
 	add_custom_command(
 		OUTPUT "${STAMP}"
+		COMMAND "${CMAKE_COMMAND}"
+			"-DOUTPUT_DIR=${OUTPUT_DIR}"
+			"-DINPUT_FILE=${INPUTS_FILE}"
+			"-DHASH_FILE=${INPUTS_HASH}"
+			"-P" "${CMAKE_SOURCE_DIR}/cmake/invalidate_shader_deps.cmake"
 		COMMAND "${SHADERMAKE_PATH}"
 			--config "${CONFIG_FILE}"
 			--out "${OUTPUT_DIR}"
@@ -55,10 +82,16 @@ function(bs_shadermake_add_target TARGET CONFIG_FILE OUTPUT_DIR)
 			--uRegShift "${BS_VK_BINDING_SHIFT_U}"
 			--shaderModel 6_0
 			--WX
-			# ShaderMake maps --matrixRowMajor to DXC -Zpr, which is what makes
-			# DXC emit column-major (glm-compatible) matrix layout in SPIR-V:
-			# without it DXC decorates every float4x4 RowMajor and the GPU reads
-			# CPU-uploaded glm matrices transposed (06-Renderer.md section 6.3.1).
+			# ShaderMake maps --matrixRowMajor to DXC -Zpr ("pack matrices in
+			# row-major order"). Verified with standalone dxc: for the engine's
+			# shader syntax it changes neither the emitted instructions nor the
+			# ColMajor decorations - the glm-compatible column-major layout comes
+			# from --vulkanMemoryLayout dx (-fvk-use-dx-layout). What does matter
+			# is the multiplication order: shaders write mul(vector, matrix),
+			# which compiles to OpMatrixTimesVector and computes matrix * vector
+			# on the glm-uploaded bytes; mul(matrix, vector) compiles to
+			# OpVectorTimesMatrix and reads every matrix transposed
+			# (06-Renderer.md section 6.3.1).
 			--matrixRowMajor
 			${EXTRA_INCLUDE_ARGS}
 			--include "${CMAKE_SOURCE_DIR}/Basalt/Shaders"
@@ -99,6 +132,7 @@ bs_shadermake_add_target(BasaltShaders
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/IBL/ShProject.hlsl"
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/LightCulling.hlsl"
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/Overlay.hlsl"
+	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/OrientationTest.hlsl"
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/Present.hlsl"
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/Shadow.hlsl"
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/ShaderInteropTest.hlsl"
@@ -108,11 +142,15 @@ bs_shadermake_add_target(BasaltShaders
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/WorldText.hlsl")
 
 if(BS_BUILD_EDITOR)
+	# The editor shaders #include the engine's Common/Bindings.hlsli and
+	# Common/Permutations.hlsli, so those belong in the dependency list too.
 	bs_shadermake_add_target(EditorShaders
 		"${CMAKE_SOURCE_DIR}/Editor/Shaders/Shaders.cfg"
 		"${CMAKE_BINARY_DIR}/EditorShaders"
 		INCLUDES "${CMAKE_SOURCE_DIR}/Editor/Shaders"
 		SOURCES
+		"${CMAKE_SOURCE_DIR}/Basalt/Shaders/Common/Bindings.hlsli"
+		"${CMAKE_SOURCE_DIR}/Basalt/Shaders/Common/Permutations.hlsli"
 		"${CMAKE_SOURCE_DIR}/Editor/Shaders/EntityId.hlsl"
 		"${CMAKE_SOURCE_DIR}/Editor/Shaders/Grid.hlsl"
 		"${CMAKE_SOURCE_DIR}/Editor/Shaders/Icons.hlsl"

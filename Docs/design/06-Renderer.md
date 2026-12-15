@@ -25,10 +25,10 @@ This chapter is the complete renderer specification. Every structure that the CP
 |---|---|
 | World | Right-handed, +X right, +Y up, −Z forward, 1 unit = 1 m (identical to glTF 2.0) |
 | View (camera) | Right-handed, camera at origin, looking down **−Z**, +Y up, +X right. View-space depth of a visible point is negative; "linear depth" in this chapter always means the **positive** distance `zLinear = -viewPosition.z`. |
-| Clip / NDC | Vulkan: x ∈ [−1, 1] left→right, **y ∈ [−1, 1] top→bottom** (y = −1 is the top row), z ∈ [0, 1] |
+| Clip / NDC | Vulkan clip volume `0 ≤ z ≤ w` (Vulkan spec, "Primitive Clipping"), so z ∈ [0, 1]; x ∈ [−1, 1] left→right; **y ∈ [−1, 1] bottom→top** (y = +1 is the top row — NVRHI's viewport flip makes NDC Y-up, §6.1.3) |
 | Depth | **Reversed-Z everywhere** (camera, shadow maps, cube shadows): near plane → 1.0, far plane → 0.0. Depth buffers are cleared to **0.0**. "Closer" means "larger depth value". The depth compare for "passes if closer or equal" is `GreaterOrEqual`. |
 | Texture UV | (0, 0) = top-left texel corner, (1, 1) = bottom-right. |
-| NDC ↔ UV | `uv = ndc.xy * 0.5 + 0.5` and `ndc.xy = uv * 2 - 1`, **with no Y flip anywhere**. The projection matrices below already flip Y, so this one formula is correct for every pass, shadow map and screen-space effect. |
+| NDC ↔ UV | `uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5)` and `ndc = float2(uv.x * 2 - 1, 1 - uv.y * 2)` — exactly one Y flip between NDC (Y-up) and UV (top-left origin), so this one formula is correct for every pass, shadow map and screen-space effect. |
 | Pixel coordinates | Integer pixel `(px, py)` with py = 0 at the top row; pixel centre UV = `(px + 0.5, py + 0.5) / size`. |
 | Cube maps | Vulkan/D3D face order and orientation (§6.1.4). |
 | Angles in shaders | Radians. Component fields in degrees are converted during extraction (§6.4.4). |
@@ -49,7 +49,7 @@ glm stores matrices column-major: `m[c][r]` is column `c`, row `r`. All entries 
 | Entry | Value |
 |---|---|
 | `m[0][0]` | `1 / (aspect * t)` |
-| `m[1][1]` | `-1 / t` (the Y flip for Vulkan) |
+| `m[1][1]` | `1 / t` (NVRHI's NDC is Y-up — no flip needed, §6.1.1) |
 | `m[2][2]` | `n / (f - n)` |
 | `m[2][3]` | `-1` (so clip `w = -z_view`) |
 | `m[3][2]` | `n * f / (f - n)` |
@@ -61,26 +61,26 @@ Check: a view point at z = −n gives depth 1; at z = −f gives depth 0. The in
 | Entry | Value |
 |---|---|
 | `m[0][0]` | `1 / w` |
-| `m[1][1]` | `-1 / h` |
+| `m[1][1]` | `1 / h` |
 | `m[2][2]` | `1 / (f - n)` |
 | `m[3][2]` | `f / (f - n)` |
 | `m[3][3]` | `1` |
 
 Depth is linear: `d = (f - zLinear) / (f - n)`, so **`zLinear = f - d * (f - n)`**.
 
-**`OrthographicReversedZ(l, r, b, t, n, f)`**: `m[0][0] = 2/(r-l)`, `m[3][0] = -(r+l)/(r-l)`, `m[1][1] = -2/(t-b)`, `m[3][1] = (t+b)/(t-b)`, `m[2][2] = 1/(f-n)`, `m[3][2] = f/(f-n)`, `m[3][3] = 1`.
+**`OrthographicReversedZ(l, r, b, t, n, f)`**: `m[0][0] = 2/(r-l)`, `m[3][0] = -(r+l)/(r-l)`, `m[1][1] = 2/(t-b)`, `m[3][1] = -(t+b)/(t-b)`, `m[2][2] = 1/(f-n)`, `m[3][2] = f/(f-n)`, `m[3][3] = 1`.
 
-Precision: reversed-Z with a `D32_FLOAT` depth buffer gives near-uniform precision over distance (Reed 2015, §6.19). glm's own `perspective` and `ortho` are **never** used for rendering. A unit test compares these functions against the table entries and the depth round-trip formulas at 100 random points (tolerance 1e-6 relative).
+Precision: reversed-Z with a `D32_FLOAT` depth buffer gives near-uniform precision over distance (Reed 2015, §6.19). glm's own `perspective` and `ortho` are **never** used for rendering. A unit test compares these functions against the table entries and the depth round-trip formulas at 100 random points: **1e-6 relative** for the perspective round-trip, and **1e-6 of the depth range (`f - n`)** for the orthographic ones. The round trips evaluate in double, so the only error is the float32 storage rounding of the matrix entries: the perspective z entries are O(n)-sized and the worst round-trip miss measures 5.7e-8 relative at f / n = 833, which 1e-6 bounds with 17x margin; the orthographic inverse `zLinear = f - d * (f - n)` is well conditioned but inherits the rounding of its entries — worst miss 2.4e-6 absolute at f = 60 against the 5.8e-5 tolerance (a relative tolerance could not be met at engine far/near ratios at any evaluation precision). Any wrong entry or convention deviates by orders of magnitude more, so the round trips stay a strong check.
 
 ### 6.1.3 Clip space, front faces and the fullscreen triangle
 
-- **Y flip:** handled only by the projection matrices (`m[1][1]` negative), never by a negative viewport height. Viewports are always `nvrhi::Viewport(0, width, 0, height, 0, 1)`.
-- **Front faces:** glTF front faces are counter-clockwise when seen from the front. With the Y flip in the projection, those triangles have positive area in Vulkan framebuffer coordinates. Every graphics pipeline therefore uses **`RasterState::frontCounterClockwise = true`** and `cullMode = Back`, except:
+- **Viewport and Y orientation:** NVRHI's Vulkan backend converts every viewport with `VKViewportWithDXCoords`, which negates its height, so the engine's positive-height `nvrhi::Viewport(0, width, 0, height, 0, 1)` yields **Y-up NDC** (y = +1 is the top row) and the projection matrices apply no Y flip to compensate (`m[1][1]` positive, §6.1.2). Viewports are always positive-height: `addViewportAndScissorRect` derives the scissor as `Rect(v)`, which keeps `minY > maxY` for a negative-height viewport, and nvrhi uses `v.minY` directly as the Vulkan scissor offset — the scissor would land outside the framebuffer and clip every draw.
+- **Front faces:** glTF front faces are counter-clockwise when seen from the front. Under NVRHI's Y-up NDC those triangles are front-facing with `cullMode = Back` and **`RasterState::frontCounterClockwise = true`** (verified by §6.1.5). Every graphics pipeline uses them, except:
   - double-sided materials (`cullMode = None`);
   - point-light cube faces, whose view matrices are reflections (determinant −1, §6.8.6). They use `frontCounterClockwise = false`.
 - **Fullscreen passes** draw one triangle with no vertex buffer (`FullscreenVS` in `Common/Fullscreen.hlsli`):
 
-  For vertex index `i` ∈ {0, 1, 2}: `uv = ((i << 1) & 2, i & 2)`, which gives (0, 0), (2, 0), (0, 2), and `position = (uv · 2 − 1, 0, 1)`. uv (0, 0) is the top-left, matching §6.1.1.
+  For vertex index `i` ∈ {0, 1, 2}: `uv = ((i << 1) & 2, i & 2)`, which gives (0, 0), (2, 0), (0, 2), and `position = (uv * float2(2, -2) + float2(-1, 1), 0, 1)` — one Y flip, so uv (0, 0) maps to NDC (−1, +1) = the top-left pixel (§6.1.1).
 
   The z = 0.0 written here is the far plane in reversed-Z. The skybox relies on this (§6.6.6).
 
@@ -102,12 +102,12 @@ A face view matrix (point shadows) has rows `(right, up, −forward)` and transl
 ### 6.1.5 Orientation test (mandatory, GPU suite)
 
 `Renderer: clip-space orientation and winding` renders, headless at 256×256, with:
-- a perspective camera at (0, 0, 5) looking at the origin, fov 60°, `cullMode = Back`;
-- a red quad centred at world (−1, 1, 0), 0.5 m wide, wound counter-clockwise as seen from +Z;
-- a green quad centred at (1, −1, 0) wound **clockwise** as seen from +Z;
-- a blue quad at (1, 1, −1) partially hidden behind a white quad at (1, 1, 0) (depth test).
+- a perspective camera at (0, 0, 5) looking at the origin, fov 60° (`PerspectiveReversedZ`, near 1, far 100), `cullMode = Back`, `frontCounterClockwise = true`;
+- a red quad centred at world (−1, 1, 0), z = 0, 0.5 m half-wide, wound counter-clockwise as seen from +Z;
+- a green quad centred at (1, −1, 0), z = 0, 0.5 m half-wide, wound **clockwise** as seen from +Z;
+- a blue quad centred at (1, 1, −1), 0.9 m half-wide, and a white quad centred at (1, 1, 0), 0.5 m half-wide: the blue quad is larger, so it stays partially visible around the white one, and it still reaches behind the asserted white pixel (depth test).
 
-It also samples a 2×2 texture whose top-left texel is yellow onto a fullscreen quad in a second render (UV orientation).
+The quads are drawn by `OrientationTest.hlsl` (§6.3.2) through the real `ViewConstants.ViewProjection` path. In a second render the test samples a 2×2 texture whose top-left texel is yellow onto the fullscreen triangle (`FullscreenVS` + `PresentPS`) (UV orientation).
 
 Assertions on the read-back PNG (row 0 = top):
 1. Pixel (64, 64) is red. This proves Y-up, X-right and front-face culling keep CCW triangles.
@@ -378,14 +378,14 @@ Until an asset's upload has finished, the asset manager serves the placeholder o
   - `--platform SPIRV --vulkanVersion 1.3 --shaderModel 6_0 --WX`;
   - **`--binaryBlob`**, because the engine loads one blob per entry point containing all its permutations;
   - **`--vulkanMemoryLayout dx`**;
-  - **`--matrixRowMajor`** (DXC `-Zpr`), so the emitted SPIR-V keeps glm-compatible column-major matrices;
+  - **`--matrixRowMajor`** (DXC `-Zpr`, "pack matrices in row-major order"): verified with standalone `dxc` to change neither the emitted instructions nor the `ColMajor` decorations for the engine's shader syntax — the glm-compatible column-major layout comes from `--vulkanMemoryLayout dx` (matrices bullet below);
   - `--tRegShift 0 --sRegShift 128 --bRegShift 256 --uRegShift 384`;
   - `-O3` outside Debug; `--embedPDB` in Debug.
 
   The engine links ShaderMake's `ShaderMakeBlob` library and looks permutations up with `ShaderMake::FindPermutationInBlob(blob, blobSize, constants, numConstants, &binary, &binarySize)`, where `constants` is an array of `ShaderMake::ShaderConstant { const char* name; const char* value; }`. On failure it logs `ShaderMake::FormatShaderNotFoundMessage(...)`.
 - The register shifts match `nvrhi::VulkanBindingOffsets` (`shaderResource = 0`, `sampler = 128`, `constantBuffer = 256`, `unorderedAccess = 384`, verified in `nvrhi.h`). Binding layouts are created with the default `VulkanBindingOffsets`, and `static_assert`s compare them with the CMake values (02 §2.2.7).
 - `--vulkanMemoryLayout dx` (DXC `-fvk-use-dx-layout`) makes buffer layouts follow D3D rules. On top of that, every shared struct is built only from 16-byte rows (§6.3.7), so D3D and std430 layouts coincide anyway.
-- Matrices: HLSL default `column_major` packing, `mul(matrix, columnVector)` everywhere, which matches glm's column-major memory. The build passes ShaderMake `--matrixRowMajor` (DXC `-Zpr`) to keep that layout in the emitted SPIR-V: without it DXC decorates every `float4x4` `RowMajor` and the GPU reads the CPU-uploaded glm matrices transposed.
+- Matrices: HLSL default `column_major` packing, which matches glm's column-major memory. **Every matrix-vector product is written `mul(vector, matrix)`**: under the emitted SPIR-V that compiles to `OpMatrixTimesVector` = M·v, the correct product, while `mul(matrix, vector)` compiles to `OpVectorTimesMatrix` = vᵀ·M and reads every glm matrix transposed — `Renderer: clip-space orientation and winding` (§6.1.5) pins this down on real hardware. The `ColMajor` decorations come from `-fvk-use-dx-layout`, not from `--matrixRowMajor` (verified with standalone `dxc`).
 - Every `RWTexture*` declaration carries `[[vk::image_format("...")]]`, so the `shaderStorageImageWriteWithoutFormat` feature is never needed.
 - Output: `${CMAKE_BINARY_DIR}/Shaders/<dir>/<File>_<Entry>.spirv`. ShaderMake inserts the non-`main` entry-point suffix and appends the platform extension `.spirv`. Each file is a blob covering every permutation of that entry point. Keeping `<dir>` in the output path for shaders in subfolders is ShaderMake runtime behaviour that the README does not state, so it is **(unverified)** ([17-OpenQuestions.md](17-OpenQuestions.md) Q27). The GPU test `ShaderLibrary: every Shaders.cfg entry resolves` loads every (entry, permutation) pair listed in §6.3.3, so any naming mismatch fails CI.
 - Shader sources live in `Basalt/Shaders/` (engine) and `Editor/Shaders/` (editor-only: grid, outline, icons, ImGui). Shared includes are `Basalt/Shaders/Common/*.hlsli`.
@@ -433,6 +433,8 @@ One line per entry point, in ShaderMake syntax: `<file> -T <stage> -E <entry> [-
 | `IBL/PrefilterSpecular.hlsl` | cs | `PrefilterSpecularCS` | |
 | `IBL/BrdfLut.hlsl` | cs | `BrdfLutCS` | |
 | `ShaderInteropTest.hlsl` | cs | `ShaderInteropLayoutCS` | |
+| `OrientationTest.hlsl` | vs | `OrientationVS` | |
+| `OrientationTest.hlsl` | ps | `OrientationPS` | |
 
 **`Editor/Shaders/Shaders.cfg`**:
 
@@ -1167,7 +1169,7 @@ Octahedral encoding (Cigolle et al. 2014):
   Orthographic cameras use linear slices instead: `slice = clamp(floor((zLinear − n) / (fc − n) · 24), 0, 23)`. `ClusterSliceScale = 24 / (fc − n)`, `ClusterSliceBias = −n · ClusterSliceScale`, and the shader uses `zLinear` instead of `log(zLinear)` when `Flags.IsOrthographic`.
 
 **`ClusterBuildCS`**: **64×1×1 threads**, dispatch `(54, 1, 1)` (3456 / 64). It runs only when the projection or the internal size changed. One thread per cluster:
-1. Tile pixel rectangle → NDC min/max: `ndc = (px / W) × 2 − 1`, with y handled the same way (top = −1).
+1. Tile pixel rectangle → NDC min/max: `ndc.x = (px / W) × 2 − 1` and `ndc.y = 1 − (py / H) × 2` (NDC is Y-up: top = +1, §6.1.1).
 2. **Perspective:** unproject the 4 tile corners at NDC depth 1.0 (the near plane in reversed-Z) with `InverseProjection` to get view-space points `p_i` on the near plane. For each `p_i`, intersect the ray from the eye through `p_i` with the planes `z = −sliceNear(k)` and `z = −sliceFar(k)`: `q = p_i × (zPlane / p_i.z)`.
 3. **Orthographic:** the corners are directly `(x, y, −sliceNear)` and `(x, y, −sliceFar)`.
 4. AABB = component-wise min/max of the 8 points → `ClusterAABBs[i]`.
@@ -1210,7 +1212,7 @@ Sphere–AABB test (centre c, radius r, box min/max): `d² = Σ over x, y, z of 
 |---|---|
 | Runs | if `Environment.Map != nullptr && ShowSkybox` |
 | Pipeline | `FullscreenVS` + `SkyboxPS`; depth test `GreaterOrEqual` against `Depth` (the triangle is at z = 0, so only pixels still at the clear value 0 pass); no depth write |
-| Direction | perspective: `worldFar = mul(InverseViewProjection, float4(ndc, 0, 1))`; `dir = normalize(worldFar.xyz / worldFar.w − CameraPosition)`. Orthographic: `dir = camera forward` for every pixel, so the sky is a uniform colour (documented behaviour). |
+| Direction | perspective: `worldFar = mul(float4(ndc, 0, 1), InverseViewProjection)`; `dir = normalize(worldFar.xyz / worldFar.w − CameraPosition)`. Orthographic: `dir = camera forward` for every pixel, so the sky is a uniform colour (documented behaviour). |
 | Colour | `SkyboxBlur == 0`: `SkyRadiance.SampleLevel(LinearClamp, RotateY(dir), 0)`. Otherwise: `SkyPrefiltered.SampleLevel(LinearClamp, RotateY(dir), SkyboxBlur × PrefilteredMaxMip)`. Multiplied by `SkyIntensity`. |
 
 ### 6.6.7 Forward transparent
@@ -1540,7 +1542,7 @@ Inputs:
 
 1. `tileRes = AtlasScaleOffset.x · SpotAtlasResolution`.
 2. Normal offset of 1.5 texels: `p = ViewProjection · (worldPos + Ngeom · 1.5 · (2 · zLin · TanHalfFov / tileRes), 1)`.
-3. `ndc = p.xyz / p.w`; `tileUV = ndc.xy · 0.5 + 0.5`; `dR = ndc.z`; `zR = LinearizeDepthPerspective(dR, NearClip, FarClip)`.
+3. `ndc = p.xyz / p.w`; `tileUV = float2(ndc.x · 0.5 + 0.5, 0.5 − ndc.y · 0.5)` (NDC is Y-up, §6.1.1); `dR = ndc.z`; `zR = LinearizeDepthPerspective(dR, NearClip, FarClip)`.
 4. Every atlas coordinate goes through `toAtlas(t) = clamp(t, 0.5 / tileRes, 1 − 0.5 / tileRes) · AtlasScaleOffset.xy + AtlasScaleOffset.zw`, so taps never bleed into neighbouring tiles.
 5. Blocker search (Bavoil 2008): radius `searchUV = LightSizeUV · (zR − NearClip) / zR`; `BlockerSampleCount` point-sampled Vogel taps around `tileUV`; blockers are taps with `z > dR`. No blocker → 1 (lit).
 6. `zB = LinearizeDepthPerspective(average blocker depth)`; `radiusUV = clamp((zR − zB) / zB · LightSizeUV · NearClip / zR, 1 / tileRes, MaxPenumbraTexels / tileRes)`.
@@ -1634,7 +1636,7 @@ All GTAO dispatches use groups **8×8×1** and dispatch `(ceil(w/8), ceil(h/8), 
 Per AO-resolution pixel `px` (centre `uv = (px + 0.5) · InvAOResSize`):
 
 1. `z` = `AODepthMips` mip 0 at `px`. If `z ≥ FarClip · 0.999`, output `(0.5, 0.5, 1.0, 1.0)` (no occlusion) and stop.
-2. `P = ViewPos(uv, z)`: perspective `(ndc.x · ViewRayScale.x · z, −ndc.y · ViewRayScale.y · z, −z)`; orthographic `(ndc.x · ViewRayScale.x, −ndc.y · ViewRayScale.y, −z)`. `V = normalize(−P)`, or `(0, 0, 1)` when orthographic.
+2. `P = ViewPos(uv, z)`: perspective `(ndc.x · ViewRayScale.x · z, ndc.y · ViewRayScale.y · z, −z)`; orthographic `(ndc.x · ViewRayScale.x, ndc.y · ViewRayScale.y, −z)` (NDC is Y-up, §6.1.1 — no flip). `V = normalize(−P)`, or `(0, 0, 1)` when orthographic.
 3. `N = OctDecode(Normals)` at the full-res pixel (`2·px` at half resolution, `px` on Ultra).
 4. `rPx = min(radius in pixels per RadiusToPixels, MaxRadiusPixels)`. If `rPx < 1`, output visibility 1 with bent normal N and stop.
 5. Noise: `noiseSlice = IGN(px)`, `noiseStep = IGN((px.y, px.x) + 17)`. `visibility = 0`, `bent = 0`.
@@ -1961,7 +1963,7 @@ All positions and sizes are logical pixels; colours are linear RGBA.
 | `Render` | `nvrhi::ICommandList* commandList`, `nvrhi::IFramebuffer* output` | | pass 13 |
 
 - **Vertex** (36 B): `float2 Position` (output framebuffer pixels = logical × content scale), `float2 UV`, `float4 Color` (linear), `uint Mode` (0 solid, 1 textured, 2 SDF).
-- **`OverlayConstants`** (16 B, volatile CB): offset 0 `InvOutputSize` (float2, 1 / output framebuffer size in pixels), offset 8 `Padding` (float2, 0). `OverlayVS` outputs `position = (Position · InvOutputSize · 2 − 1, 0, 1)`; Vulkan's +Y-down NDC matches the +Y-down pixel space, so no flip is applied.
+- **`OverlayConstants`** (16 B, volatile CB): offset 0 `InvOutputSize` (float2, 1 / output framebuffer size in pixels), offset 8 `Padding` (float2, 0). `OverlayVS` outputs `position = (Position · InvOutputSize * float2(2, -2) + float2(-1, 1), 0, 1)` — one Y flip, because NDC is Y-up (§6.1.1) while pixel space is Y-down.
 - **Capacity:** 16,384 quads per frame (dynamic vertex buffer + a static index buffer of 6 indices per quad). Overflow drops quads, with Warn once per second.
 - **Order:** draw calls are in submission order (painter's algorithm). `SceneRenderer` submits screen-space `TextComponent`s first, in entity creation order, then the Lua `UI.*` calls in call order. A new draw starts whenever the texture changes.
 - **Shader** (`OverlayPS`):

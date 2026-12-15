@@ -21,7 +21,7 @@ WorldTextVSOutput WorldTextVS(WorldTextVSInput input)
 	// NOTE (M9): billboard transform from ViewConstants arrives with the
 	// label pass; for now the quad is drawn in world space.
 	WorldTextVSOutput output;
-	output.Position = mul(View.ViewProjection, float4(input.Position, 1.0));
+	output.Position = mul(float4(input.Position, 1.0), View.ViewProjection);
 	output.UV = input.TexCoord;
 	return output;
 }

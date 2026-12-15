@@ -24,7 +24,7 @@ EntityIdVSOutput EntityIdVS(EntityIdVSInput input, uint instanceId : SV_Instance
 	InstanceData instance = Instances[g_Draw.InstanceOffset + instanceId];
 
 	EntityIdVSOutput output;
-	output.Position = mul(View.ViewProjection, mul(instance.World, float4(input.Position, 1.0)));
+	output.Position = mul(mul(float4(input.Position, 1.0), instance.World), View.ViewProjection);
 	output.UV = input.TexCoord;
 	return output;
 }

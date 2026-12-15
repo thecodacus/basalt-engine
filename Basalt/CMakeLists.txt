@@ -126,7 +126,7 @@ function(bs_copy_runtime_files TARGET)
 			COMMAND "${CMAKE_COMMAND}" -E copy_directory
 				"${CMAKE_BINARY_DIR}/Shaders" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Shaders"
 			COMMAND "${CMAKE_COMMAND}" -E touch "${STAMP}"
-			DEPENDS BasaltShaders "${CMAKE_SOURCE_DIR}/Basalt/Resources"
+			DEPENDS BasaltShaders "${CMAKE_SOURCE_DIR}/Basalt/Resources" "${BS_SHADER_STAMP_BasaltShaders}"
 			WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 			VERBATIM)
 		add_custom_target(BasaltRuntimeFiles DEPENDS "${STAMP}")
@@ -150,7 +150,7 @@ function(bs_copy_editor_files TARGET)
 			COMMAND "${CMAKE_COMMAND}" -E copy_directory
 				"${CMAKE_BINARY_DIR}/EditorShaders" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Shaders/Editor"
 			COMMAND "${CMAKE_COMMAND}" -E touch "${STAMP}"
-			DEPENDS EditorShaders BasaltRuntimeFiles
+			DEPENDS EditorShaders BasaltRuntimeFiles "${BS_SHADER_STAMP_EditorShaders}"
 			WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 			VERBATIM)
 		add_custom_target(BasaltEditorFiles DEPENDS "${STAMP}")

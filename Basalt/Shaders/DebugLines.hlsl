@@ -14,7 +14,7 @@ DebugLineVSOutput DebugLinesVS(float3 position : POSITION)
 {
 	DebugLineVSOutput output;
 	// Positions arrive in world space from the debug line buffer.
-	output.Position = mul(View.ViewProjection, float4(position, 1.0));
+	output.Position = mul(float4(position, 1.0), View.ViewProjection);
 	return output;
 }
 

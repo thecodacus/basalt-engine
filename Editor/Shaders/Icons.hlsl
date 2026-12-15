@@ -21,7 +21,7 @@ IconsVSOutput IconsVS(IconsVSInput input)
 {
 	// NOTE (M9): camera-facing billboard transform arrives with the editor.
 	IconsVSOutput output;
-	output.Position = mul(View.ViewProjection, float4(input.Position, 1.0));
+	output.Position = mul(float4(input.Position, 1.0), View.ViewProjection);
 	output.UV = input.TexCoord;
 	return output;
 }
