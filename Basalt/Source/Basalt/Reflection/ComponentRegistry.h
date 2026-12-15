@@ -12,6 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <bit>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -40,21 +41,25 @@ namespace Basalt
 		HeaderField = 1u << 3,
 	};
 
+	// Combining flags yields a bit pattern that is not a single enumerator.
+	// Rebuilding the enum through std::bit_cast (rather than static_cast) keeps
+	// clang-analyzer's EnumCastOutOfRange from flagging legitimate combinations
+	// such as Required | HeaderField as out-of-range values.
 	constexpr ComponentFlags operator&(ComponentFlags left, ComponentFlags right)
 	{
-		return static_cast<ComponentFlags>(static_cast<uint8_t>(left) & static_cast<uint8_t>(right));
+		return std::bit_cast<ComponentFlags>(static_cast<uint8_t>(static_cast<uint8_t>(left) & static_cast<uint8_t>(right)));
 	}
 	constexpr ComponentFlags operator|(ComponentFlags left, ComponentFlags right)
 	{
-		return static_cast<ComponentFlags>(static_cast<uint8_t>(left) | static_cast<uint8_t>(right));
+		return std::bit_cast<ComponentFlags>(static_cast<uint8_t>(static_cast<uint8_t>(left) | static_cast<uint8_t>(right)));
 	}
 	constexpr ComponentFlags operator^(ComponentFlags left, ComponentFlags right)
 	{
-		return static_cast<ComponentFlags>(static_cast<uint8_t>(left) ^ static_cast<uint8_t>(right));
+		return std::bit_cast<ComponentFlags>(static_cast<uint8_t>(static_cast<uint8_t>(left) ^ static_cast<uint8_t>(right)));
 	}
 	constexpr ComponentFlags operator~(ComponentFlags value)
 	{
-		return static_cast<ComponentFlags>(~static_cast<uint8_t>(value));
+		return std::bit_cast<ComponentFlags>(static_cast<uint8_t>(~static_cast<uint8_t>(value)));
 	}
 
 	// One registered component type (03 section 3.10.3). The function

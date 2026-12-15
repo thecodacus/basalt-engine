@@ -1,10 +1,14 @@
 // Reflection and component registry tests,
 // docs/design/13-Testing.md section 13.6 (the "Reflection:" group) against
-// the contracts of 03-CoreSystems.md section 3.10. M1.14 has no engine
-// components yet, so the tests register test components.
+// the contracts of 03-CoreSystems.md section 3.10 and 05-ECS-Scene.md
+// section 5.2. The engine registers its 25 components (M3.2), so the
+// generic cases below start from a clean registry (Shutdown) and register
+// their own test components, while the two engine cases exercise the full
+// registration.
 
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Reflection/ReflectMacros.h"
+#include "Basalt/Scene/Components.h"
 #include "Basalt/Serialization/JsonUtils.h"
 #include "Common/TestEnvironment.h"
 
@@ -12,14 +16,16 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
 using Basalt::ComponentDescriptor;
-using Basalt::ComponentFlags;
 using Basalt::ComponentRegistry;
 using Basalt::ErrorCode;
+using Basalt::FieldDescriptor;
 using Basalt::FieldFlags;
+using Basalt::FieldType;
 namespace Json = Basalt::Json;
 using Basalt::LogLevel;
 using Basalt::LogRecord;
@@ -95,11 +101,61 @@ using Basalt::RigidBodyTestComponent;
 using Basalt::TestBodyType;
 using Basalt::TransformTestComponent;
 
+namespace
+{
+	// Applies the test values of one registered component and verifies the contract of
+	// 13-Testing.md section 13.3 ("Reflection: test values change every field"): every
+	// Serialize field is reported as changed, nothing clamps, and every Custom field
+	// declares a TestValue meta. The checked component name is collected so the caller
+	// can prove the list covers the whole registry.
+	template<typename T>
+	void CheckTestValues(std::vector<std::string>& checkedNames)
+	{
+		const ComponentDescriptor& descriptor = ComponentRegistry::Get<T>();
+		T component;
+		const Json::Document patch = ComponentRegistry::GetTestValues(descriptor);
+		const Result<PatchResult> applied = ComponentRegistry::ApplyPatch(descriptor, &component, patch, PatchSource::Internal);
+		const bool appliedOk = static_cast<bool>(applied);
+		if (!appliedOk)
+		{
+			FAIL_CHECK("the test values of '" << descriptor.Name << "' failed to apply");
+			return;
+		}
+
+		size_t serializeFieldCount = 0;
+		for (const FieldDescriptor& field : descriptor.Fields)
+		{
+			if ((field.Flags & FieldFlags::Serialize) != FieldFlags::None) ++serializeFieldCount;
+			if (field.Type == FieldType::Custom)
+				CHECK_MESSAGE(!field.Meta.TestValue.empty(),
+					"custom field '" << descriptor.Name << "." << field.Name << "' declares no TestValue meta");
+		}
+
+		CHECK_MESSAGE(applied.GetValue().ClampedFields.empty(), "the test values of '" << descriptor.Name << "' clamped a field");
+		CHECK_MESSAGE(applied.GetValue().ChangedFields.size() == serializeFieldCount,
+			"the test values of '" << descriptor.Name << "' changed " << applied.GetValue().ChangedFields.size() << " of "
+								   << serializeFieldCount << " Serialize fields");
+
+		for (const FieldDescriptor& field : descriptor.Fields)
+		{
+			if ((field.Flags & FieldFlags::Serialize) == FieldFlags::None) continue;
+			const bool changed = std::find(applied.GetValue().ChangedFields.begin(), applied.GetValue().ChangedFields.end(), field.Name) !=
+				applied.GetValue().ChangedFields.end();
+			CHECK_MESSAGE(changed, "the test value of '" << descriptor.Name << "." << field.Name << "' did not change the field");
+		}
+
+		checkedNames.push_back(descriptor.Name);
+	}
+} // namespace
+
 TEST_SUITE("Unit")
 {
 	TEST_CASE("Reflection: every field type round-trips through JSON")
 	{
-		ComponentRegistry::Initialize();
+		// Shutdown, not Initialize: the engine components are already registered when
+		// this runs after an engine case, and the test components below reuse the
+		// "Transform" and "RigidBody" script names.
+		ComponentRegistry::Shutdown();
 		ComponentRegistry::Register<AllFieldsComponent>();
 		const ComponentDescriptor& descriptor = ComponentRegistry::Get<AllFieldsComponent>();
 
@@ -165,7 +221,7 @@ TEST_SUITE("Unit")
 	TEST_CASE("Reflection: field set validates types")
 	{
 		TestEnvironment env;
-		ComponentRegistry::Initialize();
+		ComponentRegistry::Shutdown();
 		ComponentRegistry::Register<TransformTestComponent>();
 		const ComponentDescriptor& descriptor = ComponentRegistry::Get<TransformTestComponent>();
 
@@ -187,7 +243,7 @@ TEST_SUITE("Unit")
 	TEST_CASE("Reflection: field set clamps to range")
 	{
 		TestEnvironment env;
-		ComponentRegistry::Initialize();
+		ComponentRegistry::Shutdown();
 		ComponentRegistry::Register<RigidBodyTestComponent>();
 		const ComponentDescriptor& descriptor = ComponentRegistry::Get<RigidBodyTestComponent>();
 
@@ -215,7 +271,7 @@ TEST_SUITE("Unit")
 	TEST_CASE("Reflection: enum fields accept names only")
 	{
 		TestEnvironment env;
-		ComponentRegistry::Initialize();
+		ComponentRegistry::Shutdown();
 		ComponentRegistry::Register<RigidBodyTestComponent>();
 		const ComponentDescriptor& descriptor = ComponentRegistry::Get<RigidBodyTestComponent>();
 
@@ -239,6 +295,73 @@ TEST_SUITE("Unit")
 
 		// The failed patches changed nothing.
 		CHECK(component.BodyType == TestBodyType::Dynamic);
+
+		ComponentRegistry::Shutdown();
+	}
+
+	TEST_CASE("Reflection: every component is registered")
+	{
+		ComponentRegistry::Shutdown();
+		ComponentRegistry::Initialize();
+
+		// The script names of 05-ECS-Scene.md section 5.2.1, in row order, minus
+		// PendingDestroyTag (section 5.2.7 registers every other component).
+		const std::vector<std::string> expected = { "ID", "Name", "Tag", "Transform", "Relationship", "Inactive", "WorldTransform",
+			"Camera", "PostProcess", "Mesh", "DirectionalLight", "PointLight", "SpotLight", "SkyLight", "RigidBody", "BoxCollider",
+			"SphereCollider", "CapsuleCollider", "MeshCollider", "CharacterController", "Script", "AudioSource", "AudioListener", "Text",
+			"Prefab" };
+
+		const auto all = ComponentRegistry::GetAll();
+		REQUIRE_MESSAGE(all.size() == expected.size(), "registered " << all.size() << " components, expected " << expected.size());
+		for (size_t index = 0; index < expected.size() && index < all.size(); ++index)
+			CHECK_MESSAGE(all[index].Name == expected[index],
+				"component " << index << " is '" << all[index].Name << "', expected '" << expected[index] << "'");
+
+		ComponentRegistry::Shutdown();
+	}
+
+	TEST_CASE("Reflection: test values change every field")
+	{
+		ComponentRegistry::Shutdown();
+		ComponentRegistry::Initialize();
+
+		// Every registered component, checked against its own descriptor. The list is
+		// verified against the registry below, so a component cannot be skipped.
+		std::vector<std::string> checkedNames;
+		CheckTestValues<Basalt::IDComponent>(checkedNames);
+		CheckTestValues<Basalt::NameComponent>(checkedNames);
+		CheckTestValues<Basalt::TagComponent>(checkedNames);
+		CheckTestValues<Basalt::TransformComponent>(checkedNames);
+		CheckTestValues<Basalt::RelationshipComponent>(checkedNames);
+		CheckTestValues<Basalt::InactiveTag>(checkedNames);
+		CheckTestValues<Basalt::WorldTransformComponent>(checkedNames);
+		CheckTestValues<Basalt::CameraComponent>(checkedNames);
+		CheckTestValues<Basalt::PostProcessComponent>(checkedNames);
+		CheckTestValues<Basalt::MeshComponent>(checkedNames);
+		CheckTestValues<Basalt::DirectionalLightComponent>(checkedNames);
+		CheckTestValues<Basalt::PointLightComponent>(checkedNames);
+		CheckTestValues<Basalt::SpotLightComponent>(checkedNames);
+		CheckTestValues<Basalt::SkyLightComponent>(checkedNames);
+		CheckTestValues<Basalt::RigidBodyComponent>(checkedNames);
+		CheckTestValues<Basalt::BoxColliderComponent>(checkedNames);
+		CheckTestValues<Basalt::SphereColliderComponent>(checkedNames);
+		CheckTestValues<Basalt::CapsuleColliderComponent>(checkedNames);
+		CheckTestValues<Basalt::MeshColliderComponent>(checkedNames);
+		CheckTestValues<Basalt::CharacterControllerComponent>(checkedNames);
+		CheckTestValues<Basalt::ScriptComponent>(checkedNames);
+		CheckTestValues<Basalt::AudioSourceComponent>(checkedNames);
+		CheckTestValues<Basalt::AudioListenerComponent>(checkedNames);
+		CheckTestValues<Basalt::TextComponent>(checkedNames);
+		CheckTestValues<Basalt::PrefabComponent>(checkedNames);
+
+		// Self-verification: the checks above cover exactly the registered components.
+		const auto all = ComponentRegistry::GetAll();
+		REQUIRE_MESSAGE(checkedNames.size() == all.size(), "checked " << checkedNames.size() << " of " << all.size() << " components");
+		for (const ComponentDescriptor& descriptor : all)
+		{
+			const bool checked = std::find(checkedNames.begin(), checkedNames.end(), descriptor.Name) != checkedNames.end();
+			CHECK_MESSAGE(checked, "component '" << descriptor.Name << "' was registered but never checked");
+		}
 
 		ComponentRegistry::Shutdown();
 	}

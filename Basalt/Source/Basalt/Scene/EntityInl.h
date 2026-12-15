@@ -21,9 +21,10 @@ namespace Basalt
 		// assert itself is not evaluated.
 		const bool absent = !HasComponent<T>();
 		BS_CORE_ASSERT(absent, "component already present on the entity");
-		// NOTE (M3.2): run the component descriptor's OnAdded hook through
+		// NOTE (M3.8): run the component descriptor's OnAdded hook through
 		// ComponentRegistry (section 5.7.1); the hooks act only while the
-		// scene is Running or Paused.
+		// scene is Running or Paused, a gate that lands with the scene state
+		// machine (M3.8).
 		return m_Scene->m_Registry.emplace<T>(m_Handle, std::forward<Args>(args)...);
 	}
 
@@ -90,7 +91,8 @@ namespace Basalt
 		const bool removable = IsComponentRemovable<T>();
 		BS_CORE_ASSERT(present, "entity does not have the component");
 		BS_CORE_ASSERT(removable, "the component cannot be removed (section 5.1.1)");
-		// NOTE (M3.2): run the descriptor's OnRemoved hook (section 5.7.1).
+		// NOTE (M3.8): run the descriptor's OnRemoved hook (section 5.7.1); gated
+		// on Running or Paused like OnAdded (see AddComponent).
 		m_Scene->m_Registry.remove<T>(m_Handle);
 	}
 }

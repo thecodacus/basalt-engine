@@ -14,6 +14,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <nlohmann/json.hpp>
 
+#include <bit>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -64,21 +65,25 @@ namespace Basalt
 		Default = Serialize | EditorVisible | ScriptReadable | ScriptWritable,
 	};
 
+	// Combining flags yields a bit pattern that is not a single enumerator.
+	// Rebuilding the enum through std::bit_cast (rather than static_cast) keeps
+	// clang-analyzer's EnumCastOutOfRange from flagging legitimate combinations
+	// such as Serialize | EditorVisible as out-of-range values.
 	constexpr FieldFlags operator&(FieldFlags left, FieldFlags right)
 	{
-		return static_cast<FieldFlags>(static_cast<uint16_t>(left) & static_cast<uint16_t>(right));
+		return std::bit_cast<FieldFlags>(static_cast<uint16_t>(static_cast<uint16_t>(left) & static_cast<uint16_t>(right)));
 	}
 	constexpr FieldFlags operator|(FieldFlags left, FieldFlags right)
 	{
-		return static_cast<FieldFlags>(static_cast<uint16_t>(left) | static_cast<uint16_t>(right));
+		return std::bit_cast<FieldFlags>(static_cast<uint16_t>(static_cast<uint16_t>(left) | static_cast<uint16_t>(right)));
 	}
 	constexpr FieldFlags operator^(FieldFlags left, FieldFlags right)
 	{
-		return static_cast<FieldFlags>(static_cast<uint16_t>(left) ^ static_cast<uint16_t>(right));
+		return std::bit_cast<FieldFlags>(static_cast<uint16_t>(static_cast<uint16_t>(left) ^ static_cast<uint16_t>(right)));
 	}
 	constexpr FieldFlags operator~(FieldFlags value)
 	{
-		return static_cast<FieldFlags>(~static_cast<uint16_t>(value));
+		return std::bit_cast<FieldFlags>(static_cast<uint16_t>(~static_cast<uint16_t>(value)));
 	}
 
 	// The optional per-field metadata of 03 section 3.10.1, filled by the

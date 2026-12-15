@@ -6,6 +6,7 @@
 
 #include "Basalt/Core/Assert.h"
 #include "Basalt/Core/Log.h"
+#include "Basalt/Scene/ComponentRegistration.h"
 #include "Basalt/Serialization/JsonUtils.h"
 
 #include <cmath>
@@ -249,7 +250,12 @@ namespace Basalt
 		// scalar rule is shared by the vector types.
 		Json::Document TestValueForScalar(const FieldDescriptor& field, double defaultValue, double step)
 		{
-			const bool isFloat = field.Type == FieldType::Float;
+			// The vector and colour types carry float components, so they take the float
+			// path too; truncating them to int would erase the step (e.g. 0 + 0.01 -> 0)
+			// and the test value would equal the default. Only Int32 and UInt32 are
+			// integral.
+			const bool isFloat = field.Type == FieldType::Float || field.Type == FieldType::Vec2 || field.Type == FieldType::Vec3 ||
+				field.Type == FieldType::Vec4 || field.Type == FieldType::Color3 || field.Type == FieldType::Color4;
 			const double effectiveStep = step != 0.0 ? step : (isFloat ? 0.5 : 1.0);
 			double candidate = defaultValue + effectiveStep;
 			if (field.Meta.Max && candidate > *field.Meta.Max) candidate = defaultValue - effectiveStep;
@@ -257,6 +263,81 @@ namespace Basalt
 			if (field.Meta.Max && candidate > *field.Meta.Max) candidate = *field.Meta.Max;
 			if (isFloat) return Json::FromFloat(static_cast<float>(candidate));
 			return static_cast<int64_t>(candidate);
+		}
+
+		// The startup self-test of 03 section 3.10.4: runs in Debug and Release right
+		// after RegisterEngineComponents and asserts the registration is coherent.
+		void RunRegistrationSelfTest()
+		{
+			for (const ComponentDescriptor& descriptor : ComponentRegistry::GetAll())
+			{
+				// Field names are unique within a component.
+				for (size_t first = 0; first < descriptor.Fields.size(); ++first)
+				{
+					for (size_t second = first + 1; second < descriptor.Fields.size(); ++second)
+						BS_CORE_ASSERT(descriptor.Fields[first].Name != descriptor.Fields[second].Name,
+							"component '{}' has duplicate field name '{}'", descriptor.Name, descriptor.Fields[first].Name);
+				}
+
+				for (const FieldDescriptor& field : descriptor.Fields)
+				{
+					const std::string where = descriptor.Name + "." + field.Name;
+
+					// No field is both RuntimeOnly and Serialize.
+					const bool runtimeOnly = (field.Flags & FieldFlags::RuntimeOnly) != FieldFlags::None;
+					const bool serialized = (field.Flags & FieldFlags::Serialize) != FieldFlags::None;
+					BS_CORE_ASSERT(!runtimeOnly || !serialized, "field '{}' is RuntimeOnly and Serialize", where);
+
+					switch (field.Type)
+					{
+						case FieldType::Enum:
+						{
+							// Every enumerator name is present and unique, and every name
+							// round-trips: decoding it yields its index, encoding that
+							// index yields the name back.
+							BS_CORE_ASSERT(!field.Meta.EnumNames.empty(), "enum field '{}' has no names", where);
+							for (size_t first = 0; first < field.Meta.EnumNames.size(); ++first)
+							{
+								for (size_t second = first + 1; second < field.Meta.EnumNames.size(); ++second)
+									BS_CORE_ASSERT(field.Meta.EnumNames[first] != field.Meta.EnumNames[second],
+										"enum field '{}' has duplicate name '{}'", where, field.Meta.EnumNames[first]);
+							}
+							for (size_t index = 0; index < field.Meta.EnumNames.size(); ++index)
+							{
+								const std::string name(field.Meta.EnumNames[index]);
+								std::string problem;
+								const Result<FieldValue> decoded = DecodeField(field, nlohmann::ordered_json(name), problem);
+								const bool decodedOk = static_cast<bool>(decoded);
+								BS_CORE_ASSERT(decodedOk, "enum field '{}' name '{}' does not decode", where, name);
+								if (!decodedOk) continue;
+								const FieldValue& value = decoded.GetValue();
+								const bool indexOk = std::get<int32_t>(value) == static_cast<int32_t>(index);
+								BS_CORE_ASSERT(indexOk, "enum field '{}' name '{}' does not decode to its index", where, name);
+								const Json::Document encoded = EncodeField(field, value);
+								const bool roundTripOk = encoded.is_string() && encoded.get<std::string>() == name;
+								BS_CORE_ASSERT(roundTripOk, "enum field '{}' index {} does not encode to its name", where, index);
+							}
+							break;
+						}
+						case FieldType::AssetHandle:
+						case FieldType::AssetHandleList:
+							// Every asset field names its kind (AssetType::None is not one).
+							BS_CORE_ASSERT(field.Meta.AssetKind != 0, "asset field '{}' has no AssetKind", where);
+							break;
+						case FieldType::Custom:
+						{
+							// Every custom field declares a TestValue meta, and it parses.
+							BS_CORE_ASSERT(!field.Meta.TestValue.empty(), "custom field '{}' has no TestValue meta", where);
+							const Result<Json::Document> parsed = Json::Parse(field.Meta.TestValue, where);
+							const bool parsedOk = static_cast<bool>(parsed);
+							BS_CORE_ASSERT(parsedOk, "custom field '{}' TestValue does not parse", where);
+							break;
+						}
+						default:
+							break;
+					}
+				}
+			}
 		}
 	} // namespace
 
@@ -271,6 +352,8 @@ namespace Basalt
 
 	void ComponentRegistry::Initialize()
 	{
+		RegisterEngineComponents();
+		RunRegistrationSelfTest();
 	}
 
 	void ComponentRegistry::Shutdown()

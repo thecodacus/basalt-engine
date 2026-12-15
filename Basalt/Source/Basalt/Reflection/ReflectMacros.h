@@ -44,14 +44,14 @@ namespace Basalt::Detail
 		meta.TestValue = helper.Json;
 	}
 
-	// Builds one field descriptor for `member`; T is the component type and
-	// `member` a member pointer of T. The enum names come from EnumTraits
+	// Builds one field descriptor for `MemberPtr`; T is the component type and
+	// `MemberPtr` a member pointer of T. The enum names come from EnumTraits
 	// (03 section 3.10.2): an unreflected enum fails to compile there.
 	//
 	// The member pointer travels as a non-type template parameter so the
 	// Access closure needs no capture: the spec table of 03 section 3.10.1
 	// fixes Access to a plain `void* (*)(void*)`.
-	template<typename T, typename Member, Member T::*member>
+	template<typename T, typename Member, Member T::*MemberPtr>
 	FieldDescriptor MakeField(const T& defaults, std::string_view name, FieldFlags flags)
 	{
 		using MemberType = std::remove_cvref_t<Member>;
@@ -65,17 +65,17 @@ namespace Basalt::Detail
 		if constexpr (std::is_enum_v<MemberType>) meta.EnumNames = Reflection::EnumTraits<MemberType>::Names;
 		if (meta.DisplayName.empty()) meta.DisplayName = SplitCamelCase(name);
 
-		descriptor.Access = [](void* component) -> void* { return &(static_cast<T*>(component)->*member); };
-		descriptor.DefaultValue = &(defaults.*member);
+		descriptor.Access = [](void* component) -> void* { return &(static_cast<T*>(component)->*MemberPtr); };
+		descriptor.DefaultValue = &(defaults.*MemberPtr);
 		descriptor.MemberSize = sizeof(MemberType);
 		return descriptor;
 	}
 
 	// BS_FIELD with the optional meta helpers of 03 section 3.10.4.
-	template<typename T, typename Member, Member T::*member, typename... Helpers>
+	template<typename T, typename Member, Member T::*MemberPtr, typename... Helpers>
 	FieldDescriptor MakeFieldWithMeta(const T& defaults, std::string_view name, FieldFlags flags, Helpers... helpers)
 	{
-		FieldDescriptor descriptor = MakeField<T, Member, member>(defaults, name, flags);
+		FieldDescriptor descriptor = MakeField<T, Member, MemberPtr>(defaults, name, flags);
 		(ApplyMeta(descriptor.Meta, helpers), ...);
 		if (descriptor.Meta.DisplayName.empty()) descriptor.Meta.DisplayName = SplitCamelCase(name);
 		return descriptor;
@@ -83,26 +83,26 @@ namespace Basalt::Detail
 
 	// BS_COLOR_FIELD: Color3 for a glm::vec3, Color4 for a glm::vec4
 	// (03 section 3.10.4).
-	template<typename T, typename Member, Member T::*member, typename... Helpers>
+	template<typename T, typename Member, Member T::*MemberPtr, typename... Helpers>
 	FieldDescriptor MakeColorField(const T& defaults, std::string_view name, FieldFlags flags, Helpers... helpers)
 	{
 		using MemberType = std::remove_cvref_t<Member>;
 		static_assert(std::is_same_v<MemberType, glm::vec3> || std::is_same_v<MemberType, glm::vec4>,
 			"BS_COLOR_FIELD needs a glm::vec3 or glm::vec4 member");
 
-		FieldDescriptor descriptor = MakeFieldWithMeta<T, Member, member>(defaults, name, flags, helpers...);
+		FieldDescriptor descriptor = MakeFieldWithMeta<T, Member, MemberPtr>(defaults, name, flags, helpers...);
 		descriptor.Type = std::is_same_v<MemberType, glm::vec3> ? FieldType::Color3 : FieldType::Color4;
 		return descriptor;
 	}
 
 	// BS_ASSET_FIELD: AssetHandle for a UUID, AssetHandleList for a
 	// vector<UUID>, with Meta.AssetKind set (03 section 3.10.4).
-	template<typename T, typename Member, Member T::*member, typename... Helpers>
+	template<typename T, typename Member, Member T::*MemberPtr, typename... Helpers>
 	FieldDescriptor MakeAssetField(const T& defaults, uint32_t assetKind, std::string_view name, FieldFlags flags, Helpers... helpers)
 	{
 		using MemberType = std::remove_cvref_t<Member>;
 
-		FieldDescriptor descriptor = MakeFieldWithMeta<T, Member, member>(defaults, name, flags, helpers...);
+		FieldDescriptor descriptor = MakeFieldWithMeta<T, Member, MemberPtr>(defaults, name, flags, helpers...);
 		if constexpr (std::is_same_v<MemberType, UUID>)
 			descriptor.Type = FieldType::AssetHandle;
 		else
@@ -116,7 +116,7 @@ namespace Basalt::Detail
 
 	// BS_CUSTOM_FIELD: Custom with the three callbacks of 03 section 3.10.1;
 	// they take the member's address (03 section 3.10.4).
-	template<typename T, typename Member, Member T::*member, typename SerializeFn, typename DeserializeFn, typename IsDefaultFn,
+	template<typename T, typename Member, Member T::*MemberPtr, typename SerializeFn, typename DeserializeFn, typename IsDefaultFn,
 		typename... Helpers>
 	FieldDescriptor MakeCustomField(const T& defaults, std::string_view name, FieldFlags flags, SerializeFn serializeFn,
 		DeserializeFn deserializeFn, IsDefaultFn isDefaultFn, Helpers... helpers)
@@ -130,9 +130,9 @@ namespace Basalt::Detail
 		(ApplyMeta(descriptor.Meta, helpers), ...);
 		if (descriptor.Meta.DisplayName.empty()) descriptor.Meta.DisplayName = SplitCamelCase(name);
 
-		void* (*access)(void*) = [](void* component) -> void* { return &(static_cast<T*>(component)->*member); };
+		void* (*access)(void*) = [](void* component) -> void* { return &(static_cast<T*>(component)->*MemberPtr); };
 		descriptor.Access = access;
-		descriptor.DefaultValue = &(defaults.*member);
+		descriptor.DefaultValue = &(defaults.*MemberPtr);
 		descriptor.MemberSize = sizeof(MemberType);
 		descriptor.CustomSerialize = [serializeFn, access](const void* component)
 		{ return serializeFn(access(const_cast<void*>(component))); };
