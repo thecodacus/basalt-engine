@@ -1,7 +1,8 @@
 // Scene tests, docs/design/13-Testing.md section 13.3: entity creation and
 // the lookup functions of 05-ECS-Scene.md section 5.1.2, the name rules of
-// section 5.2.2, and the hierarchy and transform tests of section 5.3. The
-// destroy, copy and serialization tests join this file with their milestones.
+// section 5.2.2, the hierarchy and transform tests of section 5.3, and the
+// destroy tests of section 5.7.2. The copy and serialization tests join this
+// file with their milestones.
 
 #include "Basalt/Scene/Scene.h"
 
@@ -207,5 +208,90 @@ TEST_SUITE("Unit")
 				CHECK(world[column][row] == doctest::Approx(expected[column][row]));
 			}
 		}
+	}
+
+	TEST_CASE("Scene: deferred destroy invalidates entity immediately")
+	{
+		Basalt::Testing::TestEnvironment env;
+
+		Basalt::Scene scene("TestScene");
+		Basalt::Entity entity = scene.CreateEntity("Entity");
+
+		// The destroy is deferred: the entity is queued, not removed yet.
+		scene.DestroyEntity(entity);
+
+		// It reports invalid immediately (05-ECS-Scene.md section 5.7.2 step
+		// 2): the PendingDestroyTag is already on it.
+		CHECK_FALSE(entity.IsValid());
+
+		// Its storage still exists until the end-of-frame flush: the UUID map
+		// holds the entity until FlushDestroyQueue removes it, so the count is
+		// unchanged.
+		CHECK(scene.GetEntityCount() == 1);
+
+		// After the flush it is gone.
+		scene.FlushDestroyQueue();
+		CHECK(scene.GetEntityCount() == 0);
+		CHECK_FALSE(entity.IsValid());
+	}
+
+	TEST_CASE("Scene: destroy removes descendants")
+	{
+		Basalt::Testing::TestEnvironment env;
+
+		Basalt::Scene scene("TestScene");
+
+		// A 3-level hierarchy of 7 entities (13-Testing.md section 13.3): one
+		// root, two children and four grandchildren.
+		Basalt::Entity root = scene.CreateEntity("Root");
+		Basalt::Entity childA = scene.CreateEntity("ChildA", root);
+		Basalt::Entity childB = scene.CreateEntity("ChildB", root);
+		Basalt::Entity grandchild1 = scene.CreateEntity("Grandchild1", childA);
+		Basalt::Entity grandchild2 = scene.CreateEntity("Grandchild2", childA);
+		Basalt::Entity grandchild3 = scene.CreateEntity("Grandchild3", childB);
+		Basalt::Entity grandchild4 = scene.CreateEntity("Grandchild4", childB);
+
+		const std::vector<Basalt::Entity> all = { root, childA, childB, grandchild1, grandchild2, grandchild3, grandchild4 };
+		CHECK(scene.GetEntityCount() == 7);
+
+		scene.DestroyEntity(root);
+
+		// Destroying the root tags the whole subtree: every entity reports
+		// invalid immediately (section 5.7.2 step 2).
+		for (const Basalt::Entity& entity : all)
+		{
+			CHECK_FALSE(entity.IsValid());
+		}
+
+		// The flush removes all 7 from the scene.
+		scene.FlushDestroyQueue();
+		CHECK(scene.GetEntityCount() == 0);
+		CHECK(scene.GetRootEntities().empty());
+	}
+
+	TEST_CASE("Scene: destroy twice is a no-op")
+	{
+		Basalt::Testing::TestEnvironment env;
+
+		Basalt::Scene scene("TestScene");
+		Basalt::Entity entity = scene.CreateEntity("Entity");
+
+		scene.DestroyEntity(entity); // first destroy: queued, now pending
+		scene.DestroyEntity(entity); // second: already pending, so a no-op
+
+		// Exactly one Warn names the entity (section 5.7.2 step 1).
+		int alreadyDestroyed = 0;
+		for (const Basalt::LogRecord& record : env.GetLogRecords(Basalt::LogLevel::Warn))
+		{
+			if (record.Message.find("already destroyed") != std::string::npos)
+			{
+				++alreadyDestroyed;
+			}
+		}
+		CHECK(alreadyDestroyed == 1);
+
+		// Nothing else happened: the entity was queued once and is still
+		// pending, not destroyed a second time over.
+		CHECK(scene.GetEntityCount() == 1);
 	}
 }

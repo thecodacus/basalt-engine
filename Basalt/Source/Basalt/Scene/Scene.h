@@ -84,6 +84,29 @@ namespace Basalt
 		// Running or Paused it forwards to PhysicsSystem::NotifyTransformChanged.
 		void NotifyTransformChanged(Entity entity);
 
+		// --- Destruction (section 5.7.2) ---
+
+		// Marks `entity` and every descendant with PendingDestroyTag, so
+		// IsValid() turns false at once and the flush removes the whole
+		// subtree, then queues the entity's UUID for FlushDestroyQueue.
+		// Destroying an entity that is invalid or already pending does nothing
+		// and logs one Warn.
+		// NOTE (M3.8): section 5.7.2 destroys immediately in Edit and defers
+		// only when Running or Paused; the state machine that tells the two
+		// apart arrives with the runtime update skeleton, so until then
+		// destruction is always deferred.
+		void DestroyEntity(Entity entity);
+
+		// Removes every entity queued by DestroyEntity, descendants included,
+		// from its parent's Children (or the root list), the UUID map and the
+		// registry.
+		// NOTE (M3.8/M11-M13): the spec's fixed per-entity order -- coroutines,
+		// OnDisable, OnDestroy, physics body, audio -- and the 16-round cascade
+		// arrive with the runtime update skeleton, whose stage bodies stay empty
+		// until M11-M13; a flush that re-enters DestroyEntity then drains in
+		// rounds. With no callbacks yet, one pass is enough.
+		void FlushDestroyQueue();
+
 	private:
 		friend class Entity;
 
@@ -93,9 +116,14 @@ namespace Basalt
 		// skipped (the destroy flow keeps them consistent, section 5.7.2).
 		void ForEachPreOrder(const std::function<bool(const Entity&)>& visit);
 
+		// Removes `root` and its whole subtree from the parent's Children (or
+		// the root list), the UUID map and the registry, deepest entity first.
+		void RemoveSubtree(entt::entity root);
+
 		entt::registry m_Registry;
 		std::unordered_map<UUID, entt::entity> m_UUIDMap;
 		std::vector<UUID> m_RootOrder;
+		std::vector<UUID> m_DestroyQueue; // UUIDs pending destroy (section 5.7.2)
 		uint64_t m_NextCreationIndex = 1; // starts at 1, never reused (section 5.1.2)
 		std::string m_Name;
 	};

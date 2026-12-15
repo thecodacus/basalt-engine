@@ -293,6 +293,123 @@ namespace Basalt
 		(void)entity;
 	}
 
+	void Scene::DestroyEntity(Entity entity)
+	{
+		// Section 5.7.2 step 1: destroying an invalid or already-pending entity
+		// is a no-op that logs one Warn. IsValid() is false for both -- it
+		// checks the PendingDestroyTag -- and an entity of another scene is not
+		// valid here either, so its handle is never used against this registry.
+		// GetUUID() reads an id the registry no longer holds as Invalid(), so
+		// the message can still name the entity.
+		if (!entity.IsValid() || entity.GetScene() != this)
+		{
+			BS_CORE_WARN_TAG("Scene", "Entity {} is already destroyed", entity.GetUUID().ToString());
+			return;
+		}
+
+		// Section 5.7.2 step 2: tag the entity and every descendant, so
+		// IsValid() turns false immediately across the whole subtree. The
+		// explicit stack keeps a deep hierarchy off the call stack
+		// (section 5.3.4).
+		std::vector<entt::entity> stack;
+		stack.push_back(entity.GetHandle());
+		while (!stack.empty())
+		{
+			const entt::entity current = stack.back();
+			stack.pop_back();
+			m_Registry.emplace_or_replace<PendingDestroyTag>(current);
+			const std::vector<UUID>& children = m_Registry.get<RelationshipComponent>(current).Children;
+			for (UUID childUuid : children)
+			{
+				auto it = m_UUIDMap.find(childUuid);
+				if (it != m_UUIDMap.end() && m_Registry.valid(it->second))
+				{
+					stack.push_back(it->second);
+				}
+			}
+		}
+
+		// Section 5.7.2 step 3: queue the entity for the flush. NOTE (M3.8):
+		// in Edit this destroys immediately instead; that path arrives with
+		// the scene state machine.
+		m_DestroyQueue.push_back(entity.GetUUID());
+	}
+
+	void Scene::FlushDestroyQueue()
+	{
+		// Drain the queue before walking it: a flush that re-enters
+		// DestroyEntity (from a script callback, once those exist) appends to
+		// the fresh queue instead of invalidating the one being walked.
+		std::vector<UUID> queue;
+		queue.swap(m_DestroyQueue);
+
+		// NOTE (M3.8/M11-M13): section 5.7.2 fixes a per-entity order --
+		// coroutines, OnDisable, OnDestroy, physics body, audio, registry
+		// destroy -- and drains in up to 16 rounds when a callback destroys
+		// further entities. Those stage bodies are empty until M11-M13, so
+		// nothing can re-enter DestroyEntity here and one pass always empties
+		// the queue; the round loop lands with the runtime update skeleton.
+		for (UUID rootUuid : queue)
+		{
+			auto it = m_UUIDMap.find(rootUuid);
+			if (it == m_UUIDMap.end() || !m_Registry.valid(it->second))
+			{
+				continue; // already removed as part of an earlier subtree
+			}
+			RemoveSubtree(it->second);
+		}
+	}
+
+	void Scene::RemoveSubtree(entt::entity root)
+	{
+		// Collect the subtree, then remove it deepest-first (post-order) so a
+		// child leaves its parent's Children before the parent is touched. The
+		// stack walk is iterative for deep hierarchies (section 5.3.4).
+		std::vector<entt::entity> stack;
+		stack.push_back(root);
+		std::vector<entt::entity> collected;
+		while (!stack.empty())
+		{
+			const entt::entity current = stack.back();
+			stack.pop_back();
+			collected.push_back(current);
+			const std::vector<UUID>& children = m_Registry.get<RelationshipComponent>(current).Children;
+			for (UUID childUuid : children)
+			{
+				auto it = m_UUIDMap.find(childUuid);
+				if (it != m_UUIDMap.end() && m_Registry.valid(it->second))
+				{
+					stack.push_back(it->second);
+				}
+			}
+		}
+
+		// `collected` is root-first; walked backwards it is post-order.
+		for (size_t i = collected.size(); i-- > 0;)
+		{
+			const entt::entity current = collected[i];
+			const UUID uuid = m_Registry.get<IDComponent>(current).ID;
+
+			// Detach from the parent's Children, or from the root list.
+			const UUID parentUuid = m_Registry.get<RelationshipComponent>(current).Parent;
+			if (parentUuid.IsValid())
+			{
+				auto parentIt = m_UUIDMap.find(parentUuid);
+				if (parentIt != m_UUIDMap.end() && m_Registry.valid(parentIt->second))
+				{
+					std::erase(m_Registry.get<RelationshipComponent>(parentIt->second).Children, uuid);
+				}
+			}
+			else
+			{
+				std::erase(m_RootOrder, uuid);
+			}
+
+			m_UUIDMap.erase(uuid);
+			m_Registry.destroy(current);
+		}
+	}
+
 	void Scene::ForEachPreOrder(const std::function<bool(const Entity&)>& visit)
 	{
 		// The recursion over one entity's children; returns false when the
