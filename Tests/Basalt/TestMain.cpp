@@ -29,6 +29,18 @@ int main(int argc, char** argv)
 	const Basalt::Testing::EngineTestFlags flags = Basalt::Testing::ParseEngineTestArgs(argc, argv, false);
 	if (!flags.Ok) return 2;
 
+	// The settings the test helpers read at run time (13 sections 13.1.2,
+	// 13.2.2 and 13.5.3): the GPU selection, the golden mode and the
+	// --update-goldens directory.
+	{
+		Basalt::Testing::EngineTestSettings& settings = Basalt::Testing::GetEngineTestSettings();
+		settings.HasGpuIndex = flags.HasGpuIndex;
+		settings.GpuIndex = flags.GpuIndex;
+		settings.GoldenLoose = flags.GoldenMode == "loose";
+		settings.UpdateGoldens = flags.UpdateGoldens;
+		settings.GoldenUpdateDirectory = flags.GoldenUpdateDir;
+	}
+
 	if (flags.ListGpus)
 	{
 		// One line per Vulkan physical device, "<index>: <name> (<type>)",

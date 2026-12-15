@@ -109,4 +109,10 @@ namespace Basalt::Testing
 		}
 		return flags;
 	}
+
+	EngineTestSettings& GetEngineTestSettings()
+	{
+		static EngineTestSettings s_Settings;
+		return s_Settings;
+	}
 }

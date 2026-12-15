@@ -1,0 +1,7 @@
+{
+	"Format": "GoldenManifest",
+	"Version": 1,
+	"CiImage": "engine-ci:2026.12.1",
+	"Renderer": "llvmpipe (LLVM 15.0.6, 256 bits)",
+	"Goldens": []
+}

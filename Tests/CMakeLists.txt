@@ -28,10 +28,13 @@ add_executable(BasaltTests
 	Basalt/Serialization/JsonMigrationsTests.cpp
 	Basalt/Serialization/JsonUtilsTests.cpp
 	Basalt/Testing/DeathTests.cpp
+	Basalt/Testing/ImageCompareTests.cpp
 	Basalt/Testing/ListGpusTests.cpp
 	Common/EngineTestArgs.cpp
 	Common/FakeClock.cpp
 	Common/GpuListing.cpp
+	Common/GpuTestContext.cpp
+	Common/ImageCompare.cpp
 	Common/TestEnvironment.cpp
 	Common/TestUtils.cpp)
 
@@ -44,6 +47,9 @@ target_compile_definitions(BasaltTests PRIVATE
 	# The path of this executable, for tests that spawn it as a child
 	# process (13 section 13.1.2, --death-test).
 	BS_TEST_EXECUTABLE="$<TARGET_FILE:BasaltTests>"
+	# The committed golden images (13 section 13.5.1); --update-goldens and
+	# Tools/update_goldens.sh rewrite them.
+	BS_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Goldens"
 	# The shader sources and the built blob directories the M2.4 tests read
 	# (06-Renderer.md section 6.3, 13 section 13.3.2).
 	BS_TEST_SHADER_CFG_PATH="${CMAKE_SOURCE_DIR}/Basalt/Shaders/Shaders.cfg"
