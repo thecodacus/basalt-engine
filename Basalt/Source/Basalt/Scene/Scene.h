@@ -10,9 +10,11 @@
 
 #pragma once
 
+#include "Basalt/Core/Result.h"
 #include "Basalt/Scene/Entity.h"
 
 #include <entt/entt.hpp>
+#include <glm/glm.hpp>
 
 #include <cstdint>
 #include <functional>
@@ -62,6 +64,25 @@ namespace Basalt
 
 		const std::string& GetName() const;
 		void SetName(std::string_view name);
+
+		// --- Hierarchy and transforms (section 5.3) ---
+
+		// Reparents `child` under `newParent`; an invalid `newParent` makes the
+		// child a root. With `keepWorldTransform` the child's local transform is
+		// re-solved (section 5.3.2 step 3) so its world pose is unchanged. An
+		// invalid child, a parent from another scene, self-parenting and
+		// parenting under one's own descendant return ValidationFailed.
+		Result<void> SetParent(Entity child, Entity newParent, bool keepWorldTransform = true);
+
+		// The world matrix, multiplying the local matrices up the parent chain
+		// (section 5.3.4); always current between TransformSystem::Update passes.
+		// Asserts the entity belongs to this scene.
+		glm::mat4 GetWorldTransform(Entity entity);
+
+		// Called by every code path that writes a TransformComponent from
+		// outside physics (section 5.3.5). In Edit this does nothing; when
+		// Running or Paused it forwards to PhysicsSystem::NotifyTransformChanged.
+		void NotifyTransformChanged(Entity entity);
 
 	private:
 		friend class Entity;

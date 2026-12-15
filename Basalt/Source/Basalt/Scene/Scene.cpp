@@ -3,7 +3,13 @@
 #include "Basalt/Scene/Scene.h"
 
 #include "Basalt/Core/Assert.h"
+#include "Basalt/Core/Log.h"
+#include "Basalt/Core/Result.h"
 #include "Basalt/Scene/NameRules.h"
+#include "Basalt/Scene/TransformSystem.h"
+
+#include <glm/gtc/matrix_inverse.hpp>
+#include <glm/gtx/matrix_decompose.hpp>
 
 #include <utility>
 
@@ -134,6 +140,157 @@ namespace Basalt
 	void Scene::SetName(std::string_view name)
 	{
 		m_Name = std::string(name);
+	}
+
+	Result<void> Scene::SetParent(Entity child, Entity newParent, bool keepWorldTransform)
+	{
+		// Validation (section 5.3.2 step 1). Everything below assumes the new
+		// edge cannot close a cycle and both entities live in this scene.
+		if (!child.IsValid())
+		{
+			return MakeError(ErrorCode::ValidationFailed, "SetParent: the child entity is invalid");
+		}
+		if (child.GetScene() != this)
+		{
+			return MakeError(ErrorCode::ValidationFailed, "SetParent: the child belongs to another scene");
+		}
+		if (newParent.IsValid())
+		{
+			if (newParent.GetScene() != this)
+			{
+				return MakeError(ErrorCode::ValidationFailed, "SetParent: the new parent belongs to another scene");
+			}
+			if (newParent == child)
+			{
+				return MakeError(ErrorCode::ValidationFailed, "SetParent: an entity cannot be parented to itself");
+			}
+			// The new parent must not be a descendant of the child: walking up
+			// from the new parent through the current (acyclic) hierarchy and
+			// finding the child would close a cycle.
+			for (Entity ancestor = newParent.GetParent(); ancestor.IsValid(); ancestor = ancestor.GetParent())
+			{
+				if (ancestor == child)
+				{
+					return MakeError(
+						ErrorCode::ValidationFailed, "Cannot parent '{}' to its descendant '{}'", child.GetName(), newParent.GetName());
+				}
+			}
+		}
+
+		const UUID childUuid = child.GetUUID();
+		const UUID oldParentUuid = m_Registry.get<RelationshipComponent>(child.GetHandle()).Parent;
+		const UUID newParentUuid = newParent.IsValid() ? newParent.GetUUID() : UUID::Invalid();
+		if (oldParentUuid == newParentUuid)
+		{
+			return {}; // the parent does not change, so nothing is reordered (section 5.3.2 step 2)
+		}
+
+		if (keepWorldTransform)
+		{
+			// Section 5.3.2 step 3: re-solve the local transform so the world
+			// pose is unchanged. W is read while the child still hangs under its
+			// old parent, before the hierarchy is rewired below.
+			const glm::mat4 world = GetWorldTransform(child);
+			const glm::mat4 parentWorld = newParent.IsValid() ? GetWorldTransform(newParent) : glm::mat4{ 1.0f };
+			const glm::mat4 local = glm::inverse(parentWorld) * world;
+			glm::vec3 scale;
+			glm::quat rotation;
+			glm::vec3 translation;
+			glm::vec3 skew;
+			glm::vec4 perspective;
+			if (glm::decompose(local, scale, rotation, translation, skew, perspective))
+			{
+				TransformComponent& transform = m_Registry.get<TransformComponent>(child.GetHandle());
+				transform.Translation = translation;
+				transform.Rotation = glm::normalize(rotation);
+				transform.Scale = scale;
+				if (glm::length(skew) > 1e-4f)
+				{
+					BS_CORE_WARN_TAG(
+						"Scene", "Reparenting '{}' under a non-uniformly scaled, rotated parent; shear was dropped", child.GetName());
+				}
+			}
+		}
+
+		// Section 5.3.2 step 4: rewire the hierarchy. Remove the child UUID from
+		// the old parent's Children (or the root list), append it to the new
+		// parent's Children (or the root list), and set Relationship.Parent.
+		if (oldParentUuid.IsValid())
+		{
+			auto it = m_UUIDMap.find(oldParentUuid);
+			if (it != m_UUIDMap.end() && m_Registry.valid(it->second))
+			{
+				std::erase(m_Registry.get<RelationshipComponent>(it->second).Children, childUuid);
+			}
+		}
+		else
+		{
+			std::erase(m_RootOrder, childUuid);
+		}
+		if (newParent.IsValid())
+		{
+			m_Registry.get<RelationshipComponent>(newParent.GetHandle()).Children.push_back(childUuid);
+		}
+		else
+		{
+			m_RootOrder.push_back(childUuid);
+		}
+		m_Registry.get<RelationshipComponent>(child.GetHandle()).Parent = newParentUuid;
+
+		// Section 5.3.2 step 5: the world pose may have changed, so physics and
+		// anything else listening for transform changes must be told.
+		NotifyTransformChanged(child);
+
+		// NOTE (M3.8): section 5.3.2 step 6 fires OnEnable/OnDisable when the
+		// active state of the child changes between the old and new ancestors;
+		// that needs the scene state machine and the activation flow of
+		// section 5.7.3.
+
+		return {};
+	}
+
+	glm::mat4 Scene::GetWorldTransform(Entity entity)
+	{
+		BS_CORE_ASSERT(entity.IsValid(), "GetWorldTransform on an invalid entity");
+		BS_CORE_ASSERT(entity.GetScene() == this, "GetWorldTransform: the entity belongs to another scene");
+
+		// Section 5.3.4: multiply the local matrices up the parent chain so the
+		// result is current between TransformSystem::Update passes. Collect the
+		// chain from the entity up to its root, then multiply from the root down.
+		std::vector<entt::entity> chain;
+		entt::entity current = entity.GetHandle();
+		while (true)
+		{
+			chain.push_back(current);
+			const UUID parentUuid = m_Registry.get<RelationshipComponent>(current).Parent;
+			if (!parentUuid.IsValid())
+			{
+				break; // this entity is a root
+			}
+			auto it = m_UUIDMap.find(parentUuid);
+			if (it == m_UUIDMap.end() || !m_Registry.valid(it->second))
+			{
+				break; // a stale parent UUID ends the chain here
+			}
+			current = it->second;
+		}
+
+		glm::mat4 world = LocalMatrix(m_Registry.get<TransformComponent>(chain.back()));
+		for (size_t i = chain.size() - 1; i-- > 0;)
+		{
+			world = world * LocalMatrix(m_Registry.get<TransformComponent>(chain[i]));
+		}
+		return world;
+	}
+
+	void Scene::NotifyTransformChanged(Entity entity)
+	{
+		// Section 5.3.5: in Edit this does nothing. When Running or Paused it
+		// forwards to PhysicsSystem::NotifyTransformChanged, which queues a
+		// teleport for the entity's body on the next fixed step.
+		// NOTE (M3.8/M12): the scene state machine (M3.8) and PhysicsSystem
+		// (M12) do not exist yet, so there is nothing to forward to.
+		(void)entity;
 	}
 
 	void Scene::ForEachPreOrder(const std::function<bool(const Entity&)>& visit)

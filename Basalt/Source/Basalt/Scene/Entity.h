@@ -118,6 +118,16 @@ namespace Basalt
 		// In child order (section 5.1.1).
 		std::vector<Entity> GetChildren();
 
+		// NOTE (M9/M11/M12): the Entity-side reparent and transform helpers of
+		// section 5.1.1 -- SetParent (forwarding to Scene::SetParent), the world
+		// getters (GetWorldTransform, GetWorldPosition, GetWorldRotation,
+		// GetWorldScale) and the setters that route writes through
+		// Scene::NotifyTransformChanged (section 5.3.5) -- are not exercised by
+		// the M3.3 hierarchy tests, which drive Scene::SetParent,
+		// Scene::GetWorldTransform and TransformSystem::Update directly. They
+		// land with the editor, scripting and physics milestones that first
+		// consume them, each covered by its own tests.
+
 		Scene* GetScene() const { return m_Scene; }
 		entt::entity GetHandle() const { return m_Handle; }
 

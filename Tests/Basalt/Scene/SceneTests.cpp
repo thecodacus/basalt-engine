@@ -1,13 +1,15 @@
 // Scene tests, docs/design/13-Testing.md section 13.3: entity creation and
-// the lookup functions of 05-ECS-Scene.md section 5.1.2, plus the name
-// rules of section 5.2.2. The hierarchy, destroy, copy and serialization
-// tests of the same section join this file with their milestones.
+// the lookup functions of 05-ECS-Scene.md section 5.1.2, the name rules of
+// section 5.2.2, and the hierarchy and transform tests of section 5.3. The
+// destroy, copy and serialization tests join this file with their milestones.
 
 #include "Basalt/Scene/Scene.h"
 
+#include "Basalt/Scene/TransformSystem.h"
 #include "Common/TestEnvironment.h"
 
 #include <doctest.h>
+#include <glm/gtx/transform.hpp>
 
 TEST_SUITE("Unit")
 {
@@ -109,5 +111,101 @@ TEST_SUITE("Unit")
 		entity.SetName(exact);
 		CHECK(entity.GetName().size() == 256);
 		CHECK(entity.GetName() == exact);
+	}
+
+	TEST_CASE("Scene: reparent keeps world transform")
+	{
+		Basalt::Testing::TestEnvironment env;
+
+		Basalt::Scene scene("TestScene");
+
+		// A child under a translated, rotated parent has a known world position
+		// (13-Testing.md section 13.3). Transforms are set without holding a
+		// component reference across a creation (AGENTS.md, Scene/ECS).
+		Basalt::Entity parent = scene.CreateEntity("Parent");
+		parent.GetComponent<Basalt::TransformComponent>().Translation = glm::vec3(2.0f, 1.0f, 0.0f);
+		parent.GetComponent<Basalt::TransformComponent>().Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+
+		Basalt::Entity child = scene.CreateEntity("Child", parent);
+		child.GetComponent<Basalt::TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, -1.0f);
+
+		Basalt::Entity newParent = scene.CreateEntity("NewParent");
+		newParent.GetComponent<Basalt::TransformComponent>().Translation = glm::vec3(-3.0f, 0.5f, 2.0f);
+
+		const glm::vec3 worldBefore = glm::vec3(scene.GetWorldTransform(child)[3]);
+
+		Basalt::Result<void> result = scene.SetParent(child, newParent);
+		REQUIRE(result.IsOk());
+		CHECK(child.GetParent() == newParent); // the reparent actually happened
+
+		// The world position is unchanged (eps 1e-5, section 5.3.2).
+		const glm::vec3 worldAfter = glm::vec3(scene.GetWorldTransform(child)[3]);
+		CHECK(worldAfter.x == doctest::Approx(worldBefore.x));
+		CHECK(worldAfter.y == doctest::Approx(worldBefore.y));
+		CHECK(worldAfter.z == doctest::Approx(worldBefore.z));
+	}
+
+	TEST_CASE("Scene: reparent rejects cycles")
+	{
+		Basalt::Testing::TestEnvironment env;
+
+		Basalt::Scene scene("TestScene");
+
+		// A chain root -> child -> grandchild. Reparenting the root under the
+		// grandchild would close a cycle (13-Testing.md section 13.3).
+		Basalt::Entity root = scene.CreateEntity("Root");
+		Basalt::Entity child = scene.CreateEntity("Child", root);
+		Basalt::Entity grandchild = scene.CreateEntity("Grandchild", child);
+
+		Basalt::Result<void> result = scene.SetParent(root, grandchild);
+		CHECK(result.IsError());
+
+		// The hierarchy is unchanged: the root is still a root and the chain
+		// root -> child -> grandchild is intact.
+		CHECK_FALSE(root.GetParent().IsValid());
+		CHECK(child.GetParent() == root);
+		CHECK(grandchild.GetParent() == child);
+		REQUIRE(scene.GetRootEntities().size() == 1);
+		CHECK(scene.GetRootEntities()[0] == root.GetUUID());
+	}
+
+	TEST_CASE("Scene: transform propagation")
+	{
+		Basalt::Testing::TestEnvironment env;
+
+		Basalt::Scene scene("TestScene");
+
+		// A parent at (1, 0, 0) rotated +90 degrees about Y, with a child at
+		// local (0, 0, -1) (13-Testing.md section 13.3).
+		Basalt::Entity parent = scene.CreateEntity("Parent");
+		Basalt::Entity child = scene.CreateEntity("Child", parent);
+		parent.GetComponent<Basalt::TransformComponent>().Translation = glm::vec3(1.0f, 0.0f, 0.0f);
+		parent.GetComponent<Basalt::TransformComponent>().Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		child.GetComponent<Basalt::TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, -1.0f);
+
+		Basalt::TransformSystem::Update(scene);
+
+		const glm::mat4 world = child.GetComponent<Basalt::WorldTransformComponent>().Matrix;
+
+		// The world position is (0, 0, 0): rotY(90) maps (0, 0, -1) to
+		// (-1, 0, 0), and the parent translation (1, 0, 0) brings it home.
+		const glm::vec3 worldPosition = glm::vec3(world[3]);
+		CHECK(worldPosition.x == doctest::Approx(0.0f));
+		CHECK(worldPosition.y == doctest::Approx(0.0f));
+		CHECK(worldPosition.z == doctest::Approx(0.0f));
+
+		// The world matrix equals the hand-computed product
+		// translate(1,0,0) * rotY(90) * translate(0,0,-1) (section 5.3.1); the
+		// scales are (1,1,1) and the child rotation is the identity, so they drop
+		// out of the translate * mat4_cast * scale composition.
+		const glm::mat4 expected = glm::translate(glm::vec3(1.0f, 0.0f, 0.0f)) *
+			glm::mat4_cast(parent.GetComponent<Basalt::TransformComponent>().Rotation) * glm::translate(glm::vec3(0.0f, 0.0f, -1.0f));
+		for (int column = 0; column < 4; ++column)
+		{
+			for (int row = 0; row < 4; ++row)
+			{
+				CHECK(world[column][row] == doctest::Approx(expected[column][row]));
+			}
+		}
 	}
 }

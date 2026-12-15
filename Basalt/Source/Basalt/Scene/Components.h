@@ -57,7 +57,7 @@ namespace Basalt
 		// becomes the identity. EulerAngles is a computed view, not a field.
 		glm::quat Rotation = glm::quat{ 1.0f, 0.0f, 0.0f, 0.0f };
 		// No unit (the spec table leaves it blank). A negative component mirrors the
-		// entity along that axis. The OnChanged fix-up (M3.3) clamps any component with
+		// entity along that axis. The OnChanged fix-up (M3.8) clamps any component with
 		// |s| < 1e-4 to +/-1e-4, keeping the sign. Drag speed 0.01.
 		glm::vec3 Scale{ 1.0f, 1.0f, 1.0f };
 	};
@@ -77,7 +77,7 @@ namespace Basalt
 
 	struct WorldTransformComponent
 	{
-		// Cached by Scene::UpdateWorldTransforms; never written by game code. Not
+		// Cached by TransformSystem::Update; never written by game code. Not
 		// reflected (05-ECS-Scene.md section 5.2.7).
 		glm::mat4 Matrix = glm::mat4{ 1.0f };
 	};
