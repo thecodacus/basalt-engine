@@ -70,10 +70,8 @@ namespace
 		{
 			for (int row = 0; row < 4; ++row)
 			{
-				CAPTURE(column);
-				CAPTURE(row);
 				const bool entriesMatch = Close(actual[column][row], expected[column][row]);
-				CHECK_MESSAGE(entriesMatch, name << " entry mismatch");
+				CHECK_MESSAGE(entriesMatch, name << " entry mismatch at column " << column << ", row " << row);
 			}
 		}
 	}
@@ -122,13 +120,12 @@ TEST_SUITE("Unit")
 		{
 			const glm::vec4 viewPoint(spread(generator), spread(generator), viewDepth(generator), 1.0f);
 			const glm::dvec4 clip = perspectiveDouble * glm::dvec4(viewPoint);
-			CAPTURE(point);
 			const bool wIsMinusZ = Close(clip.w, -viewPoint.z);
-			CHECK_MESSAGE(wIsMinusZ, "clip w must be -z_view");
+			CHECK_MESSAGE(wIsMinusZ, "clip w must be -z_view, point " << point);
 			const double d = DepthOf(clip.z / clip.w);
 			const double zLinear = pn * pf / (d * (pf - pn) + pn);
 			const bool roundTrips = Close(zLinear, -viewPoint.z);
-			CHECK_MESSAGE(roundTrips, "the linearised depth must recover -z_view");
+			CHECK_MESSAGE(roundTrips, "the linearised depth must recover -z_view, point " << point);
 		}
 
 		// --- OrthographicReversedZ(height, aspect, n, f). ---
@@ -160,13 +157,12 @@ TEST_SUITE("Unit")
 		{
 			const glm::vec4 viewPoint(lateral(generator), vertical(generator), orthoViewDepth(generator), 1.0f);
 			const glm::dvec4 clip = orthoDouble * glm::dvec4(viewPoint);
-			CAPTURE(point);
 			const bool wIsOne = Close(clip.w, 1.0f);
-			CHECK_MESSAGE(wIsOne, "the orthographic clip w must be 1");
+			CHECK_MESSAGE(wIsOne, "the orthographic clip w must be 1, point " << point);
 			const double d = DepthOf(clip.z / clip.w);
 			const double zLinear = of - d * (of - on);
 			const bool roundTrips = CloseRange(zLinear, -viewPoint.z, of - on);
-			CHECK_MESSAGE(roundTrips, "the linearised depth must recover -z_view");
+			CHECK_MESSAGE(roundTrips, "the linearised depth must recover -z_view, point " << point);
 		}
 
 		// --- OrthographicReversedZ(l, r, b, t, n, f). ---
@@ -210,13 +206,12 @@ TEST_SUITE("Unit")
 		{
 			const glm::vec4 viewPoint(offX(generator), offY(generator), offViewDepth(generator), 1.0f);
 			const glm::dvec4 clip = offCentreDouble * glm::dvec4(viewPoint);
-			CAPTURE(point);
 			const bool wIsOne = Close(clip.w, 1.0f);
-			CHECK_MESSAGE(wIsOne, "the orthographic clip w must be 1");
+			CHECK_MESSAGE(wIsOne, "the orthographic clip w must be 1, point " << point);
 			const double d = DepthOf(clip.z / clip.w);
 			const double zLinear = offf - d * (offf - offn);
 			const bool roundTrips = CloseRange(zLinear, -viewPoint.z, offf - offn);
-			CHECK_MESSAGE(roundTrips, "the linearised depth must recover -z_view");
+			CHECK_MESSAGE(roundTrips, "the linearised depth must recover -z_view, point " << point);
 		}
 
 		// --- LookAt is glm::lookAtRH (06-Renderer.md section 6.1.2). ---

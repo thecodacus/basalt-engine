@@ -165,9 +165,12 @@ TEST_SUITE("Gpu")
 				device->Present();
 			}
 
-			INFO("resize to " << width << "x" << height << " (" << framebufferWidth << "x" << framebufferHeight << " px)");
-			CHECK(device->GetBackbufferWidth() == static_cast<uint32_t>(framebufferWidth));
-			CHECK(device->GetBackbufferHeight() == static_cast<uint32_t>(framebufferHeight));
+			// CHECK_MESSAGE, not INFO plus CHECK: the resize context belongs to
+			// each assertion, and an INFO would accumulate across the loop.
+			CHECK_MESSAGE(device->GetBackbufferWidth() == static_cast<uint32_t>(framebufferWidth),
+				"resize to " << width << "x" << height << " (" << framebufferWidth << "x" << framebufferHeight << " px)");
+			CHECK_MESSAGE(device->GetBackbufferHeight() == static_cast<uint32_t>(framebufferHeight),
+				"resize to " << width << "x" << height << " (" << framebufferWidth << "x" << framebufferHeight << " px)");
 		}
 
 		device->WaitIdle();

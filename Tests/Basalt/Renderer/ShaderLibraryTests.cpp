@@ -43,8 +43,7 @@ namespace
 	{
 		std::vector<CfgEntry> entries;
 		std::ifstream stream(path);
-		INFO("Cannot open shader config: " << path);
-		REQUIRE(stream.is_open());
+		REQUIRE_MESSAGE(stream.is_open(), "Cannot open shader config: " << path);
 		std::string line;
 		while (std::getline(stream, line))
 		{
@@ -64,8 +63,7 @@ namespace
 			for (size_t index = 1; index + 1 < words.size(); index += 2)
 			{
 				const bool knownToken = words[index] == "-T" || words[index] == "-E" || words[index] == "-D";
-				INFO("Unexpected token in config line: " << line);
-				REQUIRE(knownToken);
+				REQUIRE_MESSAGE(knownToken, "Unexpected token in config line: " << line);
 				if (words[index] == "-T")
 				{
 					entry.Stage = words[index + 1];
@@ -84,8 +82,7 @@ namespace
 					const size_t brace = axis.find('{');
 					const bool wellFormedAxis =
 						equals != std::string::npos && brace != std::string::npos && equals + 1 == brace && axis.ends_with('}');
-					INFO("Malformed -D axis in config line: " << line);
-					REQUIRE(wellFormedAxis);
+					REQUIRE_MESSAGE(wellFormedAxis, "Malformed -D axis in config line: " << line);
 					std::vector<int32_t> values;
 					std::istringstream valueStream(axis.substr(brace + 1, axis.size() - brace - 2));
 					std::string value;
@@ -97,8 +94,7 @@ namespace
 				}
 			}
 			const bool hasStageAndEntry = !entry.Stage.empty() && !entry.Entry.empty();
-			INFO("Missing -T/-E in config line: " << line);
-			REQUIRE(hasStageAndEntry);
+			REQUIRE_MESSAGE(hasStageAndEntry, "Missing -T/-E in config line: " << line);
 			entries.push_back(std::move(entry));
 		}
 		return entries;
@@ -155,8 +151,7 @@ namespace
 		std::filesystem::remove_all(destination, code);
 		std::filesystem::create_directories(destination, code);
 		std::filesystem::copy(source, destination, std::filesystem::copy_options::recursive, code);
-		INFO("Cannot stage shader blobs into " << destination << ": " << code.message());
-		REQUIRE(!code);
+		REQUIRE_MESSAGE(!code, "Cannot stage shader blobs into " << destination << ": " << code.message());
 	}
 
 	// One layout per descriptor set (06-Renderer.md section 6.3.6): register
@@ -314,8 +309,7 @@ namespace
 		// pixel stage that has no vertex stage of its own. It has no permutations,
 		// so it is loaded once and reused.
 		nvrhi::ShaderHandle fullscreenVS = library.Get("Common/Fullscreen.hlsl", "FullscreenVS", nvrhi::ShaderType::Vertex);
-		INFO("Fullscreen vertex shader did not resolve: " << configName);
-		REQUIRE(fullscreenVS != nullptr);
+		REQUIRE_MESSAGE(fullscreenVS != nullptr, "Fullscreen vertex shader did not resolve: " << configName);
 
 		const std::vector<CfgEntry> parsed = ParseShaderConfig(configPath);
 
@@ -329,10 +323,8 @@ namespace
 				const std::vector<Basalt::ShaderDefine> defines = MakeDefines(entry, permutation);
 				std::span<const Basalt::ShaderDefine> defineSpan(defines);
 				nvrhi::ShaderHandle shader = library.Get(libraryFile, entry.Entry, StageToShaderType(entry.Stage), defineSpan);
-				CAPTURE(entry.File);
-				CAPTURE(entry.Entry);
-				INFO("Shader entry did not resolve: " << configName << " " << entry.File << " " << entry.Entry);
-				REQUIRE(shader != nullptr);
+				REQUIRE_MESSAGE(
+					shader != nullptr, "Shader entry did not resolve: " << configName << " " << entry.File << " " << entry.Entry);
 
 				if (entry.Stage == "cs")
 				{
@@ -373,8 +365,8 @@ namespace
 						const std::vector<Basalt::ShaderDefine> partnerDefines = MakeDefines(*partner, partnerPermutation);
 						nvrhi::ShaderHandle partnerShader = library.Get(filePrefix + partner->File, partner->Entry,
 							StageToShaderType(partner->Stage), std::span<const Basalt::ShaderDefine>(partnerDefines));
-						INFO("Partner stage did not resolve: " << configName << " " << partner->File << " " << partner->Entry);
-						REQUIRE(partnerShader != nullptr);
+						REQUIRE_MESSAGE(partnerShader != nullptr,
+							"Partner stage did not resolve: " << configName << " " << partner->File << " " << partner->Entry);
 						desc.PS = partnerShader;
 					}
 				}
@@ -387,8 +379,8 @@ namespace
 						const std::vector<Basalt::ShaderDefine> partnerDefines = MakeDefines(*partner, partnerPermutation);
 						nvrhi::ShaderHandle partnerShader = library.Get(filePrefix + partner->File, partner->Entry,
 							StageToShaderType(partner->Stage), std::span<const Basalt::ShaderDefine>(partnerDefines));
-						INFO("Partner stage did not resolve: " << configName << " " << partner->File << " " << partner->Entry);
-						REQUIRE(partnerShader != nullptr);
+						REQUIRE_MESSAGE(partnerShader != nullptr,
+							"Partner stage did not resolve: " << configName << " " << partner->File << " " << partner->Entry);
 						desc.VS = partnerShader;
 					}
 					else

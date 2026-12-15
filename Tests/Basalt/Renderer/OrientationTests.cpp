@@ -105,18 +105,17 @@ TEST_SUITE("Gpu")
 		REQUIRE(mountResult.IsOk());
 		Basalt::ShaderLibrary library(nvrhiDevice, &fileSystem);
 
+		// REQUIRE_MESSAGE, not INFO plus REQUIRE: doctest keeps INFO messages
+		// declared along until the end of the test case, so an INFO on a
+		// successful lookup would attach to any later, unrelated failure.
 		nvrhi::ShaderHandle orientationVS = library.Get("OrientationTest.hlsl", "OrientationVS", nvrhi::ShaderType::Vertex);
-		INFO("OrientationVS did not resolve");
-		REQUIRE(orientationVS != nullptr);
+		REQUIRE_MESSAGE(orientationVS != nullptr, "OrientationVS did not resolve");
 		nvrhi::ShaderHandle orientationPS = library.Get("OrientationTest.hlsl", "OrientationPS", nvrhi::ShaderType::Pixel);
-		INFO("OrientationPS did not resolve");
-		REQUIRE(orientationPS != nullptr);
+		REQUIRE_MESSAGE(orientationPS != nullptr, "OrientationPS did not resolve");
 		nvrhi::ShaderHandle fullscreenVS = library.Get("Common/Fullscreen.hlsl", "FullscreenVS", nvrhi::ShaderType::Vertex);
-		INFO("FullscreenVS did not resolve");
-		REQUIRE(fullscreenVS != nullptr);
+		REQUIRE_MESSAGE(fullscreenVS != nullptr, "FullscreenVS did not resolve");
 		nvrhi::ShaderHandle presentPS = library.Get("Present.hlsl", "PresentPS", nvrhi::ShaderType::Pixel);
-		INFO("PresentPS did not resolve");
-		REQUIRE(presentPS != nullptr);
+		REQUIRE_MESSAGE(presentPS != nullptr, "PresentPS did not resolve");
 
 		// The 6.1.5 camera: perspective at (0, 0, 5) looking at the origin,
 		// fov 60 degrees; the target is square, so the aspect is 1.

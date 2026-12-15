@@ -140,11 +140,23 @@ TEST_SUITE("Unit")
 
 		for (const auto& testCase : cases)
 		{
-			CAPTURE(testCase.args);
+			// The case's arguments go into every message: CAPTURE would
+			// accumulate across the loop and attach to unrelated later failures.
+			std::string argsText;
+			for (const std::string& arg : testCase.args)
+			{
+				if (!argsText.empty())
+				{
+					argsText += " ";
+				}
+				argsText += arg;
+			}
 			const Basalt::Result<Basalt::ParsedCommandLine> result = ParseArgs(parser, testCase.args);
-			CHECK_FALSE(result.IsOk());
-			CHECK(result.GetError().Code == Basalt::ErrorCode::InvalidArgument);
-			CHECK(result.GetError().Message == testCase.expectedMessage);
+			CHECK_FALSE_MESSAGE(result.IsOk(), "case '" << argsText << "' must be rejected");
+			CHECK_MESSAGE(
+				result.GetError().Code == Basalt::ErrorCode::InvalidArgument, "case '" << argsText << "' must report InvalidArgument");
+			CHECK_MESSAGE(
+				result.GetError().Message == testCase.expectedMessage, "case '" << argsText << "' must report the expected message");
 		}
 	}
 }
