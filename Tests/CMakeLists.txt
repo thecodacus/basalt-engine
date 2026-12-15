@@ -20,6 +20,8 @@ add_executable(BasaltTests
 	Basalt/Platform/HeadlessWindowTests.cpp
 	Basalt/Reflection/ReflectionTests.cpp
 	Basalt/Renderer/GraphicsDeviceTests.cpp
+	Basalt/Renderer/ShaderInteropTests.cpp
+	Basalt/Renderer/ShaderLibraryTests.cpp
 	Basalt/Serialization/BinaryStreamTests.cpp
 	Basalt/Serialization/JsonMigrationsTests.cpp
 	Basalt/Serialization/JsonUtilsTests.cpp
@@ -39,7 +41,24 @@ target_compile_definitions(BasaltTests PRIVATE
 	BS_TEST_RESULTS_DIR="${CMAKE_BINARY_DIR}/test-results"
 	# The path of this executable, for tests that spawn it as a child
 	# process (13 section 13.1.2, --death-test).
-	BS_TEST_EXECUTABLE="$<TARGET_FILE:BasaltTests>")
+	BS_TEST_EXECUTABLE="$<TARGET_FILE:BasaltTests>"
+	# The shader sources and the built blob directories the M2.4 tests read
+	# (06-Renderer.md section 6.3, 13 section 13.3.2).
+	BS_TEST_SHADER_CFG_PATH="${CMAKE_SOURCE_DIR}/Basalt/Shaders/Shaders.cfg"
+	BS_TEST_ENGINE_SHADER_BLOB_DIR="${CMAKE_BINARY_DIR}/Shaders")
+
+# The shader blobs must exist before the test binary runs.
+add_dependencies(BasaltTests BasaltShaders)
+if(BS_BUILD_EDITOR)
+	target_compile_definitions(BasaltTests PRIVATE
+		BS_TEST_EDITOR_SHADER_CFG_PATH="${CMAKE_SOURCE_DIR}/Editor/Shaders/Shaders.cfg"
+		BS_TEST_EDITOR_SHADER_BLOB_DIR="${CMAKE_BINARY_DIR}/EditorShaders")
+	add_dependencies(BasaltTests EditorShaders)
+endif()
+
+# The runtime file layout (02-RepoAndBuild.md section 2.2.6): Resources and
+# the shader blobs next to the executable.
+bs_copy_runtime_files(BasaltTests)
 
 # Third-party headers the dependency-link test includes directly. Everything
 # Basalt itself exposes publicly (glm, EnTT, spdlog, nlohmann/json, NVRHI)
@@ -104,5 +123,10 @@ target_include_directories(BasaltEditorTests PRIVATE
 target_link_libraries(BasaltEditorTests PRIVATE
 	BasaltEditorLib
 	doctest)
+
+# The runtime file layout plus the editor shader set next to the test binary
+# (02-RepoAndBuild.md sections 2.2.6 and 2.2.7).
+bs_copy_runtime_files(BasaltEditorTests)
+bs_copy_editor_files(BasaltEditorTests)
 
 bs_add_test_executable(BasaltEditorTests)

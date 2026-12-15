@@ -1,0 +1,270 @@
+// Structures shared with the shaders, docs/design/06-Renderer.md section
+// 6.3.7. The HLSL mirrors live in Basalt/Shaders/Common/ShaderInterop.hlsli;
+// every size and offset listed there is static_asserted below, and the GPU
+// test "ShaderInterop: layouts" (13-Testing.md section 13.3.2) verifies the
+// field order empirically through ShaderInteropTest.hlsl.
+//
+// Rule: every struct is a sequence of 16-byte rows (float4/uint4, float3 +
+// one 4-byte scalar, float2 + float2, or four 4-byte scalars); matrices are
+// glm::mat4 (column-major, matching HLSL float4x4 memory).
+
+#pragma once
+
+#include <glm/glm.hpp>
+#include <glm/gtc/type_ptr.hpp>
+
+#include <cstddef>
+#include <cstdint>
+
+namespace Basalt
+{
+	// 32 bytes.
+	struct alignas(16) DirectionalLightGpu
+	{
+		glm::vec3 DirectionToLight;   // 0: toward the light, world space
+		uint32_t ShadowIndex;         // 12: 0 = CSM, 0xFFFFFFFF = unshadowed
+		glm::vec3 Radiance;           // 16: Color * Intensity, linear
+		float TanHalfAngularDiameter; // 28: for PCSS
+	};
+	static_assert(sizeof(DirectionalLightGpu) == 32);
+	static_assert(offsetof(DirectionalLightGpu, DirectionToLight) == 0);
+	static_assert(offsetof(DirectionalLightGpu, ShadowIndex) == 12);
+	static_assert(offsetof(DirectionalLightGpu, Radiance) == 16);
+	static_assert(offsetof(DirectionalLightGpu, TanHalfAngularDiameter) == 28);
+
+	// cbuffer b0, space0, 784 bytes.
+	struct alignas(16) ViewConstants
+	{
+		glm::mat4 View;                           // 0: world -> view
+		glm::mat4 Projection;                     // 64
+		glm::mat4 ViewProjection;                 // 128
+		glm::mat4 InverseView;                    // 192
+		glm::mat4 InverseProjection;              // 256
+		glm::mat4 InverseViewProjection;          // 320
+		glm::vec3 CameraPosition;                 // 384: world
+		float NearClip;                           // 396
+		float FarClip;                            // 400
+		float Time;                               // 404: fmod(t, 3600)
+		uint32_t FrameIndex;                      // 408
+		uint32_t Flags;                           // 412: bit0 HasSky, bit1 AO, bit2 Shadows, bit3 Ortho
+		glm::vec2 ViewportSize;                   // 416: pixels
+		glm::vec2 InverseViewportSize;            // 424
+		float ClusterSliceScale;                  // 432
+		float ClusterSliceBias;                   // 436
+		float ClusterTileSizeX;                   // 440: pixels
+		float ClusterTileSizeY;                   // 444: pixels
+		uint32_t ClusterCountX;                   // 448
+		uint32_t ClusterCountY;                   // 452
+		uint32_t ClusterCountZ;                   // 456
+		uint32_t LightCount;                      // 460
+		glm::vec3 AmbientColor;                   // 464: linear
+		float SkyIntensity;                       // 476
+		float SkyRotationCos;                     // 480
+		float SkyRotationSin;                     // 484
+		float PrefilteredMaxMip;                  // 488
+		uint32_t DirectionalLightCount;           // 492: 0..4
+		DirectionalLightGpu DirectionalLights[4]; // 496..624
+		glm::vec4 SkySH[9];                       // 624..768: rgb = C_lm, a unused
+		glm::vec2 ViewRayScale;                   // 768
+		uint32_t DebugView;                       // 776
+		float Padding0;                           // 780
+	};
+	static_assert(sizeof(ViewConstants) == 784);
+	static_assert(offsetof(ViewConstants, View) == 0);
+	static_assert(offsetof(ViewConstants, Projection) == 64);
+	static_assert(offsetof(ViewConstants, ViewProjection) == 128);
+	static_assert(offsetof(ViewConstants, InverseView) == 192);
+	static_assert(offsetof(ViewConstants, InverseProjection) == 256);
+	static_assert(offsetof(ViewConstants, InverseViewProjection) == 320);
+	static_assert(offsetof(ViewConstants, CameraPosition) == 384);
+	static_assert(offsetof(ViewConstants, NearClip) == 396);
+	static_assert(offsetof(ViewConstants, FarClip) == 400);
+	static_assert(offsetof(ViewConstants, Time) == 404);
+	static_assert(offsetof(ViewConstants, FrameIndex) == 408);
+	static_assert(offsetof(ViewConstants, Flags) == 412);
+	static_assert(offsetof(ViewConstants, ViewportSize) == 416);
+	static_assert(offsetof(ViewConstants, InverseViewportSize) == 424);
+	static_assert(offsetof(ViewConstants, ClusterSliceScale) == 432);
+	static_assert(offsetof(ViewConstants, ClusterSliceBias) == 436);
+	static_assert(offsetof(ViewConstants, ClusterTileSizeX) == 440);
+	static_assert(offsetof(ViewConstants, ClusterTileSizeY) == 444);
+	static_assert(offsetof(ViewConstants, ClusterCountX) == 448);
+	static_assert(offsetof(ViewConstants, ClusterCountY) == 452);
+	static_assert(offsetof(ViewConstants, ClusterCountZ) == 456);
+	static_assert(offsetof(ViewConstants, LightCount) == 460);
+	static_assert(offsetof(ViewConstants, AmbientColor) == 464);
+	static_assert(offsetof(ViewConstants, SkyIntensity) == 476);
+	static_assert(offsetof(ViewConstants, SkyRotationCos) == 480);
+	static_assert(offsetof(ViewConstants, SkyRotationSin) == 484);
+	static_assert(offsetof(ViewConstants, PrefilteredMaxMip) == 488);
+	static_assert(offsetof(ViewConstants, DirectionalLightCount) == 492);
+	static_assert(offsetof(ViewConstants, DirectionalLights) == 496);
+	static_assert(offsetof(ViewConstants, SkySH) == 624);
+	static_assert(offsetof(ViewConstants, ViewRayScale) == 768);
+	static_assert(offsetof(ViewConstants, DebugView) == 776);
+	static_assert(offsetof(ViewConstants, Padding0) == 780);
+
+	// StructuredBuffer element, 64 bytes.
+	struct alignas(16) LightData
+	{
+		glm::vec3 Position;        // 0: world
+		float Range;               // 12: metres, > 0
+		glm::vec3 Radiance;        // 16
+		float SourceRadius;        // 28: metres
+		glm::vec3 Direction;       // 32: spot only, entity -Z, normalised
+		float CosOuterAngle;       // 44
+		float CosInnerAngle;       // 48
+		uint32_t Type;             // 52: 0 = Point, 1 = Spot
+		uint32_t ShadowIndex;      // 56: 0xFFFFFFFF = none
+		float InverseRangeSquared; // 60: 1 / Range^2
+	};
+	static_assert(sizeof(LightData) == 64);
+	static_assert(offsetof(LightData, Position) == 0);
+	static_assert(offsetof(LightData, Range) == 12);
+	static_assert(offsetof(LightData, Radiance) == 16);
+	static_assert(offsetof(LightData, SourceRadius) == 28);
+	static_assert(offsetof(LightData, Direction) == 32);
+	static_assert(offsetof(LightData, CosOuterAngle) == 44);
+	static_assert(offsetof(LightData, CosInnerAngle) == 48);
+	static_assert(offsetof(LightData, Type) == 52);
+	static_assert(offsetof(LightData, ShadowIndex) == 56);
+	static_assert(offsetof(LightData, InverseRangeSquared) == 60);
+
+	// 96 bytes.
+	struct alignas(16) SpotShadowGpu
+	{
+		glm::mat4 ViewProjection;   // 0: world -> spot clip
+		glm::vec4 AtlasScaleOffset; // 64: atlasUV = tileUV * xy + zw
+		float NearClip;             // 80
+		float FarClip;              // 84: = Range
+		float LightSizeUV;          // 88
+		float TanHalfFov;           // 92
+	};
+	static_assert(sizeof(SpotShadowGpu) == 96);
+	static_assert(offsetof(SpotShadowGpu, ViewProjection) == 0);
+	static_assert(offsetof(SpotShadowGpu, AtlasScaleOffset) == 64);
+	static_assert(offsetof(SpotShadowGpu, NearClip) == 80);
+	static_assert(offsetof(SpotShadowGpu, FarClip) == 84);
+	static_assert(offsetof(SpotShadowGpu, LightSizeUV) == 88);
+	static_assert(offsetof(SpotShadowGpu, TanHalfFov) == 92);
+
+	// 32 bytes.
+	struct alignas(16) PointShadowGpu
+	{
+		glm::vec3 Position; // 0: world
+		float NearClip;     // 12
+		float FarClip;      // 16: = Range
+		float SourceRadius; // 20
+		uint32_t CubeIndex; // 24: 0..3
+		float TexelAngle;   // 28: 2 / faceResolution
+	};
+	static_assert(sizeof(PointShadowGpu) == 32);
+	static_assert(offsetof(PointShadowGpu, Position) == 0);
+	static_assert(offsetof(PointShadowGpu, NearClip) == 12);
+	static_assert(offsetof(PointShadowGpu, FarClip) == 16);
+	static_assert(offsetof(PointShadowGpu, SourceRadius) == 20);
+	static_assert(offsetof(PointShadowGpu, CubeIndex) == 24);
+	static_assert(offsetof(PointShadowGpu, TexelAngle) == 28);
+
+	// cbuffer b1, space0, 2016 bytes.
+	struct alignas(16) ShadowConstants
+	{
+		glm::mat4 CascadeViewProjection[4]; // 0..256
+		glm::vec4 CascadeSplits;            // 256: far linear depth per cascade
+		glm::vec4 CascadeTexelWorldSize;    // 272
+		glm::vec4 CascadeDepthRange;        // 288: far - near per cascade
+		float ShadowDistance;               // 304
+		float ShadowFadeStart;              // 308: 0.9 * ShadowDistance
+		float DirectionalNormalBias;        // 312: texels
+		float DirectionalConstantBias;      // 316
+		uint32_t CascadeCount;              // 320: 1..4
+		uint32_t BlockerSampleCount;        // 324
+		uint32_t FilterSampleCount;         // 328
+		float MaxPenumbraTexels;            // 332: 16
+		float CascadeResolution;            // 336: texels
+		float SpotAtlasResolution;          // 340: texels
+		uint32_t SpotShadowCount;           // 344
+		uint32_t PointShadowCount;          // 348
+		SpotShadowGpu SpotShadows[16];      // 352..1888
+		PointShadowGpu PointShadows[4];     // 1888..2016
+	};
+	static_assert(sizeof(ShadowConstants) == 2016);
+	static_assert(offsetof(ShadowConstants, CascadeViewProjection) == 0);
+	static_assert(offsetof(ShadowConstants, CascadeSplits) == 256);
+	static_assert(offsetof(ShadowConstants, CascadeTexelWorldSize) == 272);
+	static_assert(offsetof(ShadowConstants, CascadeDepthRange) == 288);
+	static_assert(offsetof(ShadowConstants, ShadowDistance) == 304);
+	static_assert(offsetof(ShadowConstants, ShadowFadeStart) == 308);
+	static_assert(offsetof(ShadowConstants, DirectionalNormalBias) == 312);
+	static_assert(offsetof(ShadowConstants, DirectionalConstantBias) == 316);
+	static_assert(offsetof(ShadowConstants, CascadeCount) == 320);
+	static_assert(offsetof(ShadowConstants, BlockerSampleCount) == 324);
+	static_assert(offsetof(ShadowConstants, FilterSampleCount) == 328);
+	static_assert(offsetof(ShadowConstants, MaxPenumbraTexels) == 332);
+	static_assert(offsetof(ShadowConstants, CascadeResolution) == 336);
+	static_assert(offsetof(ShadowConstants, SpotAtlasResolution) == 340);
+	static_assert(offsetof(ShadowConstants, SpotShadowCount) == 344);
+	static_assert(offsetof(ShadowConstants, PointShadowCount) == 348);
+	static_assert(offsetof(ShadowConstants, SpotShadows) == 352);
+	static_assert(offsetof(ShadowConstants, PointShadows) == 1888);
+
+	// StructuredBuffer element, 128 bytes.
+	struct alignas(16) InstanceData
+	{
+		glm::mat4 World;      // 0: object -> world
+		glm::vec4 NormalRow0; // 64: row 0 of transpose(inverse(3x3(World))), w = 0
+		glm::vec4 NormalRow1; // 80
+		glm::vec4 NormalRow2; // 96
+		uint32_t PickId;      // 112: 0 = not pickable
+		uint32_t Flags;       // 116: bit0 ReceiveShadows
+		uint32_t Padding[2];  // 120
+	};
+	static_assert(sizeof(InstanceData) == 128);
+	static_assert(offsetof(InstanceData, World) == 0);
+	static_assert(offsetof(InstanceData, NormalRow0) == 64);
+	static_assert(offsetof(InstanceData, NormalRow1) == 80);
+	static_assert(offsetof(InstanceData, NormalRow2) == 96);
+	static_assert(offsetof(InstanceData, PickId) == 112);
+	static_assert(offsetof(InstanceData, Flags) == 116);
+	static_assert(offsetof(InstanceData, Padding) == 120);
+
+	// cbuffer b0, space1, 96 bytes.
+	struct alignas(16) MaterialConstants
+	{
+		glm::vec4 BaseColorFactor; // 0: linear RGBA
+		glm::vec3 EmissiveFactor;  // 16: linear
+		float EmissiveStrength;    // 28: >= 0
+		float Metallic;            // 32
+		float Roughness;           // 36: perceptual
+		float NormalScale;         // 40
+		float OcclusionStrength;   // 44
+		float AlphaCutoff;         // 48
+		uint32_t Flags;            // 52: bit0 Unlit, bit1 DoubleSided, bits2-3 AlphaMode
+		glm::vec2 Padding;         // 56
+		glm::vec4 UVTransform0;    // 64: u' = dot(xyz, float3(u, v, 1))
+		glm::vec4 UVTransform1;    // 80: v' = dot(xyz, float3(u, v, 1))
+	};
+	static_assert(sizeof(MaterialConstants) == 96);
+	static_assert(offsetof(MaterialConstants, BaseColorFactor) == 0);
+	static_assert(offsetof(MaterialConstants, EmissiveFactor) == 16);
+	static_assert(offsetof(MaterialConstants, EmissiveStrength) == 28);
+	static_assert(offsetof(MaterialConstants, Metallic) == 32);
+	static_assert(offsetof(MaterialConstants, Roughness) == 36);
+	static_assert(offsetof(MaterialConstants, NormalScale) == 40);
+	static_assert(offsetof(MaterialConstants, OcclusionStrength) == 44);
+	static_assert(offsetof(MaterialConstants, AlphaCutoff) == 48);
+	static_assert(offsetof(MaterialConstants, Flags) == 52);
+	static_assert(offsetof(MaterialConstants, Padding) == 56);
+	static_assert(offsetof(MaterialConstants, UVTransform0) == 64);
+	static_assert(offsetof(MaterialConstants, UVTransform1) == 80);
+
+	// 32 bytes.
+	struct alignas(16) ClusterAABB
+	{
+		glm::vec4 Min; // xyz view-space, w = 0
+		glm::vec4 Max;
+	};
+	static_assert(sizeof(ClusterAABB) == 32);
+	static_assert(offsetof(ClusterAABB, Min) == 0);
+	static_assert(offsetof(ClusterAABB, Max) == 16);
+}

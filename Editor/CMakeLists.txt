@@ -26,3 +26,8 @@ add_executable(BasaltEditor
 bs_set_compiler_options(BasaltEditor)
 
 target_link_libraries(BasaltEditor PRIVATE BasaltEditorLib)
+
+# The runtime file layout plus the editor shader set (02-RepoAndBuild.md
+# sections 2.2.6 and 2.2.7).
+bs_copy_runtime_files(BasaltEditor)
+bs_copy_editor_files(BasaltEditor)

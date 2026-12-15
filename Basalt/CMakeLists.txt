@@ -40,6 +40,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Reflection/ComponentRegistry.cpp
 	Source/Basalt/Reflection/FieldDescriptor.cpp
 	Source/Basalt/Renderer/GraphicsDevice.cpp
+	Source/Basalt/Renderer/ShaderLibrary.cpp
 	Source/Basalt/Serialization/JsonMigrations.cpp
 	Source/Basalt/Serialization/JsonUtils.cpp)
 
@@ -92,6 +93,67 @@ if(WIN32)
 	target_link_options(Basalt INTERFACE "/DELAYLOAD:vulkan-1.dll")
 endif()
 
-# The shader blob library is produced by the EngineShaders target
-# (cmake/Shaders.cmake, added in M2.4); add_dependencies(Engine EngineShaders)
-# comes with it.
+# Binding shifts shared with the ShaderMake flags (02-RepoAndBuild.md section
+# 2.2.7, set in cmake/Shaders.cmake); Renderer/BindingOffsets.h static_asserts
+# them against nvrhi::VulkanBindingOffsets so the two sides cannot drift.
+target_compile_definitions(Basalt PRIVATE
+	BS_VK_BINDING_SHIFT_T=${BS_VK_BINDING_SHIFT_T}
+	BS_VK_BINDING_SHIFT_S=${BS_VK_BINDING_SHIFT_S}
+	BS_VK_BINDING_SHIFT_B=${BS_VK_BINDING_SHIFT_B}
+	BS_VK_BINDING_SHIFT_U=${BS_VK_BINDING_SHIFT_U})
+
+# The shader blobs come from the BasaltShaders target (cmake/Shaders.cmake).
+add_dependencies(Basalt BasaltShaders)
+
+# bs_copy_runtime_files(<exe target>): the runtime file layout (02-RepoAndBuild.md
+# section 2.2.6). Every executable target except basaltctl calls it. The copies
+# never delete, so a file removed from the source stays until a clean build.
+#
+# The copy is one shared stamped custom command, not a POST_BUILD step: a
+# shader-only change re-runs BasaltShaders without relinking the executable,
+# and a POST_BUILD copy would then never refresh the stale blobs next to the
+# tests. All callers link into ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} (= bin), so
+# one copy serves every executable; running it per target would race four
+# copy_directory steps over the same tree.
+function(bs_copy_runtime_files TARGET)
+	add_dependencies(${TARGET} BasaltShaders)
+	if(NOT TARGET BasaltRuntimeFiles)
+		set(STAMP "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/.runtime-files-stamp")
+		add_custom_command(OUTPUT "${STAMP}"
+			COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+			COMMAND "${CMAKE_COMMAND}" -E copy_directory
+				"${CMAKE_SOURCE_DIR}/Basalt/Resources" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Resources"
+			COMMAND "${CMAKE_COMMAND}" -E copy_directory
+				"${CMAKE_BINARY_DIR}/Shaders" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Shaders"
+			COMMAND "${CMAKE_COMMAND}" -E touch "${STAMP}"
+			DEPENDS BasaltShaders "${CMAKE_SOURCE_DIR}/Basalt/Resources"
+			WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+			VERBATIM)
+		add_custom_target(BasaltRuntimeFiles DEPENDS "${STAMP}")
+	endif()
+	add_dependencies(${TARGET} BasaltRuntimeFiles)
+endfunction()
+
+# bs_copy_editor_files(<exe target>): the editor shader set, next to
+# BasaltEditor and BasaltEditorTests only (02-RepoAndBuild.md section 2.2.7).
+# One shared stamped command, serialized after the runtime copy: both write
+# into the same Shaders tree.
+function(bs_copy_editor_files TARGET)
+	if(NOT TARGET EditorShaders)
+		return()
+	endif()
+	add_dependencies(${TARGET} EditorShaders)
+	if(NOT TARGET BasaltEditorFiles)
+		set(STAMP "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/.editor-files-stamp")
+		add_custom_command(OUTPUT "${STAMP}"
+			COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Shaders/Editor"
+			COMMAND "${CMAKE_COMMAND}" -E copy_directory
+				"${CMAKE_BINARY_DIR}/EditorShaders" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Shaders/Editor"
+			COMMAND "${CMAKE_COMMAND}" -E touch "${STAMP}"
+			DEPENDS EditorShaders BasaltRuntimeFiles
+			WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+			VERBATIM)
+		add_custom_target(BasaltEditorFiles DEPENDS "${STAMP}")
+	endif()
+	add_dependencies(${TARGET} BasaltEditorFiles)
+endfunction()

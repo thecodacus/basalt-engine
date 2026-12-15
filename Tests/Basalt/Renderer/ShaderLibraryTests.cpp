@@ -1,0 +1,466 @@
+// ShaderLibrary and the compiled shader library, docs/design/06-Renderer.md
+// section 6.3 and docs/design/13-Testing.md section 13.3.2. "Every Shaders.cfg
+// entry resolves" walks both config files (engine, and the editor's when it is
+// built), loads every entry point and every permutation of every -D axis
+// (06-Renderer.md section 6.3.3) through ShaderLibrary and creates a pipeline
+// for it. These need a Vulkan device and the shader blobs built by
+// BasaltShaders / EditorShaders, so they live in the Gpu suite.
+
+#include "Basalt/Renderer/ShaderLibrary.h"
+
+#include "Basalt/Core/Window.h"
+#include "Basalt/FileSystem/VirtualFileSystem.h"
+#include "Basalt/Renderer/GraphicsDevice.h"
+#include "Common/TestEnvironment.h"
+
+#include <doctest.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#ifndef BS_TEST_SHADER_CFG_PATH
+#error "ShaderLibraryTests needs BS_TEST_SHADER_CFG_PATH (Tests/CMakeLists.txt)"
+#endif
+
+namespace
+{
+	// One non-comment line of a Shaders.cfg: <file> -T <stage> -E <entry>
+	// with zero or more -D NAME={v1,v2,...} axes.
+	struct CfgEntry
+	{
+		std::string File;
+		std::string Stage;
+		std::string Entry;
+		std::vector<std::pair<std::string, std::vector<int32_t>>> Axes;
+	};
+
+	std::vector<CfgEntry> ParseShaderConfig(const std::string& path)
+	{
+		std::vector<CfgEntry> entries;
+		std::ifstream stream(path);
+		INFO("Cannot open shader config: " << path);
+		REQUIRE(stream.is_open());
+		std::string line;
+		while (std::getline(stream, line))
+		{
+			std::istringstream tokens(line);
+			std::vector<std::string> words;
+			std::string word;
+			while (tokens >> word)
+			{
+				words.push_back(word);
+			}
+			if (words.empty() || words[0].starts_with("//"))
+			{
+				continue;
+			}
+			CfgEntry entry;
+			entry.File = words[0];
+			for (size_t index = 1; index + 1 < words.size(); index += 2)
+			{
+				const bool knownToken = words[index] == "-T" || words[index] == "-E" || words[index] == "-D";
+				INFO("Unexpected token in config line: " << line);
+				REQUIRE(knownToken);
+				if (words[index] == "-T")
+				{
+					entry.Stage = words[index + 1];
+				}
+				else if (words[index] == "-E")
+				{
+					entry.Entry = words[index + 1];
+				}
+				else
+				{
+					const std::string axis = words[index + 1];
+					// Grammar: NAME={v1,v2,...}. ShaderMake keys a permutation as
+					// "NAME=value", so the axis name is the part before '=' (not
+					// before '{', which would keep the '=' and yield "NAME==value").
+					const size_t equals = axis.find('=');
+					const size_t brace = axis.find('{');
+					const bool wellFormedAxis =
+						equals != std::string::npos && brace != std::string::npos && equals + 1 == brace && axis.ends_with('}');
+					INFO("Malformed -D axis in config line: " << line);
+					REQUIRE(wellFormedAxis);
+					std::vector<int32_t> values;
+					std::istringstream valueStream(axis.substr(brace + 1, axis.size() - brace - 2));
+					std::string value;
+					while (std::getline(valueStream, value, ','))
+					{
+						values.push_back(std::stoi(value));
+					}
+					entry.Axes.emplace_back(axis.substr(0, equals), std::move(values));
+				}
+			}
+			const bool hasStageAndEntry = !entry.Stage.empty() && !entry.Entry.empty();
+			INFO("Missing -T/-E in config line: " << line);
+			REQUIRE(hasStageAndEntry);
+			entries.push_back(std::move(entry));
+		}
+		return entries;
+	}
+
+	nvrhi::ShaderType StageToShaderType(const std::string& stage)
+	{
+		if (stage == "vs") return nvrhi::ShaderType::Vertex;
+		if (stage == "ps") return nvrhi::ShaderType::Pixel;
+		if (stage == "cs") return nvrhi::ShaderType::Compute;
+		FAIL_CHECK("Unknown shader stage: " << stage);
+		return nvrhi::ShaderType::None;
+	}
+
+	std::vector<Basalt::ShaderDefine> MakeDefines(const CfgEntry& entry, size_t permutationIndex)
+	{
+		std::vector<Basalt::ShaderDefine> defines;
+		size_t stride = 1;
+		for (const auto& [name, values] : entry.Axes)
+		{
+			const size_t valueIndex = (permutationIndex / stride) % values.size();
+			defines.push_back({ name, values[valueIndex] });
+			stride *= values.size();
+		}
+		std::sort(defines.begin(), defines.end(),
+			[](const Basalt::ShaderDefine& left, const Basalt::ShaderDefine& right) { return left.Name < right.Name; });
+		return defines;
+	}
+
+	size_t PermutationCount(const CfgEntry& entry)
+	{
+		size_t count = 1;
+		for (const auto& [name, values] : entry.Axes)
+		{
+			count *= values.size();
+		}
+		return count;
+	}
+
+	// BindingLayoutItem's bitfields make brace aggregation fragile; assign.
+	nvrhi::BindingLayoutItem MakeLayoutItem(uint32_t slot, nvrhi::ResourceType type)
+	{
+		nvrhi::BindingLayoutItem item{};
+		item.slot = slot;
+		item.type = type;
+		item.size = 1;
+		return item;
+	}
+
+	// Copies <source> into <destination>, replacing any previous content.
+	void CopyShaderDirectory(const std::filesystem::path& source, const std::filesystem::path& destination)
+	{
+		std::error_code code;
+		std::filesystem::remove_all(destination, code);
+		std::filesystem::create_directories(destination, code);
+		std::filesystem::copy(source, destination, std::filesystem::copy_options::recursive, code);
+		INFO("Cannot stage shader blobs into " << destination << ": " << code.message());
+		REQUIRE(!code);
+	}
+
+	// One layout per descriptor set (06-Renderer.md section 6.3.6): register
+	// spaces 0 and 1 with registerSpaceIsDescriptorSet. Each layout mirrors every
+	// register of its set in Common/Bindings.hlsli. Declaring a superset of what
+	// any single shader happens to use is allowed and keeps one layout valid for
+	// every shader that includes the file; a pipeline layout that omits a
+	// descriptor a shader declares is a validation error (the Vulkan validation
+	// layer reports it as an undeclared binding).
+	nvrhi::BindingLayoutHandle CreateViewLayout(nvrhi::IDevice* device)
+	{
+		nvrhi::BindingLayoutDesc desc;
+		desc.setVisibility(nvrhi::ShaderType::Vertex | nvrhi::ShaderType::Pixel);
+		desc.setRegisterSpaceAndDescriptorSet(0);
+		// ViewConstants (b0) and ShadowConstants (b1).
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::VolatileConstantBuffer));
+		desc.addItem(MakeLayoutItem(1, nvrhi::ResourceType::VolatileConstantBuffer));
+		// Structured buffers: Lights, ClusterLightCounts, ClusterLightIndices,
+		// Instances (t0-t3) and ExposureBuffer (t11).
+		const uint32_t structuredSlots[] = { 0, 1, 2, 3, 11 };
+		for (uint32_t slot : structuredSlots)
+		{
+			desc.addItem(MakeLayoutItem(slot, nvrhi::ResourceType::StructuredBuffer_SRV));
+		}
+		// Sampled textures: the shadow maps and the IBL / sky textures (t4-t10).
+		for (uint32_t slot = 4; slot <= 10; ++slot)
+		{
+			desc.addItem(MakeLayoutItem(slot, nvrhi::ResourceType::Texture_SRV));
+		}
+		// Samplers s0-s3.
+		for (uint32_t slot = 0; slot <= 3; ++slot)
+		{
+			desc.addItem(MakeLayoutItem(slot, nvrhi::ResourceType::Sampler));
+		}
+		// g_Draw push constants (8 bytes). Slot 2, not 0: NVRHI validation maps
+		// push constants onto the same (type, space, slot) key as constant
+		// buffers, so slot 0 would collide with b0 (06-Renderer.md section 6.3.6).
+		desc.addItem(nvrhi::BindingLayoutItem::PushConstants(2, 8));
+		return device->createBindingLayout(desc);
+	}
+
+	nvrhi::BindingLayoutHandle CreateMaterialLayout(nvrhi::IDevice* device)
+	{
+		nvrhi::BindingLayoutDesc desc;
+		desc.setVisibility(nvrhi::ShaderType::Vertex | nvrhi::ShaderType::Pixel);
+		desc.setRegisterSpaceAndDescriptorSet(1);
+		// MaterialConstants (b0).
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::ConstantBuffer));
+		// The five material maps (t0-t4) and their samplers (s0-s4).
+		for (uint32_t slot = 0; slot <= 4; ++slot)
+		{
+			desc.addItem(MakeLayoutItem(slot, nvrhi::ResourceType::Texture_SRV));
+		}
+		for (uint32_t slot = 0; slot <= 4; ++slot)
+		{
+			desc.addItem(MakeLayoutItem(slot, nvrhi::ResourceType::Sampler));
+		}
+		return device->createBindingLayout(desc);
+	}
+
+	// Present.hlsl is the one graphics shader that does not include
+	// Common/Bindings.hlsli: it declares its own set-0 resources (the scene
+	// colour texture and a point sampler). Its t0 is a Texture where the view
+	// layout's t0 is a StructuredBuffer, so it needs its own layout. (M5.1's
+	// PipelineCache will derive layouts from the engine's binding definitions
+	// instead of special-casing files.)
+	nvrhi::BindingLayoutHandle CreatePresentLayout(nvrhi::IDevice* device)
+	{
+		nvrhi::BindingLayoutDesc desc;
+		desc.setVisibility(nvrhi::ShaderType::Pixel);
+		desc.setRegisterSpaceAndDescriptorSet(0);
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Texture_SRV));
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Sampler));
+		return device->createBindingLayout(desc);
+	}
+
+	// One compute layout for every compute entry in the config. Each pass shader
+	// declares a pass-local cbuffer at b0 and a RWStructuredBuffer<float> at u0;
+	// ShaderInteropTest.hlsl instead reads the nine shared interop structs as
+	// structured buffers at t0-t8 and writes u0, with no cbuffer. Declaring the
+	// union (b0, t0-t8, u0) is a superset every compute shader's usage fits.
+	// Pipeline creation never binds resources and no pass dispatches with these.
+	nvrhi::BindingLayoutHandle CreateStubComputeLayout(nvrhi::IDevice* device)
+	{
+		nvrhi::BindingLayoutDesc desc;
+		desc.setVisibility(nvrhi::ShaderType::Compute);
+		desc.setRegisterSpaceAndDescriptorSet(0);
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::ConstantBuffer));
+		for (uint32_t slot = 0; slot <= 8; ++slot)
+		{
+			desc.addItem(MakeLayoutItem(slot, nvrhi::ResourceType::StructuredBuffer_SRV));
+		}
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::StructuredBuffer_UAV));
+		return device->createBindingLayout(desc);
+	}
+
+	// Every vertex shader in both configs reads at most three vertex attributes
+	// (POSITION, NORMAL, and TEXCOORD0/COLOR0 at locations 0..2). A graphics
+	// pipeline must describe every location its vertex stage reads
+	// (VUID-VkGraphicsPipelineCreateInfo-Input-07904); this test never draws, so
+	// the formats and stride only have to be plausible. NVRHI assigns the SPIR-V
+	// location by attribute order, so three attributes cover locations 0..2.
+	nvrhi::InputLayoutHandle CreateMeshInputLayout(nvrhi::IDevice* device)
+	{
+		nvrhi::VertexAttributeDesc attributes[3];
+		const nvrhi::Format formats[3] = { nvrhi::Format::RGB32_FLOAT, nvrhi::Format::RGB32_FLOAT, nvrhi::Format::RG32_FLOAT };
+		const char* names[3] = { "POSITION", "NORMAL", "TEXCOORD0" };
+		for (size_t index = 0; index < 3; ++index)
+		{
+			attributes[index].name = names[index];
+			attributes[index].format = formats[index];
+			attributes[index].offset = 0;
+			attributes[index].elementStride = 32;
+		}
+		return device->createInputLayout(attributes, 3);
+	}
+
+	// The complementary graphics stage of the same config file (the pixel stage
+	// for a vertex entry and vice versa), or nullptr when the file declares only
+	// one graphics stage.
+	const CfgEntry* FindPartnerStage(const std::vector<CfgEntry>& entries, const CfgEntry& entry)
+	{
+		const std::string wanted = entry.Stage == "vs" ? "ps" : "vs";
+		for (const CfgEntry& candidate : entries)
+		{
+			if (candidate.File == entry.File && candidate.Stage == wanted)
+			{
+				return &candidate;
+			}
+		}
+		return nullptr;
+	}
+
+	// Loads every entry and permutation of one config and creates a pipeline for
+	// each, as 13-Testing.md section 13.3.2 words it. Entries are expanded with
+	// their own -D axes, never a file-wide set: two entries of one file can carry
+	// different axes (Shadow.hlsl has ShadowVS with ALPHA_MODE and ShadowMaskPS
+	// with none). A graphics pipeline needs both a vertex and a pixel stage, so
+	// each graphics entry is paired with its file's complementary stage; a
+	// post-processing pixel stage with no vertex stage of its own pairs with the
+	// shared fullscreen triangle vertex shader (Common/Fullscreen.hlsl), exactly
+	// as the renderer does. <filePrefix> prefixes the ShaderLibrary file key, so
+	// the editor entries resolve to engine://Shaders/Editor/... (the runtime file
+	// layout); the fullscreen vertex shader always resolves to the engine copy.
+	void ResolveAllEntries(nvrhi::IDevice* device, Basalt::ShaderLibrary& library, const std::string& configPath,
+		const std::string& filePrefix, const std::string& configName)
+	{
+		nvrhi::BindingLayoutHandle viewLayout = CreateViewLayout(device);
+		nvrhi::BindingLayoutHandle materialLayout = CreateMaterialLayout(device);
+		nvrhi::BindingLayoutHandle presentLayout = CreatePresentLayout(device);
+		nvrhi::BindingLayoutHandle computeLayout = CreateStubComputeLayout(device);
+		nvrhi::InputLayoutHandle meshInputLayout = CreateMeshInputLayout(device);
+
+		// The shared fullscreen vertex shader, paired with every post-processing
+		// pixel stage that has no vertex stage of its own. It has no permutations,
+		// so it is loaded once and reused.
+		nvrhi::ShaderHandle fullscreenVS = library.Get("Common/Fullscreen.hlsl", "FullscreenVS", nvrhi::ShaderType::Vertex);
+		INFO("Fullscreen vertex shader did not resolve: " << configName);
+		REQUIRE(fullscreenVS != nullptr);
+
+		const std::vector<CfgEntry> parsed = ParseShaderConfig(configPath);
+
+		for (const CfgEntry& entry : parsed)
+		{
+			const std::string libraryFile = filePrefix + entry.File;
+			const size_t permutationCount = PermutationCount(entry);
+
+			for (size_t permutation = 0; permutation < permutationCount; ++permutation)
+			{
+				const std::vector<Basalt::ShaderDefine> defines = MakeDefines(entry, permutation);
+				std::span<const Basalt::ShaderDefine> defineSpan(defines);
+				nvrhi::ShaderHandle shader = library.Get(libraryFile, entry.Entry, StageToShaderType(entry.Stage), defineSpan);
+				CAPTURE(entry.File);
+				CAPTURE(entry.Entry);
+				INFO("Shader entry did not resolve: " << configName << " " << entry.File << " " << entry.Entry);
+				REQUIRE(shader != nullptr);
+
+				if (entry.Stage == "cs")
+				{
+					nvrhi::ComputePipelineDesc desc;
+					desc.CS = shader;
+					desc.bindingLayouts.push_back(computeLayout);
+					CHECK(device->createComputePipeline(desc) != nullptr);
+					continue;
+				}
+
+				nvrhi::GraphicsPipelineDesc desc;
+				if (entry.File == "Present.hlsl")
+				{
+					// Present.hlsl declares its own set-0 resources instead of
+					// including Common/Bindings.hlsli (CreatePresentLayout).
+					desc.bindingLayouts.push_back(presentLayout);
+				}
+				else
+				{
+					desc.bindingLayouts.push_back(viewLayout);
+					desc.bindingLayouts.push_back(materialLayout);
+				}
+				desc.inputLayout = meshInputLayout;
+				// This test only proves the shader forms a pipeline; it never
+				// draws. The default depth-stencil state enables depth testing,
+				// which would demand a depth attachment the empty framebuffer
+				// does not have, so depth/stencil is turned off here.
+				desc.renderState.depthStencilState.setDepthTestEnable(false);
+				desc.renderState.depthStencilState.setDepthWriteEnable(false);
+
+				const CfgEntry* partner = FindPartnerStage(parsed, entry);
+				if (entry.Stage == "vs")
+				{
+					desc.VS = shader;
+					if (partner != nullptr)
+					{
+						const size_t partnerPermutation = std::min(permutation, PermutationCount(*partner) - 1);
+						const std::vector<Basalt::ShaderDefine> partnerDefines = MakeDefines(*partner, partnerPermutation);
+						nvrhi::ShaderHandle partnerShader = library.Get(filePrefix + partner->File, partner->Entry,
+							StageToShaderType(partner->Stage), std::span<const Basalt::ShaderDefine>(partnerDefines));
+						INFO("Partner stage did not resolve: " << configName << " " << partner->File << " " << partner->Entry);
+						REQUIRE(partnerShader != nullptr);
+						desc.PS = partnerShader;
+					}
+				}
+				else
+				{
+					desc.PS = shader;
+					if (partner != nullptr)
+					{
+						const size_t partnerPermutation = std::min(permutation, PermutationCount(*partner) - 1);
+						const std::vector<Basalt::ShaderDefine> partnerDefines = MakeDefines(*partner, partnerPermutation);
+						nvrhi::ShaderHandle partnerShader = library.Get(filePrefix + partner->File, partner->Entry,
+							StageToShaderType(partner->Stage), std::span<const Basalt::ShaderDefine>(partnerDefines));
+						INFO("Partner stage did not resolve: " << configName << " " << partner->File << " " << partner->Entry);
+						REQUIRE(partnerShader != nullptr);
+						desc.VS = partnerShader;
+					}
+					else
+					{
+						// Post-processing stage with no vertex stage of its own:
+						// draw it over the shared fullscreen triangle.
+						desc.VS = fullscreenVS;
+					}
+				}
+
+				nvrhi::FramebufferInfo framebuffer;
+				CHECK(device->createGraphicsPipeline(desc, framebuffer) != nullptr);
+			}
+		}
+	}
+}
+
+TEST_SUITE("Gpu")
+{
+	TEST_CASE("ShaderLibrary: every Shaders.cfg entry resolves")
+	{
+		// A miss inside ShaderLibrary logs an error, which TestEnvironment
+		// turns into a failure (13-Testing.md section 13.2.1).
+		Basalt::Testing::TestEnvironment env;
+
+		Basalt::WindowSpecification windowSpec;
+		windowSpec.Title = "ShaderLibraryTest";
+		windowSpec.Width = 640;
+		windowSpec.Height = 480;
+		Basalt::Result<Basalt::Scope<Basalt::Window>> windowResult = Basalt::Window::Create(windowSpec, true);
+		REQUIRE(windowResult.IsOk());
+		Basalt::Scope<Basalt::Window> window = std::move(windowResult).GetValue();
+
+		Basalt::GraphicsDeviceSpecification deviceSpec;
+		deviceSpec.EnableValidation = true;
+		Basalt::Result<Basalt::Scope<Basalt::GraphicsDevice>> deviceResult = Basalt::GraphicsDevice::Create(*window, deviceSpec);
+		REQUIRE(deviceResult.IsOk());
+		Basalt::Scope<Basalt::GraphicsDevice> device = std::move(deviceResult).GetValue();
+		nvrhi::IDevice* nvrhiDevice = device->GetDevice();
+		REQUIRE(nvrhiDevice != nullptr);
+
+		// ShaderLibrary reads engine://Shaders/..., so stage the built blobs
+		// into a temporary tree with exactly that layout and mount it.
+		const std::filesystem::path stageRoot = std::filesystem::temp_directory_path() / "BasaltShaderLibraryTests";
+		CopyShaderDirectory(BS_TEST_ENGINE_SHADER_BLOB_DIR, stageRoot / "Shaders");
+#ifdef BS_TEST_EDITOR_SHADER_BLOB_DIR
+		CopyShaderDirectory(BS_TEST_EDITOR_SHADER_BLOB_DIR, stageRoot / "Shaders" / "Editor");
+#endif
+
+		Basalt::VirtualFileSystem fileSystem;
+		Basalt::Result<void> mountResult = fileSystem.MountDirectory("engine", stageRoot, false);
+		REQUIRE(mountResult.IsOk());
+
+		Basalt::ShaderLibrary library(nvrhiDevice, &fileSystem);
+
+		ResolveAllEntries(nvrhiDevice, library, BS_TEST_SHADER_CFG_PATH, "", "engine config");
+#ifdef BS_TEST_EDITOR_SHADER_CFG_PATH
+		ResolveAllEntries(nvrhiDevice, library, BS_TEST_EDITOR_SHADER_CFG_PATH, "Editor/", "editor config");
+#endif
+
+		// The cached-handle path and Reload (06-Renderer.md section 6.3.4).
+		const Basalt::ShaderDefine opaqueDefine{ "ALPHA_MODE", 0 };
+		nvrhi::ShaderHandle first = library.Get("DepthPrepass.hlsl", "DepthPS", nvrhi::ShaderType::Pixel, std::span(&opaqueDefine, 1));
+		nvrhi::ShaderHandle second = library.Get("DepthPrepass.hlsl", "DepthPS", nvrhi::ShaderType::Pixel, std::span(&opaqueDefine, 1));
+		CHECK(first != nullptr);
+		CHECK(first == second);
+		library.Reload();
+		nvrhi::ShaderHandle afterReload =
+			library.Get("DepthPrepass.hlsl", "DepthPS", nvrhi::ShaderType::Pixel, std::span(&opaqueDefine, 1));
+		CHECK(afterReload != nullptr);
+		CHECK(afterReload != first);
+
+		device->WaitIdle();
+	}
+}

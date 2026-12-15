@@ -337,10 +337,9 @@ Every first-party library and executable is defined the same way: `add_library`/
 
 The exporter rewrites these per game ([12-Export.md](12-Export.md)). The source image is `Basalt/Resources/Branding/DefaultIcon.png` (1024×1024, RGBA). The `.ico` is generated from it once and committed.
 
-Post-build steps (`Basalt/CMakeLists.txt` defines the function `bs_copy_runtime_files(<exe target>)`, which every executable target except `basaltctl` calls):
-- copy `Basalt/Resources/` to `$<TARGET_FILE_DIR:tgt>/Resources/`, using `copy_directory_if_different`, so a stale file stays in place until a clean build;
-- copy `${CMAKE_BINARY_DIR}/Shaders/` to `$<TARGET_FILE_DIR:tgt>/Shaders/`;
-- `BasaltEditor` and `BasaltEditorTests` only (`bs_copy_editor_files(<exe target>)` in `Editor/CMakeLists.txt`): copy `${CMAKE_BINARY_DIR}/EditorShaders/` to `$<TARGET_FILE_DIR:tgt>/Shaders/Editor/` (§2.2.7).
+Runtime file copies (`Basalt/CMakeLists.txt` defines the function `bs_copy_runtime_files(<exe target>)`, which every executable target except `basaltctl` calls). The copy is one shared stamped custom command (target `BasaltRuntimeFiles`), not a POST_BUILD step: a shader-only change re-runs `BasaltShaders` without relinking the executables, and every executable links into the same `bin` directory, so one copy serves all of them.
+- copy `Basalt/Resources/` to `bin/Resources/` and `${CMAKE_BINARY_DIR}/Shaders/` to `bin/Shaders/` with `cmake -E copy_directory`; the copies never delete, so a file removed from the source stays in place until a clean build;
+- `BasaltEditor` and `BasaltEditorTests` only (`bs_copy_editor_files(<exe target>)` in `Editor/CMakeLists.txt`): a second stamped command (target `BasaltEditorFiles`, serialized after the runtime copy because both write into the same `Shaders` tree) copies `${CMAKE_BINARY_DIR}/EditorShaders/` to `bin/Shaders/Editor/` (§2.2.7).
 
 At startup the engine finds both folders relative to the executable path (`PlatformUtils::GetExecutableDirectory()`).
 
@@ -374,18 +373,20 @@ At startup the engine finds both folders relative to the executable path (`Platf
 | `--tRegShift`, `--sRegShift`, `--bRegShift`, `--uRegShift` | the four binding-shift variables above |
 | `--shaderModel` | `6_0` |
 | `--WX` | (flag) |
+| `--matrixRowMajor` | (flag) |
 | `--include` | `Basalt/Shaders` |
 | `--optimization` | `0` in Debug, `3` otherwise |
 | `--embedPDB` | Debug only |
 
 - **`--binaryBlob`** writes one file per entry point, `<File>_<Entry>.spirv`, holding every permutation of that entry point. The engine extracts a permutation with `ShaderMake::FindPermutationInBlob` from the `ShaderMakeBlob` library, which `Basalt` links (§2.2.6) ([06-Renderer.md §6.3.1](06-Renderer.md)).
 - **`--vulkanMemoryLayout dx`** passes `-fvk-use-dx-layout` to DXC, so buffer layouts follow D3D rules (06 §6.3.1).
+- **`--matrixRowMajor`** maps to DXC `-Zpr`, which keeps the SPIR-V matrix layout column-major so it matches glm's memory; without it DXC marks every `float4x4` `RowMajor` and the GPU reads the CPU-uploaded matrices transposed (06 §6.3.1).
 - **Two runs, two output folders:**
   - `BasaltShaders` writes to `${CMAKE_BINARY_DIR}/Shaders/`. `Basalt` depends on it (`add_dependencies(Basalt BasaltShaders)`).
   - `EditorShaders` writes to `${CMAKE_BINARY_DIR}/EditorShaders/`. `BasaltEditorLib` depends on it (`add_dependencies(BasaltEditorLib EditorShaders)`).
-  - The post-build copy (§2.2.6) puts the engine set in `<exe dir>/Shaders/` for every executable, and the editor set in `<exe dir>/Shaders/Editor/` for `BasaltEditor` and `BasaltEditorTests` only. Editor shaders are therefore `engine://Shaders/Editor/<File>_<Entry>.spirv`, which `ShaderLibrary::Get("Editor/Grid", "GridPS", ...)` loads. They never exist next to a runtime.
+  - The runtime-file copy (§2.2.6) puts the engine set in `<exe dir>/Shaders/` for every executable, and the editor set in `<exe dir>/Shaders/Editor/` for `BasaltEditor` and `BasaltEditorTests` only. Editor shaders are therefore `engine://Shaders/Editor/<File>_<Entry>.spirv`, which `ShaderLibrary::Get("Editor/Grid", "GridPS", ...)` loads. They never exist next to a runtime.
 - Editor shader sources may `#include` the engine's `Common/*.hlsli`, because both include directories are passed. Editor includes are searched first.
-- **Permutation check:** `Tools/check_shader_permutations.py` runs in CI (13). It parses both `Shaders.cfg` files and the define table in 06 §6.3.3, and fails if a `-D` name or value in a `Shaders.cfg` file is not in the table, or a table row is used by no `Shaders.cfg` file. Exit code 0 = consistent, 1 = mismatch (one line per problem on stderr), 2 = a file could not be read or parsed.
+- **Permutation check:** `Tools/check_shader_permutations.py` runs in CI (13). It parses both `Shaders.cfg` files and the define table in 06 §6.3.3, and fails if a `-D` name used in a `Shaders.cfg` file is not a row in the table, or a table row names no `Shaders.cfg` entry. Exit code 0 = consistent, 1 = mismatch (one line per problem on stderr), 2 = a file could not be read or parsed.
 
 - The four shift values are NVRHI's `VulkanBindingOffsets` defaults (verified in `nvrhi.h` at the pinned commit: 0/128/256/384).
 - `GraphicsDevice` creates binding layouts with those defaults and a `static_assert` in `Renderer/BindingOffsets.h` mirrors the CMake values through generated defines (`target_compile_definitions(Basalt PRIVATE BS_VK_BINDING_SHIFT_T=${BS_VK_BINDING_SHIFT_T} ...)`), so the two sides cannot drift.
@@ -572,7 +573,7 @@ Every third-party function, type, enum, macro, CMake option and target name used
 |---|---|---|---|
 | Vulkan headers / loader | Vulkan-Headers `v1.4.363` (the SDK 1.4.363.1 headers); Vulkan-Loader `docs/LoaderInterfaceArchitecture.md` (main) | 01–03, 06 | `VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME`, `VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR`, `VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME` (in `vulkan_beta.h`), `vkEnumeratePhysicalDevices`, `VkDebugUtilsMessengerCallbackDataEXT::pMessage`, env var `VK_DRIVER_FILES` |
 | NVRHI | `648f745` | 06: all NVRHI API names, verified by the renderer chapter. 01–03 checked the names they use. | CMake options and the targets `nvrhi`/`nvrhi_vk`; `NVRHI_FETCH_VULKAN_HEADERS`; `Vulkan::Headers` pickup; `VulkanBindingOffsets` defaults 0/128/256/384; `IDevice::runGarbageCollection`, `IDevice::waitForIdle` |
-| ShaderMake | `d7550f0` | 06: blob API and required flags, verified by the renderer chapter. 02 checked the build integration. | options `SHADERMAKE_FIND_*`, `SHADERMAKE_TOOL`; `SHADERMAKE_PATH`, `SHADERMAKE_DXC_VK_PATH`; ExternalProject target `ShaderMake`; library `ShaderMakeBlob` (`ShaderMake/ShaderBlob.h`: `FindPermutationInBlob`, `FormatShaderNotFoundMessage`); CLI `--config --out --platform SPIRV --binaryBlob --vulkanMemoryLayout dx --compiler --vulkanVersion --tRegShift --sRegShift --bRegShift --uRegShift --shaderModel 6_0 --WX --include --optimization --embedPDB` |
+| ShaderMake | `d7550f0` | 06: blob API and required flags, verified by the renderer chapter. 02 checked the build integration. | options `SHADERMAKE_FIND_*`, `SHADERMAKE_TOOL`; `SHADERMAKE_PATH`, `SHADERMAKE_DXC_VK_PATH`; ExternalProject target `ShaderMake`; library `ShaderMakeBlob` (`ShaderMake/ShaderBlob.h`: `FindPermutationInBlob`, `FormatShaderNotFoundMessage`); CLI `--config --out --platform SPIRV --binaryBlob --vulkanMemoryLayout dx --compiler --vulkanVersion --tRegShift --sRegShift --bRegShift --uRegShift --shaderModel 6_0 --WX --matrixRowMajor --include --optimization --embedPDB` |
 | DXC | Vulkan SDK 1.4.363.1 | 06 | — |
 | GLFW | `3.5.1` (`d9d6f0f`) | 01–03 | every `glfw*` function and `GLFW_*` constant in §3.6 (incl. `GLFW_SCALE_FRAMEBUFFER`, `GLFW_RAW_MOUSE_MOTION`, `GLFW_MOD_CAPS_LOCK/NUM_LOCK`); all key, mouse and gamepad values in §3.6.2 match `glfw3.h`; CMake options `GLFW_BUILD_*`, `GLFW_INSTALL`; target `glfw` |
 | glm | `1.0.3` (`8d1fd52`) | 01–03 | `GLM_FORCE_DEPTH_ZERO_TO_ONE`, `GLM_ENABLE_EXPERIMENTAL`, `GLM_FORCE_SILENT_WARNINGS`, `GLM_FORCE_INTRINSICS`; `glm::quat_cast`, `glm::mat3_cast`, `glm::angleAxis`; options `GLM_BUILD_LIBRARY/TESTS/INSTALL`; target `glm::glm` |

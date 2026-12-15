@@ -703,6 +703,9 @@ namespace Basalt
 		if (supported13.dynamicRendering != VK_TRUE) missingFeatures.emplace_back("dynamicRendering");
 		if (supported13.synchronization2 != VK_TRUE) missingFeatures.emplace_back("synchronization2");
 		if (supported13.maintenance4 != VK_TRUE) missingFeatures.emplace_back("maintenance4");
+		// clip() (alpha-mask materials, 06 sections 6.3.3 and 6.5.3) compiles to
+		// SPIR-V DemoteToHelperInvocation, so every alpha-mask pipeline needs it.
+		if (supported13.shaderDemoteToHelperInvocation != VK_TRUE) missingFeatures.emplace_back("shaderDemoteToHelperInvocation");
 		if (!missingFeatures.empty())
 		{
 			std::string list;
@@ -722,6 +725,7 @@ namespace Basalt
 		enabled13.dynamicRendering = VK_TRUE;
 		enabled13.synchronization2 = VK_TRUE;
 		enabled13.maintenance4 = VK_TRUE;
+		enabled13.shaderDemoteToHelperInvocation = VK_TRUE;
 		enabled13.setPNext(&enabled12);
 
 		// The device extensions (06 section 6.2.5).

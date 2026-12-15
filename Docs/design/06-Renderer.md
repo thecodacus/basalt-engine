@@ -259,6 +259,7 @@ Log at Info, tag `Renderer`: chosen device name, driver version, API version and
 | `VkPhysicalDeviceFeatures` | `imageCubeArray` | point-light shadow cube array (§6.8.6) |
 | `VkPhysicalDeviceVulkan12Features` | `timelineSemaphore` | NVRHI queue tracking (core-mandatory in 1.2) |
 | `VkPhysicalDeviceVulkan13Features` | `dynamicRendering`, `synchronization2`, `maintenance4` | mandatory in 1.3; enabled for NVRHI |
+| `VkPhysicalDeviceVulkan13Features` | `shaderDemoteToHelperInvocation` | `clip()` in alpha-mask materials (§6.3.3 `ALPHA_MODE`, §6.5.3) compiles to SPIR-V `DemoteToHelperInvocation`; without it those pipelines cannot be created |
 
 - **Optional features** (enabled if supported; the renderer checks the flag before use):
 
@@ -377,13 +378,14 @@ Until an asset's upload has finished, the asset manager serves the placeholder o
   - `--platform SPIRV --vulkanVersion 1.3 --shaderModel 6_0 --WX`;
   - **`--binaryBlob`**, because the engine loads one blob per entry point containing all its permutations;
   - **`--vulkanMemoryLayout dx`**;
+  - **`--matrixRowMajor`** (DXC `-Zpr`), so the emitted SPIR-V keeps glm-compatible column-major matrices;
   - `--tRegShift 0 --sRegShift 128 --bRegShift 256 --uRegShift 384`;
   - `-O3` outside Debug; `--embedPDB` in Debug.
 
   The engine links ShaderMake's `ShaderMakeBlob` library and looks permutations up with `ShaderMake::FindPermutationInBlob(blob, blobSize, constants, numConstants, &binary, &binarySize)`, where `constants` is an array of `ShaderMake::ShaderConstant { const char* name; const char* value; }`. On failure it logs `ShaderMake::FormatShaderNotFoundMessage(...)`.
 - The register shifts match `nvrhi::VulkanBindingOffsets` (`shaderResource = 0`, `sampler = 128`, `constantBuffer = 256`, `unorderedAccess = 384`, verified in `nvrhi.h`). Binding layouts are created with the default `VulkanBindingOffsets`, and `static_assert`s compare them with the CMake values (02 §2.2.7).
 - `--vulkanMemoryLayout dx` (DXC `-fvk-use-dx-layout`) makes buffer layouts follow D3D rules. On top of that, every shared struct is built only from 16-byte rows (§6.3.7), so D3D and std430 layouts coincide anyway.
-- Matrices: HLSL default `column_major` packing, `mul(matrix, columnVector)` everywhere, which matches glm's column-major memory.
+- Matrices: HLSL default `column_major` packing, `mul(matrix, columnVector)` everywhere, which matches glm's column-major memory. The build passes ShaderMake `--matrixRowMajor` (DXC `-Zpr`) to keep that layout in the emitted SPIR-V: without it DXC decorates every `float4x4` `RowMajor` and the GPU reads the CPU-uploaded glm matrices transposed.
 - Every `RWTexture*` declaration carries `[[vk::image_format("...")]]`, so the `shaderStorageImageWriteWithoutFormat` feature is never needed.
 - Output: `${CMAKE_BINARY_DIR}/Shaders/<dir>/<File>_<Entry>.spirv`. ShaderMake inserts the non-`main` entry-point suffix and appends the platform extension `.spirv`. Each file is a blob covering every permutation of that entry point. Keeping `<dir>` in the output path for shaders in subfolders is ShaderMake runtime behaviour that the README does not state, so it is **(unverified)** ([17-OpenQuestions.md](17-OpenQuestions.md) Q27). The GPU test `ShaderLibrary: every Shaders.cfg entry resolves` loads every (entry, permutation) pair listed in §6.3.3, so any naming mismatch fails CI.
 - Shader sources live in `Basalt/Shaders/` (engine) and `Editor/Shaders/` (editor-only: grid, outline, icons, ImGui). Shared includes are `Basalt/Shaders/Common/*.hlsli`.
@@ -430,6 +432,7 @@ One line per entry point, in ShaderMake syntax: `<file> -T <stage> -E <entry> [-
 | `IBL/ShProject.hlsl` | cs | `ShReduceCS` | |
 | `IBL/PrefilterSpecular.hlsl` | cs | `PrefilterSpecularCS` | |
 | `IBL/BrdfLut.hlsl` | cs | `BrdfLutCS` | |
+| `ShaderInteropTest.hlsl` | cs | `ShaderInteropLayoutCS` | |
 
 **`Editor/Shaders/Shaders.cfg`**:
 
@@ -468,7 +471,7 @@ No other defines may be added without updating this table. A CI script (`Tools/c
 
 | Operation | Parameters | Returns | Behaviour |
 |---|---|---|---|
-| constructor | `nvrhi::IDevice* device` | | |
+| constructor | `nvrhi::IDevice* device`, `VirtualFileSystem* fileSystem` | | both non-owning; must outlive the library |
 | `Get` | `std::string_view file`, `std::string_view entry`, `nvrhi::ShaderType type`, `std::span<const ShaderDefine> defines` (default empty) | `nvrhi::ShaderHandle` | loads `engine://Shaders/<file without .hlsl>_<entry>.spirv` (blob cached by file + entry) and extracts the permutation with `ShaderMake::FindPermutationInBlob`. Returns null on failure (missing blob or permutation), logged once per key. |
 | `Reload` | none | | editor only: drops all cached blobs and shaders. `PipelineCache::Clear()` must follow. |
 
@@ -543,7 +546,7 @@ When a resource doesn't exist this frame (no sky, no shadows), a 1×1 dummy of t
 | `t4` | `EmissiveMap`: RGBA8_SRGB (or White) |
 | `s0`…`s4` | one sampler per texture slot, from that texture's `SamplerSettings` (04 §4.2.2). Filter `Nearest` → min/mag/mip point; `Linear` → min/mag/mip linear; `Anisotropic` → linear + `maxAnisotropy = MaxAnisotropy` (1..16). Wrap `Repeat` → `Wrap`, `ClampToEdge` → `Clamp`, `MirroredRepeat` → `Mirror`, per axis (U, V; W = U). Samplers are shared through `SamplerCache`. |
 
-**Push constants** (graphics passes that draw meshes): `DrawConstants`, 8 bytes, declared in HLSL as a `[[vk::push_constant]]` constant buffer named `g_Draw`, and in the binding layout of set 0 as `nvrhi::BindingLayoutItem::PushConstants(0, 8)`. Layout:
+**Push constants** (graphics passes that draw meshes): `DrawConstants`, 8 bytes, declared in HLSL as a `[[vk::push_constant]]` constant buffer named `g_Draw`, and in the binding layout of set 0 as `nvrhi::BindingLayoutItem::PushConstants(2, 8)`. The Vulkan backend ignores the slot (the push-constant range is fixed at 0..size), but NVRHI's validation layer maps push constants onto the same (type, space, slot) key as constant buffers, so the slot must not collide with `b0` or `b1`; 2 follows them. Layout:
 
 | Field | Type | Offset | Size | Meaning |
 |---|---|---|---|---|
