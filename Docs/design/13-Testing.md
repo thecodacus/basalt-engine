@@ -813,8 +813,8 @@ The image is `ubuntu:24.04` plus:
 - **Packages:** `build-essential gcc-13 g++-13 clang-18 clang-format-18 clang-tidy-18 lld-18 ninja-build python3 python3-pip git curl xz-utils pkg-config`, plus the X11/Wayland development packages listed in [02-RepoAndBuild.md §2.4](02-RepoAndBuild.md).
 - **Lavapipe:** `mesa-vulkan-drivers vulkan-tools`. The installed Mesa version is recorded in the image label `org.engine.mesa-version`.
 - **CMake:** installed with `pip install --break-system-packages cmake==3.31.6`.
-- **Vulkan SDK:** the LunarG SDK at the version in `Tools/ci/versions.env` (`VULKAN_SDK_VERSION`, which must equal the version pinned in [02-RepoAndBuild.md §2.3](02-RepoAndBuild.md)), unpacked to `/opt/vulkansdk`, with `VULKAN_SDK` set.
-- **Environment:** `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`, and `VK_ICD_FILENAMES` set to the same value for older loaders.
+- **Vulkan SDK:** the LunarG SDK at the version in `Tools/ci/versions.env` (`VULKAN_SDK_VERSION`, which must equal the version pinned in [02-RepoAndBuild.md §2.3](02-RepoAndBuild.md)), unpacked to `/opt/vulkansdk` with the tarball's version directory stripped, and `VULKAN_SDK` set to the platform-specific directory inside it (`/opt/vulkansdk/x86_64`, whose `bin` holds the tools and whose `share/vulkan/explicit_layer.d` holds the layer manifests).
+- **Environment:** `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`, `VK_ICD_FILENAMES` set to the same value for older loaders, and `VK_ADD_LAYER_PATH` pointing at the SDK's `share/vulkan/explicit_layer.d`: the loader does not search `$VULKAN_SDK` by itself, and `Gpu` tests always run with validation enabled (§13.2).
 
 Goldens are bound to the image tag (the manifest's `CiImage`). A PR that changes the tag must regenerate the goldens in the same PR.
 

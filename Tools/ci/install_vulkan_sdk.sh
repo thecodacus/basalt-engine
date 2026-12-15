@@ -62,7 +62,10 @@ if [[ "${PLATFORM}" == macos ]]; then
 else
 	mkdir -p /opt/vulkansdk
 	tar -xf "${WORKDIR}/${FILE}" -C /opt/vulkansdk --strip-components=1
-	SDK_ROOT=/opt/vulkansdk
+	# The tarball unpacks a version directory holding the platform directory
+	# x86_64; strip-components=1 removed the version directory, so VULKAN_SDK
+	# is the platform-specific directory inside (the LunarG layout).
+	SDK_ROOT=/opt/vulkansdk/x86_64
 fi
 
 # 5. Export for later steps.

@@ -26,7 +26,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN pip install --break-system-packages cmake==3.31.6
 
 # The LunarG Vulkan SDK at the pinned version, unpacked to /opt/vulkansdk.
-# The SHA-256 is verified against Tools/ci/vulkan-sdk.sha256.
+# The SHA-256 is verified against Tools/ci/vulkan-sdk.sha256. The tarball
+# unpacks a version directory holding the platform directory x86_64 with
+# bin, lib and share; --strip-components=1 removes the version directory,
+# so the platform directory ends up at /opt/vulkansdk/x86_64.
 ARG VULKAN_SDK_VERSION=1.4.363.1
 COPY Tools/ci/vulkan-sdk.sha256 /tmp/vulkan-sdk.sha256
 RUN curl -sSL -o /tmp/vulkansdk.tar.xz \
@@ -36,13 +39,20 @@ RUN curl -sSL -o /tmp/vulkansdk.tar.xz \
     && tar -xf /tmp/vulkansdk.tar.xz -C /opt/vulkansdk --strip-components=1 \
     && rm /tmp/vulkansdk.tar.xz /tmp/vulkan-sdk.sha256
 
-ENV VULKAN_SDK=/opt/vulkansdk
-ENV PATH=/opt/vulkansdk/bin:${PATH}
+# VULKAN_SDK points at the platform-specific directory, the layout the SDK's
+# own setup-env.sh and the LunarG docs use; the tools (dxc and friends) live
+# in its bin directory.
+ENV VULKAN_SDK=/opt/vulkansdk/x86_64
+ENV PATH=/opt/vulkansdk/x86_64/bin:${PATH}
 
 # Lavapipe is the CI Vulkan device (13 section 13.8.1). VK_ICD_FILENAMES is
-# the same file for loaders that do not know VK_DRIVER_FILES.
+# the same file for loaders that do not know VK_DRIVER_FILES. VK_ADD_LAYER_PATH
+# points the loader at the SDK's validation layer manifests: it does not
+# search $VULKAN_SDK by itself, and Gpu tests always run with validation
+# enabled (13 section 13.2).
 ENV VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
 ENV VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+ENV VK_ADD_LAYER_PATH=/opt/vulkansdk/x86_64/share/vulkan/explicit_layer.d
 
 # The Mesa version is part of the golden-image binding.
 LABEL org.engine.mesa-version="$(dpkg-query -f '${Version}' -W mesa-vulkan-drivers)"
