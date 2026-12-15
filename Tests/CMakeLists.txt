@@ -24,6 +24,7 @@ add_executable(BasaltTests
 	Basalt/Renderer/ProjectionTests.cpp
 	Basalt/Renderer/ShaderInteropTests.cpp
 	Basalt/Renderer/ShaderLibraryTests.cpp
+	Basalt/Scene/SceneTests.cpp
 	Basalt/Serialization/BinaryStreamTests.cpp
 	Basalt/Serialization/JsonMigrationsTests.cpp
 	Basalt/Serialization/JsonUtilsTests.cpp
