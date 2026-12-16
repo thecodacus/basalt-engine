@@ -1,0 +1,14 @@
+{
+  "Format": "Scene",
+  "Version": 1,
+  "Name": "FuzzWide",
+  "Entities": [
+    {
+      "ID": "0b00000000000001",
+      "Name": "Wide",
+      "Components": {
+        "Camera": {
+          "Field,fView": 70.0,
+          "NearClip": 0.2,
+          "FarClip": 500.0,
+          "ClearColor"

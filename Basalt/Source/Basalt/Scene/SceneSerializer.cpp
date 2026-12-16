@@ -406,6 +406,12 @@ namespace Basalt
 			{
 				return id.GetError();
 			}
+			if (!id.GetValue().IsValid())
+			{
+				// The all-zero UUID is not a valid entity (03-CoreSystems.md
+				// section 3.1.2), and CreateEntityWithUUID would assert on it.
+				return MakeError(ErrorCode::ValidationFailed, "{}/ID: {} is not a valid entity UUID", context, id.GetValue().ToString());
+			}
 			const Json::Document* nameValue = Json::FindMember(object, "Name");
 			if (nameValue == nullptr)
 			{
@@ -474,12 +480,26 @@ namespace Basalt
 				}
 				for (const auto& [componentName, fields] : componentsValue->items())
 				{
+					// Section 5.5.3 rule 4.2: the components that are the entity
+					// object's own keys are not entries of the Components object.
+					// A file that carries one anyway has it ignored rather than
+					// applied a second time.
+					if (SceneSerializer::IsEntityLevelComponent(componentName))
+					{
+						continue;
+					}
+
 					const ComponentDescriptor* descriptor = ComponentRegistry::FindByName(componentName);
-					if (descriptor == nullptr || !fields.is_object())
+					// A tag component has no value to patch, so its hooks are all
+					// null; whatever the file wrote for one is preserved rather
+					// than applied to nothing.
+					const bool hasNoValue = descriptor != nullptr && (descriptor->Add == nullptr || descriptor->TryGet == nullptr);
+					if (descriptor == nullptr || hasNoValue || !fields.is_object())
 					{
 						// Section 5.5.3 rule 4.1: a component this build does not
-						// know, or one whose value is not a field object, is
-						// preserved verbatim for the build that does.
+						// know, one it cannot hold a value for, or one whose value
+						// is not a field object, is preserved verbatim for the
+						// build that does.
 						if (unknownData != nullptr)
 						{
 							(*unknownData)[created[index].GetUUID()][UnknownKey(componentName, "")] = fields;

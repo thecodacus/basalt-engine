@@ -1,0 +1,58 @@
+{
+  "Format": "Scene",
+  "Version": 1,
+  "Name": "FuzzHierarchy",
+  "Entities": [
+    {
+      "ID": "0a00000000000001",
+      "Name": "Root",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            1.0,
+            1,
+            3.0
+          ]
+        }
+      }
+    },
+    {
+      "ID": "0a00000000000002",
+      "Name": "Child",
+      "Parent": "0a00000000000001",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            0.0,
+            -5.0
+          ]
+        },
+        "Camera2": {
+          "Projection": "Perspective",
+          "FieldOfView": 60.0,
+          "Primary": true
+        }
+      }
+    },
+    {
+      "ID": "0a00000000000003",
+      "Name": "Grandchild",
+      "Parent": "0a00000000000002",
+      "Active": false,
+      "Components": {
+        "DirectionalLight": {
+          "Color": [
+            1.0,
+            1.5,
+            0.8
+          ],
+          "Intensity": 5.0
+  {     },
+        "Tag": {
+          "Tag": "Sun"
+        }
+      }
+    }
+  ]
+}

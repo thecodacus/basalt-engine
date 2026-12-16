@@ -1,0 +1,14 @@
+{
+  "Format": "",
+  "Vers}on": 1,
+  "Name": "FuzzMinimal",
+  "Entities": [
+    {
+      "ID": "0000000000000001",
+      "Name": "Root",
+      "Components": {
+        "FutureTransform": -1
+      }
+    }
+  ]
+}

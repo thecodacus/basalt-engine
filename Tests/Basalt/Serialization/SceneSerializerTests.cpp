@@ -16,6 +16,7 @@
 
 #include <doctest.h>
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -33,6 +34,68 @@ using Basalt::Result;
 using Basalt::SceneSerializer;
 using Basalt::Testing::TestEnvironment;
 namespace Json = Basalt::Json;
+
+// The corpus replay of 13-Testing.md section 13.3.1. It builds no
+// TestEnvironment on purpose: nearly every corpus file is rejected, and every
+// rejection is expected, so there is nothing to declare. What this test is
+// for is the absence of a crash, which an assertion or a sanitizer report
+// shows on its own.
+TEST_SUITE("Slow")
+{
+	TEST_CASE("Serialization: fuzz corpus never crashes")
+	{
+		ComponentRegistry::Shutdown();
+		ComponentRegistry::Initialize();
+
+		namespace fs = std::filesystem;
+		const fs::path directory = TestEnvironment::GetDataDirectory() / "Fuzz" / "Scenes";
+		std::vector<fs::path> files;
+		for (const fs::directory_entry& entry : fs::directory_iterator(directory))
+		{
+			if (entry.path().extension() == ".scene")
+			{
+				files.push_back(entry.path());
+			}
+		}
+		// Sorted, so a failure names the same file on every run.
+		std::sort(files.begin(), files.end());
+
+		// 13-Testing.md section 13.3.1: the corpus is 200 committed files.
+		REQUIRE_MESSAGE(files.size() == 200, "the fuzz corpus has " << files.size() << " files, expected 200");
+
+		size_t loaded = 0;
+		size_t rejected = 0;
+		for (const fs::path& file : files)
+		{
+			const Result<Json::Document> parsed = Json::ParseFile(file);
+			if (!parsed)
+			{
+				++rejected; // a syntax error is a rejection, not a crash
+				continue;
+			}
+
+			auto scene = std::make_shared<Basalt::Scene>("Fuzz");
+			const Result<void> result = SceneSerializer::Deserialize(parsed.GetValue(), *scene);
+			if (!result)
+			{
+				++rejected;
+				continue;
+			}
+			++loaded;
+
+			// A file that loaded has to be a scene the rest of the engine can use,
+			// which means it serializes again. An empty one is allowed: a scene
+			// with no entities is a valid file.
+			const Json::Document again = SceneSerializer::Serialize(*scene);
+			CHECK_MESSAGE(again.is_object(), file.filename() << " reserialized to nothing");
+		}
+
+		// A corpus that loads everything, or that nothing loads at all, would
+		// pass without testing the loader.
+		CHECK_MESSAGE(loaded > 0, "no corpus file loaded");
+		CHECK_MESSAGE(rejected > 0, "no corpus file was rejected");
+	}
+}
 
 TEST_SUITE("Unit")
 {

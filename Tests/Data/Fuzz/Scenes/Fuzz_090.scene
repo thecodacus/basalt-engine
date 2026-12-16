@@ -1,0 +1,31 @@
+{
+  "Format": "Scene",
+  "Version": 1,
+  "Name": "FuzzHierarchy",
+  "Entities": [
+    {
+      "ID": "0a00000000000001",
+      "Name": "Root",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            1.0,
+            2.0,
+            3.0
+          ]
+        },
+        "Transform2": "x"
+      }
+    },
+    {
+      "ID": "",
+      "Name": "Child",
+      "Parent": "0a00000000000001",
+      "Components": {
+        "Camera": {
+          "Projection": "Perspective",
+          "FieldOfView": 60.0,
+          "Primary": true
+        },
+        "Transform": {
+          "Translation": [

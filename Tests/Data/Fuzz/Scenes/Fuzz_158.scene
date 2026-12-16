@@ -1,0 +1,10 @@
+{
+  "Format": "Scene",
+  "Version": 1,
+  "Name": "FuzzMinimal",
+  "Entities": [
+    {
+      "ID": "0000000000000001",
+      "Components": {
+        "FutureTransform2": {
+   

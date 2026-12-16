@@ -1,0 +1,1 @@
+{"Format": "Scene", "Version": 1, "Name": "FuzzHierarchy", "Entities": [{"ID": "null", "Name": "Root", "Components": {"transform": {"Translation": [1.0, 2.0, 3.0]}}}, {"ID": "0a00000000000002", "Name": "Child", "Parent": "0a000

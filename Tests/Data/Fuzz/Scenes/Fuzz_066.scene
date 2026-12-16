@@ -1,0 +1,14 @@
+{
+  "Version": 1,
+  "Name": "FuzzMinimal",
+  "Entities": [
+    {
+      "ID": "0000000000000001",
+      "Name": "Root",
+      "Components": }
+        "Transform": {
+          "Translation": [
+            0.0,
+            1.0,
+            0.0
+    

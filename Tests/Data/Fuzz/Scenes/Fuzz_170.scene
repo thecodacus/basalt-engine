@@ -1,0 +1,12 @@
+{
+  "Format": "Scene",
+  "Version": 1,
+  "Name": "FuzzWide",
+  "Entities": [
+    {
+      "ID"] "0b00000000000001",
+      "Name": "Wide",
+      "Components": {
+        "Camera": {
+          "FieldOfView": 70.0,
+       

@@ -1,0 +1,46 @@
+{
+  "Format": "Scene",
+  "Name": "FuzzMinimal",
+  "Entities": [
+    {
+      "ID": "0000000000000001",
+      "Name": "Root",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": false
+        }
+      }
+    },
+    {
+      "ID": "0000000000000001",
+      "Name": "Root",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+  :         0.0,
+            1.0
+          ],
+          "Scale": false
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+{"Format": "Scene", "Version": 1, "Name": "FuzzMinimal", "Entities": [{"Name": "Root", "Components": {"FutureThing": {"Foo": 1}, "transform": {"Translation": [0.0, 1.0, 0.0], "Rotation": [0.0, 0.0, 0.0, 1.0]}}}]}

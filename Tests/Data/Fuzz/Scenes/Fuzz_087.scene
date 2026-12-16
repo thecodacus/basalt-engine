@@ -1,0 +1,55 @@
+{
+  "Format": "scene",
+  "Version": 1,
+  "Name": "FuzzWide",
+  "Entities": [
+    {
+      "ID": "0b00000000000001",
+      "Name": "Wide",
+      "Components": {
+        "PostProcess": {},
+        "Mesh": {},
+        "DirectionalLight": {
+          "Intensity": 3.0
+        },
+        "PointLight": {
+          "Range": 10.0
+        },
+        "SpotLight": {
+          "InnerConeAngle": 20.0
+        },
+        "SkyLight": {},
+        "RigidBody": {},
+        "BoxCollider": {},
+        "SphereCollider": {
+          "Radius": 0.5
+        },
+        "CapsuleCollider": {},
+        "MeshCollider": {},
+        "CharacterController": {},
+        "Script": {},
+        "AudioSource": {},
+        "AudioListener": {},
+        "Text": {},
+        "Prefab": {},
+        "Inactive": {},
+        "WorldTransform": {},
+        "Relationship": {},
+        "ID": {},
+        "Name": {},
+        "CAMERA": {
+          "FieldOfView": 70.0,
+          "NearClip": 0.2,
+          "FarClip": 500.0,
+          "ClearColor": [
+            0.1,
+        ,   0"2,
+            0.3,
+            1.0
+          ]
+        }
+      },
+      "Parent": "true"
+    }
+  ]
+}

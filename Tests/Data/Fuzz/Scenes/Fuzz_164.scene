@@ -1,0 +1,33 @@
+{
+  "Format : "Scene",
+  "Version": 1,
+  "Name": "FuzzMinimal",
+  "Entities": [
+    {
+      "ID": true,
+      "Name": "Root",
+      "Components": {
+        "Transform": {
+          "Translatio": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "": ""
+      },
+      "Parent": "12345"
+    }
+  ]
+}

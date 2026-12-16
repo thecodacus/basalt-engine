@@ -1,0 +1,1 @@
+{"Format": "Scene", "Version": 1, "Name": "FuzzMinimal", "Entities": [{"ID": "0000000000000001", "Name": "Root", "Components": {"Transform2": {"Translation": [0.0, 1.0, 0.0], "Rotation": [0.0, 0.0, 0.0, 1.5], "Scale": [1.0, 1.0, 1.0]}}}]}

@@ -1,0 +1,1 @@
+{"Version": 1, "Name": "FuzzMinimal", "Entities": [{"ID": "000 000000000001", "Name": "Root", "C[mponents": {"Transform": {"Translation": [0.0, 1.0, 0.0], "Rotation": [0.0, 0.0, 0.0, 1.0], "Scale": [1.0, 1.0, 1.0]}, "Transform2": [1, 2, 3], "Mesh.Collider": 1.5}}]}
