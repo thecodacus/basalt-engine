@@ -28,6 +28,7 @@ add_executable(BasaltTests
 	Basalt/Serialization/BinaryStreamTests.cpp
 	Basalt/Serialization/JsonMigrationsTests.cpp
 	Basalt/Serialization/JsonUtilsTests.cpp
+	Basalt/Serialization/SceneSerializerTests.cpp
 	Basalt/Testing/DeathTests.cpp
 	Basalt/Testing/ImageCompareTests.cpp
 	Basalt/Testing/ListGpusTests.cpp

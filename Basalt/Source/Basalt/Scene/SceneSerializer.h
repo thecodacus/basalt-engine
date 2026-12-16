@@ -4,20 +4,20 @@
 // registry through friendship, the way Entity does, so no file outside Scene/
 // ever names entt:: (AGENTS.md).
 //
-// NOTE (M3.6): three rules of section 5.5.3 are still open and marked at their
-// site: the `_path` readability hint next to asset handles, the `_unknown` bag
-// that preserves unknown components and fields, and the JsonMigrations step
-// together with the one-field-at-a-time retry of a rejected patch. M3.5 needs
-// the serializer as the mechanism Scene::DuplicateEntity remaps through, not
-// as the finished file format.
+// NOTE (M4): the `_path` readability hint that section 5.5.3 writes next to
+// every asset handle needs the asset manager to turn a handle back into a
+// path, so it arrives with the asset system; until then a handle is written
+// alone.
 
 #pragma once
 
 #include "Basalt/Core/Result.h"
+#include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Entity.h"
 #include "Basalt/Serialization/JsonUtils.h"
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -67,5 +67,25 @@ namespace Basalt
 		// component. Ids `remap` does not cover are left alone, so references
 		// to entities outside the subtree survive (section 5.4.2 step 4).
 		static void RemapEntityUuids(Json::Document& entities, const std::unordered_map<UUID, UUID>& remap);
+
+	private:
+		// Steps 2 to 6 of section 5.5.3. `unknownData` receives what this build
+		// does not recognise, per entity UUID, and `unknownNames` collects those
+		// items for the one Warn a file gets; both may be null when the caller
+		// wants neither, which is the duplicate path.
+		[[nodiscard]] static Result<std::vector<Entity>> DeserializeEntitiesImpl(const Json::Document& entities, Scene& scene,
+			std::unordered_map<UUID, Json::Document>* unknownData, std::vector<std::string>* unknownNames);
+
+		// One file: the format and version check with the migrations, the name and
+		// then the entities (section 5.5.3).
+		[[nodiscard]] static Result<void> LoadDocument(const Json::Document& document, Scene& scene,
+			std::unordered_map<UUID, Json::Document>* unknownData, std::vector<std::string>* unknownNames);
+
+		// Moves the items of `fields` this component has no reflection for into
+		// the entity's `_unknown` bag (section 5.5.3 rule 4.1) and returns the
+		// rest, so that one unreadable field cannot cost the component the rest
+		// of its data.
+		[[nodiscard]] static Json::Document SplitKnownFields(const ComponentDescriptor& descriptor, const Json::Document& fields,
+			const std::string& componentKey, Json::Document& unknown, std::vector<std::string>* unknownNames);
 	};
 }

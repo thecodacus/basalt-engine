@@ -7,6 +7,7 @@
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scene/TransformSystem.h"
+#include "Basalt/Serialization/JsonMigrations.h"
 
 #include <optional>
 #include <string>
@@ -17,19 +18,67 @@ namespace Basalt
 {
 	namespace
 	{
+		// The scene format's version, registered before main: 03-CoreSystems.md
+		// section 3.11.2 fills the registry at startup on the main thread, and a
+		// version set later -- by a test that installs its own chain -- must win.
+		// NOTE (M3.6): the engine's own steps register here, oldest first, as the
+		// format grows past version 1 (section 5.5.4); there are none yet.
+		[[maybe_unused]] const bool SceneFormatRegistered = []
+		{
+			JsonMigrations::SetCurrentVersion("Scene", SceneSerializer::CurrentVersion);
+			return true;
+		}();
 		// The components section 5.4.1 step 4 keeps out of the `Components`
 		// object: ID, Name and Relationship are the entity object's header keys,
 		// WorldTransform is a runtime cache, and Inactive is written as the
 		// entity's `Active` key (section 5.2.7). PendingDestroyTag is a runtime
 		// tag that is never registered, so it cannot reach a file at all.
+		// The `_unknown` bag key of section 5.5.3 rule 3.1: the component name on
+		// its own for a component this build does not know, "<Component>.<Field>"
+		// for a field the component does not have.
+		std::string UnknownKey(std::string_view component, std::string_view field)
+		{
+			std::string key(component);
+			if (!field.empty())
+			{
+				key += '.';
+				key += field;
+			}
+			return key;
+		}
+
+		// Section 5.5.3 rule 4.3: a rejected component is retried one field at a
+		// time. Each invalid field keeps its default and logs one Error; the rest
+		// of the component still loads, so this never fails the load.
+		void ApplyFieldByField(const ComponentDescriptor& descriptor, void* component, const Json::Document& fields,
+			const std::string& context, const UUID& entityUuid, const std::string& componentName)
+		{
+			for (const auto& [fieldName, value] : fields.items())
+			{
+				Json::Document single = Json::Document::object();
+				single[fieldName] = value;
+				const Result<PatchResult> patched = ComponentRegistry::ApplyPatch(descriptor, component, single, PatchSource::Internal);
+				if (!patched)
+				{
+					// NOTE (M3.6): the message of section 5.5.3 rule 4.3 starts with
+					// the file's name, which Deserialize never sees; the entity path
+					// stands in for it.
+					BS_CORE_ERROR_TAG("Scene", "{}: entity {} {}.{}: {}", context, entityUuid.ToString(), componentName, fieldName,
+						patched.GetError().Message);
+				}
+			}
+		}
+
 		// The path segment of the error messages of section 5.5.3.
 		std::string EntityContext(size_t index)
 		{
 			return "/Entities/" + std::to_string(index);
 		}
 
-		// One entity object of section 5.5.1.
-		Json::Document SerializeEntity(Entity entity)
+		// One entity object of section 5.5.1. `unknown` is the entity's bag from
+		// the last load, or null; it is written back unchanged so that data this
+		// build does not understand survives a load and save (section 5.5.3).
+		Json::Document SerializeEntity(Entity entity, const Json::Document* unknown)
 		{
 			Json::Document object = Json::Document::object();
 			object["ID"] = entity.GetUUID().ToString();
@@ -62,6 +111,10 @@ namespace Basalt
 				components[descriptor.Name] = ComponentRegistry::Serialize(descriptor, component, true);
 			}
 			object["Components"] = std::move(components);
+			if (unknown != nullptr && !unknown->empty())
+			{
+				object["_unknown"] = *unknown;
+			}
 			return object;
 		}
 
@@ -207,7 +260,8 @@ namespace Basalt
 			CollectSubtree(root, subtree);
 			for (const Entity& entity : subtree)
 			{
-				document["Entities"].push_back(SerializeEntity(entity));
+				const auto it = scene.m_UnknownEntityData.find(entity.GetUUID());
+				document["Entities"].push_back(SerializeEntity(entity, it == scene.m_UnknownEntityData.end() ? nullptr : &it->second));
 			}
 		}
 		return document;
@@ -224,7 +278,8 @@ namespace Basalt
 		CollectSubtree(root, subtree);
 		for (const Entity& entity : subtree)
 		{
-			entities.push_back(SerializeEntity(entity));
+			const auto it = scene.m_UnknownEntityData.find(entity.GetUUID());
+			entities.push_back(SerializeEntity(entity, it == scene.m_UnknownEntityData.end() ? nullptr : &it->second));
 		}
 		return entities;
 	}
@@ -246,31 +301,59 @@ namespace Basalt
 
 	Result<void> SceneSerializer::Deserialize(const Json::Document& document, Scene& scene)
 	{
-		const Json::Document* formatValue = Json::FindMember(document, "Format");
-		if (formatValue == nullptr || !formatValue->is_string() || formatValue->get<std::string>() != "Scene")
+		std::vector<std::string> unknownNames;
+		Result<void> result = LoadDocument(document, scene, &scene.m_UnknownEntityData, &unknownNames);
+
+		// One Scene error per failed load; the caller still gets the Result, and
+		// an expected failure is declared with ExpectLogError rather than left to
+		// look like a bug (13-Testing.md section 13.2.1).
+		if (!result)
 		{
-			return MakeError(ErrorCode::ValidationFailed, "Not a scene file");
+			BS_CORE_ERROR_TAG("Scene", "{}", result.GetError().Message);
+			return result;
 		}
 
-		const Json::Document* versionValue = Json::FindMember(document, "Version");
-		if (versionValue == nullptr)
+		// One Warn per file lists everything that was preserved but not
+		// understood (section 5.5.3 rule 3.1).
+		if (!unknownNames.empty())
 		{
-			return MakeError(ErrorCode::ValidationFailed, "Scene file has no Version");
+			std::string listed;
+			for (size_t index = 0; index < unknownNames.size(); ++index)
+			{
+				if (index != 0)
+				{
+					listed += ", ";
+				}
+				listed += unknownNames[index];
+			}
+			BS_CORE_WARN_TAG("Scene", "Preserved {} unknown item(s) for a later build: {}", unknownNames.size(), listed);
 		}
-		const Result<int32_t> version = Json::ToInt32(*versionValue, "/Version");
-		if (!version)
-		{
-			return version.GetError();
-		}
-		if (version.GetValue() > CurrentVersion)
-		{
-			return MakeError(ErrorCode::VersionTooNew, "Scene format version {} is newer than {}", version.GetValue(), CurrentVersion);
-		}
-		// NOTE (M3.6): JsonMigrations::Upgrade runs the registered steps from an
-		// older version up to CurrentVersion and reports VersionUnsupported when
-		// a step is missing; version 1 is the only one this build knows.
+		return {};
+	}
 
-		const Json::Document* nameValue = Json::FindMember(document, "Name");
+	Result<std::vector<Entity>> SceneSerializer::DeserializeEntities(const Json::Document& entities, Scene& scene)
+	{
+		// The duplicate and prefab paths work on documents this process wrote, so
+		// there is nothing to preserve; NOTE (M13): prefab instantiation reads
+		// asset files and will need the bag.
+		return DeserializeEntitiesImpl(entities, scene, nullptr, nullptr);
+	}
+
+	Result<void> SceneSerializer::LoadDocument(const Json::Document& document, Scene& scene,
+		std::unordered_map<UUID, Json::Document>* unknownData, std::vector<std::string>* unknownNames)
+	{
+		// Section 5.5.4: the format check, the version check and the migration
+		// steps are one job, so JsonMigrations does all three. Migration steps
+		// edit the document in place and the specified signature takes it by const
+		// reference, so they run on a copy; the file on disk is never rewritten
+		// either way (03-CoreSystems.md section 3.11.2).
+		Json::Document migrated = document;
+		if (Result<void> upgraded = JsonMigrations::Upgrade(migrated, "Scene"); !upgraded)
+		{
+			return upgraded;
+		}
+
+		const Json::Document* nameValue = Json::FindMember(migrated, "Name");
 		if (nameValue != nullptr)
 		{
 			const Result<std::string> name = Json::ToString(*nameValue, "/Name");
@@ -281,19 +364,20 @@ namespace Basalt
 			scene.SetName(name.GetValue());
 		}
 
-		const Json::Document* entitiesValue = Json::FindMember(document, "Entities");
+		const Json::Document* entitiesValue = Json::FindMember(migrated, "Entities");
 		if (entitiesValue == nullptr)
 		{
 			return MakeError(ErrorCode::ValidationFailed, "Scene file has no Entities");
 		}
-		if (const Result<std::vector<Entity>> created = DeserializeEntities(*entitiesValue, scene); !created)
+		if (const Result<std::vector<Entity>> created = DeserializeEntitiesImpl(*entitiesValue, scene, unknownData, unknownNames); !created)
 		{
 			return created.GetError();
 		}
 		return {};
 	}
 
-	Result<std::vector<Entity>> SceneSerializer::DeserializeEntities(const Json::Document& entities, Scene& scene)
+	Result<std::vector<Entity>> SceneSerializer::DeserializeEntitiesImpl(const Json::Document& entities, Scene& scene,
+		std::unordered_map<UUID, Json::Document>* unknownData, std::vector<std::string>* unknownNames)
 	{
 		if (!entities.is_array())
 		{
@@ -332,14 +416,18 @@ namespace Basalt
 			{
 				return name.GetError();
 			}
-			// NOTE (M3.6): section 5.5.3 step 5 gives a duplicate ID a fresh one
-			// and logs a Warn; until then a collision is reported instead, since
-			// silently reusing it would lose the reference the file holds.
-			if (scene.FindEntityByUUID(id.GetValue()).IsValid())
+			// Section 5.5.3 rule 5: an ID the scene already holds gets a fresh one,
+			// because dropping the entity would break every reference the rest of
+			// the file makes to it.
+			UUID entityUuid = id.GetValue();
+			if (scene.FindEntityByUUID(entityUuid).IsValid())
 			{
-				return MakeError(ErrorCode::AlreadyExists, "{}: entity ID {} already exists", context, id.GetValue().ToString());
+				const UUID fresh = UUID();
+				BS_CORE_WARN_TAG(
+					"Scene", "{}: entity ID {} already exists; the entity became {}", context, entityUuid.ToString(), fresh.ToString());
+				entityUuid = fresh;
 			}
-			created.push_back(scene.CreateEntityWithUUID(id.GetValue(), name.GetValue()));
+			created.push_back(scene.CreateEntityWithUUID(entityUuid, name.GetValue()));
 		}
 
 		// Section 5.5.3 step 3: resolve the parents. A second pass over the
@@ -387,18 +475,31 @@ namespace Basalt
 				for (const auto& [componentName, fields] : componentsValue->items())
 				{
 					const ComponentDescriptor* descriptor = ComponentRegistry::FindByName(componentName);
-					if (descriptor == nullptr)
+					if (descriptor == nullptr || !fields.is_object())
 					{
-						// NOTE (M3.6): section 5.5.3 step 3.1 moves unknown
-						// component names into the entity's `_unknown` bag and
-						// re-emits them on save, with one Warn per file.
-						BS_CORE_WARN_TAG("Scene", "Unknown component '{}' on entity {}", componentName, created[index].GetName());
+						// Section 5.5.3 rule 4.1: a component this build does not
+						// know, or one whose value is not a field object, is
+						// preserved verbatim for the build that does.
+						if (unknownData != nullptr)
+						{
+							(*unknownData)[created[index].GetUUID()][UnknownKey(componentName, "")] = fields;
+						}
+						if (unknownNames != nullptr)
+						{
+							unknownNames->push_back(componentName);
+						}
 						continue;
 					}
-					// Add asserts when the component is already present (03
-					// section 3.10.3), and a file may name one of the components
-					// every entity always carries (section 5.2.1), so those are
-					// fetched rather than added.
+					// Everything this component has no reflection for goes to the
+					// bag first, so ApplyPatch only ever sees fields it knows.
+					Json::Document entityUnknown = Json::Document::object();
+					const Json::Document knownFields = SplitKnownFields(*descriptor, fields, componentName, entityUnknown, unknownNames);
+
+					if (unknownData != nullptr && !entityUnknown.empty())
+					{
+						(*unknownData)[created[index].GetUUID()] = std::move(entityUnknown);
+					}
+
 					void* component = nullptr;
 					if (descriptor->Has != nullptr && descriptor->Has(created[index]))
 					{
@@ -409,18 +510,22 @@ namespace Basalt
 						BS_CORE_ASSERT(descriptor->Add != nullptr, "component '{}' has no Add hook", componentName);
 						component = descriptor->Add(created[index]);
 					}
+					// Add asserts when the component is already present (03
+					// section 3.10.3), and a file may name one of the components
+					// every entity always carries (section 5.2.1), so those are
+					// fetched rather than added.
 					if (component == nullptr)
 					{
 						continue; // a tag component carries no fields
 					}
 					if (const Result<PatchResult> patched =
-							ComponentRegistry::ApplyPatch(*descriptor, component, fields, PatchSource::Internal);
+							ComponentRegistry::ApplyPatch(*descriptor, component, knownFields, PatchSource::Internal);
 						!patched)
 					{
-						// NOTE (M3.6): section 5.5.3 step 3.3 retries a rejected
-						// patch one field at a time, so one invalid field cannot
-						// cost the entity the rest of its component data.
-						return MakeError(ErrorCode::ValidationFailed, "{}: {}: {}", context, componentName, patched.GetError().Message);
+						// Section 5.5.3 rule 4.3: a whole component is rejected as
+						// one unit, so it is retried field by field; one field this
+						// build cannot read must not cost the entity the rest.
+						ApplyFieldByField(*descriptor, component, knownFields, context, created[index].GetUUID(), componentName);
 					}
 				}
 			}
@@ -440,5 +545,26 @@ namespace Basalt
 		// Section 5.5.3 step 6.
 		TransformSystem::Update(scene);
 		return created;
+	}
+
+	Json::Document SceneSerializer::SplitKnownFields(const ComponentDescriptor& descriptor, const Json::Document& fields,
+		const std::string& componentKey, Json::Document& unknown, std::vector<std::string>* unknownNames)
+	{
+		Json::Document known = Json::Document::object();
+		for (const auto& [fieldName, value] : fields.items())
+		{
+			if (descriptor.FindField(fieldName) != nullptr)
+			{
+				known[fieldName] = value;
+				continue;
+			}
+			const std::string key = UnknownKey(componentKey, fieldName);
+			unknown[key] = value;
+			if (unknownNames != nullptr)
+			{
+				unknownNames->push_back(key);
+			}
+		}
+		return known;
 	}
 }

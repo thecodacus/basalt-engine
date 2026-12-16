@@ -140,6 +140,7 @@ Transform helpers. Each **setter** writes `TransformComponent` and then calls `S
 | name, settings, state, `TimeState` | |
 | fixed-step accumulator | seconds (§5.8.1) |
 | destroy queue | UUIDs pending destroy (§5.7.2) |
+| unknown entity data | per entity UUID, the component and field names a load did not recognise (§5.5.3 rule 4.1), re-emitted on save |
 | pending scene load | AssetHandle, 0 = none |
 | deferred-script-create depth and list | delays script instance creation while a prefab subtree is being built (§5.7.1) |
 | `RuntimeContext` | copy of the one given to `OnRuntimeStart` |

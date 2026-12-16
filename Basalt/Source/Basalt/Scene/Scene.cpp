@@ -436,6 +436,7 @@ namespace Basalt
 			}
 
 			m_UUIDMap.erase(uuid);
+			m_UnknownEntityData.erase(uuid);
 			m_Registry.destroy(current);
 		}
 	}
@@ -458,6 +459,9 @@ namespace Basalt
 			created.GetComponent<IDComponent>().CreationIndex = entity.GetComponent<IDComponent>().CreationIndex;
 		}
 		copy->m_NextCreationIndex = source->m_NextCreationIndex;
+		// Data the last load preserved without understanding belongs to the entity,
+		// so the copy carries it too (section 5.5.3 rule 4.1).
+		copy->m_UnknownEntityData = source->m_UnknownEntityData;
 
 		// Step 3: the hierarchy verbatim. Both RelationshipComponent fields hold
 		// UUIDs, which the loop above preserved, so the component copies over as

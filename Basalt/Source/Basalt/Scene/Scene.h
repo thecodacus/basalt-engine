@@ -13,6 +13,7 @@
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Scene/Entity.h"
+#include "Basalt/Serialization/JsonUtils.h"
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -163,6 +164,16 @@ namespace Basalt
 		std::vector<UUID> m_DestroyQueue; // UUIDs pending destroy (section 5.7.2)
 		uint64_t m_NextCreationIndex = 1; // starts at 1, never reused (section 5.1.2)
 		std::string m_Name;
+
+		// What the last load did not recognise, per entity (section 5.5.3):
+		// component name -> its raw value for a component this build does not
+		// know, or component name -> object of field name -> raw value for a
+		// field the component does not have. Loading moves those items out of
+		// the document and saving writes them back unchanged. The serializer is
+		// the only reader and writer, which is why it is a friend instead.
+		std::unordered_map<UUID, Json::Document> m_UnknownEntityData;
+
+		friend class SceneSerializer;
 	};
 }
 

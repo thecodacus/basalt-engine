@@ -2,7 +2,8 @@
 // the lookup functions of 05-ECS-Scene.md section 5.1.2, the name rules of
 // section 5.2.2, the hierarchy and transform tests of section 5.3, the
 // destroy tests of section 5.7.2, and the copy and duplicate tests of
-// section 5.4. The serialization tests join this file with M3.6.
+// section 5.4. The serializer's own tests are in
+// Tests/Basalt/Serialization/SceneSerializerTests.cpp.
 
 #include "Basalt/Scene/Scene.h"
 
