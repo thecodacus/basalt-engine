@@ -115,6 +115,9 @@ namespace Basalt
 		// PositionOnly and Full are the two input layouts of section 6.4.1.
 		[[nodiscard]] static nvrhi::BindingLayoutHandle GetViewSetLayout();
 		[[nodiscard]] static nvrhi::BindingLayoutHandle GetMaterialSetLayout();
+		// Pass 3's layout, the union of the two cluster dispatches'
+		// declarations (06-Renderer.md section 6.6.4).
+		[[nodiscard]] static nvrhi::BindingLayoutHandle GetClusterLayout();
 		[[nodiscard]] static nvrhi::InputLayoutHandle GetPositionOnlyLayout();
 		[[nodiscard]] static nvrhi::InputLayoutHandle GetFullLayout();
 

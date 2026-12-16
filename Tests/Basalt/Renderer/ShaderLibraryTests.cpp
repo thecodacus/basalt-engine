@@ -244,7 +244,15 @@ namespace
 		{
 			desc.addItem(MakeLayoutItem(slot, nvrhi::ResourceType::StructuredBuffer_SRV));
 		}
-		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::StructuredBuffer_UAV));
+		// u0..u3: the cluster pass writes four UAV buffers (ClusterAABBs, the
+		// counts, the indices and RendererFeedback), which is the most any compute
+		// shader in Shaders.cfg declares. A compute pipeline has to describe every
+		// descriptor its stage reads (VUID-VkComputePipelineCreateInfo-layout-07988),
+		// and this test never dispatches, so the layout only has to be a superset.
+		for (uint32_t slot = 0; slot <= 3; ++slot)
+		{
+			desc.addItem(MakeLayoutItem(slot, nvrhi::ResourceType::StructuredBuffer_UAV));
+		}
 		return device->createBindingLayout(desc);
 	}
 

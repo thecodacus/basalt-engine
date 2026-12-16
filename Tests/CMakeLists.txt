@@ -1,6 +1,6 @@
-# Test executables, docs/design/02-RepoAndBuild.md sections 2.2.6 and 2.2.8.
+#Test executables, docs / design / 02 - RepoAndBuild.md sections 2.2.6 and 2.2.8.
 
-# BasaltTests: Tests/Engine/** plus the shared Tests/Common helpers.
+#BasaltTests : Tests / Engine/** plus the shared Tests/Common helpers.
 add_executable(BasaltTests
 	Basalt/TestMain.cpp
 	Basalt/Asset/AssetTests.cpp
@@ -24,6 +24,7 @@ add_executable(BasaltTests
 	Basalt/Renderer/GpuResourceTests.cpp
 	Basalt/Renderer/PrepassTests.cpp
 	Basalt/Renderer/RenderSceneTests.cpp
+	Basalt/Renderer/ClusterTests.cpp
 	Basalt/Renderer/OrientationTests.cpp
 	Basalt/Renderer/ProjectionTests.cpp
 	Basalt/Renderer/ShaderInteropTests.cpp

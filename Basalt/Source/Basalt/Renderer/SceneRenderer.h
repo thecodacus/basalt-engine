@@ -119,6 +119,22 @@ namespace Basalt
 		[[nodiscard]] std::span<const InstanceData> GetInstanceData() const { return m_InstanceData; }
 
 	private:
+		// Section 6.6.4: 16 x 9 x 24 clusters, 128 lights kept per cluster, and
+		// 1024 point and spot lights submitted at most.
+		// NOTE (M5.7): the per-cluster counts are compared against a CPU
+		// reference by the 1,024-light debug scene the plan names for this
+		// milestone. It needs a way to read ClusterLightCounts back, which the
+		// debug-geometry pass brings with the rest of the read-back plumbing.
+		static constexpr uint32_t ClusterCountX = 16;
+		static constexpr uint32_t ClusterCountY = 9;
+		static constexpr uint32_t ClusterCountZ = 24;
+		static constexpr uint32_t ClusterTotal = ClusterCountX * ClusterCountY * ClusterCountZ;
+		static constexpr uint32_t ClusterMaxLights = 128;
+		// Lights are binned in batches of one groupshared sphere array.
+		static constexpr uint32_t LightBatch = 128;
+		static constexpr uint32_t MaxLights = 1024;
+		// The counter the culling shader increments (section 6.6.4 step 4).
+		static constexpr uint32_t FeedbackOverflow = 0;
 		// The internal resolution: output x RenderScale, at least 64x64
 		// (section 6.6.1).
 		[[nodiscard]] uint32_t GetInternalWidth() const;
@@ -141,6 +157,27 @@ namespace Basalt
 		// Writes the instance records to the structured buffer of section 6.4.7.
 		void WriteInstances();
 
+		// Uploads the light list to the Lights buffer (section 6.6.4).
+		void WriteLights();
+
+		// Section 6.6.4, step "light list preparation": the point and spot lights
+		// of the scene whose bounding sphere meets the camera frustum, capped at
+		// MaxLights by radiance over distance, points first and then spots.
+		void BuildLightList(const RenderScene& scene);
+
+		// The pass-3 resources of section 6.6.4: Lights, the cluster buffers and
+		// the feedback buffer with its per-frame-in-flight staging copy.
+		void CreateClusterBuffers();
+
+		// Marks the cluster AABBs stale when the projection or the internal size
+		// changed, since the AABBs depend on nothing else (section 6.6.1, pass 3).
+		void UpdateClusterGrid(const RenderScene& scene);
+
+		// Copies RendererFeedback to staging and reads the copy of two frames ago
+		// into m_Stats.OverflowingClusters, warning at most once every five
+		// seconds (section 6.6.4).
+		void UpdateLightOverflow();
+
 		// The volatile view-constant buffers and the instance buffer, created
 		// once (section 6.4.7).
 		void CreatePerFrameBuffers();
@@ -159,6 +196,10 @@ namespace Basalt
 
 		// Pass 2 (section 6.6.3). Returns the drawIndexed count it recorded.
 		[[nodiscard]] uint32_t RenderDepthPrepass(nvrhi::ICommandList* commandList);
+
+		// Pass 3 (section 6.6.4): the AABB build, when it is due, and the culling
+		// dispatch. One marker covers both.
+		void RenderLightCulling(nvrhi::ICommandList* commandList);
 
 		// True when a Render was asked for without a device.
 		void WarnNoDeviceOnce();
@@ -183,6 +224,34 @@ namespace Basalt
 		nvrhi::BufferHandle m_ShadowConstants;
 		ShadowConstants m_ShadowConstantData{};
 		nvrhi::BindingSetHandle m_ViewBindingSet;
+		// Pass 3's set (section 6.6.4), rebuilt whenever a cluster buffer or the
+		// light list changed -- which is every frame the light count changes.
+		nvrhi::BindingSetHandle m_ClusterBindingSet;
+		// Section 6.6.4: Lights, 1024 entries.
+		nvrhi::BufferHandle m_LightBuffer;
+		std::vector<LightData> m_LightData;
+		// ClusterAABBs is rewritten only when the projection or the size moves.
+		nvrhi::BufferHandle m_ClusterAabbs;
+		bool m_ClusterAabbsDirty = true;
+		glm::mat4 m_ClusterAabbProjection{};
+		glm::vec2 m_ClusterAabbSize{ 0.0f, 0.0f };
+		nvrhi::BufferHandle m_ClusterLightCounts;
+		nvrhi::BufferHandle m_ClusterLightIndices;
+		nvrhi::BufferHandle m_RendererFeedback;
+		nvrhi::ComputePipelineHandle m_ClusterBuildPipeline;
+		nvrhi::ComputePipelineHandle m_LightCullPipeline;
+		// One host-visible staging buffer per frame in flight, so the copy of the
+		// frame being submitted is never the one being read.
+		std::array<nvrhi::BufferHandle, GraphicsDevice::FramesInFlight> m_FeedbackStaging{};
+		// Section 6.6.4: the cluster-overflow warning is rate-limited to once per
+		// five seconds, and the over-capacity warning to once per second. The
+		// instance-overflow warning has its own clock further down.
+		std::chrono::steady_clock::time_point m_LastClusterOverflowWarn{};
+		std::chrono::steady_clock::time_point m_LastLightCapWarn{};
+		// Counts frames since the renderer started, so the staging slot to read
+		// is two frames behind the one being written.
+		uint32_t m_FeedbackReadBack = 0;
+
 		std::vector<InstanceData> m_InstanceData;
 		// The last internal size the frame textures were built for, so a resize
 		// is detected without asking FrameResources.

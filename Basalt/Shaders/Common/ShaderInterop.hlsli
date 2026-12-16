@@ -52,6 +52,13 @@ struct ViewConstants                 // cbuffer b0, space0, 784 bytes
 	float Padding0;                   // 780
 };
 
+// The bits of ViewConstants::Flags. The C++ mirrors are ViewFlag* in
+// Renderer/ShaderInterop.h.
+#define ViewFlagHasSky     1u  // bit 0
+#define ViewFlagAO         2u  // bit 1
+#define ViewFlagShadows    4u  // bit 2
+#define ViewFlagOrthographic 8u // bit 3
+
 struct LightData                     // StructuredBuffer element, 64 bytes
 {
 	float3 Position;                  // 0: world

@@ -42,6 +42,7 @@ namespace Basalt
 		// 2 because section 6.3.6 requires it not to collide with b0 or b1.
 		nvrhi::BindingLayoutHandle ViewSet;
 		nvrhi::BindingLayoutHandle MaterialSet;
+		nvrhi::BindingLayoutHandle ClusterSet;
 		nvrhi::InputLayoutHandle PositionOnly;
 		nvrhi::InputLayoutHandle Full;
 
@@ -135,6 +136,27 @@ namespace Basalt
 			materialDesc.registerSpaceIsDescriptorSet = true;
 			materialDesc.bindings = std::move(material);
 			MaterialSet = device->createBindingLayout(materialDesc);
+
+			// Pass 3's layout, the union of what ClusterBuildCS and LightCullingCS
+			// declare (section 6.6.4): b0 ViewConstants, t0 Lights, and the four
+			// cluster buffers. ClusterAABBs appears twice on purpose -- as u0 for
+			// the build dispatch, which writes it, and as t1 for the culling
+			// dispatch, which only reads it. One layout for both keeps the two
+			// dispatches of one marker interchangeable.
+			std::vector<nvrhi::BindingLayoutItem> cluster;
+			cluster.push_back(makeItem(0, nvrhi::ResourceType::VolatileConstantBuffer));
+			cluster.push_back(makeItem(0, nvrhi::ResourceType::StructuredBuffer_SRV)); // t0 Lights
+			cluster.push_back(makeItem(1, nvrhi::ResourceType::StructuredBuffer_SRV)); // t1 ClusterAABBs
+			cluster.push_back(makeItem(0, nvrhi::ResourceType::StructuredBuffer_UAV)); // u0 ClusterAABBs
+			cluster.push_back(makeItem(1, nvrhi::ResourceType::StructuredBuffer_UAV)); // u1 counts
+			cluster.push_back(makeItem(2, nvrhi::ResourceType::StructuredBuffer_UAV)); // u2 indices
+			cluster.push_back(makeItem(3, nvrhi::ResourceType::StructuredBuffer_UAV)); // u3 feedback
+			nvrhi::BindingLayoutDesc clusterDesc;
+			clusterDesc.visibility = nvrhi::ShaderType::Compute;
+			clusterDesc.registerSpace = 0;
+			clusterDesc.registerSpaceIsDescriptorSet = true;
+			clusterDesc.bindings = std::move(cluster);
+			ClusterSet = device->createBindingLayout(clusterDesc);
 
 			// Section 6.4.1: stream 0 is the position alone at a 12-byte stride;
 			// stream 1 carries normal, tangent and UV0 over a 36-byte stride.
@@ -379,8 +401,6 @@ namespace Basalt
 
 		// A core blob that does not resolve is fatal (section 6.16), so the
 		// library is asked for the entry points the passes cannot do without.
-		// NOTE (M5.4): the light-culling and compute blobs join this list as
-		// their passes land.
 		// ShaderLibrary takes a file name without its extension. The prepass is
 		// compiled per ALPHA_MODE (section 6.6.3), so the check asks for the
 		// Opaque permutation only; the Mask one is resolved on demand, when the
@@ -390,17 +410,22 @@ namespace Basalt
 			std::string_view File;
 			std::string_view Entry;
 			nvrhi::ShaderType Type;
-		};
-		constexpr std::array<CoreShaderEntry, 2> coreShaders{
-			CoreShaderEntry{ "DepthPrepass", "DepthVS", nvrhi::ShaderType::Vertex },
-			CoreShaderEntry{ "DepthPrepass", "DepthPS", nvrhi::ShaderType::Pixel  },
+			// The permutations the entry point is compiled with. Empty for a
+			// shader Shaders.cfg compiles once.
+			std::vector<ShaderDefine> Defines;
 		};
 		const std::vector<ShaderDefine> opaqueOnly{
 			ShaderDefine{ .Name = "ALPHA_MODE", .Value = 0 }
 		};
+		const std::array<CoreShaderEntry, 4> coreShaders{
+			CoreShaderEntry{ "DepthPrepass", "DepthVS",        nvrhi::ShaderType::Vertex,  opaqueOnly },
+			CoreShaderEntry{ "DepthPrepass", "DepthPS",        nvrhi::ShaderType::Pixel,   opaqueOnly },
+			CoreShaderEntry{ "ClusterBuild", "ClusterBuildCS", nvrhi::ShaderType::Compute, {}         },
+			CoreShaderEntry{ "LightCulling", "LightCullingCS", nvrhi::ShaderType::Compute, {}         },
+		};
 		for (const CoreShaderEntry& shader : coreShaders)
 		{
-			if (impl->Shaders->Get(shader.File, shader.Entry, shader.Type, opaqueOnly) == nullptr)
+			if (impl->Shaders->Get(shader.File, shader.Entry, shader.Type, shader.Defines) == nullptr)
 			{
 				return MakeError(ErrorCode::NotFound, "core shader {}.{} did not resolve", shader.File, shader.Entry);
 			}
@@ -677,6 +702,11 @@ namespace Basalt
 	nvrhi::BindingLayoutHandle Renderer::GetMaterialSetLayout()
 	{
 		return s_Impl != nullptr ? s_Impl->MaterialSet : nullptr;
+	}
+
+	nvrhi::BindingLayoutHandle Renderer::GetClusterLayout()
+	{
+		return s_Impl != nullptr ? s_Impl->ClusterSet : nullptr;
 	}
 
 	nvrhi::InputLayoutHandle Renderer::GetPositionOnlyLayout()

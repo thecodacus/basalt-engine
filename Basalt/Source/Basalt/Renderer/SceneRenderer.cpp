@@ -21,6 +21,14 @@ namespace Basalt
 		// up to a million.
 		constexpr uint64_t InitialInstanceBytes = 16384ull * sizeof(InstanceData);
 		constexpr uint64_t MaxInstanceBytes = 1048576ull * sizeof(InstanceData);
+
+		// Section 6.6.4: the cluster depth slices are logarithmic only up to this
+		// distance, because beyond it a screen-space tile covers so much world
+		// that finer slices buy nothing.
+		constexpr float ClusterFarClipMetres = 500.0f;
+		// A quarter turn, the angle above which a spot cone's bounding sphere
+		// switches to the Wronski 2017 wide-cone form.
+		constexpr float QuarterTurn = 0.78539816339744830961f;
 		constexpr uint32_t MaxInstanceCount = 1048576;
 
 		// The overflow id of section 6.4.6. An item that gets it is drawn
@@ -502,9 +510,12 @@ namespace Basalt
 			? glm::vec2(scene.Camera.OrthographicHeight * scene.Camera.AspectRatio, scene.Camera.OrthographicHeight) * 0.5f
 			: glm::vec2(tanHalfFov * scene.Camera.AspectRatio, tanHalfFov);
 		constants.DebugView = static_cast<uint32_t>(scene.DebugView);
-		// The light tables, the cluster grid and the sky are written by the
-		// passes that own them.
-		// NOTE (M5.4): LightCount, the cluster grid fields and DirectionalLights.
+		// Section 6.6.4: the cluster grid, and the light count of the list
+		// BuildLightList produced. The directional lights are filled by the pass
+		// that reads them.
+		constants.LightCount = static_cast<uint32_t>(m_LightData.size());
+		UpdateClusterGrid(scene);
+		// NOTE (M5.5): DirectionalLights and the sky fields of ViewConstants.
 		// NOTE (M6.2): SkySH, the sky rotation and PrefilteredMaxMip.
 	}
 
@@ -527,6 +538,22 @@ namespace Basalt
 		{
 			// NOTE (M5.4): the shadow passes write the real values here.
 			commandList->writeBuffer(m_ShadowConstants.Get(), &m_ShadowConstantData, sizeof(ShadowConstants));
+		}
+	}
+
+	void SceneRenderer::WriteLights()
+	{
+		if (m_LightBuffer == nullptr || m_Device == nullptr)
+		{
+			return;
+		}
+		// Written on the upload list like the instance records: the buffer is not
+		// volatile, so any list may write it and the render list picks up the
+		// transition when it binds it.
+		nvrhi::ICommandList* uploads = m_Device->GetUploadCommandList();
+		if (uploads != nullptr && !m_LightData.empty())
+		{
+			uploads->writeBuffer(m_LightBuffer.Get(), m_LightData.data(), m_LightData.size() * sizeof(LightData));
 		}
 	}
 
@@ -646,6 +673,74 @@ namespace Basalt
 		return m_Framebuffer.Get();
 	}
 
+	void SceneRenderer::RenderLightCulling(nvrhi::ICommandList* commandList)
+	{
+		nvrhi::IDevice* device = m_Device->GetDevice();
+		if (m_ClusterAabbs == nullptr || m_ClusterLightCounts == nullptr || m_ClusterLightIndices == nullptr ||
+			m_RendererFeedback == nullptr || m_LightBuffer == nullptr)
+		{
+			return;
+		}
+
+		const uint32_t slot = m_Device->GetFrameInFlightIndex();
+		if (slot >= m_ViewConstants.size() || m_ViewConstants[slot] == nullptr)
+		{
+			return;
+		}
+
+		// Section 6.6.4: the counter is per frame, so it starts at zero and the
+		// dispatch adds to it. ClusterLightCounts is not cleared: every cluster
+		// thread writes its own count (section 6.6.2).
+		commandList->clearBufferUInt(m_RendererFeedback.Get(), 0);
+
+		// Section 6.6.1: one marker covers both dispatches.
+		commandList->beginMarker("LightCulling");
+
+		// The two dispatches bind the same set, so it is built once and reused;
+		// only the pipeline differs.
+		nvrhi::BindingSetDesc bindingDescription;
+		bindingDescription.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, m_ViewConstants[slot].Get()));
+		bindingDescription.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, m_LightBuffer.Get()));
+		bindingDescription.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, m_ClusterAabbs.Get()));
+		bindingDescription.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(0, m_ClusterAabbs.Get()));
+		bindingDescription.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(1, m_ClusterLightCounts.Get()));
+		bindingDescription.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(2, m_ClusterLightIndices.Get()));
+		bindingDescription.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(3, m_RendererFeedback.Get()));
+		const nvrhi::BindingSetHandle set = device->createBindingSet(bindingDescription, Renderer::GetClusterLayout());
+
+		if (m_ClusterAabbsDirty && m_ClusterBuildPipeline != nullptr)
+		{
+			nvrhi::ComputeState state;
+			state.setPipeline(m_ClusterBuildPipeline.Get());
+			state.addBindingSet(set.Get());
+			commandList->setComputeState(state);
+			// 3456 clusters over 64 threads per group.
+			commandList->dispatch((ClusterTotal + 63u) / 64u, 1, 1);
+			m_ClusterAabbsDirty = false;
+		}
+
+		if (m_LightCullPipeline == nullptr)
+		{
+			commandList->endMarker();
+			return;
+		}
+
+		nvrhi::ComputeState state;
+		state.setPipeline(m_LightCullPipeline.Get());
+		state.addBindingSet(set.Get());
+		commandList->setComputeState(state);
+		// 3456 clusters over 128 threads per group.
+		commandList->dispatch((ClusterTotal + LightBatch - 1u) / LightBatch, 1, 1);
+		commandList->endMarker();
+
+		// The copy is read two frames later (UpdateLightOverflow), so the buffer
+		// is a copy destination only and its state never changes.
+		if (m_FeedbackStaging[slot] != nullptr)
+		{
+			commandList->copyBuffer(m_FeedbackStaging[slot].Get(), 0, m_RendererFeedback.Get(), 0, 16);
+		}
+	}
+
 	uint32_t SceneRenderer::RenderDepthPrepass(nvrhi::ICommandList* commandList)
 	{
 		nvrhi::IFramebuffer* framebuffer = GetPrepassFramebuffer();
@@ -756,6 +851,382 @@ namespace Basalt
 		return m_Resources.GetDepth();
 	}
 
+	void SceneRenderer::BuildLightList(const RenderScene& scene)
+	{
+		m_LightData.clear();
+		if (scene.PointLights.empty() && scene.SpotLights.empty())
+		{
+			return;
+		}
+
+		const glm::mat4 viewProjection = scene.Camera.Projection * scene.Camera.View;
+		const FrustumCulling::Frustum frustum = FrustumCulling::BuildFrustum(viewProjection);
+
+		// One entry per light, kept with the priority that decides who survives
+		// the cap: Intensity * max(Color) / max(distance^2, 1), section 6.6.4.
+		struct Candidate
+		{
+			LightData Data;
+			float Priority;
+			bool IsSpot;
+		};
+
+		std::vector<Candidate> candidates;
+		candidates.reserve(scene.PointLights.size() + scene.SpotLights.size());
+
+		auto radiance = [](const glm::vec3& color, float intensity)
+		{ return glm::vec3(color.r * intensity, color.g * intensity, color.b * intensity); };
+		auto priority = [&](const glm::vec3& color, float intensity, const glm::vec3& position)
+		{
+			const float brightest = std::max({ color.r, color.g, color.b, 0.0f });
+			const glm::vec3 offset = position - scene.Camera.Position;
+			const float distanceSquared = glm::dot(offset, offset);
+			return intensity * brightest / std::max(distanceSquared, 1.0f);
+		};
+
+		for (const RenderPointLight& light : scene.PointLights)
+		{
+			// A light with no range lights nothing, so it is not submitted.
+			if (light.Range <= 0.0f)
+			{
+				continue;
+			}
+			if (!FrustumCulling::IntersectsSphere(frustum, light.Position, light.Range))
+			{
+				continue;
+			}
+			LightData data{};
+			data.Position = light.Position;
+			data.Range = light.Range;
+			data.Radiance = radiance(light.Color, light.Intensity);
+			data.SourceRadius = light.SourceRadius;
+			data.Type = static_cast<uint32_t>(LightType::Point);
+			data.ShadowIndex = NoShadowIndex;
+			data.InverseRangeSquared = 1.0f / (light.Range * light.Range);
+			candidates.push_back(Candidate{ data, priority(light.Color, light.Intensity, light.Position), false });
+		}
+
+		for (const RenderSpotLight& light : scene.SpotLights)
+		{
+			if (light.Range <= 0.0f)
+			{
+				continue;
+			}
+			// The conservative bounding sphere of the cone (Wronski 2017): a
+			// narrow cone reaches further than its range in one direction, so the
+			// sphere is bigger than the range when the cone is narrow.
+			const float cosOuter = std::cos(light.OuterAngle);
+			glm::vec3 sphereCenter = light.Position;
+			float sphereRadius = light.Range;
+			if (light.OuterAngle > QuarterTurn)
+			{
+				sphereCenter = light.Position + light.Direction * (light.Range * cosOuter);
+				sphereRadius = light.Range * std::sin(light.OuterAngle);
+			}
+			else if (std::abs(cosOuter) > 0.0f)
+			{
+				const float reach = light.Range / (2.0f * cosOuter);
+				sphereCenter = light.Position + light.Direction * reach;
+				sphereRadius = reach;
+			}
+			if (!FrustumCulling::IntersectsSphere(frustum, sphereCenter, sphereRadius))
+			{
+				continue;
+			}
+			LightData data{};
+			data.Position = light.Position;
+			data.Range = light.Range;
+			data.Radiance = radiance(light.Color, light.Intensity);
+			data.SourceRadius = light.SourceRadius;
+			data.Direction = glm::normalize(light.Direction);
+			data.CosOuterAngle = cosOuter;
+			data.CosInnerAngle = std::cos(light.InnerAngle);
+			data.Type = static_cast<uint32_t>(LightType::Spot);
+			data.ShadowIndex = NoShadowIndex;
+			data.InverseRangeSquared = 1.0f / (light.Range * light.Range);
+			candidates.push_back(Candidate{ data, priority(light.Color, light.Intensity, light.Position), true });
+		}
+
+		if (candidates.size() > MaxLights)
+		{
+			// Keep the brightest MaxLights (section 6.6.4), then Warn once per
+			// second rather than once per frame.
+			std::nth_element(candidates.begin(), candidates.begin() + MaxLights, candidates.end(),
+				[](const Candidate& left, const Candidate& right) { return left.Priority > right.Priority; });
+			candidates.erase(candidates.begin() + MaxLights, candidates.end());
+
+			const auto now = std::chrono::steady_clock::now();
+			if (now - m_LastLightCapWarn > std::chrono::seconds(1))
+			{
+				m_LastLightCapWarn = now;
+				BS_CORE_WARN_TAG("Renderer", "more than {} lights are visible in '{}'; the {} least important were dropped", MaxLights,
+					m_Specification.DebugName, scene.PointLights.size() + scene.SpotLights.size() - MaxLights);
+			}
+		}
+
+		// Points first, then spots (section 6.6.4), so a forward pass can walk
+		// the point range and the spot range without testing the type.
+		std::stable_partition(candidates.begin(), candidates.end(), [](const Candidate& candidate) { return !candidate.IsSpot; });
+
+		m_LightData.reserve(candidates.size());
+		for (const Candidate& candidate : candidates)
+		{
+			m_LightData.push_back(candidate.Data);
+		}
+		m_Stats.Lights = static_cast<uint32_t>(m_LightData.size());
+	}
+
+	void SceneRenderer::CreateClusterBuffers()
+	{
+		if (m_Device == nullptr)
+		{
+			return;
+		}
+
+		nvrhi::IDevice* device = m_Device->GetDevice();
+
+		// Section 6.6.4: Lights, at most 1024 entries. It is read by the culling
+		// dispatch and later by every pass, so it never needs a UAV view.
+		{
+			nvrhi::BufferDesc description;
+			description.byteSize = MaxLights * sizeof(LightData);
+			description.structStride = sizeof(LightData);
+			description.canHaveTypedViews = true;
+			description.initialState = nvrhi::ResourceStates::Common;
+			description.keepInitialState = true;
+			description.debugName = std::format("{}/Lights", m_Specification.DebugName);
+			m_LightBuffer = device->createBuffer(description);
+			if (m_LightBuffer == nullptr)
+			{
+				BS_CORE_ERROR_TAG("Renderer", "the light buffer of '{}' could not be created", m_Specification.DebugName);
+			}
+		}
+
+		// ClusterAABBs is written by ClusterBuildCS and read by LightCullingCS, so
+		// it needs both a UAV and an SRV view.
+		{
+			nvrhi::BufferDesc description;
+			description.byteSize = ClusterTotal * sizeof(ClusterAABB);
+			description.structStride = sizeof(ClusterAABB);
+			description.canHaveTypedViews = true;
+			description.canHaveUAVs = true;
+			description.initialState = nvrhi::ResourceStates::UnorderedAccess;
+			description.keepInitialState = true;
+			description.debugName = std::format("{}/ClusterAABBs", m_Specification.DebugName);
+			m_ClusterAabbs = device->createBuffer(description);
+			if (m_ClusterAabbs == nullptr)
+			{
+				BS_CORE_ERROR_TAG("Renderer", "the cluster AABB buffer of '{}' could not be created", m_Specification.DebugName);
+			}
+		}
+
+		{
+			nvrhi::BufferDesc description;
+			description.byteSize = ClusterTotal * sizeof(uint32_t);
+			description.structStride = sizeof(uint32_t);
+			description.canHaveTypedViews = true;
+			description.canHaveUAVs = true;
+			description.initialState = nvrhi::ResourceStates::UnorderedAccess;
+			description.keepInitialState = true;
+			description.debugName = std::format("{}/ClusterLightCounts", m_Specification.DebugName);
+			m_ClusterLightCounts = device->createBuffer(description);
+			if (m_ClusterLightCounts == nullptr)
+			{
+				BS_CORE_ERROR_TAG("Renderer", "the cluster light-count buffer of '{}' could not be created", m_Specification.DebugName);
+			}
+		}
+
+		{
+			nvrhi::BufferDesc description;
+			description.byteSize = static_cast<uint64_t>(ClusterTotal) * ClusterMaxLights * sizeof(uint32_t);
+			description.structStride = sizeof(uint32_t);
+			description.canHaveTypedViews = true;
+			description.canHaveUAVs = true;
+			description.initialState = nvrhi::ResourceStates::UnorderedAccess;
+			description.keepInitialState = true;
+			description.debugName = std::format("{}/ClusterLightIndices", m_Specification.DebugName);
+			m_ClusterLightIndices = device->createBuffer(description);
+			if (m_ClusterLightIndices == nullptr)
+			{
+				BS_CORE_ERROR_TAG("Renderer", "the cluster light-index buffer of '{}' could not be created", m_Specification.DebugName);
+			}
+		}
+
+		// RendererFeedback is the four counters of section 6.6.4. Only [0] is
+		// written so far; the rest are for the passes that follow.
+		{
+			nvrhi::BufferDesc description;
+			description.byteSize = 16;
+			description.structStride = sizeof(uint32_t);
+			description.canHaveTypedViews = true;
+			description.canHaveUAVs = true;
+			description.initialState = nvrhi::ResourceStates::UnorderedAccess;
+			description.keepInitialState = true;
+			description.debugName = std::format("{}/RendererFeedback", m_Specification.DebugName);
+			m_RendererFeedback = device->createBuffer(description);
+			if (m_RendererFeedback == nullptr)
+			{
+				BS_CORE_ERROR_TAG("Renderer", "the renderer feedback buffer of '{}' could not be created", m_Specification.DebugName);
+			}
+		}
+
+		// The staging copies are read from the CPU, so the buffer asks for CPU
+		// read access and NVRHI's allocator puts it in HOST_VISIBLE | HOST_CACHED
+		// memory. It is a copy destination only, so its state never changes.
+		for (uint32_t index = 0; index < GraphicsDevice::FramesInFlight; ++index)
+		{
+			nvrhi::BufferDesc description;
+			description.byteSize = 16;
+			description.cpuAccess = nvrhi::CpuAccessMode::Read;
+			description.initialState = nvrhi::ResourceStates::CopyDest;
+			description.keepInitialState = true;
+			description.debugName = std::format("{}/RendererFeedbackStaging{}", m_Specification.DebugName, index);
+			m_FeedbackStaging[index] = device->createBuffer(description);
+			if (m_FeedbackStaging[index] == nullptr)
+			{
+				BS_CORE_ERROR_TAG(
+					"Renderer", "the feedback staging buffer {} of '{}' could not be created", index, m_Specification.DebugName);
+			}
+		}
+
+		// Both compute pipelines of pass 3. A blob that does not resolve is an
+		// error logged once here and the dispatch is skipped every frame
+		// (section 6.16), rather than a retry every frame.
+		ShaderLibrary* shaders = Renderer::GetShaderLibrary();
+		if (shaders == nullptr)
+		{
+			return;
+		}
+		nvrhi::BindingLayoutHandle layout = Renderer::GetClusterLayout();
+		if (nvrhi::ShaderHandle buildShader = shaders->Get("ClusterBuild", "ClusterBuildCS", nvrhi::ShaderType::Compute))
+		{
+			nvrhi::ComputePipelineDesc description;
+			description.CS = buildShader.Get();
+			description.addBindingLayout(layout.Get());
+			m_ClusterBuildPipeline = device->createComputePipeline(description);
+			if (m_ClusterBuildPipeline == nullptr)
+			{
+				BS_CORE_ERROR_TAG("Renderer", "the cluster-build pipeline of '{}' could not be created", m_Specification.DebugName);
+			}
+		}
+		else
+		{
+			BS_CORE_ERROR_TAG("Renderer", "the ClusterBuild shader of '{}' did not resolve", m_Specification.DebugName);
+		}
+		if (nvrhi::ShaderHandle cullShader = shaders->Get("LightCulling", "LightCullingCS", nvrhi::ShaderType::Compute))
+		{
+			nvrhi::ComputePipelineDesc description;
+			description.CS = cullShader.Get();
+			description.addBindingLayout(layout.Get());
+			m_LightCullPipeline = device->createComputePipeline(description);
+			if (m_LightCullPipeline == nullptr)
+			{
+				BS_CORE_ERROR_TAG("Renderer", "the light-culling pipeline of '{}' could not be created", m_Specification.DebugName);
+			}
+		}
+		else
+		{
+			BS_CORE_ERROR_TAG("Renderer", "the LightCulling shader of '{}' did not resolve", m_Specification.DebugName);
+		}
+	}
+
+	void SceneRenderer::UpdateClusterGrid(const RenderScene& scene)
+	{
+		const uint32_t width = GetInternalWidth();
+		const uint32_t height = GetInternalHeight();
+
+		const glm::mat4 projection = scene.Camera.Projection;
+		const bool sizeChanged = static_cast<float>(width) != m_ClusterAabbSize.x || static_cast<float>(height) != m_ClusterAabbSize.y;
+		// Compared element by element: glm has no notEqual, and an exact test is
+		// what we want, because the AABBs are a pure function of the projection.
+		bool projectionChanged = false;
+		for (int column = 0; column < 4 && !projectionChanged; ++column)
+		{
+			projectionChanged = projection[column] != m_ClusterAabbProjection[column];
+		}
+		m_ClusterAabbSize = glm::vec2(static_cast<float>(width), static_cast<float>(height));
+		m_ClusterAabbProjection = projection;
+
+		// Section 6.6.4: the depth slices are logarithmic up to min(FarClip,
+		// 500 m) for a perspective camera and linear for an orthographic one.
+		const float near = scene.Camera.NearClip;
+		const float far = std::min(scene.Camera.FarClip, ClusterFarClipMetres);
+		ViewConstants& constants = m_ViewConstantData[m_Device->GetFrameInFlightIndex()];
+		constants.ClusterCountX = ClusterCountX;
+		constants.ClusterCountY = ClusterCountY;
+		constants.ClusterCountZ = ClusterCountZ;
+		constants.ClusterTileSizeX = std::ceil(static_cast<float>(width) / static_cast<float>(ClusterCountX));
+		constants.ClusterTileSizeY = std::ceil(static_cast<float>(height) / static_cast<float>(ClusterCountY));
+
+		if (near <= 0.0f || far <= near)
+		{
+			// A degenerate near/far pair has no valid slice mapping; leaving the
+			// scale and bias at zero keeps the shaders from dividing by zero.
+			constants.ClusterSliceScale = 0.0f;
+			constants.ClusterSliceBias = 0.0f;
+			return;
+		}
+
+		if (scene.Camera.IsOrthographic)
+		{
+			constants.ClusterSliceScale = static_cast<float>(ClusterCountZ) / (far - near);
+			constants.ClusterSliceBias = -near * constants.ClusterSliceScale;
+		}
+		else
+		{
+			const float logRatio = std::log(far / near);
+			if (logRatio > 0.0f)
+			{
+				constants.ClusterSliceScale = static_cast<float>(ClusterCountZ) / logRatio;
+				constants.ClusterSliceBias = -static_cast<float>(ClusterCountZ) * std::log(near) / logRatio;
+			}
+		}
+
+		if (sizeChanged || projectionChanged)
+		{
+			// Section 6.6.1: the AABBs only depend on the projection and the
+			// internal size, so a still camera never rebuilds them.
+			m_ClusterAabbsDirty = true;
+		}
+	}
+
+	void SceneRenderer::UpdateLightOverflow()
+	{
+		if (m_Device == nullptr || m_RendererFeedback == nullptr)
+		{
+			return;
+		}
+
+		const uint32_t slot = m_Device->GetFrameInFlightIndex();
+		if (slot >= m_FeedbackStaging.size() || m_FeedbackStaging[slot] == nullptr)
+		{
+			return;
+		}
+
+		// Section 6.6.4: the counter is read two frames after it was written, so
+		// the frame in flight has already fenced the copy being read here.
+		const uint32_t readSlot = (slot + GraphicsDevice::FramesInFlight - m_FeedbackReadBack) % GraphicsDevice::FramesInFlight;
+		void* mapped = m_Device->GetDevice()->mapBuffer(m_FeedbackStaging[readSlot].Get(), nvrhi::CpuAccessMode::Read);
+		if (mapped != nullptr)
+		{
+			const uint32_t* counters = static_cast<const uint32_t*>(mapped);
+			m_Stats.OverflowingClusters = counters[FeedbackOverflow];
+			m_Device->GetDevice()->unmapBuffer(m_FeedbackStaging[readSlot].Get());
+		}
+		++m_FeedbackReadBack;
+
+		if (m_Stats.OverflowingClusters > 0)
+		{
+			const auto now = std::chrono::steady_clock::now();
+			if (now - m_LastClusterOverflowWarn >= std::chrono::seconds(5))
+			{
+				m_LastClusterOverflowWarn = now;
+				BS_CORE_WARN_TAG("Renderer", "{} clusters exceeded {} lights; extra lights ignored in those clusters",
+					m_Stats.OverflowingClusters, ClusterMaxLights);
+			}
+		}
+	}
+
 	void SceneRenderer::Render(const RenderScene& scene)
 	{
 		if (m_Device == nullptr || m_Assets == nullptr)
@@ -777,10 +1248,20 @@ namespace Basalt
 		{
 			CreatePerFrameBuffers();
 		}
+		if (m_LightBuffer == nullptr)
+		{
+			CreateClusterBuffers();
+		}
 
+		// Prepare clears the statistics, so the read-back of two frames ago
+		// happens after it: a frame that overflows reports it two frames later
+		// and never in the frame that caused it.
 		Prepare(scene);
+		BuildLightList(scene);
 		FillViewConstants(scene);
 		WriteInstances();
+		WriteLights();
+		UpdateLightOverflow();
 		// Section 6.4.7: the instance records land on the GPU before any pass
 		// reads them, so the upload list is closed and submitted here rather than
 		// at the end of the frame.
@@ -802,9 +1283,12 @@ namespace Basalt
 
 		UploadFrameConstants(commandList);
 
-		// Pass 2: the depth/normal prepass (section 6.6.3). Passes 3 to 11 arrive
+		// Pass 2: the depth/normal prepass (section 6.6.3). Passes 4 to 11 arrive
 		// with M5.4 to M5.7 and join this one command list.
 		const uint32_t drawn = RenderDepthPrepass(commandList);
+
+		// Pass 3: the cluster AABB build and the light culling (section 6.6.4).
+		RenderLightCulling(commandList);
 
 		commandList->close();
 		m_Device->GetDevice()->executeCommandList(commandList);

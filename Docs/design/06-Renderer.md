@@ -1162,6 +1162,7 @@ The internal resolution is `round(outputSize × RenderScale)`, min 64×64. Passe
 | `EntityId` | 0 | start of pass 2h |
 | shadow depth | 0.0 | per shadow view |
 | `ClusterLightCounts` | not cleared; each cluster thread writes its count | |
+| `RendererFeedback` | 0 (`clearBufferUInt`) | start of pass 3 |
 | histogram | 0 (`clearBufferUInt`) | start of pass 10 |
 
 ### 6.6.3 Depth/normal prepass
@@ -1212,7 +1213,10 @@ Octahedral encoding (Cigolle et al. 2014):
 
 Sphere–AABB test (centre c, radius r, box min/max): `d² = Σ over x, y, z of (max(0, min − c) + max(0, c − max))²`; they intersect when `d² ≤ r²`.
 
-- **Overflow:** `RendererFeedback` is copied to a staging buffer each frame and read 2 frames later. A non-zero `[0]` logs `BS_CORE_WARN_TAG("Renderer", "{} clusters exceeded 128 lights; extra lights ignored in those clusters")`, at most once per 5 seconds.
+- **Overflow:** `RendererFeedback` is cleared at the start of the pass, so the counter is per frame, and copied to a
+  staging buffer at the end of it. The staging buffer asks for `CpuAccessMode::Read`, which is what puts it in
+  host-visible memory; there is one per frame in flight, and the one written two frames ago is the one read, because
+  that is the frame whose fence `BeginFrame` has already waited on. A non-zero `[0]` logs `BS_CORE_WARN_TAG("Renderer", "{} clusters exceeded 128 lights; extra lights ignored in those clusters")`, at most once per 5 seconds.
 - **Light list preparation (CPU, pass 0):**
   1. collect point and spot lights whose bounding sphere intersects the camera frustum;
   2. if more than 1024 remain, keep the 1024 with the highest `Intensity × max(Color) / max(distance², 1)` and Warn once per second;
@@ -2102,6 +2106,7 @@ PNG encoding (`stb_image_write`) happens on a worker thread (chapter 11 `viewpor
 | `CulledSubmeshes` | uint32 | main view |
 | `CulledObjects` | uint32 | main view: mesh entities (distinct `PickId`) whose submeshes were **all** culled |
 | `Lights` | uint32 | `LightCount` uploaded |
+| `OverflowingClusters` | uint32 | `RendererFeedback[0]` of two frames ago: how many clusters hit the 128-light cap (section 6.6.4) |
 | `ShadowViews` | uint32 | cascades + spot tiles + cube faces rendered |
 | `GpuFrameMs` | float | sum of the pass timers |
 | `PassGpuMs` | vector of (string name, float ms) | in pass order, hooks included; names per §6.6.1 |

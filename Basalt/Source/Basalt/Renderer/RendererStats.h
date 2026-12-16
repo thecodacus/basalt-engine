@@ -36,6 +36,10 @@ namespace Basalt
 		// by the passes that produce them: light upload in M5.4, shadows in
 		// M5.8, and the GPU timers with the first pass that queries one.
 		uint32_t Lights = 0;
+		// RendererFeedback[0] of two frames ago (06-Renderer.md section 6.6.4):
+		// how many clusters hit the 128-light cap. Read from the staging copy, so
+		// it lags by two frames like every other read-back value.
+		uint32_t OverflowingClusters = 0;
 		// Cascades plus spot tiles plus cube faces rendered.
 		uint32_t ShadowViews = 0;
 
@@ -60,6 +64,7 @@ namespace Basalt
 			CulledSubmeshes = 0;
 			CulledObjects = 0;
 			Lights = 0;
+			OverflowingClusters = 0;
 			ShadowViews = 0;
 			GpuFrameMs = 0.0f;
 			PassGpuMs.clear();

@@ -33,6 +33,16 @@ namespace Basalt
 	static_assert(offsetof(DirectionalLightGpu, TanHalfAngularDiameter) == 28);
 
 	// cbuffer b0, space0, 784 bytes.
+	// The bits of ViewConstants::Flags. The HLSL mirrors are ViewFlag* in
+	// Common/ShaderInterop.hlsli.
+	namespace ViewFlag
+	{
+		constexpr uint32_t HasSky = 1u << 0;
+		constexpr uint32_t AmbientOcclusion = 1u << 1;
+		constexpr uint32_t Shadows = 1u << 2;
+		constexpr uint32_t Orthographic = 1u << 3;
+	}
+
 	struct alignas(16) ViewConstants
 	{
 		glm::mat4 View;                           // 0: world -> view
@@ -267,6 +277,18 @@ namespace Basalt
 	static_assert(sizeof(ClusterAABB) == 32);
 	static_assert(offsetof(ClusterAABB, Min) == 0);
 	static_assert(offsetof(ClusterAABB, Max) == 16);
+
+	// Light source types, the 52 field of LightData (06-Renderer.md 6.3.7).
+	// LightData is declared next to ViewConstants, above; these two
+	// constants go with the cluster code that fills the buffer.
+	enum class LightType : uint32_t
+	{
+		Point = 0,
+		Spot = 1,
+	};
+
+	// No shadow map yet: the field says "none" until M5.8 fills it in.
+	constexpr uint32_t NoShadowIndex = 0xFFFFFFFFu;
 
 	// The 8 bytes of push constants every mesh draw carries (06-Renderer.md
 	// section 6.3.6). In HLSL it is the [[vk::push_constant]] global g_Draw of
