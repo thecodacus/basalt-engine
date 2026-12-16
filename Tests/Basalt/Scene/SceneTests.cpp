@@ -1,16 +1,44 @@
 // Scene tests, docs/design/13-Testing.md section 13.3: entity creation and
 // the lookup functions of 05-ECS-Scene.md section 5.1.2, the name rules of
-// section 5.2.2, the hierarchy and transform tests of section 5.3, and the
-// destroy tests of section 5.7.2. The copy and serialization tests join this
-// file with their milestones.
+// section 5.2.2, the hierarchy and transform tests of section 5.3, the
+// destroy tests of section 5.7.2, and the copy and duplicate tests of
+// section 5.4. The serialization tests join this file with M3.6.
 
 #include "Basalt/Scene/Scene.h"
 
+#include "Basalt/Reflection/ComponentRegistry.h"
+#include "Basalt/Reflection/ReflectMacros.h"
+#include "Basalt/Scene/SceneSerializer.h"
 #include "Basalt/Scene/TransformSystem.h"
 #include "Common/TestEnvironment.h"
 
 #include <doctest.h>
 #include <glm/gtx/transform.hpp>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+using Basalt::ComponentDescriptor;
+using Basalt::ComponentRegistry;
+using Basalt::PatchResult;
+using Basalt::PatchSource;
+using Basalt::Result;
+namespace Json = Basalt::Json;
+
+namespace Basalt
+{
+	// One entity reference per component instance, the shape section 5.4.2
+	// step 4 remaps. The engine's own entity-reference field,
+	// Prefab.SourceEntity, names an entity inside a prefab asset and is
+	// deliberately left alone by duplication, so the duplication test needs a
+	// component that really does point into the scene.
+	struct ReferenceTargetComponent
+	{
+		UUID Target = UUID::Invalid();
+	};
+	BS_REFLECT_COMPONENT(ReferenceTargetComponent, "ReferenceTarget", ComponentFlags::None, BS_FIELD(Target, FieldFlags::Default));
+} // namespace Basalt
 
 TEST_SUITE("Unit")
 {
@@ -293,5 +321,113 @@ TEST_SUITE("Unit")
 		// Nothing else happened: the entity was queued once and is still
 		// pending, not destroyed a second time over.
 		CHECK(scene.GetEntityCount() == 1);
+	}
+	TEST_CASE("Scene: copy is deep and equal")
+	{
+		Basalt::Testing::TestEnvironment env;
+		ComponentRegistry::Shutdown();
+		ComponentRegistry::Initialize();
+
+		auto source = std::make_shared<Basalt::Scene>("CopySource");
+		Basalt::Entity root = source->CreateEntity("Root");
+		Basalt::Entity child = source->CreateEntity("Child", root);
+		root.SetActive(false); // exercises the Active key and the InactiveTag
+
+		// Every registered component the file does not carry as a header key,
+		// filled with the registry's own test values (03 section 3.10.3).
+		for (const ComponentDescriptor& descriptor : ComponentRegistry::GetAll())
+		{
+			if (Basalt::SceneSerializer::IsEntityLevelComponent(descriptor.Name))
+			{
+				continue;
+			}
+			// Add asserts when the component is already there, and Transform is
+			// one of the components every entity carries (section 5.2.1).
+			void* component = nullptr;
+			if (descriptor.Has(root))
+			{
+				component = descriptor.TryGet(root);
+			}
+			else
+			{
+				component = descriptor.Add(root);
+			}
+			if (component == nullptr)
+			{
+				continue; // a tag component carries no fields
+			}
+			const Result<PatchResult> patched =
+				ComponentRegistry::ApplyPatch(descriptor, component, ComponentRegistry::GetTestValues(descriptor), PatchSource::Internal);
+			REQUIRE_MESSAGE(patched.IsOk(), "the test values of '" << descriptor.Name << "' were rejected");
+		}
+		child.GetOrAddComponent<Basalt::TagComponent>().Tag = "ChildTag";
+
+		const Json::Document before = Basalt::SceneSerializer::Serialize(*source);
+
+		const std::shared_ptr<Basalt::Scene> copy = Basalt::Scene::Copy(source);
+		REQUIRE_MESSAGE(copy != nullptr, "Scene::Copy returned null");
+		CHECK(copy->GetName() == "CopySource");
+		CHECK(copy->GetEntityCount() == source->GetEntityCount());
+		CHECK(copy->GetRootEntities() == source->GetRootEntities());
+		// The guarantee of section 5.4.1: the two scenes serialize the same.
+		CHECK(Basalt::SceneSerializer::Serialize(*copy) == before);
+
+		// Modifying the copy leaves the source alone: nothing in the copy is a
+		// reference into it.
+		Basalt::Entity copyChild = copy->FindEntityByUUID(child.GetUUID());
+		copyChild.SetName("Renamed");
+		copyChild.GetComponent<Basalt::TagComponent>().Tag = "Changed";
+		copy->CreateEntity("Extra");
+
+		CHECK(Basalt::SceneSerializer::Serialize(*source) == before);
+		CHECK(copy->FindEntityByName("Renamed").IsValid());
+		CHECK_FALSE(source->FindEntityByName("Renamed").IsValid());
+		CHECK(child.GetComponent<Basalt::TagComponent>().Tag == "ChildTag");
+		CHECK(copy->GetEntityCount() == source->GetEntityCount() + 1);
+
+		ComponentRegistry::Shutdown();
+	}
+
+	TEST_CASE("Scene: duplicate remaps internal entity refs")
+	{
+		Basalt::Testing::TestEnvironment env;
+		ComponentRegistry::Shutdown();
+		ComponentRegistry::Initialize();
+		ComponentRegistry::Register<Basalt::ReferenceTargetComponent>();
+
+		Basalt::Scene scene("DuplicateScene");
+		Basalt::Entity outside = scene.CreateEntity("Outside");
+		Basalt::Entity root = scene.CreateEntity("Root");
+		Basalt::Entity child = scene.CreateEntity("Child", root);
+		Basalt::Entity grandchild = scene.CreateEntity("Grandchild", child);
+
+		root.GetOrAddComponent<Basalt::ReferenceTargetComponent>().Target = child.GetUUID();
+		grandchild.GetOrAddComponent<Basalt::ReferenceTargetComponent>().Target = outside.GetUUID();
+
+		Basalt::Entity duplicate = scene.DuplicateEntity(root);
+		REQUIRE_MESSAGE(duplicate.IsValid(), "DuplicateEntity returned an invalid entity");
+		CHECK(duplicate.GetUUID() != root.GetUUID());
+		CHECK(duplicate.GetName() == "Root (2)");
+
+		// The reference to an entity inside the subtree now names the duplicate's
+		// own child (section 5.4.2 step 4).
+		std::vector<Basalt::Entity> children = duplicate.GetChildren();
+		REQUIRE_MESSAGE(children.size() == 1, "the duplicate has " << children.size() << " children");
+		CHECK(children.front().GetName() == "Child");
+		CHECK(children.front().GetUUID() != child.GetUUID());
+		CHECK(duplicate.GetComponent<Basalt::ReferenceTargetComponent>().Target == children.front().GetUUID());
+
+		// The reference to an entity outside the subtree is untouched, and so is
+		// the descendant that holds it.
+		std::vector<Basalt::Entity> grandchildren = children.front().GetChildren();
+		REQUIRE_MESSAGE(grandchildren.size() == 1, "the duplicated child has " << grandchildren.size() << " children");
+		Basalt::Entity duplicateGrandchild = grandchildren.front();
+		CHECK(duplicateGrandchild.GetName() == "Grandchild");
+		CHECK(duplicateGrandchild.GetComponent<Basalt::ReferenceTargetComponent>().Target == outside.GetUUID());
+
+		// The original still points where it did.
+		CHECK(root.GetComponent<Basalt::ReferenceTargetComponent>().Target == child.GetUUID());
+
+		ComponentRegistry::Shutdown();
 	}
 }

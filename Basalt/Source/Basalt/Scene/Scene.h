@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include "Basalt/Core/Base.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Scene/Entity.h"
 
@@ -18,6 +19,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -46,10 +48,29 @@ namespace Basalt
 		// non-zero and unused (section 5.1.2).
 		Entity CreateEntityWithUUID(UUID uuid, std::string_view name = "Entity", Entity parent = {});
 
+		// --- Copy and duplicate (section 5.4) ---
+
+		// A deep copy for play mode (section 5.4.1): the same entities with the
+		// same UUIDs, names, hierarchy and component values, so that
+		// SceneSerializer::Serialize of the copy equals the source's byte for
+		// byte. The source is left untouched.
+		// NOTE (M3.8): section 5.4.1 asserts the source is in Edit; the scene
+		// state machine arrives with the runtime update skeleton.
+		// NOTE (M3.6): section 5.1.2's SceneSettings is copied as well once it
+		// exists.
+		[[nodiscard]] static Ref<Scene> Copy(const Ref<Scene>& source);
+
+		// A deep copy of `entity`'s subtree with its internal entity references
+		// remapped to the new UUIDs, inserted as the sibling directly after the
+		// original and named by the section 5.4.2 step 6 rule. `forcedIds` are
+		// the pre-order UUIDs to give the created entities, so that redoing a
+		// command recreates the same IDs; an invalid entity when the copy failed.
+		Entity DuplicateEntity(Entity entity, std::span<const UUID> forcedIds = {});
+
 		// --- Queries (section 5.1.2) ---
 
 		// Invalid if not found.
-		Entity FindEntityByUUID(UUID uuid);
+		Entity FindEntityByUUID(UUID uuid) const;
 
 		// The first match in pre-order from the roots; invalid if none.
 		Entity FindEntityByName(std::string_view name);
@@ -59,6 +80,11 @@ namespace Basalt
 		std::vector<Entity> FindEntitiesByTag(std::string_view tag);
 
 		const std::vector<UUID>& GetRootEntities() const; // in root order
+
+		// Every entity ordered by IDComponent::CreationIndex (section 5.8.2):
+		// the deterministic order the engine iterates in. Unlike a raw EnTT view
+		// this one is stable across component additions.
+		std::vector<Entity> GetEntitiesInCreationOrder();
 
 		uint32_t GetEntityCount() const;
 
@@ -119,6 +145,17 @@ namespace Basalt
 		// Removes `root` and its whole subtree from the parent's Children (or
 		// the root list), the UUID map and the registry, deepest entity first.
 		void RemoveSubtree(entt::entity root);
+
+		// Moves `duplicate` in its parent's Children, or in the root list, so
+		// that it sits directly after `after` (section 5.4.2 step 5). Does
+		// nothing when `after` is no longer a sibling.
+		void PlaceAfter(Entity duplicate, Entity after);
+
+		// The section 5.4.2 step 6 name for a copy of `original`: its own name
+		// with a trailing " (<n>)" stripped, plus the smallest " (<k>)", k >= 2,
+		// that no sibling already uses. The original counts as a sibling of its
+		// own copy, so duplicating "Box (2)" never produces "Box (2)" again.
+		std::string DuplicateName(Entity original);
 
 		entt::registry m_Registry;
 		std::unordered_map<UUID, entt::entity> m_UUIDMap;

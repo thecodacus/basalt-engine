@@ -9,6 +9,7 @@
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Reflection/ReflectMacros.h"
 #include "Basalt/Scene/Components.h"
+#include "Basalt/Scene/Scene.h"
 #include "Basalt/Serialization/JsonUtils.h"
 #include "Common/TestEnvironment.h"
 

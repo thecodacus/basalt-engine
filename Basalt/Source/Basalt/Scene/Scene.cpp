@@ -5,12 +5,17 @@
 #include "Basalt/Core/Assert.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/Result.h"
+#include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/NameRules.h"
+#include "Basalt/Scene/SceneSerializer.h"
 #include "Basalt/Scene/TransformSystem.h"
 
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtx/matrix_decompose.hpp>
 
+#include <algorithm>
+#include <memory>
+#include <unordered_map>
 #include <utility>
 
 namespace Basalt
@@ -64,14 +69,18 @@ namespace Basalt
 		return Entity(handle, this);
 	}
 
-	Entity Scene::FindEntityByUUID(UUID uuid)
+	Entity Scene::FindEntityByUUID(UUID uuid) const
 	{
 		auto it = m_UUIDMap.find(uuid);
 		if (it == m_UUIDMap.end() || !m_Registry.valid(it->second))
 		{
 			return Entity(); // invalid if not found (section 5.1.2)
 		}
-		return Entity(it->second, this);
+		// Entity holds a non-owning Scene* because it mutates the scene through
+		// it; the lookup itself changes nothing, so the const of the query is
+		// shed for the handle it hands out. Entity's own const GetComponent does
+		// the same (section 5.1.1).
+		return Entity(it->second, const_cast<Scene*>(this));
 	}
 
 	Entity Scene::FindEntityByName(std::string_view name)
@@ -123,6 +132,27 @@ namespace Basalt
 	const std::vector<UUID>& Scene::GetRootEntities() const
 	{
 		return m_RootOrder; // in root order (section 5.1.2)
+	}
+
+	std::vector<Entity> Scene::GetEntitiesInCreationOrder()
+	{
+		// The UUID map holds every live entity, so it is the starting set; the
+		// registry filters out the ones a destroy flush has not reached yet.
+		std::vector<Entity> entities;
+		entities.reserve(m_UUIDMap.size());
+		for (const auto& [uuid, handle] : m_UUIDMap)
+		{
+			if (m_Registry.valid(handle))
+			{
+				entities.push_back(Entity(handle, this));
+			}
+		}
+		std::sort(entities.begin(), entities.end(),
+			[this](const Entity& left, const Entity& right) {
+				return m_Registry.get<IDComponent>(left.GetHandle()).CreationIndex <
+					m_Registry.get<IDComponent>(right.GetHandle()).CreationIndex;
+			});
+		return entities;
 	}
 
 	uint32_t Scene::GetEntityCount() const
@@ -407,6 +437,200 @@ namespace Basalt
 
 			m_UUIDMap.erase(uuid);
 			m_Registry.destroy(current);
+		}
+	}
+
+	Ref<Scene> Scene::Copy(const Ref<Scene>& source)
+	{
+		BS_CORE_ASSERT(source != nullptr, "Scene::Copy needs a source scene");
+
+		auto copy = std::make_shared<Scene>(source->GetName());
+		// NOTE (M3.6): section 5.4.1 step 1 also copies the scene settings; they
+		// arrive with the SceneSettings of section 5.1.2.
+
+		const std::vector<Entity> sourceEntities = source->GetEntitiesInCreationOrder();
+
+		// Step 2: every entity in creation order, with the source's UUID, name and
+		// CreationIndex and no parent yet.
+		for (const Entity& entity : sourceEntities)
+		{
+			Entity created = copy->CreateEntityWithUUID(entity.GetUUID(), entity.GetName());
+			created.GetComponent<IDComponent>().CreationIndex = entity.GetComponent<IDComponent>().CreationIndex;
+		}
+		copy->m_NextCreationIndex = source->m_NextCreationIndex;
+
+		// Step 3: the hierarchy verbatim. Both RelationshipComponent fields hold
+		// UUIDs, which the loop above preserved, so the component copies over as
+		// is; the root list keeps the source's order.
+		copy->m_RootOrder = source->m_RootOrder;
+		for (const Entity& entity : sourceEntities)
+		{
+			Entity created = copy->FindEntityByUUID(entity.GetUUID());
+			created.GetComponent<RelationshipComponent>() = entity.GetComponent<RelationshipComponent>();
+
+			// Step 4 copies InactiveTag too. It is a tag with no value, so it
+			// travels through the entity's active state rather than a value copy.
+			if (source->m_Registry.all_of<InactiveTag>(entity.GetHandle()))
+			{
+				created.SetActive(false);
+			}
+		}
+
+		// Step 4: every other registered component type, in registration order,
+		// through the descriptor's CopyTo hook. The excluded ones are the header the
+		// loop above already wrote (ID, Name, Relationship), the runtime cache
+		// (WorldTransform) and the tag (Inactive).
+		for (const ComponentDescriptor& descriptor : ComponentRegistry::GetAll())
+		{
+			if (descriptor.CopyTo == nullptr || SceneSerializer::IsEntityLevelComponent(descriptor.Name))
+			{
+				continue;
+			}
+			for (const Entity& entity : sourceEntities)
+			{
+				if (descriptor.Has != nullptr && descriptor.Has(entity))
+				{
+					descriptor.CopyTo(entity, copy->FindEntityByUUID(entity.GetUUID()));
+				}
+			}
+		}
+
+		// Step 5.
+		TransformSystem::Update(*copy);
+		return copy;
+	}
+
+	Entity Scene::DuplicateEntity(Entity entity, std::span<const UUID> forcedIds)
+	{
+		BS_CORE_ASSERT(entity.IsValid(), "DuplicateEntity on an invalid entity");
+		BS_CORE_ASSERT(entity.GetScene() == this, "DuplicateEntity: the entity belongs to another scene");
+
+		// Steps 1 and 2: the subtree in pre-order, and the UUID each of its
+		// entities gets in the copy. A forced ID is what a command recorded on its
+		// first execution, so a redo recreates the same entities.
+		std::vector<Entity> subtree;
+		SceneSerializer::CollectSubtree(entity, subtree);
+		std::unordered_map<UUID, UUID> remap;
+		remap.reserve(subtree.size());
+		for (size_t index = 0; index < subtree.size(); ++index)
+		{
+			const UUID forced = index < forcedIds.size() ? forcedIds[index] : UUID();
+			remap.emplace(subtree[index].GetUUID(), forced.IsValid() ? forced : UUID());
+		}
+
+		// Steps 3 and 4: serialize the subtree, then rewrite only the IDs the
+		// remap covers. A reference to an entity outside the subtree is left as it
+		// is, which is what keeps it pointing at the same entity.
+		Json::Document entities = SceneSerializer::SerializeEntities(*this, entity);
+		SceneSerializer::RemapEntityUuids(entities, remap);
+
+		// Step 5.
+		const Result<std::vector<Entity>> created = SceneSerializer::DeserializeEntities(entities, *this);
+		if (!created)
+		{
+			BS_CORE_ERROR_TAG("Scene", "Duplicating '{}' failed: {}", entity.GetName(), created.GetError().Message);
+			return {};
+		}
+		Entity duplicateRoot = created.GetValue().front();
+		PlaceAfter(duplicateRoot, entity);
+
+		// Step 6.
+		duplicateRoot.SetName(DuplicateName(entity));
+
+		// NOTE (M3.8/M11-M13): step 8 creates the runtime state of the new
+		// entities when the scene is running. That needs the runtime update
+		// skeleton and the script, physics and audio stages of M11-M13.
+		return duplicateRoot;
+	}
+
+	void Scene::PlaceAfter(Entity duplicate, Entity after)
+	{
+		BS_CORE_ASSERT(duplicate.IsValid() && after.IsValid(), "PlaceAfter needs two valid entities");
+		const UUID duplicateUuid = duplicate.GetUUID();
+		const UUID afterUuid = after.GetUUID();
+
+		// Out of wherever the load appended it, then back in directly after
+		// `after`. Nothing is added in between, so the references below stay valid.
+		const UUID parentUuid = m_Registry.get<RelationshipComponent>(duplicate.GetHandle()).Parent;
+		if (parentUuid.IsValid())
+		{
+			const auto parentIt = m_UUIDMap.find(parentUuid);
+			if (parentIt == m_UUIDMap.end() || !m_Registry.valid(parentIt->second))
+			{
+				return;
+			}
+			std::vector<UUID>& siblings = m_Registry.get<RelationshipComponent>(parentIt->second).Children;
+			std::erase(siblings, duplicateUuid);
+			const auto position = std::find(siblings.begin(), siblings.end(), afterUuid);
+			if (position != siblings.end())
+			{
+				siblings.insert(position + 1, duplicateUuid);
+			}
+		}
+		else
+		{
+			std::erase(m_RootOrder, duplicateUuid);
+			const auto position = std::find(m_RootOrder.begin(), m_RootOrder.end(), afterUuid);
+			if (position != m_RootOrder.end())
+			{
+				m_RootOrder.insert(position + 1, duplicateUuid);
+			}
+		}
+	}
+
+	std::string Scene::DuplicateName(Entity original)
+	{
+		// Strip a trailing " (<n>)" to get the base name, so that duplicating an
+		// already-duplicated entity does not stack the suffixes (section 5.4.2
+		// step 6).
+		std::string name = original.GetName();
+		const size_t open = name.rfind(" (");
+		if (open != std::string::npos && name.back() == ')')
+		{
+			// The digits between the " (" and the ')', taken in place: a substring
+			// view would outlive the string it was cut from.
+			const size_t digitsStart = open + 2;
+			const size_t digitsEnd = name.size() - 1;
+			const bool allDigits = digitsEnd > digitsStart &&
+				std::all_of(name.begin() + static_cast<long>(digitsStart), name.begin() + static_cast<long>(digitsEnd),
+					[](char character) { return character >= '0' && character <= '9'; });
+			if (allDigits)
+			{
+				name = name.substr(0, open);
+			}
+		}
+
+		// The names the siblings already use. The original is one of them: it is
+		// the sibling its own copy is inserted next to, and duplicating "Box (2)"
+		// must not produce "Box (2)" again.
+		std::vector<std::string> used;
+		const UUID parentUuid = m_Registry.get<RelationshipComponent>(original.GetHandle()).Parent;
+		if (parentUuid.IsValid())
+		{
+			const auto parentIt = m_UUIDMap.find(parentUuid);
+			if (parentIt != m_UUIDMap.end() && m_Registry.valid(parentIt->second))
+			{
+				for (UUID siblingUuid : m_Registry.get<RelationshipComponent>(parentIt->second).Children)
+				{
+					used.push_back(FindEntityByUUID(siblingUuid).GetName());
+				}
+			}
+		}
+		else
+		{
+			for (UUID siblingUuid : m_RootOrder)
+			{
+				used.push_back(FindEntityByUUID(siblingUuid).GetName());
+			}
+		}
+
+		for (uint32_t candidate = 2;; ++candidate)
+		{
+			const std::string generated = name + " (" + std::to_string(candidate) + ")";
+			if (std::find(used.begin(), used.end(), generated) == used.end())
+			{
+				return generated;
+			}
 		}
 	}
 

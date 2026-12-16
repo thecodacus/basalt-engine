@@ -152,6 +152,64 @@ namespace Basalt::Detail
 		descriptor.Fields = std::move(fields);
 		return descriptor;
 	}
+
+	// Wires the generic, type-erased component hooks (05-ECS-Scene.md section
+	// 5.2.7) onto a descriptor. It lives here rather than in Scene/ because it
+	// is the one place the component type is still known: BS_REFLECT_COMPONENT
+	// calls it from the specialization it expands to, so the hook list cannot
+	// drift away from the component list.
+	//
+	// Two things force the shape below:
+	//
+	// - The hooks are templates, so they only have to compile where they are
+	//   instantiated. Every expansion site includes Scene.h, whose Entity
+	//   member templates are the only code allowed to name entt::.
+	// - ComponentRegistry.h only forward-declares Entity, and a parameter of an
+	//   incomplete class type is ill-formed even in a template body that is
+	//   never instantiated. The lambdas therefore take the entity as `auto`;
+	//   deduction happens when the lambda converts to the descriptor's function
+	//   pointer, at the expansion.
+	//
+	// Value-carrying components and tag components (empty structs such as
+	// InactiveTag) are split into two class template specializations rather than
+	// one `if constexpr`: EnTT stores no payload for an empty type, so
+	// try_get/emplace/get on it are ill-formed, and a partial specialization is
+	// the construct both supported compilers are sure to leave uninstantiated.
+	// Scene/Copy and the serializer move a tag through the entity's Active flag,
+	// so a tag's hooks are never called and leaving them null is correct rather
+	// than a special case.
+	template<typename Type, bool IsEmpty>
+	struct ComponentHooks
+	{
+		static void Wire(ComponentDescriptor& descriptor)
+		{
+			descriptor.Has = [](auto entity) -> bool { return entity.template HasComponent<Type>(); };
+			descriptor.TryGet = [](auto entity) -> void* { return static_cast<void*>(entity.template TryGetComponent<Type>()); };
+			// Strict, as 03-CoreSystems.md section 3.10.3 specifies: adding a
+			// component that is already there is a programming error. A caller
+			// that may meet an existing component -- the scene loader, section
+			// 5.5.3 -- checks Has first.
+			descriptor.Add = [](auto entity) -> void* { return static_cast<void*>(&entity.template AddComponent<Type>()); };
+			descriptor.CopyTo = [](auto source, auto destination)
+			{
+				// Add before taking any reference: an emplace may invalidate the
+				// references already held, so nothing is added once the copy writes.
+				destination.template GetOrAddComponent<Type>() = source.template GetComponent<Type>();
+			};
+		}
+	};
+
+	template<typename Type>
+	struct ComponentHooks<Type, true>
+	{
+		static void Wire(ComponentDescriptor&) {}
+	};
+
+	template<typename Type>
+	inline void WireComponentHooks(ComponentDescriptor& descriptor)
+	{
+		ComponentHooks<Type, std::is_empty_v<Type>>::Wire(descriptor);
+	}
 }
 
 // BS_FIELD deduces the FieldType from the member type (03 section 3.10.4);
@@ -188,8 +246,9 @@ namespace Basalt::Detail
 		inline ComponentDescriptor Describe<Type>()                                                                  \
 		{                                                                                                            \
 			[[maybe_unused]] static const Type defaults{};                                                           \
-			static const ComponentDescriptor descriptor =                                                            \
+			ComponentDescriptor descriptor =                                                                         \
 				Detail::CollectFields(ScriptName, ComponentFlagsValue, std::vector<FieldDescriptor>{ __VA_ARGS__ }); \
+			Detail::WireComponentHooks<Type>(descriptor);                                                            \
 			return descriptor;                                                                                       \
 		}                                                                                                            \
 	}

@@ -13,6 +13,7 @@
 
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Components.h"
+#include "Basalt/Scene/Scene.h"
 
 namespace Basalt
 {
