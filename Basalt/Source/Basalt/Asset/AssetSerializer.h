@@ -48,10 +48,9 @@ namespace Basalt
 	class AssetSerializer
 	{
 	public:
-		// One blob for `asset`, ready for PakWriter. Texture2D,
-		// EnvironmentMap and Font need GPU pixels this build cannot read
-		// back yet, so they report UnsupportedFormat until the importers
-		// that produce them exist.
+		// One blob for `asset`, ready for PakWriter. EnvironmentMap needs GPU
+		// pixels this build cannot read back yet, so it reports
+		// UnsupportedFormat until its importer exists (NOTE (M6.6)).
 		[[nodiscard]] static Result<std::vector<uint8_t>> Serialize(const Asset& asset);
 
 		// Reads one blob into a fresh asset of `type`. The handle comes from

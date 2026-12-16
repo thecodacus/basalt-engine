@@ -13,6 +13,9 @@
 
 #include <cstdint>
 #include <map>
+#include <span>
+#include <utility>
+#include <vector>
 
 namespace Basalt
 {
@@ -41,6 +44,9 @@ namespace Basalt
 			m_Descent = other.m_Descent;
 			m_Glyphs = other.m_Glyphs;
 			m_Kerning = other.m_Kerning;
+			m_AtlasWidth = other.m_AtlasWidth;
+			m_AtlasHeight = other.m_AtlasHeight;
+			m_AtlasPixels = other.m_AtlasPixels;
 			m_Atlas = other.m_Atlas;
 			IncrementVersion();
 		}
@@ -69,8 +75,30 @@ namespace Basalt
 
 		[[nodiscard]] nvrhi::ITexture* GetAtlas() const { return m_Atlas; }
 
-		// NOTE (M4.9): the font importer fills the atlas, the metrics and the
-		// glyph and kerning tables from the TTF.
+		// The atlas the import produced: R8_UNORM, one byte per texel,
+		// `GetAtlasWidth()` bytes per row, top row first (04-AssetSystem.md
+		// section 4.4.7 step 3 stores no vertical flip).
+		//
+		// NOTE (M5.1): the upload goes through the upload context of
+		// 06-Renderer.md section 6.2.11, so the bytes stay on the CPU side until
+		// then and `GetAtlas()` is null even with a device.
+		void SetAtlasPixels(uint32_t width, uint32_t height, std::vector<uint8_t> pixels)
+		{
+			m_AtlasWidth = width;
+			m_AtlasHeight = height;
+			m_AtlasPixels = std::move(pixels);
+		}
+
+		[[nodiscard]] uint32_t GetAtlasWidth() const { return m_AtlasWidth; }
+		[[nodiscard]] uint32_t GetAtlasHeight() const { return m_AtlasHeight; }
+		[[nodiscard]] std::span<const uint8_t> GetAtlasPixels() const { return m_AtlasPixels; }
+
+		// The whole tables. The blob codec of section 4.6.2 and the inspector
+		// need all of them; a lookup is `GetGlyph`.
+		[[nodiscard]] const std::map<uint32_t, Glyph>& GetGlyphs() const { return m_Glyphs; }
+		// Keyed by (left << 32) | right, as section 4.2.2 spells it.
+		[[nodiscard]] const std::map<uint64_t, float>& GetKerning() const { return m_Kerning; }
+
 		void SetMetrics(float glyphPixelSize, float sdfSpread, float lineHeight, float ascent, float descent)
 		{
 			m_GlyphPixelSize = glyphPixelSize;
@@ -97,6 +125,9 @@ namespace Basalt
 		float m_Descent = 0.0f;
 		std::map<uint32_t, Glyph> m_Glyphs;
 		std::map<uint64_t, float> m_Kerning;
+		uint32_t m_AtlasWidth = 0;
+		uint32_t m_AtlasHeight = 0;
+		std::vector<uint8_t> m_AtlasPixels;
 		nvrhi::TextureHandle m_Atlas;
 	};
 }

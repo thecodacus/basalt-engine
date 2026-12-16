@@ -3,9 +3,10 @@
 // a `.meta` for a new source file, keeping a handle across a rename and
 // reporting an orphaned `.meta`; M4.4 the derived-data cache and M4.5 the texture
 // importer and its mip chain, M4.7 the material document and the in-place reload,
-// M4.8 the script importer. The remaining importer rows (tangents, fonts, audio)
-// arrive with their importers.
+// M4.8 the script importer and M4.9 the font importer. The remaining importer
+// rows (audio, environment maps) arrive with their importers.
 
+#include "Basalt/Asset/Font.h"
 #include "Basalt/Asset/Material.h"
 #include "Basalt/Asset/Mesh.h"
 #include "Basalt/Asset/Prefab.h"
@@ -25,6 +26,7 @@
 #include <format>
 #include <map>
 #include <regex>
+#include <span>
 #include <string>
 #include <thread>
 
@@ -855,6 +857,185 @@ namespace Basalt::Testing
 
 			const size_t unknown = CountWarns(fixture, "unknown key 'Rang'");
 			CHECK_MESSAGE(unknown == 1, "the unknown key was reported " << unknown << " times, expected 1");
+
+			fixture.Stop();
+		}
+
+		// Section 4.4.7 and the row of section 13.3.1 that names it: the font
+		// becomes a signed-distance atlas with metrics, glyph table and kerning,
+		// and a file that is not a font fails the import.
+		TEST_CASE("Asset: font import builds sdf atlas")
+		{
+			HeadlessEditorFixture fixture;
+			fixture.Start(AssetTestOptions());
+			EditorAssetManager& assets = fixture.GetAssets();
+
+			const std::filesystem::path source = assets.GetAssetsDirectory() / "Fonts" / FileSystem::FromUtf8("TestFont.ttf");
+			const Result<void> copied = FileSystem::Copy(TestDataFile("Fonts/TestFont.ttf"), source, false);
+			REQUIRE_MESSAGE(copied.IsOk(), "the test font could not be copied into Assets");
+
+			const AssetRefreshResult refresh = assets.Refresh();
+			REQUIRE_MESSAGE(refresh.Added.size() == 1, "the scan did not register the font");
+
+			std::string stillWaiting;
+			const bool imported = WaitForImports(fixture, assets, "Fonts", std::chrono::seconds(60), stillWaiting);
+			REQUIRE_MESSAGE(imported, "the font was not imported: " << stillWaiting);
+
+			const AssetHandle handle = assets.FindAssetByPath("Fonts/TestFont.ttf");
+			REQUIRE_MESSAGE(handle.IsValid(), "the scan did not register the font");
+			const Ref<Font> font = assets.GetAsset<Font>(handle);
+			REQUIRE_MESSAGE(font != nullptr, "the imported font is null");
+
+			// Section 4.4.1's Font row: no settings in the .meta means the
+			// defaults, and a blob round trip keeps them (section 4.6.2).
+			CHECK_MESSAGE(font->GetGlyphPixelSize() == 48.0f, "the glyph size is " << font->GetGlyphPixelSize());
+			CHECK_MESSAGE(font->GetSdfSpread() == 8.0f, "the SDF spread is " << font->GetSdfSpread());
+
+			// Step 2's metrics. Inter is scaled to a 48-pixel em, so its line
+			// height is 48 pixels whatever the units-per-em is.
+			const float lineHeight = font->GetLineHeight();
+			CHECK_MESSAGE(std::fabs(lineHeight - 48.0f) < 0.01f, "the line height is " << lineHeight);
+			const float ascent = font->GetAscent();
+			const float descent = font->GetDescent();
+			CHECK_MESSAGE(ascent > 0.0f, "the ascent is " << ascent);
+			CHECK_MESSAGE(descent < 0.0f, "the descent is " << descent);
+
+			// Step 4: a power-of-two atlas of at most 2048 on a side, and the
+			// pixel buffer matches its declared size.
+			const uint32_t width = font->GetAtlasWidth();
+			const uint32_t height = font->GetAtlasHeight();
+			const bool withinBudget = width <= 2048 && height <= 2048;
+			CHECK_MESSAGE(withinBudget, "the atlas is " << width << "x" << height);
+			const bool startsAtLeast = width >= 256 && height >= 256;
+			CHECK_MESSAGE(startsAtLeast, "the atlas is " << width << "x" << height << ", below the 256 start");
+			const std::span<const uint8_t> atlas = font->GetAtlasPixels();
+			const size_t expectedBytes = static_cast<size_t>(width) * height;
+			CHECK_MESSAGE(atlas.size() == expectedBytes, "the atlas holds " << atlas.size() << " bytes for " << width << "x" << height);
+			if (atlas.size() != expectedBytes)
+			{
+				fixture.Stop();
+				return;
+			}
+
+			// Section 13.3.1: every code point of the Latin-1 charset the font
+			// maps, with a positive advance. Inter has no soft hyphen (U+00AD);
+			// a font may omit any code point it does not draw and the importer
+			// skips those (section 4.4.7 step 3).
+			size_t present = 0;
+			for (uint32_t codepoint = 0x20; codepoint <= 0xFF; ++codepoint)
+			{
+				if (codepoint > 0x7E && codepoint < 0xA0) continue; // C1 controls
+				if (codepoint == 0xAD) continue;                    // soft hyphen
+				const Glyph* glyph = font->GetGlyph(codepoint);
+				const std::string where = std::format("U+{:04X}", codepoint);
+				if (glyph == nullptr)
+				{
+					CHECK_MESSAGE(false, "the charset has no glyph for " << where);
+					continue;
+				}
+				++present;
+				CHECK_MESSAGE(glyph->Codepoint == codepoint, "the glyph of " << where << " is keyed as " << glyph->Codepoint);
+				CHECK_MESSAGE(glyph->Advance > 0.0f, "the advance of " << where << " is " << glyph->Advance);
+				const bool unitQuad =
+					glyph->AtlasUV.x >= 0.0f && glyph->AtlasUV.y >= 0.0f && glyph->AtlasUV.z <= 1.0f && glyph->AtlasUV.w <= 1.0f;
+				CHECK_MESSAGE(unitQuad, "the atlas rectangle of " << where << " is outside the atlas");
+			}
+			CHECK_MESSAGE(present == 190, "the font mapped " << present << " code points, expected 190");
+			CHECK_MESSAGE(font->GetGlyphs().size() == 190, "the glyph table holds " << font->GetGlyphs().size() << " entries");
+
+			// A space is drawn by no font and still has to be there: its metrics
+			// are what make a text run advance.
+			const Glyph* space = font->GetGlyph(0x20);
+			REQUIRE_MESSAGE(space != nullptr, "the font has no space");
+			CHECK_MESSAGE(space->Advance > 0.0f, "the space does not advance");
+			const bool spaceHasNoInk = space->Size.x == 0.0f && space->Size.y == 0.0f;
+			CHECK_MESSAGE(spaceHasNoInk, "the space claims a " << space->Size.x << "x" << space->Size.y << " quad");
+
+			// Step 3's requirement: text falls back to '?', so it has to be real.
+			const Glyph* question = font->GetGlyph(0x3F);
+			REQUIRE_MESSAGE(question != nullptr, "the font has no '?'");
+			const bool questionHasInk = question->Size.x > 0.0f && question->Size.y > 0.0f;
+			CHECK_MESSAGE(questionHasInk, "'?' has a " << question->Size.x << "x" << question->Size.y << " quad");
+			CHECK_MESSAGE(font->GetGlyph(0x1FF) == nullptr, "a code point outside the charset was imported");
+
+			// Step 4's packer must not put two glyphs on top of each other. The
+			// empty ones share (0,0,0,0), so they are not compared.
+			size_t overlaps = 0;
+			for (const auto& [leftKey, left] : font->GetGlyphs())
+			{
+				if (left.Size.x <= 0.0f) continue;
+				for (const auto& [rightKey, right] : font->GetGlyphs())
+				{
+					if (rightKey <= leftKey || right.Size.x <= 0.0f) continue;
+					const bool apart = left.AtlasUV.z <= right.AtlasUV.x || right.AtlasUV.z <= left.AtlasUV.x ||
+						left.AtlasUV.w <= right.AtlasUV.y || right.AtlasUV.w <= left.AtlasUV.y;
+					if (!apart) ++overlaps;
+				}
+			}
+			CHECK_MESSAGE(overlaps == 0, "glyph rectangles overlap in " << overlaps << " pairs");
+
+			// Step 3 stores a distance field: inside a glyph the value is above
+			// the on-edge 128 and outside it is below.
+			bool aboveEdge = false;
+			bool belowEdge = false;
+			const uint32_t left = static_cast<uint32_t>(question->AtlasUV.x * static_cast<float>(width));
+			const uint32_t top = static_cast<uint32_t>(question->AtlasUV.y * static_cast<float>(height));
+			const uint32_t glyphWidth = static_cast<uint32_t>(question->Size.x);
+			const uint32_t glyphHeight = static_cast<uint32_t>(question->Size.y);
+			for (uint32_t row = 0; row < glyphHeight; ++row)
+			{
+				for (uint32_t column = 0; column < glyphWidth; ++column)
+				{
+					const size_t index = static_cast<size_t>(top + row) * width + static_cast<size_t>(left + column);
+					const uint8_t value = atlas[index];
+					if (value > 128) aboveEdge = true;
+					if (value < 128) belowEdge = true;
+				}
+			}
+			CHECK_MESSAGE(aboveEdge, "'?' has no texel above the on-edge value");
+			CHECK_MESSAGE(belowEdge, "'?' has no texel below the on-edge value");
+
+			// Step 5: the pairs the font kerns, in pixels, keyed as section 4.2.2
+			// says. 'To' is one of Inter's pairs; 'mm' is not one.
+			const float toKerning = font->GetKerning('T', 'o');
+			CHECK_MESSAGE(toKerning != 0.0f, "'To' carries no kerning");
+			CHECK_MESSAGE(font->GetKerning('m', 'm') == 0.0f, "'mm' carries kerning");
+			const auto kerning = font->GetKerning().find((static_cast<uint64_t>('T') << 32) | static_cast<uint64_t>('o'));
+			CHECK_MESSAGE(kerning != font->GetKerning().end(), "the 'To' pair did not survive the blob");
+			if (kerning != font->GetKerning().end())
+			{
+				CHECK_MESSAGE(std::fabs(kerning->second - toKerning) < 1e-6f, "the 'To' kerning changed on the round trip");
+			}
+
+			// A file that is not a font: step 1 fails, the entry is Failed and one
+			// Error names the file. The valid font above is untouched by it.
+			fixture.ExpectLogError("Asset", "Import failed for 'Fonts/NotAFont.ttf'", 1);
+			const std::filesystem::path notAFont = assets.GetAssetsDirectory() / "Fonts" / FileSystem::FromUtf8("NotAFont.ttf");
+			const std::vector<uint8_t> junk(64, 0x42);
+			const Result<void> wroteJunk = FileSystem::WriteBytes(notAFont, junk);
+			REQUIRE_MESSAGE(wroteJunk.IsOk(), "the junk font could not be written");
+			assets.Refresh();
+
+			AssetHandle failedFont = AssetHandle(0);
+			WaitUntil(
+				std::chrono::seconds(30),
+				[&]
+				{
+					failedFont = assets.FindAssetByPath("Fonts/NotAFont.ttf");
+					const AssetMetadata* pending = failedFont.IsValid() ? assets.GetMetadata(failedFont) : nullptr;
+					return pending != nullptr && pending->State == AssetState::Failed;
+				},
+				fixture);
+			const AssetMetadata* failedMetadata = failedFont.IsValid() ? assets.GetMetadata(failedFont) : nullptr;
+			const bool failed = failedMetadata != nullptr && failedMetadata->State == AssetState::Failed;
+			CHECK_MESSAGE(failed, "a file that is not a font imported as one");
+			if (failedMetadata != nullptr)
+			{
+				const bool named = failedMetadata->LastError.find("font") != std::string::npos;
+				CHECK_MESSAGE(named, "the failure does not name the font: " << failedMetadata->LastError);
+			}
+			const Ref<Font> stillGood = assets.GetAsset<Font>(handle);
+			CHECK_MESSAGE(stillGood != nullptr, "the failed import took the good font with it");
 
 			fixture.Stop();
 		}

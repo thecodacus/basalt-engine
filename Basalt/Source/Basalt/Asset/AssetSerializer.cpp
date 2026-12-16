@@ -1,6 +1,7 @@
 #include "Basalt/Asset/AssetSerializer.h"
 
 #include "Basalt/Asset/AudioClip.h"
+#include "Basalt/Asset/Font.h"
 #include "Basalt/Asset/Material.h"
 #include "Basalt/Asset/Mesh.h"
 #include "Basalt/Asset/Prefab.h"
@@ -16,6 +17,7 @@
 #include "Basalt/Serialization/JsonUtils.h"
 
 #include <cstring>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -42,6 +44,13 @@ namespace Basalt
 		constexpr uint32_t MaxBlobVertices = 64u * 1024u * 1024u;
 		constexpr uint32_t MaxBlobIndices = 128u * 1024u * 1024u;
 		constexpr uint32_t MaxBlobSubmeshes = 64u * 1024u;
+		// A charset is Ascii or Latin1 (04-AssetSystem.md section 4.4.1), so a
+		// real font has well under 256 glyphs; the ceiling only stops a corrupt
+		// header from asking for an absurd allocation.
+		constexpr uint32_t MaxBlobGlyphs = 1u << 20;
+		constexpr uint32_t MaxBlobKerningPairs = 4u * 1024u * 1024u;
+		// AtlasMaxSize tops out at 4096 (section 4.4.1).
+		constexpr uint64_t MaxBlobAtlasBytes = 4096ull * 4096ull;
 
 		// The 16-byte common header (04 section 4.6.2).
 		void WriteHeader(BinaryStreamWriter& writer, const char (&magic)[4], AssetType type)
@@ -485,6 +494,38 @@ namespace Basalt
 				}
 				return writer.GetBuffer();
 			}
+			case AssetType::Font:
+			{
+				const auto& font = static_cast<const Font&>(asset);
+				// Section 4.6.2's EFNT: the metrics, the two tables and then the
+				// atlas itself.
+				WriteHeader(writer, BlobMagicFont, AssetType::Font);
+				writer.Write<float>(font.GetGlyphPixelSize());
+				writer.Write<float>(font.GetSdfSpread());
+				writer.Write<float>(font.GetLineHeight());
+				writer.Write<float>(font.GetAscent());
+				writer.Write<float>(font.GetDescent());
+				writer.Write<uint32_t>(font.GetAtlasWidth());
+				writer.Write<uint32_t>(font.GetAtlasHeight());
+				writer.Write<uint32_t>(static_cast<uint32_t>(font.GetGlyphs().size()));
+				writer.Write<uint32_t>(static_cast<uint32_t>(font.GetKerning().size()));
+				for (const auto& [codepoint, glyph] : font.GetGlyphs())
+				{
+					writer.Write<uint32_t>(codepoint);
+					writer.WriteVec4(glyph.AtlasUV);
+					writer.WriteVec2(glyph.Size);
+					writer.WriteVec2(glyph.Bearing);
+					writer.Write<float>(glyph.Advance);
+				}
+				for (const auto& [key, amount] : font.GetKerning())
+				{
+					writer.Write<uint32_t>(static_cast<uint32_t>(key >> 32));
+					writer.Write<uint32_t>(static_cast<uint32_t>(key & 0xFFFFFFFFu));
+					writer.Write<float>(amount);
+				}
+				writer.WriteBytes(font.GetAtlasPixels());
+				return writer.GetBuffer();
+			}
 			case AssetType::Mesh:
 			{
 				const auto& mesh = static_cast<const Mesh&>(asset);
@@ -526,10 +567,10 @@ namespace Basalt
 				return writer.GetBuffer();
 			}
 			default:
-				// NOTE (M4.6): the EnvironmentMap blob carries GPU pixel data
-				// this build cannot read back yet, and NOTE (M4.9) the font
-				// atlas likewise. Their codecs land with the importers that
-				// produce them, so nothing can cook a blob it cannot describe.
+				// NOTE (M6.6): the EnvironmentMap blob carries GPU pixel data
+				// this build cannot read back yet. Its codec lands with the
+				// environment-map importer that produces it, so nothing can cook
+				// a blob it cannot describe.
 				return MakeError(
 					ErrorCode::UnsupportedFormat, "'{}' blobs arrive with their importer", AssetTypeToString(asset.GetAssetType()));
 		}
@@ -716,6 +757,83 @@ namespace Basalt
 				// with a device.
 				(void)device;
 				Ref<Asset> result = texture;
+				return result;
+			}
+			case AssetType::Font:
+			{
+				// Section 4.6.2's EFNT. Every count is checked against what is
+				// left in the blob before a single glyph is read.
+				const Result<void> header = ReadHeader(reader, BlobMagicFont, type);
+				if (header.IsError())
+					return MakeError(
+						ErrorCode::CorruptAsset, "font blob for {}: {}", AssetHandleToString(handle), header.GetError().Message);
+
+				const float glyphPixelSize = reader.Read<float>();
+				const float sdfSpread = reader.Read<float>();
+				const float lineHeight = reader.Read<float>();
+				const float ascent = reader.Read<float>();
+				const float descent = reader.Read<float>();
+				const uint32_t atlasWidth = reader.Read<uint32_t>();
+				const uint32_t atlasHeight = reader.Read<uint32_t>();
+				const uint32_t glyphCount = reader.Read<uint32_t>();
+				const uint32_t kerningCount = reader.Read<uint32_t>();
+				if (!reader.IsOk())
+					return MakeError(ErrorCode::CorruptAsset, "font blob for {}: its header is truncated", AssetHandleToString(handle));
+				if (atlasWidth == 0 || atlasHeight == 0 || glyphCount > MaxBlobGlyphs || kerningCount > MaxBlobKerningPairs)
+					return MakeError(ErrorCode::CorruptAsset, "font blob for {}: {}x{} with {} glyphs and {} kerning pairs",
+						AssetHandleToString(handle), atlasWidth, atlasHeight, glyphCount, kerningCount);
+
+				const uint64_t glyphBytes = static_cast<uint64_t>(glyphCount) * 40u;
+				const uint64_t kerningBytes = static_cast<uint64_t>(kerningCount) * 12u;
+				const uint64_t atlasBytes = static_cast<uint64_t>(atlasWidth) * atlasHeight;
+				const uint64_t limit =
+					MaxBlobAtlasBytes + static_cast<uint64_t>(MaxBlobGlyphs) * 40u + static_cast<uint64_t>(MaxBlobKerningPairs) * 12u;
+				if (glyphBytes + kerningBytes + atlasBytes > limit)
+					return MakeError(
+						ErrorCode::CorruptAsset, "font blob for {} claims more data than a font can hold", AssetHandleToString(handle));
+
+				auto font = CreateRef<Font>();
+				font->SetHandle(handle);
+				font->SetMetrics(glyphPixelSize, sdfSpread, lineHeight, ascent, descent);
+
+				std::map<uint32_t, Glyph> glyphs;
+				for (uint32_t index = 0; index < glyphCount; ++index)
+				{
+					Glyph glyph;
+					glyph.Codepoint = reader.Read<uint32_t>();
+					glyph.AtlasUV = reader.ReadVec4();
+					glyph.Size = reader.ReadVec2();
+					glyph.Bearing = reader.ReadVec2();
+					glyph.Advance = reader.Read<float>();
+					if (!reader.IsOk())
+						return MakeError(
+							ErrorCode::CorruptAsset, "font blob for {}: glyph {} runs past the end", AssetHandleToString(handle), index);
+					glyphs.emplace(glyph.Codepoint, glyph);
+				}
+
+				std::map<uint64_t, float> kerning;
+				for (uint32_t index = 0; index < kerningCount; ++index)
+				{
+					const uint32_t left = reader.Read<uint32_t>();
+					const uint32_t right = reader.Read<uint32_t>();
+					const float amount = reader.Read<float>();
+					if (!reader.IsOk())
+						return MakeError(ErrorCode::CorruptAsset, "font blob for {}: kerning pair {} runs past the end",
+							AssetHandleToString(handle), index);
+					kerning.emplace(static_cast<uint64_t>(left) << 32 | right, amount);
+				}
+				font->SetGlyphs(std::move(glyphs), std::move(kerning));
+
+				if (atlasBytes > reader.GetRemaining())
+					return MakeError(ErrorCode::CorruptAsset, "font blob for {}: its atlas runs past the end", AssetHandleToString(handle));
+				font->SetAtlasPixels(atlasWidth, atlasHeight, reader.ReadBytes(static_cast<size_t>(atlasBytes)));
+				if (!reader.IsAtEnd())
+					return MakeError(ErrorCode::CorruptAsset, "font blob for {} has trailing bytes", AssetHandleToString(handle));
+
+				// NOTE (M5.1): as for Texture2D, the atlas upload waits for the
+				// upload context, so GetAtlas() stays null.
+				(void)device;
+				Ref<Asset> result = font;
 				return result;
 			}
 			case AssetType::Mesh:

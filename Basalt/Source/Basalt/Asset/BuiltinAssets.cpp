@@ -212,7 +212,7 @@ namespace Basalt
 					AssetFlags::Builtin | AssetFlags::Error);
 			}
 
-			// The default environment map. NOTE (M4.6): the environment-map
+			// The default environment map. NOTE (M6.6): the environment-map
 			// importer decodes Basalt/Resources/HDRIs/DefaultSky.hdr into the
 			// cube maps and SH9 and sets the sizes from its settings; until then
 			// the sizes are the 1K radiance and 256 prefiltered that the mip
@@ -227,8 +227,11 @@ namespace Basalt
 					AssetFlags::Builtin);
 			}
 
-			// NOTE (M4.9): the font importer builds the SDF atlas and the glyph
-			// and kerning tables from Basalt/Resources/Fonts/Inter-Regular.ttf.
+			// NOTE (M14.4): the built-in font's atlas and its glyph and kerning
+			// tables come from the cooked blob of
+			// Basalt/Resources/Fonts/Inter-Regular.ttf, which
+			// Editor/AssetPipeline/FontImporter.cpp produces; until then this is
+			// the empty font of section 4.8's error asset.
 			{
 				Ref<Font> font = CreateRef<Font>();
 				errorAssets[AssetType::Font] = font;

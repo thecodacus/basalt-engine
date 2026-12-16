@@ -96,7 +96,7 @@ This chapter is the build contract. A developer who follows it exactly gets a tr
 │   │   ├── HDRI/              # 1K HDRIs, Constant_Grey_64.hdr, SOURCES.md
 │   │   ├── Textures/          # generated PNGs
 │   │   ├── Audio/             # generated WAV/OGG/MP3/FLAC
-│   │   ├── Fonts/             # TestFont.ttf
+│   │   ├── Fonts/             # TestFont.ttf, LICENSE.txt
 │   │   ├── Scenes/Valid/      # serializer fixtures
 │   │   ├── Scenes/Migrations/V1/ # migration fixtures
 │   │   ├── Fuzz/Scenes/       # 200-file scene corpus

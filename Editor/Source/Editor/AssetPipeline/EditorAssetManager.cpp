@@ -7,6 +7,7 @@
 #include "Basalt/Core/ThreadPool.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
+#include "FontImporter.h"
 #include "GltfImporter.h"
 #include "MaterialImporter.h"
 #include "ScriptImporter.h"
@@ -72,12 +73,13 @@ namespace Basalt::Editor
 		}
 
 		// Step 2: the importers. One instance per asset type (section 4.4).
-		// NOTE (M4.9): the audio, font and environment-map importers join this
-		// list with their milestones.
+		// NOTE (M4.10): the audio and environment-map importers join this list
+		// with their milestones.
 		RegisterImporter(CreateScope<TextureImporter>());
 		RegisterImporter(CreateScope<GltfImporter>());
 		RegisterImporter(CreateScope<MaterialImporter>());
 		RegisterImporter(CreateScope<ScriptImporter>());
+		RegisterImporter(CreateScope<FontImporter>());
 
 		// Step 3.
 		Refresh();
