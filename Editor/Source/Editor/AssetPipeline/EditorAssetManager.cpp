@@ -1,5 +1,6 @@
 #include "EditorAssetManager.h"
 
+#include "AudioClipImporter.h"
 #include "Basalt/Asset/AssetSerializer.h"
 #include "Basalt/Asset/BuiltinAssets.h"
 #include "Basalt/Core/Assert.h"
@@ -73,13 +74,14 @@ namespace Basalt::Editor
 		}
 
 		// Step 2: the importers. One instance per asset type (section 4.4).
-		// NOTE (M4.10): the audio and environment-map importers join this list
-		// with their milestones.
+		// NOTE (M6.1): the environment-map importer joins this list with its
+		// milestone.
 		RegisterImporter(CreateScope<TextureImporter>());
 		RegisterImporter(CreateScope<GltfImporter>());
 		RegisterImporter(CreateScope<MaterialImporter>());
 		RegisterImporter(CreateScope<ScriptImporter>());
 		RegisterImporter(CreateScope<FontImporter>());
+		RegisterImporter(CreateScope<AudioClipImporter>());
 
 		// Step 3.
 		Refresh();

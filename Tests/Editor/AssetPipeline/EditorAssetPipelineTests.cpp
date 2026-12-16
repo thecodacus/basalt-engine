@@ -3,9 +3,10 @@
 // a `.meta` for a new source file, keeping a handle across a rename and
 // reporting an orphaned `.meta`; M4.4 the derived-data cache and M4.5 the texture
 // importer and its mip chain, M4.7 the material document and the in-place reload,
-// M4.8 the script importer and M4.9 the font importer. The remaining importer
-// rows (audio, environment maps) arrive with their importers.
+// M4.8 the script importer, M4.9 the font importer and M4.10 the audio clip
+// importer. The environment-map row arrives with its importer.
 
+#include "Basalt/Asset/AudioClip.h"
 #include "Basalt/Asset/Font.h"
 #include "Basalt/Asset/Material.h"
 #include "Basalt/Asset/Mesh.h"
@@ -1036,6 +1037,124 @@ namespace Basalt::Testing
 			}
 			const Ref<Font> stillGood = assets.GetAsset<Font>(handle);
 			CHECK_MESSAGE(stillGood != nullptr, "the failed import took the good font with it");
+
+			fixture.Stop();
+		}
+
+		// Section 4.4.6 and the row of section 13.3.1 that names it: an encoded
+		// file becomes metadata, the samples stay in the file, and a file that is
+		// not audio fails the import.
+		TEST_CASE("Asset: audio import records metadata")
+		{
+			HeadlessEditorFixture fixture;
+			fixture.Start(AssetTestOptions());
+			EditorAssetManager& assets = fixture.GetAssets();
+
+			// The four containers of one signal, the ten-second noise clip and a
+			// file that is not audio at all.
+			static const std::vector<std::string> Clips = { "Sine440_1s.wav", "Sine440_1s.ogg", "Sine440_1s.mp3", "Sine440_1s.flac",
+				"Noise_10s.ogg" };
+			size_t copied = 0;
+			for (const std::string& name : Clips)
+			{
+				const std::filesystem::path source = TestDataFile("Audio/" + name);
+				const std::filesystem::path target = assets.GetAssetsDirectory() / "Audio" / FileSystem::FromUtf8(name);
+				const Result<void> result = FileSystem::Copy(source, target, false);
+				REQUIRE_MESSAGE(result.IsOk(),
+					"the test clip " << name << " could not be copied from " << FileSystem::ToUtf8(source) << " to "
+									 << FileSystem::ToUtf8(target) << ": " << result.GetError().Message);
+				++copied;
+			}
+			// A file with an audio extension and no audio in it.
+			const std::filesystem::path broken = assets.GetAssetsDirectory() / "Audio" / FileSystem::FromUtf8("Broken.wav");
+			const std::vector<uint8_t> junk(4096, 0x00);
+			const Result<void> wroteJunk = FileSystem::WriteBytes(broken, junk);
+			REQUIRE_MESSAGE(wroteJunk.IsOk(), "the broken clip could not be written");
+
+			// The broken clip is scanned with the rest, so its Error is expected
+			// before the first Refresh rather than before a second one.
+			fixture.ExpectLogError("Asset", "Import failed for 'Audio/Broken.wav'", 1);
+			const AssetRefreshResult refresh = assets.Refresh();
+			CHECK_MESSAGE(refresh.Added.size() == copied + 1, "the scan registered " << refresh.Added.size() << " files, expected 6");
+
+			std::string stillWaiting;
+			const bool imported = WaitForImports(fixture, assets, "Audio", std::chrono::seconds(30), stillWaiting);
+			CHECK_MESSAGE(imported, "the clips were not imported: " << stillWaiting);
+
+			// Section 13.3.1's row: 1.0 s within a millisecond, mono, 48 kHz, in
+			// every container. miniaudio trims the encoder delay, so the measured
+			// length is the logical one and not the padded one.
+			for (const std::string& name : Clips)
+			{
+				if (name == "Noise_10s.ogg") continue;
+				const std::string path = "Audio/" + name;
+				const AssetHandle handle = assets.FindAssetByPath(path);
+				if (!handle.IsValid())
+				{
+					CHECK_MESSAGE(false, "the scan did not register " << path);
+					continue;
+				}
+				const Ref<AudioClip> clip = assets.GetAsset<AudioClip>(handle);
+				if (clip == nullptr)
+				{
+					CHECK_MESSAGE(false, path << " imported to nothing");
+					continue;
+				}
+				CHECK_MESSAGE(std::fabs(clip->GetDuration() - 1.0f) < 0.001f, path << " is " << clip->GetDuration() << " seconds");
+				CHECK_MESSAGE(clip->GetChannels() == 1, path << " has " << clip->GetChannels() << " channels");
+				CHECK_MESSAGE(clip->GetSampleRate() == 48000, path << " runs at " << clip->GetSampleRate() << " Hz");
+				// Section 4.4.1's AudioClip row: the clip points at its own file
+				// through the VFS, and a second-long clip is decompressed.
+				const std::string expectedVfs = "assets://" + path;
+				CHECK_MESSAGE(clip->GetVfsPath() == expectedVfs, "the clip points at " << clip->GetVfsPath());
+				const bool decompressed = clip->GetMode() == AudioClip::LoadMode::Decompress;
+				CHECK_MESSAGE(decompressed, path << " streams although it is a second long");
+			}
+
+			// The same clip past the ten-second threshold, so Auto resolves to a
+			// stream (section 4.4.6 step 4).
+			const AssetHandle noise = assets.FindAssetByPath("Audio/Noise_10s.ogg");
+			CHECK_MESSAGE(noise.IsValid(), "the scan did not register the noise clip");
+			const Ref<AudioClip> longClip = assets.GetAsset<AudioClip>(noise);
+			REQUIRE_MESSAGE(longClip != nullptr, "the noise clip imported to nothing");
+			CHECK_MESSAGE(
+				std::fabs(longClip->GetDuration() - 10.0f) < 0.005f, "the noise clip is " << longClip->GetDuration() << " seconds");
+			const bool streaming = longClip->GetMode() == AudioClip::LoadMode::Stream;
+			CHECK_MESSAGE(streaming, "a 10 s clip does not stream");
+
+			// Section 4.4.6's last line: the blob is a few numbers, so the import
+			// writes no derived-data entry.
+			const std::filesystem::path cache = fixture.GetProjectDirectory() / "Cache" / "DerivedData";
+			size_t entries = 0;
+			if (std::filesystem::exists(cache))
+			{
+				for (const auto& entry : std::filesystem::recursive_directory_iterator(cache))
+				{
+					if (entry.is_regular_file()) ++entries;
+				}
+			}
+			CHECK_MESSAGE(entries == 0, "an audio import wrote " << entries << " derived-data entries");
+
+			// A file with an audio extension and no audio in it: step 1's failure,
+			// the one Error that names the file, and the entry Failed.
+			AssetHandle failedClip = AssetHandle(0);
+			WaitUntil(
+				std::chrono::seconds(30),
+				[&]
+				{
+					failedClip = assets.FindAssetByPath("Audio/Broken.wav");
+					const AssetMetadata* pending = failedClip.IsValid() ? assets.GetMetadata(failedClip) : nullptr;
+					return pending != nullptr && pending->State == AssetState::Failed;
+				},
+				fixture);
+			const AssetMetadata* failedMetadata = failedClip.IsValid() ? assets.GetMetadata(failedClip) : nullptr;
+			const bool failed = failedMetadata != nullptr && failedMetadata->State == AssetState::Failed;
+			CHECK_MESSAGE(failed, "a file with no audio in it imported as a clip");
+			if (failedMetadata != nullptr)
+			{
+				const bool named = failedMetadata->LastError.find("Cannot decode audio file") != std::string::npos;
+				CHECK_MESSAGE(named, "the failure does not say the file cannot be decoded: " << failedMetadata->LastError);
+			}
 
 			fixture.Stop();
 		}

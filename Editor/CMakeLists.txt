@@ -4,6 +4,7 @@
 
 add_library(BasaltEditorLib STATIC
 	Source/Editor/AssetPipeline/AssetMetaFile.cpp
+	Source/Editor/AssetPipeline/AudioClipImporter.cpp
 	Source/Editor/AssetPipeline/DerivedDataCache.cpp
 	Source/Editor/AssetPipeline/EditorAssetManager.cpp
 	Source/Editor/AssetPipeline/FontImporter.cpp

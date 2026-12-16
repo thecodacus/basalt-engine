@@ -673,7 +673,7 @@ These are JSON files authored by the editor, agents or humans.
 
 ### 4.4.6 Audio importer (`AudioClipImporter`, version 1)
 
-- Opens the file with `ma_decoder_init_vfs` through the engine VFS bridge (08 §8.2), with the format detected from the content. Supported: WAV (PCM 8/16/24/32-bit and float), FLAC, MP3, Ogg Vorbis (`stb_vorbis`).
+- Opens the file with `ma_decoder_init_vfs` through the engine VFS bridge (08 §8.2), with the format detected from the content. Supported: WAV (PCM 8/16/24/32-bit and float), FLAC, MP3, Ogg Vorbis (`stb_vorbis`). NOTE (M13.1): the bridge belongs to the audio engine, so until then `Basalt::ProbeAudioFile` ([08-Audio.md §8.3.1](08-Audio.md)) opens the file with `ma_decoder_init_file` and runs the same three checks; the messages below are identical either way.
 - Reads channels, sample rate and length (`ma_decoder_get_length_in_pcm_frames`). Duration = frames / sample rate.
 - Fails with `"Cannot decode audio file '<path>': <ma_result description>"` if:
   - initialisation fails;
