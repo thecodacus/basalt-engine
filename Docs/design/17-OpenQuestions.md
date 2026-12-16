@@ -172,6 +172,12 @@ Every third-party **name** in the spec was checked against the library source at
 - **Decide by:** M2 (shader path, NVRHI), M1 (gamepad).
 - **Affects:** 03, 06.
 
+### Q28 — cgltf reads the legacy `"index"` key in a texture view
+- **Default:** accept it, and note the gap. cgltf v1.15's `cgltf_parse_json_texture_view` reads only the legacy `"index"` key of a texture view, not the `"texture"` key the glTF 2.0 schema defines, so a `.glb` that uses `"texture"` loses its textures silently instead of failing. The vendored file is not patched: the fix belongs upstream, and [02-RepoAndBuild.md §2.3](02-RepoAndBuild.md) forbids a local fork of a third-party library without one.
+- **Workaround until the pin moves:** none in the importer — a texture view cgltf reports as null is treated as absent, which is what the file asked for in the legacy spelling.
+- **Decide by:** the next cgltf upgrade, or M16.1 if a real-world asset in the sample set hits it.
+- **Affects:** [04-AssetSystem.md §4.4.4](04-AssetSystem.md).
+
 ## 17.2 Summary of the owner's decisions
 
 These are the items marked **(user's call)**:

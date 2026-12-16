@@ -94,11 +94,21 @@ namespace Basalt
 			RecomputeBounds();
 		}
 
+		// The union of the submesh bounds, and the zero AABB for an empty mesh.
+		// The first submesh seeds it: starting from zero would pull the union
+		// towards the origin, which is wrong for a mesh that never crosses it.
 		void RecomputeBounds()
 		{
-			m_Bounds = AABB{};
-			for (const Submesh& submesh : m_Submeshes)
+			if (m_Submeshes.empty())
 			{
+				m_Bounds = AABB{};
+				return;
+			}
+			m_Bounds.Min = m_Submeshes.front().LocalBounds.Min;
+			m_Bounds.Max = m_Submeshes.front().LocalBounds.Max;
+			for (size_t index = 1; index < m_Submeshes.size(); ++index)
+			{
+				const Submesh& submesh = m_Submeshes[index];
 				m_Bounds.Min = glm::min(m_Bounds.Min, submesh.LocalBounds.Min);
 				m_Bounds.Max = glm::max(m_Bounds.Max, submesh.LocalBounds.Max);
 			}

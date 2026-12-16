@@ -3,4 +3,7 @@ Upstream: https://github.com/mmikk/MikkTSpace
 Tag: HEAD
 Commit: 3e895b49d05ea07e4c2133156cfa94369e19e409
 Files: mikktspace.c, mikktspace.h
-Local modifications: none
+Local modifications: QuickSort and QuickSortEdges' rotate-left by (uSeed & 31) now skips the
+  shift when the count is 0, because shifting a 32-bit value by 32 is undefined
+  and the sanitiser build stops on it (UBSan, mikktspace.c). The sequence of
+  values is unchanged. Upstreamable; see Docs/ThirdParty.md.

@@ -206,6 +206,19 @@ namespace Basalt::Editor
 			BS_CORE_WARN_TAG("Asset", "Could not write '{}': {}", target, written.GetError().Message);
 			return written;
 		}
+		// A re-import of the same source and settings rewrites the same key, so
+		// the entry it replaces goes first: the rename itself stays atomic.
+		Result<void> replaced = FileSystem::Remove(entryPath);
+		if (!replaced.IsOk())
+		{
+			BS_CORE_WARN_TAG("Asset", "Could not replace the derived-data entry '{}': {}", target, replaced.GetError().Message);
+			const Result<void> discarded = FileSystem::Remove(temporary);
+			if (!discarded.IsOk())
+			{
+				// Nothing else to do: the temporary file is ignored by reads.
+			}
+			return replaced;
+		}
 		Result<void> moved = FileSystem::Move(temporary, entryPath);
 		if (!moved.IsOk())
 		{

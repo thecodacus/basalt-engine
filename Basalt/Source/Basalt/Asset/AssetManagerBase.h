@@ -131,6 +131,12 @@ namespace Basalt
 
 		void SetState(AssetHandle handle, AssetState state, std::string lastError = {});
 
+		// Cache an object for a handle whose metadata keeps a container type.
+		// Section 4.2.1: a Model is a container with no runtime class of its own,
+		// so its handle resolves to its Prefab sub-asset while the metadata stays
+		// a Model. Unlike RegisterAsset this does not rewrite the metadata's type.
+		void RegisterContainerAsset(AssetHandle handle, Ref<Asset> object);
+
 		// Give an error asset to a type, for BuiltinAssets::Register.
 		void SetErrorAsset(AssetType type, Ref<Asset> asset);
 

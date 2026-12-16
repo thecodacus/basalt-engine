@@ -260,6 +260,57 @@ TEST_SUITE("Unit")
 		}
 	}
 
+	TEST_CASE("Asset: mesh bounds are the union of the submeshes")
+	{
+		// Section 4.2.2: Bounds is the union of the submesh bounds. A union that
+		// started from the zero AABB would drag every mesh that never crosses the
+		// origin towards it.
+		auto mesh = Basalt::CreateRef<Basalt::Mesh>();
+
+		mesh->SetData({}, {}, {}, {}, {});
+		const bool emptyIsZero = mesh->GetBounds().Min.x == 0.0f && mesh->GetBounds().Max.x == 0.0f;
+		CHECK_MESSAGE(emptyIsZero, "an empty mesh has the zero AABB");
+
+		const std::vector<glm::vec3> positions{
+			{ -4.0f, -3.0f, -2.0f },
+            { -1.0f, -1.0f, -1.0f }
+		};
+		const std::vector<glm::vec3> other{
+			{ -8.0f, 0.5f, -0.25f }
+		};
+
+		std::vector<glm::vec3> all = positions;
+		all.insert(all.end(), other.begin(), other.end());
+
+		Basalt::Submesh first;
+		first.IndexOffset = 0;
+		first.IndexCount = 3;
+		first.VertexCount = 2;
+		first.LocalBounds.Min = glm::vec3(-4.0f, -3.0f, -2.0f);
+		first.LocalBounds.Max = glm::vec3(-1.0f, -1.0f, -1.0f);
+		first.Name = "Away_0";
+
+		Basalt::Submesh second;
+		second.IndexOffset = 3;
+		second.IndexCount = 3;
+		second.VertexOffset = 2;
+		second.VertexCount = 1;
+		second.LocalBounds.Min = glm::vec3(-8.0f, 0.5f, -0.25f);
+		second.LocalBounds.Max = glm::vec3(-8.0f, 0.5f, -0.25f);
+		second.Name = "Away_1";
+
+		mesh->SetData(all, {}, { 0, 1, 2 }, { first, second }, {});
+		const Basalt::AABB& bounds = mesh->GetBounds();
+		CHECK_MESSAGE(glm::all(glm::equal(bounds.Min, glm::vec3(-8.0f, -3.0f, -2.0f))), "the union's minimum is wrong");
+		CHECK_MESSAGE(glm::all(glm::equal(bounds.Max, glm::vec3(-1.0f, 0.5f, -0.25f))), "the union's maximum is wrong");
+
+		// The single submesh keeps its own bounds.
+		mesh->SetData(all, {}, { 0, 1, 2 }, { first }, {});
+		const bool singleMatches = glm::all(glm::equal(mesh->GetBounds().Min, first.LocalBounds.Min)) &&
+			glm::all(glm::equal(mesh->GetBounds().Max, first.LocalBounds.Max));
+		CHECK_MESSAGE(singleMatches, "one submesh gives its own bounds");
+	}
+
 	TEST_CASE("Asset: runtime manager loads from pak")
 	{
 		Basalt::Testing::TestEnvironment env;

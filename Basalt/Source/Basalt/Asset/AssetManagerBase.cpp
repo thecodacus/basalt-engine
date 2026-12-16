@@ -11,6 +11,18 @@
 
 namespace Basalt
 {
+	namespace
+	{
+		// Section 4.2.1: `Model` is a container with no runtime class, so
+		// `GetAsset` on a model handle returns its `Prefab` sub-asset. A Prefab
+		// object therefore answers a Model expectation and nothing else does.
+		bool TypesCompatible(AssetType expected, AssetType actual)
+		{
+			if (expected == actual) return true;
+			return expected == AssetType::Model && actual == AssetType::Prefab;
+		}
+	} // namespace
+
 	Ref<Asset> AssetManagerBase::GetAsset(AssetHandle handle)
 	{
 		if (!handle.IsValid())
@@ -36,7 +48,7 @@ namespace Basalt
 	{
 		if (const auto cached = m_Cache.find(handle); cached != m_Cache.end())
 		{
-			if (cached->second->GetAssetType() == expected)
+			if (TypesCompatible(expected, cached->second->GetAssetType()))
 			{
 				return cached->second;
 			}
@@ -70,7 +82,7 @@ namespace Basalt
 			Ref<Asset> object = LoadAssetObject(handle);
 			if (object)
 			{
-				if (object->GetAssetType() != expected)
+				if (!TypesCompatible(expected, object->GetAssetType()))
 				{
 					BS_CORE_ERROR_TAG("Asset", "Loaded asset {} as a {}, not a {}", AssetHandleToString(handle),
 						AssetTypeToString(object->GetAssetType()), AssetTypeToString(expected));
@@ -212,6 +224,17 @@ namespace Basalt
 		{
 			m_PathIndex[entry.Path] = entry.Handle;
 		}
+	}
+
+	void AssetManagerBase::RegisterContainerAsset(AssetHandle handle, Ref<Asset> object)
+	{
+		BS_CORE_ASSERT(object != nullptr, "RegisterContainerAsset needs an object");
+		BS_CORE_ASSERT(m_Metadata.contains(handle), "RegisterContainerAsset needs a registered handle");
+		object->SetHandle(handle);
+		AssetMetadata& entry = m_Metadata[handle];
+		entry.State = AssetState::Loaded;
+		entry.LastError.clear();
+		m_Cache[handle] = std::move(object);
 	}
 
 	void AssetManagerBase::UnloadAsset(AssetHandle handle)

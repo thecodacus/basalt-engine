@@ -454,7 +454,7 @@ The repository file `.gitattributes` has these entries, with the catch-all line 
 | `*.bsproj`, `*.scene`, `*.prefab`, `*.mat`, `*.meta`, `*.lua`, `*.hlsl`, `*.hlsli` | `text eol=lf` |
 | `*.png`, `*.jpg`, `*.jpeg`, `*.tga`, `*.bmp`, `*.hdr`, `*.exr`, `*.glb`, `*.bin`, `*.wav`, `*.ogg`, `*.mp3`, `*.flac`, `*.ttf`, `*.otf`, `*.ico`, `*.icns`, `*.pak`, `*.spv` | `binary` |
 
-**No Git LFS in 1.0.** The largest committed files are the 1K test HDRIs and the glTF samples, each under 5 MB. The code-review checklist rejects any newly committed file over 5 MB ([15-AgentsAndSkills.md](15-AgentsAndSkills.md), skill `code-review`).
+**No Git LFS in 1.0.** The largest committed files are the 1K test HDRIs and the glTF samples. The code-review checklist rejects any newly committed file over 5 MB ([15-AgentsAndSkills.md](15-AgentsAndSkills.md), skill `code-review`), with **one documented exception**: `Tests/Data/glTF/MetalRoughSpheres/MetalRoughSpheres.glb` (11.2 MB). It is the heaviest of the seven sample models of [13-Testing.md §13.3.1](13-Testing.md), it has no smaller equivalent that exercises the same 1.5 M-index path, and fetching it at test time would make the suite depend on the network. No other file may exceed 5 MB, and the exception is re-checked whenever the sample set changes.
 
 ### 14.6.5 `.gitignore`
 

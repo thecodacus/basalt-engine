@@ -7,6 +7,7 @@
 #include "Basalt/Core/ThreadPool.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
+#include "GltfImporter.h"
 #include "TextureImporter.h"
 
 #include <algorithm>
@@ -69,9 +70,10 @@ namespace Basalt::Editor
 		}
 
 		// Step 2: the importers. One instance per asset type (section 4.4).
-		// NOTE (M4.6): the glTF, audio, font, script and environment-map
-		// importers join this list with their milestones.
+		// NOTE (M4.7): the audio, font, script and environment-map importers
+		// join this list with their milestones.
 		RegisterImporter(CreateScope<TextureImporter>());
+		RegisterImporter(CreateScope<GltfImporter>());
 
 		// Step 3.
 		Refresh();
@@ -248,10 +250,13 @@ namespace Basalt::Editor
 		{
 			// An asset type with no importer registered is simply not
 			// importable; asking for it would only log an error every frame.
-			// NOTE (M4.6): the scene, model, audio, font and script importers
-			// fill in the rest of the types.
+			// NOTE (M4.7): the scene, audio, font and script importers fill in
+			// the rest of the types.
 			if (metadata.State != AssetState::NotLoaded) continue;
 			if (FindImporter(metadata.Type) == nullptr) continue;
+			// A sub-asset has no source file of its own: its blob comes from its
+			// parent's import (section 4.2), so it is never imported itself.
+			if (metadata.Parent.IsValid()) continue;
 			pending.emplace_back(handle);
 		}
 		for (const AssetHandle handle : pending)
@@ -376,6 +381,46 @@ namespace Basalt::Editor
 			}
 		}
 
+		// Section 4.2.1: a Model is a container with no runtime class. Its blob
+		// is the manifest of section 4.6.2, its sub-assets are the real assets,
+		// and GetAsset on the handle resolves through the Prefab sub-asset.
+		if (job->Type == AssetType::Model)
+		{
+			RegisterSubAssets(job->Handle, result.SubAssets, importer != nullptr ? importer->GetVersion() : 0);
+
+			// The object the model's own handle resolves to is its Prefab
+			// sub-asset, so it is decoded once here and cached; the metadata
+			// keeps the Model type and only its state changes.
+			const ImportedSubAsset* prefab = nullptr;
+			for (const ImportedSubAsset& subAsset : result.SubAssets)
+			{
+				if (subAsset.Type == AssetType::Prefab)
+				{
+					prefab = &subAsset;
+					break;
+				}
+			}
+			if (prefab == nullptr)
+			{
+				const std::string message = "the model import produced no prefab";
+				SetState(job->Handle, AssetState::Failed, message);
+				BS_CORE_ERROR_TAG("Asset", "Import failed for '{}': {}", path, message);
+				job->Finished = true;
+				return;
+			}
+			Result<Ref<Asset>> object = AssetSerializer::Deserialize(AssetType::Prefab, job->Handle, prefab->Blob, m_Device);
+			if (!object.IsOk())
+			{
+				SetState(job->Handle, AssetState::Failed, object.GetError().Message);
+				BS_CORE_ERROR_TAG("Asset", "Import failed for '{}': {}", path, object.GetError().Message);
+				job->Finished = true;
+				return;
+			}
+			RegisterContainerAsset(job->Handle, std::move(object).GetValue());
+			job->Finished = true;
+			return;
+		}
+
 		Result<Ref<Asset>> object = AssetSerializer::Deserialize(job->Type, job->Handle, blob, m_Device);
 		if (!object.IsOk())
 		{
@@ -393,11 +438,62 @@ namespace Basalt::Editor
 		metadata.Type = job->Type;
 		metadata.State = AssetState::Loaded;
 		metadata.LastError.clear();
-		// NOTE (M4.6): the sub-asset keys of a model are written into the `.meta`
-		// here, and NOTE (M4.11) a hot reload replaces the object in place
-		// instead of registering a new one.
+		// NOTE (M4.11): a hot reload replaces the object in place instead of
+		// registering a new one.
 		RegisterAsset(std::move(object).GetValue(), metadata);
 		job->Finished = true;
+	}
+
+	// Section 4.4.4's last paragraph and section 4.1.1's SubAssets: the keys the
+	// import produced become the `.meta`'s sub-asset map, and every key keeps
+	// the handle it had before when the `.meta` already recorded it.
+	void EditorAssetManager::RegisterSubAssets(AssetHandle parent, std::span<const ImportedSubAsset> subAssets, uint32_t importerVersion)
+	{
+		const AssetMetadata* metadata = GetMetadata(parent);
+		const std::string parentPath = metadata != nullptr ? metadata->Path : std::string{};
+
+		std::map<std::string, AssetHandle> keys;
+		for (const ImportedSubAsset& subAsset : subAssets)
+		{
+			keys[subAsset.Key] = subAsset.Handle;
+
+			AssetMetadata subMetadata;
+			subMetadata.Handle = subAsset.Handle;
+			subMetadata.Path = parentPath + "#" + subAsset.Key;
+			subMetadata.Parent = parent;
+			subMetadata.SubAssetKey = subAsset.Key;
+			subMetadata.Type = subAsset.Type;
+			subMetadata.State = AssetState::NotLoaded;
+			RegisterMetadata(std::move(subMetadata));
+		}
+
+		const std::filesystem::path metaPath = MetaPathFor(m_AssetsDirectory / FileSystem::FromUtf8(parentPath));
+		AssetMetaFile meta;
+		if (const Result<AssetMetaFile> onDisk = AssetMetaFile::ReadFile(metaPath); onDisk.IsOk())
+		{
+			meta = onDisk.GetValue();
+			// A key the last import produced and this one does not is dropped:
+			// its handle becomes unknown, so any reference to it resolves to the
+			// error asset.
+			// NOTE (M4.11): the Warn that lists the dependent assets of a dropped
+			// key is filled from the dependency graph, which M4.11 builds.
+			std::string dropped;
+			for (const auto& [key, handle] : meta.SubAssets)
+			{
+				if (keys.contains(key)) continue;
+				if (!dropped.empty()) dropped += ", ";
+				dropped += key + " (" + AssetHandleToString(handle) + ")";
+			}
+			if (!dropped.empty()) BS_CORE_WARN_TAG("Asset", "'{}' dropped its sub-asset keys {}", parentPath, dropped);
+		}
+		meta.Handle = parent;
+		meta.Type = AssetType::Model;
+		meta.ImporterVersion = importerVersion;
+		meta.SubAssets = std::move(keys);
+		if (const Result<void> written = meta.WriteFile(metaPath); written.IsError())
+		{
+			BS_CORE_ERROR_TAG("Asset", "Could not write '{}': {}", FileSystem::ToUtf8(metaPath), written.GetError().Message);
+		}
 	}
 
 	void EditorAssetManager::ScanAssets(AssetRefreshResult& result)
@@ -691,21 +787,43 @@ namespace Basalt::Editor
 		const AssetMetadata* metadata = GetMetadata(handle);
 		if (metadata == nullptr) return nullptr;
 
-		Importer* importer = FindImporter(metadata->Type);
+		// A sub-asset has no source file of its own: its blob is one entry of
+		// its parent's cache entry, chosen by the key its path carries.
+		const AssetMetadata* owner = metadata;
+		if (metadata->Parent.IsValid())
+		{
+			const AssetMetadata* parent = GetMetadata(metadata->Parent);
+			if (parent == nullptr) return nullptr;
+			owner = parent;
+		}
+		Importer* importer = FindImporter(owner->Type);
 		if (importer == nullptr) return nullptr;
 
-		// The blob of the last import lives in the derived-data cache under the
+		// The blobs of the last import live in the derived-data cache under the
 		// key of the current source and settings (section 4.5).
 		std::vector<DerivedDataBlob> blobs;
-		if (m_DerivedData->Read(ComputeKeyFor(*metadata, importer->GetVersion()), blobs) != DerivedDataReadResult::Hit)
+		if (m_DerivedData->Read(ComputeKeyFor(*owner, importer->GetVersion()), blobs) != DerivedDataReadResult::Hit)
 		{
 			return nullptr;
 		}
 
+		// Section 4.2.1: a Model has no runtime class, so GetAsset on its handle
+		// serves its Prefab sub-asset.
+		AssetType requested = metadata->Type;
+		if (requested == AssetType::Model) requested = AssetType::Prefab;
+
+		std::string key;
+		const std::string::size_type separator = metadata->Path.find('#');
+		if (metadata->Parent.IsValid() && separator != std::string::npos) key = metadata->Path.substr(separator + 1);
+
 		for (const DerivedDataBlob& blob : blobs)
 		{
-			if (!blob.Key.empty()) continue;
-			Result<Ref<Asset>> object = AssetSerializer::Deserialize(metadata->Type, handle, blob.Data, m_Device);
+			// A sub-asset is chosen by the key its path carries. A container's
+			// own handle has no key, so it takes the Prefab blob (section 4.2.1).
+			const bool match =
+				key.empty() ? (metadata->Type == AssetType::Model ? blob.Type == AssetType::Prefab : blob.Key.empty()) : blob.Key == key;
+			if (!match) continue;
+			Result<Ref<Asset>> object = AssetSerializer::Deserialize(requested, handle, blob.Data, m_Device);
 			if (!object.IsOk()) return nullptr;
 			return std::move(object).GetValue();
 		}
@@ -718,12 +836,16 @@ namespace Basalt::Editor
 		return metadata != nullptr ? metadata->Path : std::string("<unknown>");
 	}
 
-	std::map<std::string, AssetHandle> EditorAssetManager::GetSubAssetsOf(AssetHandle) const
+	std::map<std::string, AssetHandle> EditorAssetManager::GetSubAssetsOf(AssetHandle handle) const
 	{
-		// The `.meta` of an asset with no importer of this milestone has no
-		// sub-assets; NOTE (M4.6) the model importer reads its keys from the
-		// `.meta` so a re-import keeps them.
-		return {};
+		const AssetMetadata* metadata = GetMetadata(handle);
+		if (metadata == nullptr || metadata->Path.empty() || metadata->Path.find('#') != std::string::npos) return {};
+
+		// The `.meta` records the keys of the last import, which is what keeps a
+		// re-import's handles stable (section 4.4.4).
+		const Result<AssetMetaFile> meta = AssetMetaFile::ReadFile(MetaPathFor(m_AssetsDirectory / FileSystem::FromUtf8(metadata->Path)));
+		if (meta.IsError()) return {};
+		return meta.GetValue().SubAssets;
 	}
 
 	uint64_t EditorAssetManager::ComputeKeyFor(const AssetMetadata& metadata, uint32_t importerVersion) const

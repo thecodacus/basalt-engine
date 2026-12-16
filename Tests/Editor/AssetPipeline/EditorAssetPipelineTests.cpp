@@ -5,6 +5,9 @@
 // importer and its mip chain. The remaining importer rows (glTF, tangents,
 // hot reload, scripts, fonts, audio) arrive with their importers.
 
+#include "Basalt/Asset/Material.h"
+#include "Basalt/Asset/Mesh.h"
+#include "Basalt/Asset/Prefab.h"
 #include "Basalt/Asset/Texture2D.h"
 #include "Basalt/Core/UUID.h"
 #include "Basalt/FileSystem/FileSystem.h"
@@ -17,6 +20,7 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <map>
 #include <regex>
 #include <string>
 #include <thread>
@@ -63,6 +67,75 @@ namespace Basalt::Testing
 				if (std::regex_search(record.Message, std::regex(messageRegex.data(), std::regex::ECMAScript))) ++count;
 			}
 			return count;
+		}
+
+		// The seven Khronos sample models of 13-Testing.md section 13.3.1 and
+		// the reference values of Tests/Data/glTF/expected.json.
+		const std::vector<std::string> GltfSampleModels = { "Box", "BoxTextured", "DamagedHelmet", "AlphaBlendModeTest",
+			"NormalTangentMirrorTest", "TextureTransformTest", "MetalRoughSpheres" };
+
+		// The glTF data of 13 section 13.3.1, copied into a project so the editor
+		// scans, imports and caches it like any other asset.
+		void CopyGltfSamples(const EditorAssetManager& assets)
+		{
+			for (const std::string& model : GltfSampleModels)
+			{
+				const Result<std::vector<DirectoryEntry>> listing = FileSystem::ListDirectory(TestDataFile("glTF/" + model), false);
+				CHECK_MESSAGE(listing.IsOk(), "the test data folder '" << model << "' could not be listed");
+				if (!listing.IsOk()) continue;
+				for (const DirectoryEntry& file : listing.GetValue())
+				{
+					if (file.IsDirectory) continue;
+					const std::filesystem::path name = file.Path.filename();
+					const std::string extension = FileSystem::ToUtf8(name.extension());
+					// The upstream LICENSE.md and the reference images of
+					// TextureTransformTest are not assets.
+					if (extension != ".glb" && extension != ".gltf" && extension != ".bin" && extension != ".png") continue;
+					const std::filesystem::path target = assets.GetAssetsDirectory() / "Models" / name;
+					const Result<void> copied = FileSystem::Copy(file.Path, target, false);
+					CHECK_MESSAGE(copied.IsOk(), "could not copy " << FileSystem::ToUtf8(name) << " of " << model);
+				}
+			}
+		}
+
+		// Ticks until nothing under `directory` is waiting for its import. The
+		// default scene is left alone: it has no importer until the scene one
+		// lands, and the asset browser would keep it pending for ever.
+		bool WaitForImports(HeadlessEditorFixture& fixture, EditorAssetManager& assets, const std::string& directory,
+			std::chrono::seconds budget, std::string& stillWaiting)
+		{
+			stillWaiting.clear();
+			const auto deadline = std::chrono::steady_clock::now() + budget;
+			while (std::chrono::steady_clock::now() < deadline)
+			{
+				stillWaiting.clear();
+				for (const auto& [handle, metadata] : assets.GetAllMetadata())
+				{
+					if (!metadata.Path.starts_with(directory)) continue;
+					// Sub-assets load on demand, so they stay NotLoaded on
+					// purpose (section 4.2); only the sources are awaited here.
+					if (metadata.Path.find('#') != std::string::npos) continue;
+					if (metadata.State != AssetState::NotLoaded && metadata.State != AssetState::Importing) continue;
+					stillWaiting += metadata.Path + " (" + std::to_string(static_cast<int>(metadata.State)) + "), ";
+				}
+				if (stillWaiting.empty()) return true;
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+				fixture.Tick(4);
+			}
+			return false;
+		}
+
+		// The sub-asset handles of one import, in the order the importer produced
+		// them is not recorded, so they come back sorted by key.
+		std::vector<AssetHandle> SubAssetHandles(EditorAssetManager& assets, AssetHandle parent)
+		{
+			std::vector<AssetHandle> handles;
+			for (const auto& [handle, metadata] : assets.GetAllMetadata())
+			{
+				if (metadata.Parent == parent) handles.push_back(handle);
+			}
+			std::sort(handles.begin(), handles.end());
+			return handles;
 		}
 
 		void WriteTextFile(const std::filesystem::path& path, std::string_view text)
@@ -514,6 +587,313 @@ namespace Basalt::Testing
 				// and rounds once on the way out.
 				CHECK_MESSAGE(std::fabs(expected - actual) <= 1.0 / 255.0 + 1e-9,
 					"channel " << channel << ": the 1x1 mip is " << actual << ", expected " << expected);
+			}
+
+			fixture.Stop();
+		}
+
+		TEST_CASE("Asset: gltf generates missing tangents")
+		{
+			// Section 4.4.4: GenerateTangents = IfMissing runs MikkTSpace over the
+			// positions, normals and UVs of a primitive that carries no TANGENT.
+			// NormalTangentMirrorTest is Khronos' MikkTSpace model, so the tangents
+			// it ships are the reference, and Tests/Data/glTF records them.
+			HeadlessEditorFixture fixture;
+			fixture.Start(AssetTestOptions());
+			EditorAssetManager& assets = fixture.GetAssets();
+
+			const std::filesystem::path source = TestDataFile("glTF/NormalTangentMirrorTest/NormalTangentMirrorTest.NoTangents.glb");
+			REQUIRE_MESSAGE(FileSystem::Exists(source), "the tangent reference model is missing");
+			const Result<void> copied = FileSystem::Copy(source, assets.GetAssetsDirectory() / "Models" / "Tangents.glb", false);
+			REQUIRE_MESSAGE(copied.IsOk(), "the tangent reference model could not be copied");
+
+			(void)assets.Refresh();
+			std::string stillWaiting;
+			const bool imported = WaitForImports(fixture, assets, "Models", std::chrono::minutes(5), stillWaiting);
+			REQUIRE_MESSAGE(imported, "still waiting for " << stillWaiting);
+
+			const Result<Json::Document> referenceFile = Json::ParseFile(TestDataFile("glTF/NormalTangentMirrorTest/Tangents.json"));
+			REQUIRE_MESSAGE(referenceFile.IsOk(), "Tangents.json could not be parsed");
+			const Json::Document& reference = referenceFile.GetValue();
+			const uint32_t vertexCount = reference.at("VertexCount").get<uint32_t>();
+
+			const AssetHandle handle = assets.FindAssetByPath("Models/Tangents.glb");
+			REQUIRE_MESSAGE(handle.IsValid(), "the model was not registered");
+			const Ref<Mesh> mesh = assets.GetAsset<Mesh>(assets.FindAssetByPath("Models/Tangents.glb#Mesh:NormalTangentTest_low"));
+			if (mesh == nullptr)
+			{
+				CHECK_MESSAGE(false, "the model has no mesh sub-asset");
+				fixture.Stop();
+				return;
+			}
+
+			// The meshoptimizer pass reorders the vertices, so they are matched by
+			// the position and UV they were generated from, which are unique.
+			const std::vector<glm::vec3>& positions = mesh->GetPositions();
+			const std::vector<VertexAttributes>& attributes = mesh->GetAttributes();
+			std::map<std::array<float, 5>, glm::vec4> generated;
+			for (size_t index = 0; index < positions.size() && index < attributes.size(); ++index)
+			{
+				std::array<float, 5> key{ positions[index].x, positions[index].y, positions[index].z, attributes[index].UV0.x,
+					attributes[index].UV0.y };
+				generated.emplace(key, attributes[index].Tangent);
+			}
+			CHECK_MESSAGE(generated.size() == vertexCount, generated.size() << " distinct vertices, expected " << vertexCount);
+
+			const Json::Document& referencePositions = reference.at("Positions");
+			const Json::Document& referenceNormals = reference.at("Normals");
+			const Json::Document& referenceUv = reference.at("Uv");
+			const Json::Document& referenceTangents = reference.at("Tangents");
+			const bool rowsMatch = referencePositions.size() == vertexCount && referenceNormals.size() == vertexCount;
+			const bool uvRowsMatch = referenceUv.size() == vertexCount && referenceTangents.size() == vertexCount;
+			const bool everyRow = rowsMatch && uvRowsMatch;
+			REQUIRE_MESSAGE(everyRow, "Tangents.json does not hold " << vertexCount << " rows");
+
+			uint32_t missing = 0;
+			uint32_t worstXyz = 0;
+			uint32_t signFlips = 0;
+			uint32_t degenerate = 0;
+			for (uint32_t index = 0; index < vertexCount; ++index)
+			{
+				const Json::Document& position = referencePositions[index];
+				const Json::Document& uv = referenceUv[index];
+				const std::array<float, 5> key{ position[0].get<float>(), position[1].get<float>(), position[2].get<float>(),
+					uv[0].get<float>(), uv[1].get<float>() };
+				const auto found = generated.find(key);
+				if (found == generated.end())
+				{
+					++missing;
+					continue;
+				}
+				const Json::Document& tangent = referenceTangents[index];
+				const glm::vec3 expected{ tangent[0].get<float>(), tangent[1].get<float>(), tangent[2].get<float>() };
+				const glm::vec3 actual = glm::vec3(found->second);
+				// 13 section 13.3: within 1e-3.
+				const float error =
+					std::max({ std::fabs(actual.x - expected.x), std::fabs(actual.y - expected.y), std::fabs(actual.z - expected.z) });
+				worstXyz = std::max(worstXyz, static_cast<uint32_t>(error * 1.0e6f));
+				// w is the bitangent sign: it may differ only where the generated
+				// tangent is degenerate, which a mirrored UV set produces.
+				const bool sameSign = (found->second.w >= 0.0f) == (tangent[3].get<float>() >= 0.0f);
+				if (!sameSign) ++signFlips;
+				const glm::vec3 normal{ referenceNormals[index][0].get<float>(), referenceNormals[index][1].get<float>(),
+					referenceNormals[index][2].get<float>() };
+				if (std::fabs(glm::dot(actual, normal)) > 1e-3f || std::abs(glm::length(actual) - 1.0f) > 1e-3f) ++degenerate;
+			}
+
+			CHECK_MESSAGE(missing == 0, missing << " of the " << vertexCount << " reference vertices are missing");
+			const float worstError = static_cast<float>(worstXyz) / 1.0e6f;
+			CHECK_MESSAGE(worstXyz <= 1000, "the worst tangent error is " << worstError);
+			CHECK_MESSAGE(signFlips == 0, signFlips << " tangents have the wrong bitangent sign");
+			CHECK_MESSAGE(degenerate == 0, degenerate << " generated tangents are not orthonormal to their normal");
+
+			fixture.Stop();
+		}
+
+		TEST_CASE("Asset: gltf import of sample models")
+		{
+			HeadlessEditorFixture fixture;
+			fixture.Start(AssetTestOptions());
+			EditorAssetManager& assets = fixture.GetAssets();
+
+			CopyGltfSamples(assets);
+			const AssetRefreshResult refresh = assets.Refresh();
+			CHECK_MESSAGE(refresh.Added.size() >= GltfSampleModels.size(), "the scan did not register the sample models");
+			// Section 4.3.1: the imports run on the worker pool; the frame loop
+			// finishes them. MetalRoughSpheres is the heaviest at 1.5 M indices.
+			std::string stillWaiting;
+			const bool imported = WaitForImports(fixture, assets, "Models", std::chrono::minutes(5), stillWaiting);
+			REQUIRE_MESSAGE(imported, "still waiting for " << stillWaiting);
+
+			const Result<Json::Document> expectedFile = Json::ParseFile(TestDataFile("glTF/expected.json"));
+			REQUIRE_MESSAGE(expectedFile.IsOk(), "expected.json could not be parsed");
+			const Json::Document& expected = expectedFile.GetValue();
+			const Json::Document* models = Json::FindMember(expected, "Models");
+			REQUIRE_MESSAGE(models != nullptr, "expected.json has no Models");
+
+			for (const std::string& model : GltfSampleModels)
+			{
+				const Json::Document* reference = Json::FindMember(*models, model);
+				REQUIRE_MESSAGE(reference != nullptr, "expected.json has no entry for " << model);
+
+				const std::string path = "Models/" + reference->at("File").get<std::string>();
+				const AssetHandle handle = assets.FindAssetByPath(path);
+				CHECK_MESSAGE(handle.IsValid(), model << " was not registered at " << path);
+				if (!handle.IsValid()) continue;
+
+				const AssetMetadata* metadata = assets.GetMetadata(handle);
+				REQUIRE_MESSAGE(metadata != nullptr, model << " has no metadata");
+				CHECK_MESSAGE(metadata->Type == AssetType::Model, model << " was not imported as a Model");
+				CHECK_MESSAGE(metadata->State == AssetState::Loaded, model << " is " << static_cast<int>(metadata->State));
+
+				// Section 4.2.1: a Model is a container, so GetAsset on its handle
+				// serves its Prefab sub-asset.
+				const Ref<Prefab> prefab = assets.GetAsset<Prefab>(handle);
+				CHECK_MESSAGE(prefab != nullptr, model << " has no prefab sub-asset");
+
+				std::map<AssetType, std::vector<AssetHandle>> byType;
+				for (const AssetHandle subAsset : SubAssetHandles(assets, handle))
+				{
+					const AssetMetadata* sub = assets.GetMetadata(subAsset);
+					CHECK_MESSAGE(sub != nullptr, model << " lost the metadata of a sub-asset");
+					if (sub == nullptr) continue;
+					byType[sub->Type].push_back(subAsset);
+					// Section 4.1.1: a sub-asset's path is its parent's plus its key.
+					CHECK_MESSAGE(sub->Path == path + "#" + sub->SubAssetKey, sub->Path << " is not the parent's path plus the key");
+				}
+
+				const auto expectedCount = [&](std::string_view key)
+				{
+					const Json::Document* value = Json::FindMember(*reference, key.data());
+					return value != nullptr ? value->get<uint32_t>() : 0u;
+				};
+				const std::string prefix = model + ": ";
+				CHECK_MESSAGE(byType[AssetType::Mesh].size() == expectedCount("MeshCount"),
+					prefix << byType[AssetType::Mesh].size() << " meshes, expected " << expectedCount("MeshCount"));
+				CHECK_MESSAGE(byType[AssetType::Material].size() == expectedCount("MaterialCount"),
+					prefix << byType[AssetType::Material].size() << " materials, expected " << expectedCount("MaterialCount"));
+				CHECK_MESSAGE(byType[AssetType::Texture2D].size() == expectedCount("TextureCount"),
+					prefix << byType[AssetType::Texture2D].size() << " textures, expected " << expectedCount("TextureCount"));
+
+				uint32_t vertices = 0;
+				uint32_t indices = 0;
+				uint32_t submeshes = 0;
+				for (const AssetHandle meshHandle : byType[AssetType::Mesh])
+				{
+					const Ref<Mesh> mesh = assets.GetAsset<Mesh>(meshHandle);
+					if (mesh == nullptr) continue;
+					vertices += static_cast<uint32_t>(mesh->GetPositions().size());
+					indices += static_cast<uint32_t>(mesh->GetIndices().size());
+					submeshes += static_cast<uint32_t>(mesh->GetSubmeshes().size());
+				}
+				CHECK_MESSAGE(submeshes == expectedCount("SubmeshCount"), prefix << submeshes << " submeshes");
+				CHECK_MESSAGE(vertices == expectedCount("VertexCount"), prefix << vertices << " vertices");
+				CHECK_MESSAGE(indices == expectedCount("IndexCount"), prefix << indices << " indices");
+
+				// Every mesh's bounds against the reference, one entry per glTF
+				// mesh in index order.
+				const Json::Document* meshReferences = Json::FindMember(*reference, "Meshes");
+				if (meshReferences == nullptr || meshReferences->size() != byType[AssetType::Mesh].size()) continue;
+				for (const Json::Document& item : *meshReferences)
+				{
+					const std::string name = item.at("Name").get<std::string>();
+					std::string meshPath = path;
+					meshPath += "#Mesh:";
+					meshPath += name;
+					const AssetHandle meshHandle = assets.FindAssetByPath(meshPath);
+					std::string meshPrefix = prefix;
+					meshPrefix += name;
+					meshPrefix += " ";
+					if (!meshHandle.IsValid())
+					{
+						CHECK_MESSAGE(false, meshPrefix << "was not imported");
+						continue;
+					}
+					const Ref<Mesh> mesh = assets.GetAsset<Mesh>(meshHandle);
+					if (mesh == nullptr) continue;
+
+					// Per-mesh counts: the reference is per glTF mesh, and a mesh
+					// whose primitives were welded differently shows up here.
+					CHECK_MESSAGE(static_cast<uint32_t>(mesh->GetPositions().size()) == item.at("VertexCount").get<uint32_t>(),
+						meshPrefix << mesh->GetPositions().size() << " vertices, expected " << item.at("VertexCount").get<uint32_t>());
+					CHECK_MESSAGE(static_cast<uint32_t>(mesh->GetIndices().size()) == item.at("IndexCount").get<uint32_t>(),
+						meshPrefix << mesh->GetIndices().size() << " indices, expected " << item.at("IndexCount").get<uint32_t>());
+
+					const AABB bounds = mesh->GetBounds();
+					const glm::vec3 expectedMin = Json::ToVec3(item.at("BoundsMin"), "BoundsMin").ValueOr(glm::vec3{});
+					const glm::vec3 expectedMax = Json::ToVec3(item.at("BoundsMax"), "BoundsMax").ValueOr(glm::vec3{});
+					const float minError = std::fabs(bounds.Min.x - expectedMin.x) + std::fabs(bounds.Min.y - expectedMin.y) +
+						std::fabs(bounds.Min.z - expectedMin.z);
+					const float maxError = std::fabs(bounds.Max.x - expectedMax.x) + std::fabs(bounds.Max.y - expectedMax.y) +
+						std::fabs(bounds.Max.z - expectedMax.z);
+					// 13 section 13.3: the reference holds 1e-4.
+					CHECK_MESSAGE(minError <= 1e-4f,
+						meshPrefix << "its bounds start at " << bounds.Min.x << ", " << bounds.Min.y << ", " << bounds.Min.z);
+					CHECK_MESSAGE(maxError <= 1e-4f,
+						meshPrefix << "its bounds end at " << bounds.Max.x << ", " << bounds.Max.y << ", " << bounds.Max.z);
+				}
+
+				// The materials, by key.
+				const Json::Document* materialReferences = Json::FindMember(*reference, "Materials");
+				if (materialReferences == nullptr) continue;
+				for (const Json::Document& item : *materialReferences)
+				{
+					const std::string key = item.at("Key").get<std::string>();
+					std::string materialPath = path;
+					materialPath += "#";
+					materialPath += key;
+					const AssetHandle materialHandle = assets.FindAssetByPath(materialPath);
+					CHECK_MESSAGE(materialHandle.IsValid(), prefix << key << " was not imported");
+					if (!materialHandle.IsValid()) continue;
+
+					const Ref<Material> material = assets.GetAsset<Material>(materialHandle);
+					if (material == nullptr) continue;
+					const MaterialParameters& parameters = material->GetParameters();
+					std::string materialPrefix = prefix;
+					materialPrefix += key;
+					materialPrefix += " ";
+					const glm::vec4 expectedColor = Json::ToVec4(item.at("BaseColor"), "BaseColor").ValueOr(glm::vec4{});
+					const glm::vec3 expectedEmissive = Json::ToVec3(item.at("Emissive"), "Emissive").ValueOr(glm::vec3{});
+					const glm::vec4 colorError = glm::abs(parameters.BaseColor - expectedColor);
+					const bool colorMatches =
+						colorError.x <= 1e-4f && colorError.y <= 1e-4f && colorError.z <= 1e-4f && colorError.w <= 1e-4f;
+					CHECK_MESSAGE(colorMatches, materialPrefix << "its base colour is wrong");
+					CHECK_MESSAGE(std::fabs(parameters.Metallic - item.at("Metallic").get<float>()) <= 1e-4f,
+						materialPrefix << "its metallic factor is wrong");
+					CHECK_MESSAGE(std::fabs(parameters.Roughness - item.at("Roughness").get<float>()) <= 1e-4f,
+						materialPrefix << "its roughness factor is wrong");
+					CHECK_MESSAGE(std::fabs(parameters.EmissiveStrength - item.at("EmissiveStrength").get<float>()) <= 1e-4f,
+						materialPrefix << "its emissive strength is wrong");
+					const bool emissiveMatches = parameters.Emissive == expectedEmissive;
+					CHECK_MESSAGE(emissiveMatches, materialPrefix << "its emissive factor is wrong");
+
+					const std::string alphaMode = item.at("AlphaMode").get<std::string>();
+					const AlphaMode expectedAlpha = alphaMode == "Mask" ? AlphaMode::Mask
+						: alphaMode == "Blend"                          ? AlphaMode::Blend
+																		: AlphaMode::Opaque;
+					CHECK_MESSAGE(parameters.Alpha == expectedAlpha, materialPrefix << "its alpha mode is wrong");
+					CHECK_MESSAGE(std::fabs(parameters.AlphaCutoff - item.at("AlphaCutoff").get<float>()) <= 1e-4f,
+						materialPrefix << "its alpha cutoff is wrong");
+					CHECK_MESSAGE(
+						parameters.DoubleSided == item.at("DoubleSided").get<bool>(), materialPrefix << "its double-sided flag is wrong");
+					const std::string shading = item.at("Shading").get<std::string>();
+					const ShadingModel expectedShading = shading == "Unlit" ? ShadingModel::Unlit : ShadingModel::Lit;
+					const bool shadingMatches = parameters.Shading == expectedShading;
+					CHECK_MESSAGE(shadingMatches, materialPrefix << "its shading model is wrong");
+
+					// Which slots hold a texture, and their scales.
+					const auto slotIsSet = [&](std::string_view field, const AssetHandle& handle)
+					{
+						const bool expectSet = !item.at(field.data()).is_null();
+						const bool isSet = handle.IsValid();
+						CHECK_MESSAGE(isSet == expectSet, materialPrefix << "its " << field << " slot is wrong");
+					};
+					slotIsSet("BaseColorMap", parameters.BaseColorMap);
+					slotIsSet("MetallicRoughnessMap", parameters.MetallicRoughnessMap);
+					slotIsSet("NormalMap", parameters.NormalMap);
+					slotIsSet("OcclusionMap", parameters.OcclusionMap);
+					slotIsSet("EmissiveMap", parameters.EmissiveMap);
+					CHECK_MESSAGE(std::fabs(parameters.NormalScale - item.at("NormalScale").get<float>()) <= 1e-4f,
+						materialPrefix << "its normal scale is " << parameters.NormalScale << ", expected "
+									   << item.at("NormalScale").get<float>());
+					CHECK_MESSAGE(std::fabs(parameters.OcclusionStrength - item.at("OcclusionStrength").get<float>()) <= 1e-4f,
+						materialPrefix << "its occlusion strength is " << parameters.OcclusionStrength << ", expected "
+									   << item.at("OcclusionStrength").get<float>());
+
+					// KHR_texture_transform is carried only for the base colour.
+					const Json::Document* transform = Json::FindMember(item, "UVOffset");
+					if (transform == nullptr) continue;
+					const glm::vec2 offset = Json::ToVec2(item.at("UVOffset"), "UVOffset").ValueOr(glm::vec2{});
+					const glm::vec2 scale = Json::ToVec2(item.at("UVScale"), "UVScale").ValueOr(glm::vec2{});
+					const glm::vec2 offsetError = glm::abs(parameters.UVOffset - offset);
+					const bool offsetMatches = offsetError.x <= 1e-4f && offsetError.y <= 1e-4f;
+					CHECK_MESSAGE(offsetMatches, materialPrefix << "its UV offset is wrong");
+					const glm::vec2 scaleError = glm::abs(parameters.UVScale - scale);
+					const bool scaleMatches = scaleError.x <= 1e-4f && scaleError.y <= 1e-4f;
+					CHECK_MESSAGE(scaleMatches, materialPrefix << "its UV scale is wrong");
+					CHECK_MESSAGE(std::fabs(parameters.UVRotation - item.at("UVRotation").get<float>()) <= 1e-3f,
+						materialPrefix << "its UV rotation is wrong");
+				}
 			}
 
 			fixture.Stop();

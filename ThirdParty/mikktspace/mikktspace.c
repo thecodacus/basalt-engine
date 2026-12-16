@@ -1457,7 +1457,8 @@ static void QuickSort(int* pSortBuffer, int iLeft, int iRight, unsigned int uSee
 
 	// Random
 	unsigned int t=uSeed&31;
-	t=(uSeed<<t)|(uSeed>>(32-t));
+	// Basalt: see QuickSortEdges below; a rotate by 0 must not shift by 32.
+	t=(t==0u)?uSeed:((uSeed<<t)|(uSeed>>(32-t)));
 	uSeed=uSeed+t+3;
 	// Random end
 
@@ -1664,7 +1665,11 @@ static void QuickSortEdges(SEdge * pSortBuffer, int iLeft, int iRight, const int
 
 	// Random
 	t=uSeed&31;
-	t=(uSeed<<t)|(uSeed>>(32-t));
+	// Basalt: rotating by 0 must not shift a 32-bit value by 32, which is
+	// undefined behaviour and stops the sanitiser build (the same fix as in
+	// QuickSort above). A rotate by 0 is the identity, so this keeps the sequence
+	// upstream produces.
+	t=(t==0u)?uSeed:((uSeed<<t)|(uSeed>>(32-t)));
 	uSeed=uSeed+t+3;
 	// Random end
 

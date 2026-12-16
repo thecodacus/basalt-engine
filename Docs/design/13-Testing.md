@@ -178,6 +178,7 @@ Vulkan validation messages are logged under tag `Vulkan` at `Error` level ([03-C
 - `glTF/TextureTransformTest/`
 - `glTF/MetalRoughSpheres/`
 - `glTF/expected.json`: the reference values for `Asset: gltf import of sample models`. It is hand-checked when the test is first written and committed.
+- `glTF/NormalTangentMirrorTest/NormalTangentMirrorTest.NoTangents.glb` and `glTF/NormalTangentMirrorTest/Tangents.json`, for `Asset: gltf generates missing tangents`. The first is the upstream file with the `TANGENT` attribute removed from its JSON chunk (the binary chunk is untouched); the second records the upstream tangents of all 2770 vertices, one row per vertex, so the generated ones can be compared against them. Both are derived from the committed upstream file, not fetched.
 
 **HDRIs:**
 - `HDRI/TestStudio_1k.hdr` and `HDRI/TestOutdoor_1k.exr`: 1K HDRIs from polyhaven.com (CC0). The file names and the chosen source HDRIs are recorded in `Tests/Data/HDRI/SOURCES.md`.

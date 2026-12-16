@@ -1,0 +1,1233 @@
+{
+  "Format": "GltfExpected",
+  "Version": 1,
+  "Source": "KhronosGroup/glTF-Sample-Assets",
+  "Note": "Reference values for \"Asset: gltf import of sample models\". A mesh bound is the union of its primitive POSITION ranges and the import uses Scale 1, so they agree up to float rounding. Vertex and index counts are what the default settings produce: RecalculateNormals is None, which means flat when a primitive carries no NORMAL, so a flat primitive ends up de-indexed with one vertex per index (TextureTransformTest).",
+  "Models": {
+    "Box": {
+      "File": "Box.glb",
+      "MeshCount": 1,
+      "SubmeshCount": 1,
+      "VertexCount": 24,
+      "IndexCount": 36,
+      "MaterialCount": 1,
+      "TextureCount": 0,
+      "PrefabEntityCount": 3,
+      "Meshes": [
+        {
+          "Name": "Mesh",
+          "SubmeshCount": 1,
+          "VertexCount": 24,
+          "IndexCount": 36,
+          "BoundsMin": [
+            -0.5,
+            -0.5,
+            -0.5
+          ],
+          "BoundsMax": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "SubmeshNames": [
+            "Mesh_0"
+          ]
+        }
+      ],
+      "Materials": [
+        {
+          "Key": "Material:Red",
+          "BaseColor": [
+            0.8,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Metallic": 0.0,
+          "Roughness": 1.0,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Opaque",
+          "AlphaCutoff": 0.5,
+          "DoubleSided": false,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": null,
+          "MetallicRoughnessMap": null,
+          "NormalMap": null,
+          "NormalScale": 1.0,
+          "OcclusionMap": null,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null
+        }
+      ]
+    },
+    "BoxTextured": {
+      "File": "BoxTextured.glb",
+      "MeshCount": 1,
+      "SubmeshCount": 1,
+      "VertexCount": 24,
+      "IndexCount": 36,
+      "MaterialCount": 1,
+      "TextureCount": 1,
+      "PrefabEntityCount": 3,
+      "Meshes": [
+        {
+          "Name": "Mesh",
+          "SubmeshCount": 1,
+          "VertexCount": 24,
+          "IndexCount": 36,
+          "BoundsMin": [
+            -0.5,
+            -0.5,
+            -0.5
+          ],
+          "BoundsMax": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "SubmeshNames": [
+            "Mesh_0"
+          ]
+        }
+      ],
+      "Materials": [
+        {
+          "Key": "Material:Texture",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 0,
+          "Roughness": 1.0,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Opaque",
+          "AlphaCutoff": 0.5,
+          "DoubleSided": false,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 0,
+          "MetallicRoughnessMap": null,
+          "NormalMap": null,
+          "NormalScale": 1.0,
+          "OcclusionMap": null,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null
+        }
+      ]
+    },
+    "DamagedHelmet": {
+      "File": "DamagedHelmet.glb",
+      "MeshCount": 1,
+      "SubmeshCount": 1,
+      "VertexCount": 14556,
+      "IndexCount": 46356,
+      "MaterialCount": 1,
+      "TextureCount": 5,
+      "PrefabEntityCount": 2,
+      "Meshes": [
+        {
+          "Name": "mesh_helmet_LP_13930damagedHelmet",
+          "SubmeshCount": 1,
+          "VertexCount": 14556,
+          "IndexCount": 46356,
+          "BoundsMin": [
+            -0.947459,
+            -1.187155,
+            -0.900995
+          ],
+          "BoundsMax": [
+            0.942495,
+            0.812845,
+            0.900974
+          ],
+          "SubmeshNames": [
+            "mesh_helmet_LP_13930damagedHelmet_0"
+          ]
+        }
+      ],
+      "Materials": [
+        {
+          "Key": "Material:Material_MR",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 1.0,
+          "Roughness": 1.0,
+          "Emissive": [
+            1,
+            1,
+            1
+          ],
+          "AlphaMode": "Opaque",
+          "AlphaCutoff": 0.5,
+          "DoubleSided": false,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 0,
+          "MetallicRoughnessMap": 1,
+          "NormalMap": 4,
+          "NormalScale": 1.0,
+          "OcclusionMap": 3,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": 2
+        }
+      ]
+    },
+    "AlphaBlendModeTest": {
+      "File": "AlphaBlendModeTest.glb",
+      "MeshCount": 9,
+      "SubmeshCount": 9,
+      "VertexCount": 137,
+      "IndexCount": 183,
+      "MaterialCount": 6,
+      "TextureCount": 4,
+      "PrefabEntityCount": 10,
+      "Meshes": [
+        {
+          "Name": "TestCutoff25Mesh",
+          "SubmeshCount": 1,
+          "VertexCount": 4,
+          "IndexCount": 6,
+          "BoundsMin": [
+            -0.55,
+            0.1,
+            0
+          ],
+          "BoundsMax": [
+            0.55,
+            1.97,
+            0
+          ],
+          "SubmeshNames": [
+            "TestCutoff25Mesh_0"
+          ]
+        },
+        {
+          "Name": "TestCutoff75Mesh",
+          "SubmeshCount": 1,
+          "VertexCount": 4,
+          "IndexCount": 6,
+          "BoundsMin": [
+            -0.55,
+            0.1,
+            0
+          ],
+          "BoundsMax": [
+            0.55,
+            1.97,
+            0
+          ],
+          "SubmeshNames": [
+            "TestCutoff75Mesh_0"
+          ]
+        },
+        {
+          "Name": "BedMesh",
+          "SubmeshCount": 1,
+          "VertexCount": 72,
+          "IndexCount": 90,
+          "BoundsMin": [
+            -4.3,
+            -0.1,
+            -0.75
+          ],
+          "BoundsMax": [
+            4.3,
+            2.299533,
+            0.55
+          ],
+          "SubmeshNames": [
+            "BedMesh_0"
+          ]
+        },
+        {
+          "Name": "TestBlendMesh",
+          "SubmeshCount": 1,
+          "VertexCount": 4,
+          "IndexCount": 6,
+          "BoundsMin": [
+            -0.55,
+            0.1,
+            0
+          ],
+          "BoundsMax": [
+            0.55,
+            1.97,
+            0
+          ],
+          "SubmeshNames": [
+            "TestBlendMesh_0"
+          ]
+        },
+        {
+          "Name": "GreenArrowsMesh",
+          "SubmeshCount": 1,
+          "VertexCount": 9,
+          "IndexCount": 9,
+          "BoundsMin": [
+            0,
+            -0.481596,
+            0
+          ],
+          "BoundsMax": [
+            3.09,
+            0.48338,
+            0
+          ],
+          "SubmeshNames": [
+            "GreenArrowsMesh_0"
+          ]
+        },
+        {
+          "Name": "DecalOpaqueMesh",
+          "SubmeshCount": 1,
+          "VertexCount": 32,
+          "IndexCount": 48,
+          "BoundsMin": [
+            -3.29,
+            -0.156,
+            -1e-06
+          ],
+          "BoundsMax": [
+            3.29,
+            0.156,
+            0.01
+          ],
+          "SubmeshNames": [
+            "DecalOpaqueMesh_0"
+          ]
+        },
+        {
+          "Name": "TestOpaqueMesh",
+          "SubmeshCount": 1,
+          "VertexCount": 4,
+          "IndexCount": 6,
+          "BoundsMin": [
+            -0.55,
+            0.1,
+            0
+          ],
+          "BoundsMax": [
+            0.55,
+            1.97,
+            0
+          ],
+          "SubmeshNames": [
+            "TestOpaqueMesh_0"
+          ]
+        },
+        {
+          "Name": "DecalBlendMesh",
+          "SubmeshCount": 1,
+          "VertexCount": 4,
+          "IndexCount": 6,
+          "BoundsMin": [
+            -1.208,
+            -0.114,
+            0.01
+          ],
+          "BoundsMax": [
+            -0.992,
+            0.114,
+            0.01
+          ],
+          "SubmeshNames": [
+            "DecalBlendMesh_0"
+          ]
+        },
+        {
+          "Name": "TestCutoffDefaultMesh",
+          "SubmeshCount": 1,
+          "VertexCount": 4,
+          "IndexCount": 6,
+          "BoundsMin": [
+            -0.55,
+            0.1,
+            0
+          ],
+          "BoundsMax": [
+            0.55,
+            1.97,
+            0
+          ],
+          "SubmeshNames": [
+            "TestCutoffDefaultMesh_0"
+          ]
+        }
+      ],
+      "Materials": [
+        {
+          "Key": "Material:MatBed",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 1.0,
+          "Roughness": 1.0,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Opaque",
+          "AlphaCutoff": 0.5,
+          "DoubleSided": false,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 2,
+          "MetallicRoughnessMap": 1,
+          "NormalMap": 0,
+          "NormalScale": 1.0,
+          "OcclusionMap": 1,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null
+        },
+        {
+          "Key": "Material:MatBlend",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 0,
+          "Roughness": 0.8,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Blend",
+          "AlphaCutoff": 0.5,
+          "DoubleSided": true,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 3,
+          "MetallicRoughnessMap": null,
+          "NormalMap": null,
+          "NormalScale": 1.0,
+          "OcclusionMap": null,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null
+        },
+        {
+          "Key": "Material:MatCutoff25",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 0,
+          "Roughness": 0.8,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Mask",
+          "AlphaCutoff": 0.25,
+          "DoubleSided": true,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 3,
+          "MetallicRoughnessMap": null,
+          "NormalMap": null,
+          "NormalScale": 1.0,
+          "OcclusionMap": null,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null
+        },
+        {
+          "Key": "Material:MatCutoff75",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 0,
+          "Roughness": 0.8,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Mask",
+          "AlphaCutoff": 0.75,
+          "DoubleSided": true,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 3,
+          "MetallicRoughnessMap": null,
+          "NormalMap": null,
+          "NormalScale": 1.0,
+          "OcclusionMap": null,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null
+        },
+        {
+          "Key": "Material:MatCutoffDefault",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 0,
+          "Roughness": 0.8,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Mask",
+          "AlphaCutoff": 0.5,
+          "DoubleSided": true,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 3,
+          "MetallicRoughnessMap": null,
+          "NormalMap": null,
+          "NormalScale": 1.0,
+          "OcclusionMap": null,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null
+        },
+        {
+          "Key": "Material:MatOpaque",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 0,
+          "Roughness": 0.8,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Opaque",
+          "AlphaCutoff": 0.5,
+          "DoubleSided": true,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 3,
+          "MetallicRoughnessMap": null,
+          "NormalMap": null,
+          "NormalScale": 1.0,
+          "OcclusionMap": null,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null
+        }
+      ]
+    },
+    "NormalTangentMirrorTest": {
+      "File": "NormalTangentMirrorTest.glb",
+      "MeshCount": 1,
+      "SubmeshCount": 1,
+      "VertexCount": 2770,
+      "IndexCount": 15720,
+      "MaterialCount": 1,
+      "TextureCount": 3,
+      "PrefabEntityCount": 2,
+      "Meshes": [
+        {
+          "Name": "NormalTangentTest_low",
+          "SubmeshCount": 1,
+          "VertexCount": 2770,
+          "IndexCount": 15720,
+          "BoundsMin": [
+            -1.424626,
+            -1.2,
+            -0.01
+          ],
+          "BoundsMax": [
+            1.413882,
+            1.046752,
+            0.0805
+          ],
+          "SubmeshNames": [
+            "NormalTangentTest_low_0"
+          ]
+        }
+      ],
+      "Materials": [
+        {
+          "Key": "Material:Material",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 1.0,
+          "Roughness": 1.0,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Opaque",
+          "AlphaCutoff": 0.5,
+          "DoubleSided": true,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 2,
+          "MetallicRoughnessMap": 0,
+          "NormalMap": 1,
+          "NormalScale": 1.0,
+          "OcclusionMap": 0,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null
+        }
+      ]
+    },
+    "TextureTransformTest": {
+      "File": "TextureTransformTest.gltf",
+      "MeshCount": 9,
+      "SubmeshCount": 9,
+      "VertexCount": 54,
+      "IndexCount": 54,
+      "MaterialCount": 9,
+      "TextureCount": 5,
+      "PrefabEntityCount": 13,
+      "Meshes": [
+        {
+          "Name": "Offset U",
+          "SubmeshCount": 1,
+          "VertexCount": 6,
+          "IndexCount": 6,
+          "BoundsMin": [
+            -0.5,
+            -0.5,
+            0.0
+          ],
+          "BoundsMax": [
+            0.5,
+            0.5,
+            0.0
+          ],
+          "SubmeshNames": [
+            "Offset U_0"
+          ]
+        },
+        {
+          "Name": "Offset V",
+          "SubmeshCount": 1,
+          "VertexCount": 6,
+          "IndexCount": 6,
+          "BoundsMin": [
+            -0.5,
+            -0.5,
+            0.0
+          ],
+          "BoundsMax": [
+            0.5,
+            0.5,
+            0.0
+          ],
+          "SubmeshNames": [
+            "Offset V_0"
+          ]
+        },
+        {
+          "Name": "Offset UV",
+          "SubmeshCount": 1,
+          "VertexCount": 6,
+          "IndexCount": 6,
+          "BoundsMin": [
+            -0.5,
+            -0.5,
+            0.0
+          ],
+          "BoundsMax": [
+            0.5,
+            0.5,
+            0.0
+          ],
+          "SubmeshNames": [
+            "Offset UV_0"
+          ]
+        },
+        {
+          "Name": "Rotation",
+          "SubmeshCount": 1,
+          "VertexCount": 6,
+          "IndexCount": 6,
+          "BoundsMin": [
+            -0.5,
+            -0.5,
+            0.0
+          ],
+          "BoundsMax": [
+            0.5,
+            0.5,
+            0.0
+          ],
+          "SubmeshNames": [
+            "Rotation_0"
+          ]
+        },
+        {
+          "Name": "Scale",
+          "SubmeshCount": 1,
+          "VertexCount": 6,
+          "IndexCount": 6,
+          "BoundsMin": [
+            -0.5,
+            -0.5,
+            0.0
+          ],
+          "BoundsMax": [
+            0.5,
+            0.5,
+            0.0
+          ],
+          "SubmeshNames": [
+            "Scale_0"
+          ]
+        },
+        {
+          "Name": "All",
+          "SubmeshCount": 1,
+          "VertexCount": 6,
+          "IndexCount": 6,
+          "BoundsMin": [
+            -0.5,
+            -0.5,
+            0.0
+          ],
+          "BoundsMax": [
+            0.5,
+            0.5,
+            0.0
+          ],
+          "SubmeshNames": [
+            "All_0"
+          ]
+        },
+        {
+          "Name": "Correct Marker",
+          "SubmeshCount": 1,
+          "VertexCount": 6,
+          "IndexCount": 6,
+          "BoundsMin": [
+            -0.5,
+            -0.5,
+            0.0
+          ],
+          "BoundsMax": [
+            0.5,
+            0.5,
+            0.0
+          ],
+          "SubmeshNames": [
+            "Correct Marker_0"
+          ]
+        },
+        {
+          "Name": "Not Supported Marker",
+          "SubmeshCount": 1,
+          "VertexCount": 6,
+          "IndexCount": 6,
+          "BoundsMin": [
+            -0.5,
+            -0.5,
+            0.0
+          ],
+          "BoundsMax": [
+            0.5,
+            0.5,
+            0.0
+          ],
+          "SubmeshNames": [
+            "Not Supported Marker_0"
+          ]
+        },
+        {
+          "Name": "Error Marker",
+          "SubmeshCount": 1,
+          "VertexCount": 6,
+          "IndexCount": 6,
+          "BoundsMin": [
+            -0.5,
+            -0.5,
+            0.0
+          ],
+          "BoundsMax": [
+            0.5,
+            0.5,
+            0.0
+          ],
+          "SubmeshNames": [
+            "Error Marker_0"
+          ]
+        }
+      ],
+      "Materials": [
+        {
+          "Key": "Material:Offset U",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 0,
+          "Roughness": 1.0,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Opaque",
+          "AlphaCutoff": 0.5,
+          "DoubleSided": false,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 0,
+          "MetallicRoughnessMap": null,
+          "NormalMap": null,
+          "NormalScale": 1.0,
+          "OcclusionMap": null,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null,
+          "UVOffset": [
+            0.5,
+            0.0
+          ],
+          "UVScale": [
+            1,
+            1
+          ],
+          "UVRotation": 0.0
+        },
+        {
+          "Key": "Material:Offset V",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 0,
+          "Roughness": 1.0,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Opaque",
+          "AlphaCutoff": 0.5,
+          "DoubleSided": false,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 0,
+          "MetallicRoughnessMap": null,
+          "NormalMap": null,
+          "NormalScale": 1.0,
+          "OcclusionMap": null,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null,
+          "UVOffset": [
+            0.0,
+            0.5
+          ],
+          "UVScale": [
+            1,
+            1
+          ],
+          "UVRotation": 0.0
+        },
+        {
+          "Key": "Material:Offset UV",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 0,
+          "Roughness": 1.0,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Opaque",
+          "AlphaCutoff": 0.5,
+          "DoubleSided": false,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 0,
+          "MetallicRoughnessMap": null,
+          "NormalMap": null,
+          "NormalScale": 1.0,
+          "OcclusionMap": null,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null,
+          "UVOffset": [
+            0.5,
+            0.5
+          ],
+          "UVScale": [
+            1,
+            1
+          ],
+          "UVRotation": 0.0
+        },
+        {
+          "Key": "Material:Rotation",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 0,
+          "Roughness": 1.0,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Opaque",
+          "AlphaCutoff": 0.5,
+          "DoubleSided": false,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 1,
+          "MetallicRoughnessMap": null,
+          "NormalMap": null,
+          "NormalScale": 1.0,
+          "OcclusionMap": null,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null,
+          "UVOffset": [
+            0,
+            0
+          ],
+          "UVScale": [
+            1,
+            1
+          ],
+          "UVRotation": 22.5
+        },
+        {
+          "Key": "Material:Scale",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 0,
+          "Roughness": 1.0,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Opaque",
+          "AlphaCutoff": 0.5,
+          "DoubleSided": false,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 1,
+          "MetallicRoughnessMap": null,
+          "NormalMap": null,
+          "NormalScale": 1.0,
+          "OcclusionMap": null,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null,
+          "UVOffset": [
+            0,
+            0
+          ],
+          "UVScale": [
+            1.5,
+            1.5
+          ],
+          "UVRotation": 0.0
+        },
+        {
+          "Key": "Material:All",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 0,
+          "Roughness": 1.0,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Opaque",
+          "AlphaCutoff": 0.5,
+          "DoubleSided": false,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 1,
+          "MetallicRoughnessMap": null,
+          "NormalMap": null,
+          "NormalScale": 1.0,
+          "OcclusionMap": null,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null,
+          "UVOffset": [
+            -0.2,
+            -0.1
+          ],
+          "UVScale": [
+            1.5,
+            1.5
+          ],
+          "UVRotation": 17.188734
+        },
+        {
+          "Key": "Material:Correct",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 0,
+          "Roughness": 1.0,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Opaque",
+          "AlphaCutoff": 0.5,
+          "DoubleSided": false,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 2,
+          "MetallicRoughnessMap": null,
+          "NormalMap": null,
+          "NormalScale": 1.0,
+          "OcclusionMap": null,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null
+        },
+        {
+          "Key": "Material:NotSupported",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 0,
+          "Roughness": 1.0,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Opaque",
+          "AlphaCutoff": 0.5,
+          "DoubleSided": false,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 3,
+          "MetallicRoughnessMap": null,
+          "NormalMap": null,
+          "NormalScale": 1.0,
+          "OcclusionMap": null,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null
+        },
+        {
+          "Key": "Material:Error",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 0,
+          "Roughness": 1.0,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Opaque",
+          "AlphaCutoff": 0.5,
+          "DoubleSided": false,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 4,
+          "MetallicRoughnessMap": null,
+          "NormalMap": null,
+          "NormalScale": 1.0,
+          "OcclusionMap": null,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null
+        }
+      ]
+    },
+    "MetalRoughSpheres": {
+      "File": "MetalRoughSpheres.glb",
+      "MeshCount": 5,
+      "SubmeshCount": 5,
+      "VertexCount": 255914,
+      "IndexCount": 1505328,
+      "MaterialCount": 1,
+      "TextureCount": 2,
+      "PrefabEntityCount": 7,
+      "Meshes": [
+        {
+          "Name": "Spheres.004",
+          "SubmeshCount": 1,
+          "VertexCount": 31332,
+          "IndexCount": 184320,
+          "BoundsMin": [
+            -10,
+            -1,
+            -7
+          ],
+          "BoundsMax": [
+            -8,
+            9,
+            10
+          ],
+          "SubmeshNames": [
+            "Spheres.004_0"
+          ]
+        },
+        {
+          "Name": "Spheres.003",
+          "SubmeshCount": 1,
+          "VertexCount": 62664,
+          "IndexCount": 368640,
+          "BoundsMin": [
+            -7,
+            -1,
+            -7
+          ],
+          "BoundsMax": [
+            -2,
+            9,
+            10
+          ],
+          "SubmeshNames": [
+            "Spheres.003_0"
+          ]
+        },
+        {
+          "Name": "Spheres.002",
+          "SubmeshCount": 1,
+          "VertexCount": 62664,
+          "IndexCount": 368640,
+          "BoundsMin": [
+            -1,
+            -1,
+            -7
+          ],
+          "BoundsMax": [
+            4,
+            9,
+            10
+          ],
+          "SubmeshNames": [
+            "Spheres.002_0"
+          ]
+        },
+        {
+          "Name": "Spheres.001",
+          "SubmeshCount": 1,
+          "VertexCount": 62664,
+          "IndexCount": 368640,
+          "BoundsMin": [
+            5,
+            -1,
+            -7
+          ],
+          "BoundsMax": [
+            10,
+            9,
+            10
+          ],
+          "SubmeshNames": [
+            "Spheres.001_0"
+          ]
+        },
+        {
+          "Name": "Spheres",
+          "SubmeshCount": 1,
+          "VertexCount": 36590,
+          "IndexCount": 215088,
+          "BoundsMin": [
+            -12.186589,
+            -1,
+            -12.359449
+          ],
+          "BoundsMax": [
+            11.87473,
+            9,
+            10.96994
+          ],
+          "SubmeshNames": [
+            "Spheres_0"
+          ]
+        }
+      ],
+      "Materials": [
+        {
+          "Key": "Material:Material_0",
+          "BaseColor": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "Metallic": 1.0,
+          "Roughness": 1.0,
+          "Emissive": [
+            0,
+            0,
+            0
+          ],
+          "AlphaMode": "Opaque",
+          "AlphaCutoff": 0.5,
+          "DoubleSided": false,
+          "Shading": "Lit",
+          "EmissiveStrength": 1.0,
+          "BaseColorMap": 0,
+          "MetallicRoughnessMap": 1,
+          "NormalMap": null,
+          "NormalScale": 1.0,
+          "OcclusionMap": null,
+          "OcclusionStrength": 1.0,
+          "EmissiveMap": null
+        }
+      ]
+    }
+  }
+}

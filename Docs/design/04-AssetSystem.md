@@ -605,7 +605,8 @@ The decoded chain travels in the blob, so a texture asset owns its mip levels un
 
 - **Primitive modes:** `TRIANGLES` used as is. `TRIANGLE_STRIP` and `TRIANGLE_FAN` are converted to lists (strip: alternate winding for odd triangles; fan: `(0, i, i+1)`). `POINTS`, `LINES`, `LINE_LOOP` and `LINE_STRIP` are skipped with a Warn.
 - `RecalculateNormals = Flat`: de-index and use face normals. `Smooth`: area-weighted average of face normals over vertices that share an index.
-- **mikktspace** requires UVs. With no `TEXCOORD_0`, tangents are built from the normal with the Frisvad (2012) orthonormal basis, and a Warn is logged.
+- **mikktspace** requires UVs. With no `TEXCOORD_0`, tangents are built from the normal with the Frisvad (2012) orthonormal basis, and a Warn is logged. mikktspace walks triangles, so the indexed primitive is read through its index buffer and the results are gathered per vertex.
+- **Generated tangents reproduce the file's own.** mikktspace's `m_setTSpaceBasic` sign is the negative of the `w` a glTF file ships, because a glTF exporter builds its UVs with the image's top-left origin. The importer stores `-sign`, so a primitive imported with `GenerateTangents = Always` gets the tangents it already carries. [KhronosGroup/glTF-Sample-Assets](https://github.com/KhronosGroup/glTF-Sample-Assets) `NormalTangentMirrorTest` is the reference: `Asset: gltf generates missing tangents` compares all 2770 of them.
 - `OptimizeMeshes`, per primitive (the vertices live in two streams, so the remap form is used):
   1. reorder the indices for the post-transform vertex cache (`meshopt_optimizeVertexCache`);
   2. compute a vertex-fetch remap table and the unique vertex count (`meshopt_optimizeVertexFetchRemap`);

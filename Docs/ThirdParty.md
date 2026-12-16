@@ -58,3 +58,8 @@ so the build files and the spec agree:
   upstream files are vendored next to it. The spec's §2.3.1 method cell was updated to match.
 - **MikkTSpace** is vendored from `https://github.com/mmikk/MikkTSpace.git` (the author's
   repository; `TheSpyroom/mikktspace` does not resolve here) at the pinned SHA.
+- **MikkTSpace carries one local fix** (M4.6): `QuickSortEdges` rotated its seed left by
+  `uSeed & 31`, which shifts a 32-bit value by 32 when the count is 0 — undefined behaviour that
+  UBSan stops the sanitiser build on. The rotate now skips the shift when the count is 0, which is
+  the identity, so the sequence of values is exactly the one upstream produces. The fix is recorded
+  in `ThirdParty/mikktspace/VERSION.txt` and belongs upstream.

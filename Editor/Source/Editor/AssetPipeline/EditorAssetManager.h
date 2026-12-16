@@ -26,6 +26,7 @@
 #include <future>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -89,8 +90,8 @@ namespace Basalt::Editor
 		// the caller calls it once per frame.
 		// Returns 0 when the handle is unknown, missing or has no importer, in
 		// which case the entry is marked Failed.
-		// NOTE (M4.6): Reimport and ImportExternalFile arrive with the first
-		// importer that has sub-assets.
+		// NOTE (M4.7): Reimport and ImportExternalFile arrive with the asset
+		// pipeline RPC commands.
 		uint64_t ImportAsync(AssetHandle handle);
 
 		// Main thread only.
@@ -116,8 +117,8 @@ namespace Basalt::Editor
 		// Decodes the blob of an imported asset (section 4.4 step 5). An asset
 		// that has not been imported yet has no blob, so `GetAsset` serves the
 		// type's error asset with one Warn, exactly as it does for a missing
-		// file. NOTE (M4.6): the models and prefabs of section 4.4.4 load through
-		// their manifest instead.
+		// file. A sub-asset reads its entry out of its parent's cache entry by
+		// key, and a Model reads its Prefab (section 4.2.1).
 		Ref<Asset> LoadAssetObject(AssetHandle handle) override;
 
 	private:
@@ -174,11 +175,15 @@ namespace Basalt::Editor
 
 		Importer* FindImporter(AssetType type) const;
 
+		// Section 4.4.4: registers the sub-asset metadata an import produced and
+		// writes their keys and handles into the parent's `.meta`.
+		void RegisterSubAssets(AssetHandle parent, std::span<const ImportedSubAsset> subAssets, uint32_t importerVersion);
+
 		// Section 4.5's key for an entry as it stands.
 		[[nodiscard]] uint64_t ComputeKeyFor(const AssetMetadata& metadata, uint32_t importerVersion) const;
 		// The metadata path of a handle, for the logs of section 4.4 step 6.
 		[[nodiscard]] std::string ProjectPathOf(AssetHandle handle) const;
-		// NOTE (M4.6): the sub-asset handles the `.meta` records.
+		// The sub-asset handles the `.meta` records.
 		[[nodiscard]] std::map<std::string, AssetHandle> GetSubAssetsOf(AssetHandle handle) const;
 
 		std::filesystem::path m_AssetsDirectory;
