@@ -14,10 +14,12 @@
 #include "Basalt/Asset/AssetManagerBase.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Result.h"
+#include "DerivedDataCache.h"
 #include "Editor/Project/Project.h"
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -71,6 +73,11 @@ namespace Basalt::Editor
 		const Project& GetProject() const { return *m_Project; }
 		const std::filesystem::path& GetAssetsDirectory() const { return m_AssetsDirectory; }
 
+		// Section 4.5: the blobs the importers produce, cached under
+		// `<Project>/Cache/DerivedData`. NOTE (M4.5): the import step reads and
+		// writes through it; M4.3 only creates it and keeps its location.
+		DerivedDataCache& GetDerivedDataCache();
+
 	protected:
 		// NOTE (M4.5): loading a project asset means running its importer and
 		// decoding the blob, which is the next asset milestone. Until then a
@@ -97,6 +104,9 @@ namespace Basalt::Editor
 		void ScanAssets(AssetRefreshResult& result);
 
 		std::filesystem::path m_AssetsDirectory;
+		// Section 4.5's store for this project, created by Initialize. The
+		// directory is inside the project, which the context owns.
+		std::optional<DerivedDataCache> m_DerivedData;
 		// Owned by the EditorContext that opened the project; the manager only
 		// reads it and must not outlive it.
 		const Project* m_Project = nullptr;

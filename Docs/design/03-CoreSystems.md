@@ -1310,6 +1310,8 @@ All engine binary formats are **little-endian**. `BinaryStream.h` has a `static_
 | `template<typename T> T Read()` | mirror of `Write` |
 | `std::string ReadString(uint32_t maxLength = 1u << 20)` | a length above `maxLength` fails |
 | `template<typename T> std::vector<T> ReadArray(uint64_t maxCount)` | a count above `maxCount` fails |
+| `std::vector<uint8_t> ReadBytes(size_t count)` | `count` bytes as is; more than what is left fails with an empty result |
+| `bool IsAtEnd() const` | every byte consumed |
 | `ReadVec2`, `ReadVec3`, `ReadVec4`, `ReadQuat`, `ReadMat4` | mirrors of the writer |
 | `void Skip(size_t bytes)`, `void Align(uint32_t alignment)` | advance |
 | `bool IsOk() const` | false after any overrun or exceeded limit |

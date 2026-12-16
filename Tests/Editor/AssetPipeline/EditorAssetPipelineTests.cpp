@@ -12,6 +12,8 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <format>
+#include <regex>
 #include <string>
 
 namespace Basalt::Testing
@@ -45,6 +47,17 @@ namespace Basalt::Testing
 			const Result<std::string> handle = Json::ToString(document.GetValue()["Handle"], "Handle");
 			CHECK_MESSAGE(handle.IsOk(), "the meta file has no Handle");
 			return handle.IsOk() ? handle.GetValue() : std::string{};
+		}
+
+		// How many Warn records since the test started match `messageRegex`.
+		size_t CountWarns(const TestEnvironment& environment, std::string_view messageRegex)
+		{
+			size_t count = 0;
+			for (const LogRecord& record : environment.GetLogRecords(LogLevel::Warn))
+			{
+				if (std::regex_search(record.Message, std::regex(messageRegex.data(), std::regex::ECMAScript))) ++count;
+			}
+			return count;
 		}
 
 		void WriteTextFile(const std::filesystem::path& path, std::string_view text)
@@ -207,6 +220,185 @@ namespace Basalt::Testing
 			const AssetMetadata* missing = assets.GetMetadata(handle);
 			REQUIRE_MESSAGE(missing != nullptr, "the missing asset lost its metadata");
 			CHECK_MESSAGE(missing->State == AssetState::Missing, "the missing asset is not marked Missing");
+
+			fixture.Stop();
+		}
+
+		TEST_CASE("Asset: derived data cache hit miss and corruption")
+		{
+			HeadlessEditorFixture fixture;
+			fixture.Start(AssetTestOptions());
+
+			EditorAssetManager& assets = fixture.GetAssets();
+			const std::filesystem::path source = assets.GetAssetsDirectory() / "Textures" / FileSystem::FromUtf8("Checker_256.png");
+			const Result<void> copied = FileSystem::Copy(TestDataFile("Textures/Checker_256.png"), source, false);
+			REQUIRE_MESSAGE(copied.IsOk(), "the test texture could not be copied into Assets");
+
+			const AssetRefreshResult refresh = assets.Refresh();
+			REQUIRE_MESSAGE(refresh.Added.size() == 1, "the scan did not register the texture");
+			const AssetHandle handle = refresh.Added.front();
+
+			// Section 4.5: the entry lives in the project's own Cache folder.
+			DerivedDataCache& cache = assets.GetDerivedDataCache();
+			CHECK_MESSAGE(cache.GetDirectory() ==
+					assets.GetProject().GetDirectory() / FileSystem::FromUtf8("Cache") / FileSystem::FromUtf8("DerivedData"),
+				"the cache is not rooted in the project's Cache folder");
+
+			// An importer stand-in: it runs only when the cache misses, which is
+			// what the row asserts. M4.5 replaces it with the real importers.
+			uint32_t importerRuns = 0;
+			const auto import = [&](uint64_t key)
+			{
+				std::vector<DerivedDataBlob> blobs;
+				const DerivedDataReadResult state = cache.Read(key, blobs);
+				if (state == DerivedDataReadResult::Hit)
+				{
+					CHECK_MESSAGE(blobs.size() == 1, "a cache hit returned the wrong number of blobs");
+					return state;
+				}
+				++importerRuns;
+				std::vector<DerivedDataBlob> generated;
+				DerivedDataBlob blob;
+				blob.Handle = handle;
+				blob.Type = AssetType::Texture2D;
+				blob.Data = std::vector<uint8_t>(64, 0x5a);
+				generated.push_back(blob);
+				const Result<void> written = cache.Write(key, generated);
+				CHECK_MESSAGE(written.IsOk(), "the entry could not be written");
+				return state;
+			};
+
+			// The key of one importer version for this source, with the settings
+			// of a freshly created `.meta`.
+			const Result<uint64_t> sourceHashResult = FileSystem::HashFile(source);
+			const uint64_t sourceHash = sourceHashResult.IsOk() ? sourceHashResult.GetValue() : 0;
+			REQUIRE_MESSAGE(sourceHash != 0, "the source has no hash");
+			DerivedDataKeyInputs inputs;
+			inputs.Type = AssetType::Texture2D;
+			inputs.ImporterVersion = 1;
+			inputs.SourceHash = sourceHash;
+			inputs.SettingsJson = "{}";
+			const uint64_t key = ComputeDerivedDataKey(inputs);
+
+			// First import: a miss, then the importer runs and stores the blob.
+			CHECK(import(key) == DerivedDataReadResult::Miss);
+			CHECK_MESSAGE(importerRuns == 1, "the first import did not run the importer");
+
+			const std::filesystem::path entryPath = DerivedDataPathFor(cache.GetDirectory(), key);
+			REQUIRE_MESSAGE(FileSystem::Exists(entryPath), "the entry was not written");
+			// The folder is the first two hex digits of the key and the file name
+			// the whole key.
+			const std::string expectedName = fmt::format("{:016x}.bin", key);
+			CHECK_MESSAGE(FileSystem::ToUtf8(entryPath.filename()) == expectedName, "the entry file is not named after its key");
+			CHECK_MESSAGE(FileSystem::ToUtf8(entryPath.parent_path().filename()) == expectedName.substr(0, 2),
+				"the entry is not in its two-digit folder");
+			// An atomic write leaves no temporary file next to the entry.
+			CHECK_MESSAGE(!FileSystem::Exists(FileSystem::FromUtf8(FileSystem::ToUtf8(entryPath) + ".tmp")),
+				"the atomic write left a temporary file behind");
+
+			// Second import of an unchanged asset: a hit, and the importer does
+			// not run.
+			CHECK(import(key) == DerivedDataReadResult::Hit);
+			CHECK_MESSAGE(importerRuns == 1, "the second import ran the importer despite the cache hit");
+
+			// Every field of the key changes it (section 4.5's table).
+			{
+				DerivedDataKeyInputs changedSettings = inputs;
+				changedSettings.SettingsJson = "{\"FlipY\":true}";
+				CHECK_MESSAGE(ComputeDerivedDataKey(changedSettings) != key, "the settings are not part of the key");
+
+				DerivedDataKeyInputs changedSource = inputs;
+				changedSource.SourceHash = sourceHash + 1;
+				CHECK_MESSAGE(ComputeDerivedDataKey(changedSource) != key, "the source hash is not part of the key");
+
+				DerivedDataKeyInputs changedImporter = inputs;
+				changedImporter.ImporterVersion = 2;
+				CHECK_MESSAGE(ComputeDerivedDataKey(changedImporter) != key, "the importer version is not part of the key");
+
+				DerivedDataKeyInputs changedType = inputs;
+				changedType.Type = AssetType::Material;
+				CHECK_MESSAGE(ComputeDerivedDataKey(changedType) != key, "the asset type is not part of the key");
+
+				DerivedDataKeyInputs changedSubAssets = inputs;
+				changedSubAssets.SubAssetMapJson = "{}";
+				CHECK_MESSAGE(ComputeDerivedDataKey(changedSubAssets) != key, "the sub-asset map is not part of the key");
+
+				// The same key every time: the cache has to be stable across runs.
+				CHECK_MESSAGE(ComputeDerivedDataKey(inputs) == key, "the key is not deterministic");
+			}
+
+			// A changed setting misses.
+			DerivedDataKeyInputs nextSettings = inputs;
+			const std::string nextSettingsJson = "{\"FlipY\":true}";
+			nextSettings.SettingsJson = nextSettingsJson;
+			CHECK(import(ComputeDerivedDataKey(nextSettings)) == DerivedDataReadResult::Miss);
+			CHECK_MESSAGE(importerRuns == 2, "the changed setting reused the cached entry");
+
+			// Corrupt the entry of the unchanged asset: the read reports it, the
+			// file is deleted, one Warn is logged, and the import runs again.
+			Result<std::vector<uint8_t>> entryBytes = FileSystem::ReadBytes(entryPath);
+			REQUIRE_MESSAGE(entryBytes.IsOk(), "the entry could not be read");
+			std::vector<uint8_t> corrupted = entryBytes.GetValue();
+			REQUIRE_MESSAGE(corrupted.size() > 24, "the entry is too short to corrupt");
+			// Flip a byte inside the last blob rather than in the header, so the
+			// magic, version and key checks still pass and only the blob hash can
+			// catch it.
+			corrupted.back() = static_cast<uint8_t>(corrupted.back() ^ 0xff);
+			const Result<void> rewritten = FileSystem::WriteBytes(entryPath, corrupted);
+			REQUIRE_MESSAGE(rewritten.IsOk(), "the entry could not be corrupted");
+
+			const size_t warningsBefore = CountWarns(fixture, "Derived-data entry .* is corrupt; regenerating");
+			std::vector<DerivedDataBlob> blobs;
+			CHECK(cache.Read(key, blobs) == DerivedDataReadResult::Corrupt);
+			CHECK_MESSAGE(!FileSystem::Exists(entryPath), "the corrupt entry was not deleted");
+			CHECK_MESSAGE(CountWarns(fixture, "Derived-data entry .* is corrupt; regenerating") == warningsBefore + 1,
+				"the corruption was not reported with exactly one Warn");
+
+			// The import runs again and the regenerated entry reads back.
+			CHECK(import(key) == DerivedDataReadResult::Miss);
+			CHECK_MESSAGE(importerRuns == 3, "the corrupt entry did not cause a re-import");
+			CHECK(import(key) == DerivedDataReadResult::Hit);
+			CHECK_MESSAGE(importerRuns == 3, "the regenerated entry did not hit");
+
+			// The other checks of section 4.5 catch a wrong magic and a
+			// truncated header, and delete the entry the same way.
+			{
+				std::vector<uint8_t> badMagic = entryBytes.GetValue();
+				badMagic[0] = static_cast<uint8_t>('X');
+				const Result<void> writtenBadMagic = FileSystem::WriteBytes(entryPath, badMagic);
+				REQUIRE_MESSAGE(writtenBadMagic.IsOk(), "the entry could not be rewritten");
+				std::vector<DerivedDataBlob> ignored;
+				CHECK(cache.Read(key, ignored) == DerivedDataReadResult::Corrupt);
+				CHECK_MESSAGE(!FileSystem::Exists(entryPath), "the entry with the wrong magic was not deleted");
+
+				std::vector<uint8_t> truncated = entryBytes.GetValue();
+				truncated.resize(10);
+				const Result<void> writtenTruncated = FileSystem::WriteBytes(entryPath, truncated);
+				REQUIRE_MESSAGE(writtenTruncated.IsOk(), "the entry could not be truncated");
+				CHECK(cache.Read(key, ignored) == DerivedDataReadResult::Corrupt);
+				CHECK_MESSAGE(!FileSystem::Exists(entryPath), "the truncated entry was not deleted");
+			}
+
+			// Clear deletes every entry file, and deleting the folder is always
+			// safe (section 4.5).
+			const Result<std::vector<DirectoryEntry>> before = FileSystem::ListDirectory(cache.GetDirectory(), true);
+			REQUIRE_MESSAGE(before.IsOk(), "the cache folder could not be listed");
+			size_t entryFileCount = 0;
+			for (const DirectoryEntry& entry : before.GetValue())
+			{
+				if (!entry.IsDirectory) ++entryFileCount;
+			}
+			REQUIRE_MESSAGE(entryFileCount > 0, "the cache holds no entry");
+
+			const Result<uint32_t> cleared = cache.Clear();
+			REQUIRE_MESSAGE(cleared.IsOk(), "the cache could not be cleared");
+			CHECK_MESSAGE(cleared.GetValue() == entryFileCount, "Clear did not remove every entry file");
+			// Clearing an already empty folder is not an error (section 4.5).
+			const Result<uint32_t> clearedAgain = cache.Clear();
+			CHECK_MESSAGE(clearedAgain.IsOk(), "clearing an empty cache failed");
+			CHECK_MESSAGE(clearedAgain.GetValue() == 0, "clearing an empty cache removed something");
+			std::vector<DerivedDataBlob> afterClear;
+			CHECK(cache.Read(key, afterClear) == DerivedDataReadResult::Miss);
 
 			fixture.Stop();
 		}

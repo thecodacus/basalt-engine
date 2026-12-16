@@ -744,6 +744,7 @@ For JSON assets, dependencies are every non-zero value of reflected fields of ty
 - Reads validate magic, version, key and every `BlobHash`. A mismatch deletes the file, logs `Warn "Derived-data entry <key> is corrupt; regenerating"`, and re-imports.
 - `asset.reimport` bypasses the cache for one asset and overwrites the entry. `project.clearCache` deletes `Cache/DerivedData/` (only while no import job runs; otherwise it returns `Busy`).
 - The cache has no size limit in 1.0. Deleting the folder is always safe.
+- `EditorAssetManager` owns one instance per project and hands it out through `GetDerivedDataCache()`; the importers are its only readers and writers.
 
 ## 4.6 Packing for export
 

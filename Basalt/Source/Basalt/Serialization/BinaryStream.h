@@ -176,6 +176,24 @@ namespace Basalt
 			return items;
 		}
 
+		// Raw bytes: the length is the caller's, so the reader only bounds it by
+		// what is left (03 section 3.11.4: a short read sets the sticky flag).
+		std::vector<uint8_t> ReadBytes(size_t count)
+		{
+			std::vector<uint8_t> bytes;
+			if (count > GetRemaining())
+			{
+				Fail();
+				return bytes;
+			}
+			bytes.resize(count);
+			if (count > 0) ReadInto(bytes);
+			return bytes;
+		}
+
+		// True when every byte of the input has been consumed.
+		bool IsAtEnd() const { return m_Position == m_Data.size(); }
+
 		glm::vec2 ReadVec2() { return { Read<float>(), Read<float>() }; }
 		glm::vec3 ReadVec3() { return { Read<float>(), Read<float>(), Read<float>() }; }
 		glm::vec4 ReadVec4() { return { Read<float>(), Read<float>(), Read<float>(), Read<float>() }; }

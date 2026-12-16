@@ -126,4 +126,37 @@ TEST_SUITE("Unit")
 		CHECK(limited.ReadString(1024) == "");
 		CHECK(!limited.IsOk());
 	}
+
+	TEST_CASE("Serialization: binary stream raw bytes")
+	{
+		// ReadBytes: the derived-data cache of 04-AssetSystem.md section 4.5
+		// stores keys and blobs whose length the reader cannot know.
+		BinaryStreamWriter writer;
+		const std::vector<uint8_t> marker = { 0xde, 0xad, 0xbe, 0xef };
+		writer.WriteBytes(marker);
+		writer.Write<uint32_t>(7u);
+		writer.WriteBytes(std::span<const uint8_t>{});
+
+		BinaryStreamReader reader(writer.GetBuffer());
+		CHECK(reader.ReadBytes(4) == std::vector<uint8_t>({ 0xde, 0xad, 0xbe, 0xef }));
+		CHECK(reader.Read<uint32_t>() == 7u);
+		CHECK(reader.ReadBytes(0).empty());
+		CHECK(reader.IsAtEnd());
+		CHECK(reader.IsOk());
+
+		// More bytes than the input holds fails with an empty result and leaves
+		// the position untouched, so the sticky flag is the only signal.
+		BinaryStreamReader overrun(writer.GetBuffer());
+		CHECK(overrun.ReadBytes(64).empty());
+		CHECK(!overrun.IsOk());
+		CHECK(!overrun.IsAtEnd());
+
+		// A short read is caught the same way.
+		const std::vector<uint8_t> three = { 1, 2, 3 };
+		BinaryStreamReader truncated(three);
+		CHECK(truncated.ReadBytes(2) == std::vector<uint8_t>({ 1, 2 }));
+		CHECK(!truncated.IsAtEnd());
+		CHECK(truncated.ReadBytes(2).empty());
+		CHECK(!truncated.IsOk());
+	}
 }

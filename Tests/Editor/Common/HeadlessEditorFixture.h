@@ -9,6 +9,7 @@
 #pragma once
 
 #include "Common/TestEnvironment.h"
+#include "Editor/AssetPipeline/DerivedDataCache.h"
 #include "Editor/AssetPipeline/EditorAssetManager.h"
 #include "Editor/EditorApplication.h"
 
@@ -21,6 +22,12 @@ namespace Basalt::Testing
 	// The editor's asset API is part of what these tests assert on, so the
 	// fixture re-exports the names it needs.
 	using Basalt::Editor::AssetRefreshResult;
+	using Basalt::Editor::ComputeDerivedDataKey;
+	using Basalt::Editor::DerivedDataBlob;
+	using Basalt::Editor::DerivedDataCache;
+	using Basalt::Editor::DerivedDataKeyInputs;
+	using Basalt::Editor::DerivedDataPathFor;
+	using Basalt::Editor::DerivedDataReadResult;
 	using Basalt::Editor::EditorAssetManager;
 	using Basalt::Editor::MetaPathFor;
 

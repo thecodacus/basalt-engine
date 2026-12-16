@@ -1,6 +1,7 @@
 #include "EditorAssetManager.h"
 
 #include "Basalt/Asset/BuiltinAssets.h"
+#include "Basalt/Core/Assert.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/ThreadPool.h"
 #include "Basalt/FileSystem/FileSystem.h"
@@ -52,6 +53,9 @@ namespace Basalt::Editor
 	{
 		m_Project = &project;
 		m_AssetsDirectory = project.GetAssetsDirectory();
+		// Section 4.5: the cache lives next to the `.basalt` state folder, in
+		// the project's own Cache directory, which is git-ignored.
+		m_DerivedData.emplace(project.GetDirectory() / FileSystem::FromUtf8("Cache") / FileSystem::FromUtf8("DerivedData"));
 		m_Device = device;
 		m_Pool = &pool;
 
@@ -68,6 +72,12 @@ namespace Basalt::Editor
 		// Step 3.
 		Refresh();
 		return {};
+	}
+
+	DerivedDataCache& EditorAssetManager::GetDerivedDataCache()
+	{
+		BS_CORE_ASSERT(m_DerivedData.has_value(), "The editor asset manager is not initialised");
+		return *m_DerivedData;
 	}
 
 	void EditorAssetManager::Shutdown()
