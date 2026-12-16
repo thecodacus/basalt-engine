@@ -20,6 +20,7 @@
 #include "Basalt/Asset/Texture2D.h"
 #include "Basalt/Core/Assert.h"
 #include "Basalt/Core/Log.h"
+#include "Basalt/Renderer/MeshGpu.h"
 
 #include <map>
 #include <string>
@@ -97,9 +98,10 @@ namespace Basalt
 		Ref<Texture2D> MakeTexture(uint32_t width, uint32_t height, TextureFormat format, const SamplerSettings& sampler)
 		{
 			Ref<Texture2D> texture = CreateRef<Texture2D>();
-			// NOTE (M4.5): the pixel content is generated together with the
-			// upload, which also builds the mip chain; a built-in with no device
-			// carries this description and nothing more.
+			// NOTE (M4.5): the pixel content is generated with the mip chain, so
+			// there is nothing to upload yet; a built-in texture carries this
+			// description only. MakeTexture is called without a device for that
+			// reason.
 			texture->SetPixels(width, height, format, 1, sampler);
 			return texture;
 		}
@@ -109,12 +111,6 @@ namespace Basalt
 	{
 		void Register(AssetManagerBase& manager, GraphicsDevice* device)
 		{
-			// NOTE (M4.5) and NOTE (M5): the built-in textures and meshes carry
-			// their CPU description until the renderer uploads them, so the device
-			// is unused here. --null-gpu passes null and everything below still
-			// works.
-			(void)device;
-
 			// Section 4.8: the object each type falls back to. Most built-ins
 			// double as their type's error asset; the mesh's is the Cube, drawn
 			// with the ErrorMaterial, and only the Material needs an object of its
@@ -140,6 +136,15 @@ namespace Basalt
 			{
 				const std::string path = std::string("engine://Meshes/") + primitive.Name;
 				Ref<Mesh> mesh = MakeMesh(build());
+				// The primitives have complete CPU data, so they get their GPU
+				// buffers here. --null-gpu passes a null device and every mesh keeps
+				// its CPU data only, which physics and raycasts do not care about.
+				if (device != nullptr)
+				{
+					if (const Result<void> uploaded = MeshGpu::Upload(*device, *mesh); uploaded.IsError())
+						BS_CORE_WARN_TAG(
+							"Asset", "Built-in mesh {} could not be uploaded: {}", primitive.Name, uploaded.GetError().Message);
+				}
 				errorAssets[AssetType::Mesh] = mesh;
 				manager.RegisterAsset(mesh, MakeBuiltinMetadata(AssetHandle(primitive.Handle), AssetType::Mesh, path), AssetFlags::Builtin);
 			}

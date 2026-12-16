@@ -84,6 +84,11 @@ namespace Basalt::Testing
 		return m_Device->GetDevice();
 	}
 
+	GraphicsDevice& GpuTestContext::GetGraphicsDevice() const
+	{
+		return *m_Device;
+	}
+
 	Image GpuTestContext::RenderAndCapture(const CaptureRoutine& routine, uint32_t width, uint32_t height, int frame)
 	{
 		REQUIRE_MESSAGE(frame >= 1, "RenderAndCapture needs at least one frame");

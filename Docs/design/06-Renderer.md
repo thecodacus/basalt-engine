@@ -194,7 +194,8 @@ All operations are main-thread only (§6.1.6) unless the Thread column says othe
 | `WaitIdle` | none | | `device->waitForIdle()` |
 | `CreateUploadContext` | none | `UploadContext` | Thread: any |
 | `FlushUploads` | none | | drains the pending-upload queue completely, then `WaitIdle()` |
-| `GetUploadCommandList` | none | `nvrhi::ICommandList*` | see §6.4.7 |
+| `GetUploadCommandList` | none | `nvrhi::ICommandList*` | see §6.4.7. Creates and opens the one upload command list if none is open, and returns it; the caller must not close it |
+| `SubmitUploadCommandList` | none | | closes the open upload command list and executes it. A no-op when none is open. Every writer that obtains a list from `GetUploadCommandList` calls this when it is done, because a caller holding only the pointer cannot execute it (`executeCommandList` needs a handle) |
 | `GetDevice` | none | `nvrhi::IDevice*` | the validation-wrapped device when validation is on |
 | `GetBackbuffer` | none | `nvrhi::ITexture*` | current swapchain image, or the headless backbuffer |
 | `GetBackbufferFramebuffer` | none | `nvrhi::IFramebuffer*` | framebuffer of `GetBackbuffer()` |
@@ -366,6 +367,7 @@ What `UploadContext` does:
 - `Submit()` moves the batch into a mutex-protected queue in `GraphicsDevice`.
 - At `BeginFrame` step 5 the main thread drains the queue. It creates the NVRHI resources, records the copies into the upload command list and executes it, then stores the handles in the target assets (`Texture2D`, `Mesh`, `EnvironmentMap`) and increments their versions.
 - Budget: at most 64 MB of upload data per frame in the editor (the rest waits for later frames). The runtime has no budget during scene preload, because it calls `GraphicsDevice::FlushUploads()` (main thread, drains everything) before `OnRuntimeStart`.
+- The budget takes **whole requests from the front of the queue** and always takes at least one, however large it is. A single request bigger than the budget is therefore never a stall: it goes through on its own and the requests behind it resume next frame. Requests are never split, because a half-uploaded asset would serve stale data under a new version.
 
 Until an asset's upload has finished, the asset manager serves the placeholder or error asset (04 §4.8).
 
@@ -762,7 +764,7 @@ There are two vertex streams, so depth-only passes fetch only positions:
 | index | `isIndexBuffer = true`, `4 × IndexCount` |
 
 - Data is written with `GraphicsDevice::GetUploadCommandList()` (§6.4.7).
-- **Validation before upload**, failing with `ErrorCode::InvalidData` and the error asset (`Cube`, 04 §4.8): vertex count > 0, every index < vertex count, every `IndexCount % 3 == 0`, submesh ranges inside the buffers, no NaN/Inf positions.
+- **Validation before upload**, failing with `ErrorCode::ValidationFailed` (§3.1.3 of [03-CoreSystems.md](03-CoreSystems.md) is the normative list; there is no `ErrorCode::InvalidData`) and the error asset (`Cube`, 04 §4.8): vertex count > 0, every index < vertex count, every `IndexCount % 3 == 0`, submesh ranges inside the buffers, no NaN/Inf positions.
 
 ### 6.4.3 RenderScene (the extraction output)
 

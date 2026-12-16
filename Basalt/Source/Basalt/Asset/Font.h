@@ -79,9 +79,9 @@ namespace Basalt
 		// `GetAtlasWidth()` bytes per row, top row first (04-AssetSystem.md
 		// section 4.4.7 step 3 stores no vertical flip).
 		//
-		// NOTE (M5.1): the upload goes through the upload context of
-		// 06-Renderer.md section 6.2.11, so the bytes stay on the CPU side until
-		// then and `GetAtlas()` is null even with a device.
+		// TextureGpu::Upload (06-Renderer.md section 6.4.7) turns these bytes into
+		// the atlas texture; without a device the bytes stay on the CPU side and
+		// `GetAtlas()` is null.
 		void SetAtlasPixels(uint32_t width, uint32_t height, std::vector<uint8_t> pixels)
 		{
 			m_AtlasWidth = width;

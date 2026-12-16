@@ -11,6 +11,8 @@
 #include "Basalt/Core/Log.h"
 #include "Basalt/Reflection/EnumTraits.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
+#include "Basalt/Renderer/MeshGpu.h"
+#include "Basalt/Renderer/TextureGpu.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Serialization/BinaryStream.h"
 #include "Basalt/Serialization/JsonMigrations.h"
@@ -580,10 +582,11 @@ namespace Basalt
 		AssetType type, AssetHandle handle, std::span<const uint8_t> blob, GraphicsDevice* device)
 	{
 		BinaryStreamReader reader(blob);
-		// A loaded asset carries CPU data only: the GPU upload belongs to the
-		// renderer's command lists (04 section 4.10). `device` is the seam
-		// that upload hooks into once the importers exist.
-		(void)device;
+		// A loaded asset carries its CPU data and, when a device is given, its
+		// GPU resource too: the three blob types the renderer owns are uploaded
+		// here through their Renderer helpers (04 section 4.10, 06 section
+		// 6.4.7). Without a device the asset stays CPU-only and its GPU handle is
+		// null, which is what the headless and editor-import paths expect.
 		switch (type)
 		{
 			case AssetType::Material:
@@ -751,11 +754,12 @@ namespace Basalt
 				texture->SetHandle(handle);
 				texture->SetPixels(width, height, format, mipCount, sampler);
 				texture->SetMips(std::move(mips));
-				// NOTE (M5.1): the GPU upload goes through the upload context of
-				// 06-Renderer.md section 6.2.11, which does not exist yet, so
-				// the pixels stay on the CPU side and GetTexture is null even
-				// with a device.
-				(void)device;
+				if (device != nullptr)
+				{
+					if (const Result<void> uploaded = TextureGpu::Upload(*device, *texture); uploaded.IsError())
+						return MakeError(
+							ErrorCode::DeviceError, "texture upload for {}: {}", AssetHandleToString(handle), uploaded.GetError().Message);
+				}
 				Ref<Asset> result = texture;
 				return result;
 			}
@@ -830,9 +834,12 @@ namespace Basalt
 				if (!reader.IsAtEnd())
 					return MakeError(ErrorCode::CorruptAsset, "font blob for {} has trailing bytes", AssetHandleToString(handle));
 
-				// NOTE (M5.1): as for Texture2D, the atlas upload waits for the
-				// upload context, so GetAtlas() stays null.
-				(void)device;
+				if (device != nullptr)
+				{
+					if (const Result<void> uploaded = TextureGpu::Upload(*device, *font); uploaded.IsError())
+						return MakeError(ErrorCode::DeviceError, "font atlas upload for {}: {}", AssetHandleToString(handle),
+							uploaded.GetError().Message);
+				}
 				Ref<Asset> result = font;
 				return result;
 			}
@@ -915,6 +922,12 @@ namespace Basalt
 				// mesh that disagrees with its own submeshes is corrupt.
 				if (glm::length(mesh->GetBounds().Min - boundsMin) > 0.001f || glm::length(mesh->GetBounds().Max - boundsMax) > 0.001f)
 					return MakeError(ErrorCode::CorruptAsset, "mesh blob bounds disagree with its submeshes");
+				if (device != nullptr)
+				{
+					if (const Result<void> uploaded = MeshGpu::Upload(*device, *mesh); uploaded.IsError())
+						return MakeError(ErrorCode::ValidationFailed, "mesh upload for {}: {}", AssetHandleToString(handle),
+							uploaded.GetError().Message);
+				}
 				Ref<Asset> result = mesh;
 				return result;
 			}

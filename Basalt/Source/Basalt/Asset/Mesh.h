@@ -114,9 +114,10 @@ namespace Basalt
 			}
 		}
 
-		// NOTE (M5): the GPU buffers are uploaded by the renderer, which owns
-		// the upload command lists. Built-in meshes carry their CPU data until
-		// then, so physics and raycasts work without a device.
+		// The GPU buffers are uploaded by MeshGpu::Upload
+		// (06-Renderer.md section 6.4.2), which keeps the buffers alive through
+		// these handles. A mesh with no device carries its CPU data only, so
+		// physics and raycasts work without one.
 		void SetBuffers(nvrhi::IBuffer* positions, nvrhi::IBuffer* attributes, nvrhi::IBuffer* indices)
 		{
 			m_PositionBuffer = positions;

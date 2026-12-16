@@ -22,6 +22,7 @@
 
 namespace Basalt
 {
+	class UploadContext;
 	class Window;
 
 	// The GraphicsDevice::Create parameters (06 section 6.2.1).
@@ -76,6 +77,23 @@ namespace Basalt
 		void WaitIdle();
 
 		// The validation-wrapped device when validation is on (06 section 6.2.5).
+		// The upload path (06 sections 6.2.1, 6.2.11 and 6.4.7).
+		//
+		// CreateUploadContext is callable from any thread and so is the context it
+		// returns: a worker fills it with CPU data and calls Submit, which only
+		// moves the batch into the device's queue. BeginFrame step 5 drains that
+		// queue on the main thread, under the 64 MB per-frame budget; FlushUploads
+		// drains everything and waits, which is what scene preload calls.
+		UploadContext CreateUploadContext();
+		void FlushUploads();
+
+		// The device's upload command list, opened on first use and owned by the
+		// device: static uploads write into it and then call
+		// SubmitUploadCommandList, which closes and executes it (06 section
+		// 6.4.7). One list is open at a time, so uploads are never interleaved.
+		nvrhi::ICommandList* GetUploadCommandList();
+		void SubmitUploadCommandList();
+
 		nvrhi::IDevice* GetDevice() const;
 
 		// The current swapchain image when windowed (the image acquired by the
@@ -101,6 +119,11 @@ namespace Basalt
 		explicit GraphicsDevice(Scope<Impl> impl);
 
 	private:
+		// BeginFrame step 5 (06 section 6.2.7): drain up to `budgetBytes` of the
+		// pending-upload queue, create the GPU resources and hand the handles to
+		// the target assets.
+		void ProcessUploadQueue(size_t budgetBytes);
+
 		Scope<Impl> m_Impl;
 	};
 }

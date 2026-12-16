@@ -8,7 +8,7 @@
 // generates these meshes too, so neither can depend on it.
 //
 // Positions and indices are kept on the CPU (Mesh keeps them for physics and
-// raycasts); the GPU buffers are the renderer's to upload (NOTE (M5)).
+// raycasts); MeshGpu::Upload additionally creates the GPU buffers.
 
 #pragma once
 

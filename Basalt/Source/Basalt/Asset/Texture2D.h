@@ -1,9 +1,10 @@
 // Texture2D, docs/design/04-AssetSystem.md section 4.2.2.
 //
-// CPU pixel data is not kept after the upload: the GPU texture is the data,
-// which is why a texture with no device has its pixels but no texture. Until
-// the upload context of 06-Renderer.md section 6.2.11 exists (M5.1) every
-// texture keeps the chain its importer produced.
+// The mip chain is kept on the CPU as well as on the GPU: the asset pipeline
+// re-serialises and re-packages from it (04 section 4.9), and hot reload
+// re-uploads from it. TextureGpu::Upload
+// (06-Renderer.md section 6.4.7) creates the GPU texture; a texture loaded
+// with no device keeps its pixels and has no texture.
 
 #pragma once
 

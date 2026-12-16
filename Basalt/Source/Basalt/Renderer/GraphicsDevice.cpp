@@ -14,6 +14,9 @@
 #include "Basalt/Core/Result.h"
 #include "Basalt/Core/Version.h"
 #include "Basalt/Core/Window.h"
+#include "Basalt/Renderer/MeshGpu.h"
+#include "Basalt/Renderer/TextureGpu.h"
+#include "Basalt/Renderer/UploadContext.h"
 
 // The dynamic dispatcher must be selected before vulkan.hpp is included, and
 // exactly one translation unit defines the storage (06 section 6.2.2). The
@@ -35,12 +38,20 @@ VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 #include <cstring>
 #include <limits>
 #include <string>
+#include <type_traits>
+#include <utility>
+#include <variant>
 #include <vector>
 
 namespace Basalt
 {
 	namespace
 	{
+		// The editor's per-frame upload budget (06 section 6.2.11): the rest of
+		// the queue waits for later frames. Scene preload calls FlushUploads,
+		// which drains without a budget.
+		constexpr size_t UploadBudgetBytes = 64ull * 1024ull * 1024ull;
+
 		// NVRHI message callback. Stateless: it only forwards to the log, so it
 		// can outlive the NVRHI device that holds a pointer to it (06 6.2.5).
 		struct NvrhiMessageCallback : nvrhi::IMessageCallback
@@ -265,6 +276,18 @@ namespace Basalt
 
 		bool Headless = false;
 		GpuInfo GpuInfoData;
+
+		// The pending-upload queue (06 section 6.2.11). Shared with every
+		// UploadContext the device hands out, so a context stays valid while a
+		// worker still holds it. Workers push under its mutex; only the main
+		// thread drains it.
+		std::shared_ptr<UploadQueue> UploadQueuePtr = std::make_shared<UploadQueue>();
+
+		// The upload command list (06 section 6.4.7): one at a time, opened by
+		// GetUploadCommandList and closed and executed by
+		// SubmitUploadCommandList.
+		nvrhi::CommandListHandle UploadCommandList;
+		bool UploadCommandListOpen = false;
 
 		uint32_t FrameIndex = 0;
 		std::array<nvrhi::EventQueryHandle, FramesInFlight> FrameFence;
@@ -861,6 +884,10 @@ namespace Basalt
 		d.Device->waitEventQuery(d.FrameFence[slot].Get());
 		d.Device->runGarbageCollection();
 		if (d.FrameBeginCallback) d.FrameBeginCallback(slot);
+		// Process the pending upload queue (06 section 6.2.7 step 5), under the
+		// per-frame budget of section 6.2.11. The rest waits for later frames;
+		// scene preload calls FlushUploads, which has no budget.
+		ProcessUploadQueue(UploadBudgetBytes);
 		if (d.Headless)
 		{
 			d.RecreateHeadlessBackbuffer();
@@ -968,6 +995,83 @@ namespace Basalt
 	void GraphicsDevice::SetFrameBeginCallback(std::function<void(uint32_t)> callback)
 	{
 		m_Impl->FrameBeginCallback = std::move(callback);
+	}
+
+	UploadContext GraphicsDevice::CreateUploadContext()
+	{
+		return UploadContext(m_Impl->UploadQueuePtr);
+	}
+
+	nvrhi::ICommandList* GraphicsDevice::GetUploadCommandList()
+	{
+		Impl& d = *m_Impl;
+		if (!d.UploadCommandListOpen)
+		{
+			d.UploadCommandList = d.Device->createCommandList();
+			d.UploadCommandList->open();
+			d.UploadCommandListOpen = true;
+		}
+		return d.UploadCommandList.Get();
+	}
+
+	void GraphicsDevice::SubmitUploadCommandList()
+	{
+		Impl& d = *m_Impl;
+		if (!d.UploadCommandListOpen) return;
+		d.UploadCommandList->close();
+		d.Device->executeCommandList(d.UploadCommandList);
+		d.UploadCommandListOpen = false;
+	}
+
+	void GraphicsDevice::ProcessUploadQueue(size_t budgetBytes)
+	{
+		Impl& d = *m_Impl;
+		const std::vector<UploadRequest> batch = d.UploadQueuePtr->Drain(budgetBytes);
+		for (const UploadRequest& request : batch)
+		{
+			std::visit(
+				[this](const auto& upload)
+				{
+					using Upload = std::remove_cvref_t<decltype(upload)>;
+					if constexpr (std::is_same_v<Upload, TextureUpload>)
+					{
+						// The pixels land on the asset first, so the CPU copy and
+						// the GPU copy always agree, then the texture is created.
+						upload.Target->SetPixels(upload.Data.Width, upload.Data.Height, upload.Data.Format, upload.Data.MipCount,
+							upload.Target->GetSamplerSettings());
+						upload.Target->SetMips(upload.Data.Mips);
+						if (const Result<void> uploaded = TextureGpu::Upload(*this, *upload.Target); uploaded.IsError())
+						{
+							BS_CORE_ERROR_TAG("Renderer", "Texture upload failed: {}", uploaded.GetError().Message);
+							return;
+						}
+					}
+					else
+					{
+						upload.Target->SetData(upload.Data.Positions, upload.Data.Attributes, upload.Data.Indices, upload.Data.Submeshes,
+							upload.Data.DefaultMaterials);
+						if (const Result<void> uploaded = MeshGpu::Upload(*this, *upload.Target); uploaded.IsError())
+						{
+							BS_CORE_ERROR_TAG("Renderer", "Mesh upload failed: {}", uploaded.GetError().Message);
+							return;
+						}
+					}
+					// The asset changed, so everything bound to it rebuilds
+					// (06 section 6.2.11: the handles go in, then the version).
+					upload.Target->IncrementVersion();
+				},
+				request);
+		}
+		// Whatever the batch wrote goes to the GPU now, in this frame.
+		SubmitUploadCommandList();
+	}
+
+	void GraphicsDevice::FlushUploads()
+	{
+		// No budget (06 section 6.2.11): scene preload drains everything before
+		// OnRuntimeStart, then waits so the first frame sees the data.
+		ProcessUploadQueue(std::numeric_limits<size_t>::max());
+		m_Impl->Device->waitForIdle();
 	}
 
 	void GraphicsDevice::WaitIdle()

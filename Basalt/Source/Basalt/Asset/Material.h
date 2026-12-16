@@ -11,6 +11,7 @@
 #include "Basalt/Core/Assert.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Reflection/EnumTraits.h"
+#include "Basalt/Renderer/MaterialRenderData.h"
 
 #include <glm/glm.hpp>
 
@@ -58,13 +59,10 @@ namespace Basalt
 		float UVRotation = 0.0f;
 	};
 
-	// NOTE (M5): MaterialRenderData is the renderer's GPU state for a material
-	// (06-Renderer.md section 6.5): the binding set, the sampler state and the
-	// per-material constants. It is opaque here because only the renderer reads
-	// it; the material owns it and rebuilds it when the version changes.
-	struct MaterialRenderData
-	{
-	};
+	// MaterialRenderData (06-Renderer.md section 6.5.1) is defined in
+	// Renderer/MaterialRenderData.h: the material owns its GPU state and the
+	// renderer only reads it, so the type lives on the renderer's side of the
+	// boundary and this header merely includes it.
 
 	class Material : public Asset
 	{

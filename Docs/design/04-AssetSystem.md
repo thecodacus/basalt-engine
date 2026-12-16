@@ -167,7 +167,8 @@ Every class below derives from `Asset`, returns its own `AssetType` from `GetAss
 | `Width`, `Height`, `MipCount` | `uint32_t` | pixels; mips in the GPU texture |
 | `Format` | `TextureFormat` | default `RGBA8_SRGB` |
 | `SamplerSettings` | `SamplerSettings` | |
-| `Texture` | NVRHI texture handle | owned by the asset; `GetTexture()` returns a non-owning `nvrhi::ITexture*`. CPU pixel data is not kept after upload. |
+| `Texture` | NVRHI texture handle | owned by the asset; `GetTexture()` returns a non-owning `nvrhi::ITexture*`. |
+| `Mips` | CPU pixel data | **kept for the whole life of the asset**, not released after upload. The asset pipeline re-serialises and re-packages from it (04 §4.9), and a hot reload re-uploads from it, so dropping it would make both impossible. `Texture2D` is the one asset whose CPU and GPU copies both live on. |
 
 #### `EnvironmentMap` (`EnvironmentMap.h`)
 

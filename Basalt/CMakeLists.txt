@@ -47,7 +47,12 @@ add_library(Basalt STATIC
 	Source/Basalt/Reflection/ComponentRegistry.cpp
 	Source/Basalt/Reflection/FieldDescriptor.cpp
 	Source/Basalt/Renderer/GraphicsDevice.cpp
+	Source/Basalt/Renderer/MaterialRenderData.cpp
+	Source/Basalt/Renderer/MeshGpu.cpp
+	Source/Basalt/Renderer/PipelineCache.cpp
 	Source/Basalt/Renderer/ShaderLibrary.cpp
+	Source/Basalt/Renderer/TextureGpu.cpp
+	Source/Basalt/Renderer/UploadContext.cpp
 	Source/Basalt/Scene/ComponentRegistration.cpp
 	Source/Basalt/Scene/Entity.cpp
 	Source/Basalt/Scene/NameRules.cpp

@@ -73,6 +73,12 @@ namespace Basalt::Testing
 		// arrives with the renderer.
 		nvrhi::IDevice* GetDevice() const;
 
+		// The device itself, for the tests that exercise Basalt's own device API
+		// (the upload context, the pipeline and sampler caches) rather than raw
+		// nvrhi. Defined in the .cpp so this header keeps the device forward
+		// declared.
+		[[nodiscard]] Basalt::GraphicsDevice& GetGraphicsDevice() const;
+
 		// Renders frames 1 to `frame` of `routine` at the given size and
 		// returns the final presented image: RGBA8, rows top to bottom,
 		// sRGB-encoded (13 section 13.2.2). All frames record into one
