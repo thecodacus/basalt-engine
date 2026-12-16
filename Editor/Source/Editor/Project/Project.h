@@ -1,0 +1,87 @@
+#pragma once
+
+// The project file (`.bsproj`) and the `project.new` skeleton, owned by
+// docs/design/10-Editor.md sections 10.2.2 and 10.2.3. The editor consumes it;
+// the runtime never sees it (the exporter copies parts of it into `game.json`,
+// 12-Export.md section 12.4).
+
+#include "Basalt/Asset/AssetTypes.h"
+#include "Basalt/Core/Base.h"
+#include "Basalt/Core/Result.h"
+#include "Basalt/Serialization/JsonUtils.h"
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace Basalt::Editor
+{
+	inline constexpr const char* ProjectFormat = "Project";
+	inline constexpr uint32_t ProjectFileFormatVersion = 1;
+
+	// The top-level fields of section 10.2.2. Fields equal to their default are
+	// omitted when written.
+	//
+	// NOTE (M9): the `Settings` sections (Window, Input, Physics, Rendering,
+	// Audio, Scripting, Test, Export) are kept verbatim here and validated by
+	// their own subsystems when those exist. M4.3 only reads and writes the
+	// whole object untouched.
+	struct ProjectFile
+	{
+		std::string Name;
+		std::string EngineVersion;
+		std::string Company = "DefaultCompany";
+		std::string GameVersion = "0.1.0";
+		std::string BundleIdentifier;
+		AssetHandle Icon = AssetHandle(0); // 0 = the engine's default icon
+		AssetHandle StartupScene = AssetHandle(0);
+		std::vector<AssetHandle> BuildScenes;
+		std::vector<AssetHandle> AlwaysInclude;
+		Json::Document Settings = Json::Document::object();
+
+		// Pretty-printed, keys in the order of section 10.2.2, defaults omitted
+		// when `omitDefaults`.
+		[[nodiscard]] Json::Document ToJson(bool omitDefaults = true) const;
+
+		// Validates `Format`, `Version` and `Name`, then fills the fields.
+		// Fails with ValidationFailed for a bad name or a missing Name,
+		// VersionTooNew for a newer file version.
+		[[nodiscard]] static Result<ProjectFile> FromJson(const Json::Document& document);
+	};
+
+	// One open project. `Project::Open` parses the file, `Project::New` writes
+	// the skeleton of section 10.2.3 and then opens it.
+	class Project
+	{
+	public:
+		// `path` is either the `.bsproj` or the folder that contains it.
+		[[nodiscard]] static Result<Ref<Project>> Open(const std::filesystem::path& path);
+
+		// Creates `<directory>/<name>.bsproj`, `Assets/Scenes/Main.scene` and
+		// its `.meta`, the empty asset folders, `.gitignore`, `.luarc.json` and
+		// `.basalt/`, then opens it. Fails with ValidationFailed when the
+		// directory exists and is not empty; on a write failure everything this
+		// call created is removed.
+		[[nodiscard]] static Result<Ref<Project>> New(const std::filesystem::path& directory, std::string_view name);
+
+		const ProjectFile& GetFile() const { return m_File; }
+		const std::filesystem::path& GetFilePath() const { return m_FilePath; }
+		const std::filesystem::path& GetDirectory() const { return m_Directory; }
+		const std::filesystem::path& GetAssetsDirectory() const { return m_AssetsDirectory; }
+		const std::string& GetName() const { return m_File.Name; }
+
+		// Builds an already-open project. Callers use Project::Open and
+		// Project::New; this exists so a Project can be created through
+		// CreateRef, which needs a public constructor.
+		Project(std::filesystem::path filePath, std::filesystem::path directory, ProjectFile file);
+
+	private:
+		std::filesystem::path m_FilePath;
+		std::filesystem::path m_Directory;
+		std::filesystem::path m_AssetsDirectory;
+		ProjectFile m_File;
+	};
+
+	// True when `name` matches `^[A-Za-z][A-Za-z0-9 _-]{0,63}$` (section 10.2.2).
+	[[nodiscard]] bool IsValidProjectName(std::string_view name);
+} // namespace Basalt::Editor

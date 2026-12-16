@@ -117,11 +117,10 @@ namespace Basalt
 
 	void Application::Run()
 	{
-		// 01 section 1.6.3. Steps 2 (profiler), 4 (input), 6, 8 and 9
-		// (graphics and ImGui) are skipped until their milestones arrive.
+		// 01 section 1.6.3. The frame body itself is StepFrame; only the pacing
+		// stays here.
 		Timer frameTimer;
 		bool firstFrame = true;
-		bool windowShown = false;
 
 		while (!m_ShouldClose.load())
 		{
@@ -130,50 +129,9 @@ namespace Basalt
 			const float realDelta = firstFrame ? (1.0f / 60.0f) : frameTimer.Elapsed();
 			frameTimer.Reset();
 			firstFrame = false;
-			m_InFrame = true;
+			StepFrame(realDelta);
 
-			// Step 3: poll OS events; GLFW callbacks build events that reach
-			// OnEvent, which dispatches them top-down through the layers.
-			m_Window->PollEvents();
-
-			// Step 4: input snapshot (01 section 1.6.3). The runtime's input
-			// viewport is the full framebuffer and focus follows the window;
-			// NOTE (M10): the editor sets the game view's image rect.
-			Input::SetViewport(glm::vec2(0.0f),
-				glm::vec2(static_cast<float>(m_Window->GetFramebufferWidth()), static_cast<float>(m_Window->GetFramebufferHeight())),
-				m_Window->IsFocused());
-			Input::BeginFrame();
-
-			// Step 5: drain cross-thread work in submission order.
-			ExecuteMainThreadQueue();
-
-			// Steps 6 and 9: GraphicsDevice BeginFrame/EndFrame/Present.
-			// NOTE (M2).
-
-			// Step 7: every layer, bottom to top.
-			for (auto& layer : m_LayerStack)
-				layer->OnUpdate(Timestep(realDelta));
-
-			// Step 8: the ImGui frame. NOTE: editor only.
-
-			// Step 10: show the window after the first frame (avoids a white
-			// flash, 01 section 1.6.1 step 17). HeadlessWindow::Show is a
-			// no-op.
-			if (!windowShown)
-			{
-				m_Window->Show();
-				windowShown = true;
-			}
-
-			// Step 11: apply deferred layer-stack changes in request order.
-			for (PendingLayerOperation& operation : m_PendingLayerOperations)
-				ApplyPendingLayerOperation(operation);
-			m_PendingLayerOperations.clear();
-
-			m_InFrame = false;
-
-			// Step 12: the frame counter and the pacing.
-			++m_FrameIndex;
+			// Step 12: the pacing.
 			float frameLimit = m_FrameRateLimit;
 			if (frameLimit <= 0.0f && !m_IsRenderingEnabled && m_Window->IsMinimized())
 				frameLimit = 30.0f; // a minimized game must not spin a core
@@ -190,6 +148,55 @@ namespace Basalt
 				}
 			}
 		}
+	}
+
+	void Application::StepFrame(float realDelta)
+	{
+		// 01 section 1.6.3. Steps 2 (profiler), 4 (input), 6, 8 and 9
+		// (graphics and ImGui) are skipped until their milestones arrive.
+		m_InFrame = true;
+
+		// Step 3: poll OS events; GLFW callbacks build events that reach
+		// OnEvent, which dispatches them top-down through the layers.
+		m_Window->PollEvents();
+
+		// Step 4: input snapshot (01 section 1.6.3). The runtime's input
+		// viewport is the full framebuffer and focus follows the window;
+		// NOTE (M10): the editor sets the game view's image rect.
+		Input::SetViewport(glm::vec2(0.0f),
+			glm::vec2(static_cast<float>(m_Window->GetFramebufferWidth()), static_cast<float>(m_Window->GetFramebufferHeight())),
+			m_Window->IsFocused());
+		Input::BeginFrame();
+
+		// Step 5: drain cross-thread work in submission order.
+		ExecuteMainThreadQueue();
+
+		// Steps 6 and 9: GraphicsDevice BeginFrame/EndFrame/Present.
+		// NOTE (M2).
+
+		// Step 7: every layer, bottom to top.
+		for (auto& layer : m_LayerStack)
+			layer->OnUpdate(Timestep(realDelta));
+
+		// Step 8: the ImGui frame. NOTE: editor only.
+
+		// Step 10: show the window after the first frame (avoids a white
+		// flash, 01 section 1.6.1 step 17). HeadlessWindow::Show is a no-op.
+		if (!m_WindowShown)
+		{
+			m_Window->Show();
+			m_WindowShown = true;
+		}
+
+		// Step 11: apply deferred layer-stack changes in request order.
+		for (PendingLayerOperation& operation : m_PendingLayerOperations)
+			ApplyPendingLayerOperation(operation);
+		m_PendingLayerOperations.clear();
+
+		m_InFrame = false;
+
+		// Step 12: the frame counter.
+		++m_FrameIndex;
 	}
 
 	void Application::Close()

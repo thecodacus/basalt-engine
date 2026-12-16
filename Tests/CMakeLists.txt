@@ -123,7 +123,10 @@ bs_add_test_executable(BasaltTests)
 # BasaltEditorTests: Tests/Editor/** plus the shared Tests/Common helpers.
 add_executable(BasaltEditorTests
 	Editor/TestMain.cpp
-	Common/EngineTestArgs.cpp)
+	Editor/AssetPipeline/EditorAssetPipelineTests.cpp
+	Common/EngineTestArgs.cpp
+	Editor/Common/HeadlessEditorFixture.cpp
+	Common/TestEnvironment.cpp)
 
 target_compile_definitions(BasaltEditorTests PRIVATE
 	BS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Data"

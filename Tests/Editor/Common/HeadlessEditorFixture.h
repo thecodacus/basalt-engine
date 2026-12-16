@@ -1,0 +1,82 @@
+// HeadlessEditorFixture, docs/design/13-Testing.md section 13.2.3: a
+// TestEnvironment that runs a complete editor in-process, headless, against a
+// temporary copy of a project, with the test thread acting as the main thread.
+//
+// M4.3 delivers the start/stop/tick operations and the project copy. The RPC
+// clients of sections 13.2.3 and 13.2.4 arrive with the RPC server (M10); see
+// the NOTE comments.
+
+#pragma once
+
+#include "Common/TestEnvironment.h"
+#include "Editor/AssetPipeline/EditorAssetManager.h"
+#include "Editor/EditorApplication.h"
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+
+namespace Basalt::Testing
+{
+	// The editor's asset API is part of what these tests assert on, so the
+	// fixture re-exports the names it needs.
+	using Basalt::Editor::AssetRefreshResult;
+	using Basalt::Editor::EditorAssetManager;
+	using Basalt::Editor::MetaPathFor;
+
+	enum class EditorTemplate
+	{
+		Empty,       // The project.new skeleton of 10-Editor.md section 10.2.3.
+		FeatureTest, // Tests/Projects/FeatureTest.
+		Sample,      // Tests/Projects/Samples/<SampleName>.
+	};
+
+	struct EditorFixtureOptions
+	{
+		EditorTemplate Template = EditorTemplate::Empty;
+		std::string SampleName;
+		// Runs with no graphics device (01-Architecture.md section 1.7).
+		bool NullGpu = false;
+		uint32_t ViewportWidth = 640;
+		uint32_t ViewportHeight = 360;
+	};
+
+	class HeadlessEditorFixture : public TestEnvironment
+	{
+	public:
+		// Does not start the editor (13 section 13.2.3).
+		HeadlessEditorFixture() = default;
+		~HeadlessEditorFixture();
+
+		HeadlessEditorFixture(const HeadlessEditorFixture&) = delete;
+		HeadlessEditorFixture& operator=(const HeadlessEditorFixture&) = delete;
+
+		// Copies the template project to <temp dir>/Project, creates the editor
+		// headless without entering its run loop, opens the project and ticks
+		// frames until the asset manager reports idle. Fails the test when the
+		// import has not finished after 600 frames.
+		void Start(const EditorFixtureOptions& options = {});
+
+		// Shuts the editor down by the same path as `editor.quit` with
+		// Force: true, then destroys the application. Called by the destructor.
+		void Stop();
+
+		// Runs that many complete editor frames on the calling thread.
+		void Tick(uint32_t frames = 1);
+
+		// The running editor's layer, which owns the context (10-Editor.md
+		// section 10.1.2).
+		Editor::EditorLayer& GetEditorLayer();
+
+		// The running editor's asset manager.
+		EditorAssetManager& GetAssets();
+		const std::filesystem::path& GetProjectDirectory() const { return m_ProjectDirectory; }
+
+		// True between Start and Stop.
+		bool IsRunning() const { return m_Application != nullptr; }
+
+	private:
+		std::filesystem::path m_ProjectDirectory;
+		Basalt::Scope<Editor::EditorApplication> m_Application;
+	};
+} // namespace Basalt::Testing

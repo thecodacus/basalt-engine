@@ -61,6 +61,12 @@ namespace Basalt
 		// The main loop (01 section 1.6.3) until Close(); returns normally.
 		void Run();
 
+		// One complete frame body (01 section 1.6.3) on the calling thread,
+		// without the pacing. Run() calls it every iteration; the headless
+		// editor fixture uses it to drive an editor from a test thread
+		// (13-Testing.md section 13.2.3 "tick").
+		void StepFrame(float realDelta);
+
 		// The loop exits after the current frame. Thread-safe.
 		void Close();
 
@@ -152,6 +158,8 @@ namespace Basalt
 		std::atomic<int32_t> m_ExitCode{ 0 };
 
 		uint64_t m_FrameIndex = 0;
+		// True once the first frame has shown the window (frame step 10).
+		bool m_WindowShown = false;
 		float m_FrameRateLimit = 0.0f;
 		bool m_IsRenderingEnabled = true;
 		// True when the Application constructor called Log::Init itself; the

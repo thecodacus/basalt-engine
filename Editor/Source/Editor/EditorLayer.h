@@ -1,0 +1,72 @@
+// EditorLayer, docs/design/10-Editor.md sections 10.1.1 and 10.1.2: the layer
+// that owns the editor state, its operations and (later) the RPC server.
+//
+// M4.3 delivers the project operations `OpenProject`, `NewProject` and
+// `CloseProject` and the lifecycle of sections 10.1.1 and 10.1.2. Everything
+// the play session, the panels and the agent interface need is marked with a
+// NOTE below.
+
+#pragma once
+
+#include "Basalt/Core/Base.h"
+#include "Basalt/Core/Layer.h"
+#include "Basalt/Core/Result.h"
+#include "Basalt/Core/Time.h"
+
+#include <filesystem>
+#include <string_view>
+
+namespace Basalt
+{
+	class GraphicsDevice;
+	class ThreadPool;
+} // namespace Basalt
+
+namespace Basalt::Editor
+{
+	class EditorContext;
+
+	class EditorLayer final : public Layer
+	{
+	public:
+		// The layer does not own the pool or the device: the application that
+		// created them outlives it. `device` may be null under --null-gpu.
+		EditorLayer(ThreadPool& pool, GraphicsDevice* device);
+		~EditorLayer() override;
+
+		// Editor operations (section 10.1.2's table). Each returns a Result and
+		// runs on the main thread.
+		//
+		// OpenProject closes the current project first, then opens `path` (a
+		// `.bsproj` or the folder that holds one) and its asset directory.
+		[[nodiscard]] Result<void> OpenProject(const std::filesystem::path& path, bool force = false);
+
+		// NewProject writes the section 10.2.3 skeleton and opens it when `open`
+		// is set. `force` allows a non-empty directory.
+		[[nodiscard]] Result<void> NewProject(
+			const std::filesystem::path& directory, std::string_view name, bool open = true, bool force = false);
+
+		[[nodiscard]] Result<void> CloseProject(bool force = false);
+
+		// RequestQuit: the application exits at the end of the current frame;
+		// the shutdown order of section 10.1.1 runs in the destructor.
+		// NOTE (M9): the session lock and the exit code it writes.
+		void RequestQuit(bool force);
+
+		// The context this layer owns. Only valid while the layer is attached.
+		[[nodiscard]] EditorContext& GetContext();
+
+		void OnAttach() override;
+		void OnDetach() override;
+		void OnUpdate(Timestep ts) override;
+		void OnImGuiRender() override;
+		void OnEvent(Event& event) override;
+
+	private:
+		// NOTE (M9): the panels, the RPC server and dispatcher, the session lock
+		// and the autosave service (section 10.1.2).
+		ThreadPool& m_Pool;
+		GraphicsDevice* m_Device;
+		std::unique_ptr<EditorContext> m_Context;
+	};
+} // namespace Basalt::Editor

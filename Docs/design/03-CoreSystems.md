@@ -365,6 +365,7 @@ The handler:
 | constructor | `explicit Application(const ApplicationSpecification& specification)` | main | runs the init order of [01-Architecture.md §1.6.1](01-Architecture.md) |
 | destructor | `virtual ~Application()` | main | runs the shutdown order of 01 §1.6.2 |
 | `Run` | `void Run()` | main | the main loop (01 §1.6.3) until `Close()`; returns normally |
+| `StepFrame` | `void StepFrame(float realDelta)` | main | one complete frame body (01 §1.6.3) without the pacing; `Run` calls it every iteration, and `HeadlessEditorFixture`'s `tick` uses it to drive an editor from the test thread ([13-Testing.md §13.2.3](13-Testing.md)) |
 | `Close` | `void Close()` | any | the loop exits after the current frame |
 | `SetExitCode` / `GetExitCode` | `void SetExitCode(int32_t exitCode)`, `int32_t GetExitCode() const` | any | the value `main` returns |
 | `PushLayer` | `void PushLayer(Scope<Layer> layer)` | main | §3.5.2; deferred to frame step 11 if called during a frame |

@@ -1,0 +1,166 @@
+// HeadlessEditorFixture, docs/design/13-Testing.md section 13.2.3.
+
+#include "Editor/Common/HeadlessEditorFixture.h"
+
+#include "Basalt/FileSystem/FileSystem.h"
+#include "Editor/EditorContext.h"
+#include "Editor/EditorLayer.h"
+#include "Editor/Project/Project.h"
+
+#include <doctest.h>
+
+#include <string>
+#include <utility>
+
+namespace Basalt::Testing
+{
+	namespace
+	{
+		// The repository's Tests/Projects directory: the fixture's templates
+		// live there (13 section 13.2.3 and 13.3).
+		std::filesystem::path ProjectsDirectory()
+		{
+			return std::filesystem::path(BS_TEST_DATA_DIR).parent_path() / "Projects";
+		}
+
+		// Copies `source` into `destination`, creating it. Used for the
+		// FeatureTest and Sample templates.
+		void CopyDirectory(const std::filesystem::path& source, const std::filesystem::path& destination)
+		{
+			const Result<void> created = FileSystem::CreateDirectories(destination);
+			REQUIRE_MESSAGE(created.IsOk(), ("could not create " + FileSystem::ToUtf8(destination)));
+			for (const std::filesystem::directory_entry& entry :
+				std::filesystem::directory_iterator(source, std::filesystem::directory_options::skip_permission_denied))
+			{
+				const std::filesystem::path target = destination / entry.path().filename();
+				if (entry.is_directory())
+				{
+					CopyDirectory(entry.path(), target);
+				}
+				else
+				{
+					const Result<void> copied = FileSystem::Copy(entry.path(), target, true);
+					REQUIRE_MESSAGE(copied.IsOk(), ("could not copy " + FileSystem::ToUtf8(entry.path())));
+				}
+			}
+		}
+	} // namespace
+
+	HeadlessEditorFixture::~HeadlessEditorFixture()
+	{
+		Stop();
+	}
+
+	void HeadlessEditorFixture::Start(const EditorFixtureOptions& options)
+	{
+		REQUIRE_MESSAGE(m_Application == nullptr, "the fixture is already running");
+
+		// Step 1: the template project, copied to <temp dir>/Project.
+		m_ProjectDirectory = GetTempDirectory() / "Project";
+		switch (options.Template)
+		{
+			case EditorTemplate::Empty:
+			{
+				// The project.new skeleton (10-Editor.md section 10.2.3).
+				const Result<Ref<Editor::Project>> project = Editor::Project::New(m_ProjectDirectory, "TestProject");
+				if (!project.IsOk())
+				{
+					FAIL(("the Empty template could not be created: " + project.GetError().Message));
+				}
+				break;
+			}
+			case EditorTemplate::FeatureTest:
+			case EditorTemplate::Sample:
+			{
+				std::filesystem::path source = ProjectsDirectory() / "FeatureTest";
+				if (options.Template == EditorTemplate::Sample)
+				{
+					REQUIRE_MESSAGE(!options.SampleName.empty(), "the Sample template needs a SampleName");
+					source = ProjectsDirectory() / "Samples" / options.SampleName;
+				}
+				// NOTE (M14): Tests/Projects/FeatureTest and the sample games are
+				// filled in by the milestones that need them, so a template that
+				// does not exist yet fails here rather than silently testing
+				// nothing.
+				const std::filesystem::path projectFile = source / FileSystem::FromUtf8(FileSystem::ToUtf8(source.filename()) + ".bsproj");
+				const bool exists = std::filesystem::exists(projectFile);
+				if (!exists)
+				{
+					const std::string message = "the template project '" + FileSystem::ToUtf8(source) + "' does not exist yet";
+					FAIL(message);
+				}
+				CopyDirectory(source, m_ProjectDirectory);
+				break;
+			}
+		}
+
+		// Step 2: the editor, headless, without entering its run loop.
+		ApplicationSpecification specification;
+		specification.Name = "BasaltEditorTests";
+		specification.Company = "Basalt";
+		specification.Headless = true;
+		specification.NullGpu = options.NullGpu;
+		specification.Window.Width = options.ViewportWidth;
+		specification.Window.Height = options.ViewportHeight;
+		specification.FrameRateLimit = 0.0f;
+
+		m_Application = CreateScope<Editor::EditorApplication>(specification);
+
+		// The project opens after the application exists (10-Editor.md section
+		// 10.1.1 step 5); Project::Open takes the folder or the .bsproj.
+		const Result<void> opened = m_Application->GetEditorLayer().OpenProject(m_ProjectDirectory);
+		if (!opened.IsOk())
+		{
+			FAIL(("the project could not be opened: " + opened.GetError().Message));
+		}
+		REQUIRE_MESSAGE(m_Application->IsProjectOpen(), "the editor has no open project");
+
+		// Step 3: tick until the asset manager is idle.
+		for (uint32_t frame = 0; frame < 600; ++frame)
+		{
+			Tick(1);
+			EditorAssetManager* assets = GetEditorLayer().GetContext().GetAssetManager();
+			if (assets != nullptr && assets->IsIdle())
+			{
+				return;
+			}
+		}
+		FAIL("Project import did not finish in 600 frames");
+	}
+
+	void HeadlessEditorFixture::Stop()
+	{
+		if (m_Application == nullptr)
+		{
+			return;
+		}
+		// The editor.quit path with Force: true (10-Editor.md section 10.1.1).
+		// The shutdown order runs from the layer's OnDetach as the application
+		// is destroyed.
+		m_Application->GetEditorLayer().RequestQuit(true);
+		m_Application.reset();
+		m_ProjectDirectory.clear();
+	}
+
+	Editor::EditorLayer& HeadlessEditorFixture::GetEditorLayer()
+	{
+		REQUIRE_MESSAGE(m_Application != nullptr, "the fixture is not running");
+		return m_Application->GetEditorLayer();
+	}
+
+	EditorAssetManager& HeadlessEditorFixture::GetAssets()
+	{
+		EditorAssetManager* assets = GetEditorLayer().GetContext().GetAssetManager();
+		REQUIRE_MESSAGE(assets != nullptr, "the running editor has no asset manager");
+		return *assets;
+	}
+
+	void HeadlessEditorFixture::Tick(uint32_t frames)
+	{
+		REQUIRE_MESSAGE(m_Application != nullptr, "the fixture is not running");
+		for (uint32_t frame = 0; frame < frames; ++frame)
+		{
+			m_Application->StepFrame(1.0f / 60.0f);
+		}
+	}
+} // namespace Basalt::Testing
