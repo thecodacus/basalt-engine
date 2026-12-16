@@ -16,6 +16,10 @@ endif()
 configure_file(Source/Basalt/Core/Version.h.in "${CMAKE_BINARY_DIR}/generated/Basalt/Core/Version.h" @ONLY)
 
 add_library(Basalt STATIC
+	Source/Basalt/Asset/AssetManagerBase.cpp
+	Source/Basalt/Asset/AssetTypes.cpp
+	Source/Basalt/Asset/BuiltinAssets.cpp
+	Source/Basalt/Asset/BuiltinMeshes.cpp
 	Source/Basalt/Core/Application.cpp
 	Source/Basalt/Core/Assert.cpp
 	Source/Basalt/Core/Clock.cpp

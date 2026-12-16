@@ -137,6 +137,11 @@ Every class below derives from `Asset`, returns its own `AssetType` from `GetAss
 
 `TextureFormat` (`uint32_t`):
 
+> The enumerators are the PascalCase spellings of these names (`Rgba8Srgb`,
+> `Rgba8Unorm`, `Rgba16Unorm`, `Rgba16Float`, `R8Unorm`), because 14-CodeStyle.md
+> section 14.1.1 requires PascalCase enum values. The tables below and the
+> renderer keep the GPU spelling.
+
 | Value | Name | Used for |
 |---|---|---|
 | 1 | `RGBA8_SRGB` | colour data from 8-bit sources |
@@ -357,8 +362,8 @@ Glyphs are stored in a map keyed by code point; kerning in a map keyed by `(left
 
 | Operation | Contract |
 |---|---|
-| `GetAsset(AssetHandle) → Ref<Asset>` | Loads synchronously if not loaded. **Never returns null for a non-zero handle:** on any failure it returns the type's error asset (§4.8) and logs one Warn per handle per session. Returns null only for handle 0. |
-| `GetAsset<T>(AssetHandle) → Ref<T>` | typed form, implemented once in the base. Null for handle 0. If the asset's type is not `T::GetStaticType()`, logs Warn (tag `Asset`) `"Asset <h> is a <actual>, expected <T>"` and returns `T`'s error asset. |
+| `GetAsset(AssetHandle) → Ref<Asset>` | Loads synchronously if not loaded. For a handle the registry knows it never returns null: on any failure it returns the type's error asset (§4.8) and logs one Warn per handle per session. Returns null for handle 0 and for a handle the registry does not know, because without a type there is no error asset that could stand in — callers that know the type they want use `GetAsset<T>`. |
+| `GetAsset<T>(AssetHandle) → Ref<T>` | typed form, implemented once in the base. Null for handle 0 **and for a type mismatch**: if the asset's type is not `T::GetStaticType()`, logs Error (tag `Asset`) `"Asset <h> is a <actual>, not a <T>"` once per handle and returns null. A mismatch is a bug rather than a missing asset, and serving another type's error asset would hide it. Every other failure serves `T`'s error asset with one Warn per handle. |
 | `IsAssetHandleValid(AssetHandle) → bool` | known to the registry, in any state |
 | `IsAssetLoaded(AssetHandle) → bool` | state is `Loaded` |
 | `GetAssetType(AssetHandle) → AssetType` | `None` if unknown |
@@ -960,7 +965,7 @@ All steps run on the main thread unless marked.
 | Importer failure | import job | `State = Failed`, `LastError` set; old object kept if one existed, else the error asset | Error `"Import failed for '<path>': <message>"` |
 | Import cancelled | import job | state returns to the previous state | Info |
 | Corrupt pak entry (runtime) | `PakArchive::Read` | error asset served | Error `"Pak entry <h> (<path>) is corrupt"` |
-| `GetAsset<T>` type mismatch | `GetAsset<T>` | error asset of `T` | Warn (once per handle) |
+| `GetAsset<T>` type mismatch | `GetAsset<T>` | null | Error (once per handle) |
 | Handle `0` | `GetAsset` | returns `nullptr`; callers treat it as "no asset" | none |
 
 ## 4.9 Built-in assets
