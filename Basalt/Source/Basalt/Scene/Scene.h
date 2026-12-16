@@ -9,6 +9,7 @@
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Core/Time.h"
+#include "Basalt/Renderer/RenderScene.h"
 #include "Basalt/Scene/Entity.h"
 #include "Basalt/Scene/RuntimeContext.h"
 #include "Basalt/Serialization/JsonUtils.h"
@@ -26,6 +27,8 @@
 
 namespace Basalt
 {
+	class AssetManagerBase;
+
 	// The state a scene is in (section 5.1.2). Only a Running or Paused scene
 	// owns runtime state: physics bodies, audio instances, accumulated time.
 	enum class SceneState : uint8_t
@@ -146,6 +149,24 @@ namespace Basalt
 		// nothing else (section 5.1.2), so the viewport shows moves the editor
 		// itself makes without simulating the game.
 		void OnUpdateEditor(Timestep ts);
+
+		// Extraction: fills `out` with everything the passes need this frame
+		// (06-Renderer.md section 6.4.4). It runs after TransformSystem::Update,
+		// so WorldTransformComponent is current.
+		//
+		// `assets` resolves every handle the scene mentions; null leaves every
+		// asset pointer in `out` null. It is a parameter rather than read from the
+		// runtime context because the editor's viewports extract an edit scene,
+		// which has no runtime context, through the editor's asset manager.
+		//
+		// `outputWidth` and `outputHeight` are the viewport that will show the
+		// scene; the projection's aspect is their ratio (section 6.4.4 step 1).
+		//
+		// `out` is cleared first, so a caller that keeps one RenderScene and calls
+		// this every frame reuses its capacity. The pointers in `out` are
+		// non-owning and valid while the assets stay loaded; the asset manager's
+		// cache owns them (04-AssetSystem.md section 4.3).
+		void BuildRenderScene(RenderScene& out, AssetManagerBase* assets, uint32_t outputWidth, uint32_t outputHeight);
 
 		// Running <-> Paused (section 5.1.2). A paused scene still runs its
 		// frame, with DeltaTime frozen to 0 and only the PausedUpdate scripts
@@ -286,6 +307,9 @@ namespace Basalt
 		RuntimeContext m_RuntimeContext;
 		TimeState m_Time;
 		float m_FixedStepAccumulator = 0.0f; // seconds (section 5.8.1 step 3)
+		// Section 6.4.4 step 1 warns about a missing camera once per scene, not
+		// once per frame, so the flag lives as long as the scene.
+		bool m_NoCameraWarned = false;
 		// 0 = none. UUID() draws a random value, so "no request" has to be
 		// spelled out (section 5.1.2).
 		UUID m_PendingSceneLoad = UUID(0);

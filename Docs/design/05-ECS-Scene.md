@@ -122,7 +122,7 @@ Transform helpers. Each **setter** writes `TransformComponent` and then calls `S
 | | `Step(uint32_t frames = 1)` | `Paused` only: runs exactly `frames` runtime updates with `dt` = the fixed delta time |
 | | `RequestLoadScene(AssetHandle)`, `ConsumePendingSceneLoad() → AssetHandle` | the request is consumed by the play session after the frame (§5.8); `Consume` returns 0 if none |
 | | `PreloadDependencies() → Result<void>` | loads every referenced asset ([04 §4.3.3](04-AssetSystem.md)) |
-| Rendering | `BuildRenderScene(RenderScene& out, const CameraOverride* editorCamera) const` | [06-Renderer.md §6.1](06-Renderer.md) |
+| Rendering | `BuildRenderScene(RenderScene& out, AssetManagerBase* assets, uint32_t outputWidth, uint32_t outputHeight)` | [06-Renderer.md §6.4.4](06-Renderer.md). It needs the asset manager because a material or mesh handle only resolves through one, and the editor extracts an *edit* scene that has no runtime context; the output size gives the aspect of §6.4.4 step 1. It runs after `TransformSystem::Update` and does not call it. `NOTE (M9)`: the editor viewport camera override joins the signature then. |
 | State | `GetState() → SceneState`, `IsRunning() → bool` | `IsRunning` is true for `Running` and `Paused` |
 | | `GetName()`, `SetName(string_view)` | |
 | | `GetSettings() → SceneSettings&` | |
@@ -286,7 +286,7 @@ Names need not be unique.
 | ClearColor | vec4 | linear RGBA | (0.1, 0.1, 0.1, 1) | each in [0, 1]; used only when no SkyLight shows a skybox | Color4 |
 
 - The aspect ratio always comes from the render target (width / height). The camera looks down its entity's local −Z with +Y up.
-- **Active camera selection** (every frame, in `BuildRenderScene`): the first entity in creation order that is active, has `Camera` and has `Primary == true`; else the first active entity with `Camera`.
+- **Active camera selection** (every frame, in `BuildRenderScene`): the first entity in creation order that is active and has `Camera` with `Primary == true`. If there is none, `RenderScene::Camera` keeps its defaults and the renderer clears to black with the overlay text `"No active camera"` ([06-Renderer.md §6.4.4 step 1](06-Renderer.md)). A scene whose cameras are all non-primary therefore renders nothing; marking one `Primary` is the fix.
   - With none, the runtime renders a black frame and logs Warn `"No active camera in scene '<name>'"` once per scene.
   - The editor viewport always uses the editor camera unless the game view is shown.
 - JSON: `"Camera": { "Projection": "Orthographic", "OrthographicSize": 24, "FarClip": 100 }`

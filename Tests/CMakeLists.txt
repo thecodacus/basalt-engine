@@ -22,6 +22,7 @@ add_executable(BasaltTests
 	Basalt/Reflection/ReflectionTests.cpp
 	Basalt/Renderer/GraphicsDeviceTests.cpp
 	Basalt/Renderer/GpuResourceTests.cpp
+	Basalt/Renderer/RenderSceneTests.cpp
 	Basalt/Renderer/OrientationTests.cpp
 	Basalt/Renderer/ProjectionTests.cpp
 	Basalt/Renderer/ShaderInteropTests.cpp

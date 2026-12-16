@@ -46,10 +46,12 @@ add_library(Basalt STATIC
 	Source/Basalt/Platform/PlatformUtils.cpp
 	Source/Basalt/Reflection/ComponentRegistry.cpp
 	Source/Basalt/Reflection/FieldDescriptor.cpp
+	Source/Basalt/Renderer/FrustumCuller.cpp
 	Source/Basalt/Renderer/GraphicsDevice.cpp
 	Source/Basalt/Renderer/MaterialRenderData.cpp
 	Source/Basalt/Renderer/MeshGpu.cpp
 	Source/Basalt/Renderer/PipelineCache.cpp
+	Source/Basalt/Renderer/SceneRenderer.cpp
 	Source/Basalt/Renderer/ShaderLibrary.cpp
 	Source/Basalt/Renderer/TextureGpu.cpp
 	Source/Basalt/Renderer/UploadContext.cpp
@@ -57,6 +59,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Scene/Entity.cpp
 	Source/Basalt/Scene/NameRules.cpp
 	Source/Basalt/Scene/Scene.cpp
+	Source/Basalt/Scene/SceneExtraction.cpp
 	Source/Basalt/Scene/SceneSerializer.cpp
 	Source/Basalt/Scene/TransformSystem.cpp
 	Source/Basalt/Scripting/ScriptScratch.cpp
