@@ -5,8 +5,10 @@
 // M4.3 delivers the scan side: `Refresh` walks `Assets/`, creates a `.meta` for
 // every source file that has none, reads the ones that exist, keeps a handle
 // stable across a rename, resolves handle collisions and reports sources whose
-// file is gone. Importers, the derived-data cache and hot reload come with the
-// later asset milestones; see the NOTE comments below.
+// file is gone. M4.4 adds the derived-data cache and M4.5 the import sequence of
+// section 4.4: `ImportAsync` runs an importer on the worker pool and
+// `PumpImports` finishes the job on the main thread. Hot reload arrives with
+// M4.11; see the NOTE comments below.
 
 #pragma once
 
@@ -16,8 +18,12 @@
 #include "Basalt/Core/Result.h"
 #include "DerivedDataCache.h"
 #include "Editor/Project/Project.h"
+#include "Importer.h"
 
+#include <atomic>
+#include <deque>
 #include <filesystem>
+#include <future>
 #include <map>
 #include <optional>
 #include <string>
@@ -55,34 +61,63 @@ namespace Basalt::Editor
 
 		// Section 4.3.1's order: register the built-ins, then scan. The device
 		// may be null under --null-gpu (01-Architecture.md section 1.7).
-		// NOTE (M4.4): the importers register here too, and NOTE (M4.11) the
-		// file watcher starts after the first scan.
+		// The importers register before the scan, so a project that opens with
+		// already imported assets reads its blobs. NOTE (M4.11) the file watcher
+		// starts after the first scan.
 		[[nodiscard]] Result<void> Initialize(const Project& project, ThreadPool& pool, GraphicsDevice* device);
 
 		// Drops every loaded object and the scan state. The base's registry is
 		// cleared by rebuilding it through the built-ins on the next Initialize.
 		void Shutdown();
 
-		// True when no import is running. Always true until the importers exist.
+		// True when no import job is running or waiting for its main-thread
+		// steps (section 4.3.1's IsIdle).
 		[[nodiscard]] bool IsIdle() const;
 
 		// Full rescan of `Assets/` (section 4.3.1). Also what RPC
 		// `asset.refresh` runs.
 		AssetRefreshResult Refresh();
 
+		// Section 4.3.1: one importer per asset type, registered before the first
+		// scan.
+		void RegisterImporter(Scope<Importer> importer);
+
+		// Section 4.4's job sequence. ImportAsync runs the CPU part of the import
+		// on the worker pool and answers with the job, or with the job of an
+		// import that is already running for that handle. PumpImports runs the
+		// main-thread steps (4 to 6) of every job whose CPU part has finished, so
+		// the caller calls it once per frame.
+		// Returns 0 when the handle is unknown, missing or has no importer, in
+		// which case the entry is marked Failed.
+		// NOTE (M4.6): Reimport and ImportExternalFile arrive with the first
+		// importer that has sub-assets.
+		uint64_t ImportAsync(AssetHandle handle);
+
+		// Main thread only.
+		void PumpImports();
+
+		// The per-frame call (section 4.3.1): starts an import for every asset
+		// the last scan registered and that has never been imported, then runs
+		// the main-thread steps of the jobs in flight. The editor layer calls it
+		// from its update, which is also what the headless fixture's frame loop
+		// does. An entry whose last import failed is not retried: something has
+		// to change the file or its settings first.
+		void UpdateImports();
+
 		const Project& GetProject() const { return *m_Project; }
 		const std::filesystem::path& GetAssetsDirectory() const { return m_AssetsDirectory; }
 
 		// Section 4.5: the blobs the importers produce, cached under
-		// `<Project>/Cache/DerivedData`. NOTE (M4.5): the import step reads and
-		// writes through it; M4.3 only creates it and keeps its location.
+		// `<Project>/Cache/DerivedData`. The import sequence of section 4.4
+		// reads and writes through it.
 		DerivedDataCache& GetDerivedDataCache();
 
 	protected:
-		// NOTE (M4.5): loading a project asset means running its importer and
-		// decoding the blob, which is the next asset milestone. Until then a
-		// project asset has no object, so `GetAsset` serves the type's error
-		// asset and logs one Warn, exactly as it does for a missing file.
+		// Decodes the blob of an imported asset (section 4.4 step 5). An asset
+		// that has not been imported yet has no blob, so `GetAsset` serves the
+		// type's error asset with one Warn, exactly as it does for a missing
+		// file. NOTE (M4.6): the models and prefabs of section 4.4.4 load through
+		// their manifest instead.
 		Ref<Asset> LoadAssetObject(AssetHandle handle) override;
 
 	private:
@@ -103,6 +138,49 @@ namespace Basalt::Editor
 		// handle (section 4.8).
 		void ScanAssets(AssetRefreshResult& result);
 
+		// One import in flight or waiting for its main-thread steps.
+		struct ImportJob
+		{
+			uint64_t Id = 0;
+			AssetHandle Handle;
+			AssetType Type = AssetType::None;
+			// The CPU part's answer; `Pending` is null once it has arrived, or
+			// when the derived-data cache answered step 2 without running an
+			// importer at all.
+			std::shared_ptr<std::future<Result<ImportResult>>> Pending;
+			// The import the derived-data cache answered without running an
+			// importer. `Result` has no default constructor, so this is optional
+			// rather than a second `Result` member.
+			std::optional<ImportResult> CachedResult;
+			// Section 4.3.1: shutdown asks a running job to stop; the importer
+			// checks it between levels.
+			std::atomic<bool> CancelRequested;
+			bool Finished = false;
+
+			// std::atomic has no usable default constructor here, so the flag is
+			// initialised explicitly.
+			ImportJob() : CancelRequested(false) {}
+			ImportJob(const ImportJob&) = delete;
+			ImportJob& operator=(const ImportJob&) = delete;
+		};
+
+		// Steps 1 and 2 of section 4.4: the context and the cache lookup.
+		// Returns null when the cache has no entry, in which case the caller runs
+		// the importer.
+		[[nodiscard]] std::unique_ptr<ImportJob> StartImport(AssetHandle handle);
+
+		// Steps 4 to 6 for a job whose CPU part is done.
+		void CompleteImport(std::unique_ptr<ImportJob> job, const ImportResult& result);
+
+		Importer* FindImporter(AssetType type) const;
+
+		// Section 4.5's key for an entry as it stands.
+		[[nodiscard]] uint64_t ComputeKeyFor(const AssetMetadata& metadata, uint32_t importerVersion) const;
+		// The metadata path of a handle, for the logs of section 4.4 step 6.
+		[[nodiscard]] std::string ProjectPathOf(AssetHandle handle) const;
+		// NOTE (M4.6): the sub-asset handles the `.meta` records.
+		[[nodiscard]] std::map<std::string, AssetHandle> GetSubAssetsOf(AssetHandle handle) const;
+
 		std::filesystem::path m_AssetsDirectory;
 		// Section 4.5's store for this project, created by Initialize. The
 		// directory is inside the project, which the context owns.
@@ -112,5 +190,12 @@ namespace Basalt::Editor
 		const Project* m_Project = nullptr;
 		GraphicsDevice* m_Device = nullptr;
 		ThreadPool* m_Pool = nullptr;
+		// The importers, in registration order; the first one whose type matches
+		// answers.
+		std::vector<Scope<Importer>> m_Importers;
+		// unique_ptr keeps a job's address stable, which ImportContext's
+		// CancelRequested pointer needs.
+		std::vector<std::unique_ptr<ImportJob>> m_Jobs;
+		uint64_t m_NextJobId = 1;
 	};
 } // namespace Basalt::Editor

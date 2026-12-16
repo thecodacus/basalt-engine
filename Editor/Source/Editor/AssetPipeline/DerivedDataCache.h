@@ -37,11 +37,12 @@ namespace Basalt::Editor
 		uint32_t ImporterVersion = 0;
 		// XXH3-64 of the source file's bytes (FileSystem::HashFile).
 		uint64_t SourceHash = 0;
-		// `Settings.dump()` of the `.meta`, compact.
-		std::string_view SettingsJson;
+		// `Settings.dump()` of the `.meta`, compact. A view, so the string has
+		// to outlive the call.
+		std::string_view SettingsJson = {};
 		// The `SubAssets` map as compact JSON with sorted keys; empty for
 		// everything but a Model.
-		std::string_view SubAssetMapJson;
+		std::string_view SubAssetMapJson = {};
 	};
 
 	// XXH3-64, seed 0, over the field sequence of section 4.5 in little-endian

@@ -6,6 +6,7 @@
 #include "Basalt/Asset/Prefab.h"
 #include "Basalt/Asset/SceneAsset.h"
 #include "Basalt/Asset/ScriptAsset.h"
+#include "Basalt/Asset/Texture2D.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Reflection/EnumTraits.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
@@ -421,6 +422,41 @@ namespace Basalt
 				WriteShortString(writer, clip.GetVfsPath());
 				return writer.GetBuffer();
 			}
+			case AssetType::Texture2D:
+			{
+				const Texture2D& texture = static_cast<const Texture2D&>(asset);
+				const std::vector<std::vector<uint8_t>>& mips = texture.GetMips();
+				// Section 4.6.2's ETEX: the sampler first, then every mip with
+				// its size and a byte size the reader checks.
+				WriteHeader(writer, BlobMagicTexture, AssetType::Texture2D);
+				writer.Write<uint32_t>(texture.GetWidth());
+				writer.Write<uint32_t>(texture.GetHeight());
+				writer.Write<uint32_t>(static_cast<uint32_t>(mips.size()));
+				writer.Write<uint32_t>(static_cast<uint32_t>(texture.GetFormat()));
+				writer.Write<uint8_t>(static_cast<uint8_t>(texture.GetSamplerSettings().Filter));
+				writer.Write<uint8_t>(static_cast<uint8_t>(texture.GetSamplerSettings().WrapU));
+				writer.Write<uint8_t>(static_cast<uint8_t>(texture.GetSamplerSettings().WrapV));
+				writer.Write<uint8_t>(texture.GetSamplerSettings().MaxAnisotropy);
+				writer.Write<uint32_t>(0); // Reserved.
+
+				const uint32_t bytesPerTexel = Texture2D::BytesPerTexel(texture.GetFormat());
+				if (bytesPerTexel == 0)
+					return MakeError(
+						ErrorCode::UnsupportedFormat, "texture format {} has no byte size", static_cast<uint32_t>(texture.GetFormat()));
+				for (uint32_t level = 0; level < mips.size(); ++level)
+				{
+					const std::pair<uint32_t, uint32_t> size = texture.GetMipSize(level);
+					writer.Write<uint32_t>(size.first);
+					writer.Write<uint32_t>(size.second);
+					const size_t expected = static_cast<size_t>(size.first) * size.second * bytesPerTexel;
+					if (mips[level].size() != expected)
+						return MakeError(ErrorCode::CorruptAsset, "texture mip {} holds {} bytes, expected {} for {}x{}", level,
+							mips[level].size(), expected, size.first, size.second);
+					writer.Write<uint64_t>(mips[level].size());
+					writer.WriteBytes(mips[level]);
+				}
+				return writer.GetBuffer();
+			}
 			case AssetType::Mesh:
 			{
 				const auto& mesh = static_cast<const Mesh&>(asset);
@@ -462,9 +498,9 @@ namespace Basalt
 				return writer.GetBuffer();
 			}
 			default:
-				// NOTE (M4.5): the Texture2D and EnvironmentMap blobs carry GPU
-				// pixel data this build cannot read back yet, and NOTE (M4.9) the
-				// font atlas likewise. Their codecs land with the importers that
+				// NOTE (M4.6): the EnvironmentMap blob carries GPU pixel data
+				// this build cannot read back yet, and NOTE (M4.9) the font
+				// atlas likewise. Their codecs land with the importers that
 				// produce them, so nothing can cook a blob it cannot describe.
 				return MakeError(
 					ErrorCode::UnsupportedFormat, "'{}' blobs arrive with their importer", AssetTypeToString(asset.GetAssetType()));
@@ -580,6 +616,78 @@ namespace Basalt
 				clip->SetHandle(handle);
 				clip->SetData(path.GetValue(), static_cast<AudioClip::LoadMode>(mode), duration, channels, sampleRate);
 				Ref<Asset> result = clip;
+				return result;
+			}
+			case AssetType::Texture2D:
+			{
+				// Section 4.6.2's ETEX. Every length is checked against what is
+				// left before a single byte is copied.
+				const Result<void> header = ReadHeader(reader, BlobMagicTexture, AssetType::Texture2D);
+				if (header.IsError())
+					return MakeError(
+						ErrorCode::CorruptAsset, "texture blob for {}: {}", AssetHandleToString(handle), header.GetError().Message);
+
+				const uint32_t width = reader.Read<uint32_t>();
+				const uint32_t height = reader.Read<uint32_t>();
+				const uint32_t mipCount = reader.Read<uint32_t>();
+				const uint32_t formatValue = reader.Read<uint32_t>();
+				const uint8_t filter = reader.Read<uint8_t>();
+				const uint8_t wrapU = reader.Read<uint8_t>();
+				const uint8_t wrapV = reader.Read<uint8_t>();
+				const uint8_t maxAnisotropy = reader.Read<uint8_t>();
+				const uint32_t reserved = reader.Read<uint32_t>();
+				if (!reader.IsOk())
+					return MakeError(ErrorCode::CorruptAsset, "texture blob for {}: its header is truncated", AssetHandleToString(handle));
+				if (reserved != 0)
+					return MakeError(ErrorCode::CorruptAsset, "texture blob for {}: non-zero reserved field", AssetHandleToString(handle));
+				if (width == 0 || height == 0 || mipCount == 0 || mipCount > 16)
+					return MakeError(ErrorCode::CorruptAsset, "texture blob for {}: {}x{} with {} mips", AssetHandleToString(handle), width,
+						height, mipCount);
+
+				const TextureFormat format = static_cast<TextureFormat>(formatValue);
+				const uint32_t bytesPerTexel = Texture2D::BytesPerTexel(format);
+				if (bytesPerTexel == 0)
+					return MakeError(
+						ErrorCode::CorruptAsset, "texture blob for {}: unknown format {}", AssetHandleToString(handle), formatValue);
+
+				SamplerSettings sampler;
+				sampler.Filter = static_cast<TextureFilter>(filter);
+				sampler.WrapU = static_cast<TextureWrap>(wrapU);
+				sampler.WrapV = static_cast<TextureWrap>(wrapV);
+				sampler.MaxAnisotropy = maxAnisotropy;
+
+				std::vector<std::vector<uint8_t>> mips;
+				mips.reserve(mipCount);
+				for (uint32_t level = 0; level < mipCount; ++level)
+				{
+					const uint32_t mipWidth = reader.Read<uint32_t>();
+					const uint32_t mipHeight = reader.Read<uint32_t>();
+					const uint64_t byteSize = reader.Read<uint64_t>();
+					if (!reader.IsOk())
+						return MakeError(
+							ErrorCode::CorruptAsset, "texture blob for {}: mip {} header is truncated", AssetHandleToString(handle), level);
+					if (byteSize > reader.GetRemaining())
+						return MakeError(
+							ErrorCode::CorruptAsset, "texture blob for {}: mip {} runs past the end", AssetHandleToString(handle), level);
+					const size_t expected = static_cast<size_t>(mipWidth) * mipHeight * bytesPerTexel;
+					if (byteSize != expected)
+						return MakeError(ErrorCode::CorruptAsset, "texture blob for {}: mip {} holds {} bytes, expected {}",
+							AssetHandleToString(handle), level, byteSize, expected);
+					mips.push_back(reader.ReadBytes(static_cast<size_t>(byteSize)));
+				}
+				if (!reader.IsAtEnd())
+					return MakeError(ErrorCode::CorruptAsset, "texture blob for {} has trailing bytes", AssetHandleToString(handle));
+
+				auto texture = CreateRef<Texture2D>();
+				texture->SetHandle(handle);
+				texture->SetPixels(width, height, format, mipCount, sampler);
+				texture->SetMips(std::move(mips));
+				// NOTE (M5.1): the GPU upload goes through the upload context of
+				// 06-Renderer.md section 6.2.11, which does not exist yet, so
+				// the pixels stay on the CPU side and GetTexture is null even
+				// with a device.
+				(void)device;
+				Ref<Asset> result = texture;
 				return result;
 			}
 			case AssetType::Mesh:

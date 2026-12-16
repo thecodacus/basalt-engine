@@ -92,8 +92,14 @@ namespace Basalt::Editor
 
 	void EditorLayer::OnUpdate(Timestep /*ts*/)
 	{
-		// The frame order of section 10.1.1 steps 4-7 lives here once the play
-		// session, the RPC commands and the panels exist.
+		// Section 4.3.1: the asset imports advance once per frame, on the main
+		// thread, between the update and the render of section 10.1.1. The rest
+		// of that frame order lives here once the play session, the RPC commands
+		// and the panels exist.
+		if (m_Context->GetAssetManager() != nullptr)
+		{
+			m_Context->GetAssetManager()->UpdateImports();
+		}
 	}
 
 	void EditorLayer::OnImGuiRender()

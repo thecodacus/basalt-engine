@@ -1,11 +1,13 @@
 #include "EditorAssetManager.h"
 
+#include "Basalt/Asset/AssetSerializer.h"
 #include "Basalt/Asset/BuiltinAssets.h"
 #include "Basalt/Core/Assert.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/ThreadPool.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
+#include "TextureImporter.h"
 
 #include <algorithm>
 #include <set>
@@ -66,8 +68,10 @@ namespace Basalt::Editor
 			BuiltinAssets::Register(*this, m_Device);
 		}
 
-		// Step 2 registers the importers; NOTE (M4.5) that is the next asset
-		// milestone, and until then a project asset has no importer to run.
+		// Step 2: the importers. One instance per asset type (section 4.4).
+		// NOTE (M4.6): the glTF, audio, font, script and environment-map
+		// importers join this list with their milestones.
+		RegisterImporter(CreateScope<TextureImporter>());
 
 		// Step 3.
 		Refresh();
@@ -82,7 +86,14 @@ namespace Basalt::Editor
 
 	void EditorAssetManager::Shutdown()
 	{
-		// NOTE (M4.4): cancel the import jobs and wait for them here.
+		// Section 4.3.1: cancel the running jobs and wait for them.
+		for (const std::unique_ptr<ImportJob>& job : m_Jobs)
+		{
+			if (job == nullptr) continue; // a completed job's empty slot
+			job->CancelRequested.store(true);
+			if (job->Pending != nullptr) job->Pending->wait();
+		}
+		m_Jobs.clear();
 		std::vector<AssetHandle> loaded;
 		for (const auto& [handle, metadata] : GetAllMetadata())
 		{
@@ -102,9 +113,291 @@ namespace Basalt::Editor
 
 	bool EditorAssetManager::IsIdle() const
 	{
-		// NOTE (M4.4): counts the running import jobs.
-		(void)m_Pool;
+		for (const std::unique_ptr<ImportJob>& job : m_Jobs)
+		{
+			if (job != nullptr && !job->Finished) return false;
+		}
 		return true;
+	}
+
+	void EditorAssetManager::RegisterImporter(Scope<Importer> importer)
+	{
+		BS_CORE_ASSERT(importer != nullptr, "RegisterImporter needs an importer");
+		// One importer per asset type: a second one for a type that already has
+		// one would make the derived-data key ambiguous.
+		for (const Scope<Importer>& existing : m_Importers)
+		{
+			BS_CORE_ASSERT(existing->GetAssetType() != importer->GetAssetType(), "two importers registered for the same asset type");
+		}
+		m_Importers.push_back(std::move(importer));
+	}
+
+	Importer* EditorAssetManager::FindImporter(AssetType type) const
+	{
+		for (const Scope<Importer>& importer : m_Importers)
+		{
+			if (importer->GetAssetType() == type) return importer.get();
+		}
+		return nullptr;
+	}
+
+	uint64_t EditorAssetManager::ImportAsync(AssetHandle handle)
+	{
+		// Section 4.3.1: an import that is already running answers with its job.
+		for (const std::unique_ptr<ImportJob>& job : m_Jobs)
+		{
+			if (job != nullptr && !job->Finished && job->Handle == handle) return job->Id;
+		}
+
+		const AssetMetadata* metadata = GetMetadata(handle);
+		if (metadata == nullptr) return 0;
+		if (metadata->State == AssetState::Missing)
+		{
+			BS_CORE_WARN_TAG("Asset", "Asset '{}' is missing (handle {})", metadata->Path, AssetHandleToString(handle));
+			return 0;
+		}
+		Importer* importer = FindImporter(metadata->Type);
+		if (importer == nullptr)
+		{
+			const std::string message = fmt::format("no importer for asset type {}", AssetTypeToString(metadata->Type));
+			SetState(handle, AssetState::Failed, message);
+			BS_CORE_ERROR_TAG("Asset", "Import failed for '{}': {}", metadata->Path, message);
+			return 0;
+		}
+
+		// Section 4.4 step 1: the entry is Importing while its job runs, which is
+		// also what keeps UpdateImports from starting it twice.
+		SetState(handle, AssetState::Importing);
+
+		std::unique_ptr<ImportJob> job = StartImport(handle);
+		if (job == nullptr) return 0;
+		const uint64_t id = job->Id;
+		m_Jobs.push_back(std::move(job));
+		// A finished job is swept on the next pump so its caller can still ask
+		// for it.
+		return id;
+	}
+
+	void EditorAssetManager::PumpImports()
+	{
+		bool swept = false;
+		for (std::unique_ptr<ImportJob>& slot : m_Jobs)
+		{
+			// A slot is empty only between CompleteImport and the sweep below.
+			if (slot == nullptr) continue;
+			if (slot->Finished)
+			{
+				swept = true;
+				continue;
+			}
+
+			const AssetHandle handle = slot->Handle;
+			const std::string path = ProjectPathOf(handle);
+
+			// Step 2 answered from the cache: no importer ran.
+			if (slot->Pending == nullptr)
+			{
+				if (!slot->CachedResult.has_value())
+				{
+					const std::string message = "the import produced no blob";
+					SetState(handle, AssetState::Failed, message);
+					BS_CORE_ERROR_TAG("Asset", "Import failed for '{}': {}", path, message);
+					slot->Finished = true;
+					continue;
+				}
+				const ImportResult result = *slot->CachedResult;
+				std::unique_ptr<ImportJob> job = std::move(slot);
+				CompleteImport(std::move(job), result);
+				swept = true;
+				continue;
+			}
+
+			if (slot->Pending->wait_for(std::chrono::seconds(0)) != std::future_status::ready) continue;
+
+			Result<ImportResult> result = slot->Pending->get();
+			if (!result.IsOk())
+			{
+				// Step 6: the entry is Failed and the previous object, if any,
+				// stays in use.
+				const std::string message = result.GetError().Message;
+				SetState(handle, AssetState::Failed, message);
+				BS_CORE_ERROR_TAG("Asset", "Import failed for '{}': {}", path, message);
+				slot->Finished = true;
+				continue;
+			}
+
+			const ImportResult completed = result.GetValue();
+			std::unique_ptr<ImportJob> job = std::move(slot);
+			CompleteImport(std::move(job), completed);
+			swept = true;
+		}
+		if (swept)
+		{
+			// A completed job leaves its slot empty: CompleteImport owns it from
+			// here on.
+			std::erase_if(m_Jobs, [](const std::unique_ptr<ImportJob>& job) { return job == nullptr || job->Finished; });
+		}
+	}
+
+	void EditorAssetManager::UpdateImports()
+	{
+		// Collected first: importing registers the object, which touches the
+		// metadata the loop would be walking.
+		std::vector<AssetHandle> pending;
+		for (const auto& [handle, metadata] : GetAllMetadata())
+		{
+			// An asset type with no importer registered is simply not
+			// importable; asking for it would only log an error every frame.
+			// NOTE (M4.6): the scene, model, audio, font and script importers
+			// fill in the rest of the types.
+			if (metadata.State != AssetState::NotLoaded) continue;
+			if (FindImporter(metadata.Type) == nullptr) continue;
+			pending.emplace_back(handle);
+		}
+		for (const AssetHandle handle : pending)
+		{
+			ImportAsync(handle);
+		}
+		PumpImports();
+	}
+
+	std::unique_ptr<EditorAssetManager::ImportJob> EditorAssetManager::StartImport(AssetHandle handle)
+	{
+		const AssetMetadata* metadata = GetMetadata(handle);
+		Importer* importer = FindImporter(metadata->Type);
+
+		auto job = std::make_unique<ImportJob>();
+		job->Id = m_NextJobId++;
+		job->Handle = handle;
+		job->Type = metadata->Type;
+
+		ImportContext context;
+		context.Handle = handle;
+		context.Type = metadata->Type;
+		context.SourcePath = m_AssetsDirectory / FileSystem::FromUtf8(metadata->Path);
+		context.AssetsRelativePath = metadata->Path;
+		context.Settings = metadata->Settings;
+		context.ExistingSubAssets = GetSubAssetsOf(handle);
+		context.CancelRequested = &job->CancelRequested;
+
+		// Step 2: the derived-data cache, when this importer uses it.
+		if (importer->UsesDerivedDataCache())
+		{
+			const uint64_t key = ComputeKeyFor(*metadata, importer->GetVersion());
+			std::vector<DerivedDataBlob> blobs;
+			if (m_DerivedData->Read(key, blobs) == DerivedDataReadResult::Hit)
+			{
+				ImportResult result;
+				for (const DerivedDataBlob& blob : blobs)
+				{
+					if (blob.Key.empty())
+					{
+						result.Blob = blob.Data;
+					}
+					else
+					{
+						ImportedSubAsset subAsset;
+						subAsset.Key = blob.Key;
+						subAsset.Type = blob.Type;
+						subAsset.Handle = blob.Handle;
+						subAsset.Blob = blob.Data;
+						result.SubAssets.push_back(std::move(subAsset));
+					}
+				}
+				job->CachedResult = result;
+				job->Pending = nullptr;
+				return job;
+			}
+		}
+
+		// Step 3: the CPU part on the worker pool. It reads the file and the
+		// settings only, never the registry (section 4.4).
+		job->Pending =
+			std::make_shared<std::future<Result<ImportResult>>>(m_Pool->Submit([importer, context] { return importer->Import(context); }));
+		return job;
+	}
+
+	void EditorAssetManager::CompleteImport(std::unique_ptr<ImportJob> job, const ImportResult& result)
+	{
+		Importer* importer = FindImporter(job->Type);
+		const std::string path = ProjectPathOf(job->Handle);
+
+		// Step 4: the GPU stage, which no importer of this milestone sets.
+		std::vector<uint8_t> blob = result.Blob;
+		if (result.GpuStage != nullptr)
+		{
+			if (m_Device == nullptr)
+			{
+				SetState(job->Handle, AssetState::Failed, "this asset needs a graphics device");
+				BS_CORE_ERROR_TAG("Asset", "Import failed for '{}': it needs a graphics device", path);
+				job->Finished = true;
+				return;
+			}
+			Result<std::vector<uint8_t>> staged = result.GpuStage(*m_Device);
+			if (!staged.IsOk())
+			{
+				SetState(job->Handle, AssetState::Failed, staged.GetError().Message);
+				BS_CORE_ERROR_TAG("Asset", "Import failed for '{}': {}", path, staged.GetError().Message);
+				job->Finished = true;
+				return;
+			}
+			blob = std::move(staged).GetValue();
+		}
+
+		// The warnings of the import, each prefixed with the path (section 4.4).
+		for (const std::string& warning : result.Warnings)
+		{
+			BS_CORE_WARN_TAG("Asset", "'{}' {}", path, warning);
+		}
+
+		// Step 5: store the blob in the cache, then decode it.
+		if (importer != nullptr && importer->UsesDerivedDataCache() && m_DerivedData.has_value())
+		{
+			if (const AssetMetadata* metadata = GetMetadata(job->Handle); metadata != nullptr)
+			{
+				std::vector<DerivedDataBlob> blobs;
+				DerivedDataBlob main;
+				main.Handle = job->Handle;
+				main.Type = job->Type;
+				main.Data = blob;
+				blobs.push_back(std::move(main));
+				for (const ImportedSubAsset& subAsset : result.SubAssets)
+				{
+					DerivedDataBlob entry;
+					entry.Handle = subAsset.Handle;
+					entry.Type = subAsset.Type;
+					entry.Key = subAsset.Key;
+					entry.Data = subAsset.Blob;
+					blobs.push_back(std::move(entry));
+				}
+				// A write failure is a Warn and the import still succeeds
+				// (section 4.5); the import itself is already done here.
+				(void)m_DerivedData->Write(ComputeKeyFor(*metadata, importer->GetVersion()), blobs);
+			}
+		}
+
+		Result<Ref<Asset>> object = AssetSerializer::Deserialize(job->Type, job->Handle, blob, m_Device);
+		if (!object.IsOk())
+		{
+			SetState(job->Handle, AssetState::Failed, object.GetError().Message);
+			BS_CORE_ERROR_TAG("Asset", "Import failed for '{}': {}", path, object.GetError().Message);
+			job->Finished = true;
+			return;
+		}
+
+		AssetMetadata metadata;
+		if (const AssetMetadata* stored = GetMetadata(job->Handle); stored != nullptr)
+		{
+			metadata = *stored;
+		}
+		metadata.Type = job->Type;
+		metadata.State = AssetState::Loaded;
+		metadata.LastError.clear();
+		// NOTE (M4.6): the sub-asset keys of a model are written into the `.meta`
+		// here, and NOTE (M4.11) a hot reload replaces the object in place
+		// instead of registering a new one.
+		RegisterAsset(std::move(object).GetValue(), metadata);
+		job->Finished = true;
 	}
 
 	void EditorAssetManager::ScanAssets(AssetRefreshResult& result)
@@ -395,11 +688,55 @@ namespace Basalt::Editor
 
 	Ref<Asset> EditorAssetManager::LoadAssetObject(AssetHandle handle)
 	{
-		// NOTE (M4.5): run the importer for the handle and decode its blob.
-		// Returning null makes the base serve the type's error asset and log one
-		// Warn, which is the documented behaviour for an asset that cannot be
-		// loaded yet.
-		(void)handle;
+		const AssetMetadata* metadata = GetMetadata(handle);
+		if (metadata == nullptr) return nullptr;
+
+		Importer* importer = FindImporter(metadata->Type);
+		if (importer == nullptr) return nullptr;
+
+		// The blob of the last import lives in the derived-data cache under the
+		// key of the current source and settings (section 4.5).
+		std::vector<DerivedDataBlob> blobs;
+		if (m_DerivedData->Read(ComputeKeyFor(*metadata, importer->GetVersion()), blobs) != DerivedDataReadResult::Hit)
+		{
+			return nullptr;
+		}
+
+		for (const DerivedDataBlob& blob : blobs)
+		{
+			if (!blob.Key.empty()) continue;
+			Result<Ref<Asset>> object = AssetSerializer::Deserialize(metadata->Type, handle, blob.Data, m_Device);
+			if (!object.IsOk()) return nullptr;
+			return std::move(object).GetValue();
+		}
 		return nullptr;
+	}
+
+	std::string EditorAssetManager::ProjectPathOf(AssetHandle handle) const
+	{
+		const AssetMetadata* metadata = GetMetadata(handle);
+		return metadata != nullptr ? metadata->Path : std::string("<unknown>");
+	}
+
+	std::map<std::string, AssetHandle> EditorAssetManager::GetSubAssetsOf(AssetHandle) const
+	{
+		// The `.meta` of an asset with no importer of this milestone has no
+		// sub-assets; NOTE (M4.6) the model importer reads its keys from the
+		// `.meta` so a re-import keeps them.
+		return {};
+	}
+
+	uint64_t EditorAssetManager::ComputeKeyFor(const AssetMetadata& metadata, uint32_t importerVersion) const
+	{
+		// Section 4.5's key. The settings are the compact dump of what the
+		// `.meta` holds, which is the byte sequence the spec asks for.
+		// The key holds views, so the dump has to outlive the call.
+		const std::string settingsJson = Json::DumpCompact(metadata.Settings);
+		DerivedDataKeyInputs inputs;
+		inputs.Type = metadata.Type;
+		inputs.ImporterVersion = importerVersion;
+		inputs.SourceHash = metadata.SourceHash;
+		inputs.SettingsJson = settingsJson;
+		return ComputeDerivedDataKey(inputs);
 	}
 } // namespace Basalt::Editor

@@ -6,6 +6,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/AssetPipeline/AssetMetaFile.cpp
 	Source/Editor/AssetPipeline/DerivedDataCache.cpp
 	Source/Editor/AssetPipeline/EditorAssetManager.cpp
+	Source/Editor/AssetPipeline/TextureImporter.cpp
 	Source/Editor/EditorApplication.cpp
 	Source/Editor/EditorContext.cpp
 	Source/Editor/EditorLayer.cpp
@@ -24,7 +25,8 @@ target_link_libraries(BasaltEditorLib PRIVATE
 	meshoptimizer
 	tinyexr_impl
 	cgltf_impl
-	mikktspace)
+	mikktspace
+	stb)
 
 # BasaltEditor executable, docs/design/02-RepoAndBuild.md section 2.2.6.
 add_executable(BasaltEditor

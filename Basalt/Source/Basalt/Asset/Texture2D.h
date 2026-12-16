@@ -1,7 +1,9 @@
 // Texture2D, docs/design/04-AssetSystem.md section 4.2.2.
 //
 // CPU pixel data is not kept after the upload: the GPU texture is the data,
-// which is why a texture with no device has its pixels but no texture.
+// which is why a texture with no device has its pixels but no texture. Until
+// the upload context of 06-Renderer.md section 6.2.11 exists (M5.1) every
+// texture keeps the chain its importer produced.
 
 #pragma once
 
@@ -11,6 +13,9 @@
 #include <nvrhi/nvrhi.h>
 
 #include <cstdint>
+#include <span>
+#include <utility>
+#include <vector>
 
 namespace Basalt
 {
@@ -60,6 +65,7 @@ namespace Basalt
 			m_Format = static_cast<const Texture2D&>(other).m_Format;
 			m_Sampler = static_cast<const Texture2D&>(other).m_Sampler;
 			m_Texture = static_cast<const Texture2D&>(other).m_Texture;
+			m_Mips = static_cast<const Texture2D&>(other).m_Mips;
 			IncrementVersion();
 		}
 
@@ -85,13 +91,68 @@ namespace Basalt
 			m_Sampler = sampler;
 		}
 
-		// NOTE (M4.5): the GPU upload itself lands with the texture importer,
-		// which is also where the mipmap chain and the linear-space mip
-		// generation come from. Built-in textures carry their CPU description
-		// until then.
+		// NOTE (M4.5): the GPU upload itself lands with the upload context of
+		// 06-Renderer.md section 6.2.11 (M5.1), which is also where the mipmap
+		// chain and the linear-space mip generation come from. Built-in textures
+		// carry their CPU description until then.
 		void SetTexture(nvrhi::ITexture* texture) { m_Texture = texture; }
 
+		// The mip chain the import produced: mip 0 first, each level tightly
+		// packed, top to bottom (04-AssetSystem.md section 4.4.2 step 3: no
+		// vertical flip).
+		void SetMips(std::vector<std::vector<uint8_t>> mips)
+		{
+			m_Mips = std::move(mips);
+			if (!m_Mips.empty()) m_MipCount = static_cast<uint32_t>(m_Mips.size());
+		}
+
+		// Empty until the pixels arrive; a texture with no device keeps them for
+		// its whole life.
+		[[nodiscard]] std::span<const uint8_t> GetMip(uint32_t level) const
+		{
+			return level < m_Mips.size() ? std::span<const uint8_t>(m_Mips[level]) : std::span<const uint8_t>{};
+		}
+
+		[[nodiscard]] const std::vector<std::vector<uint8_t>>& GetMips() const { return m_Mips; }
+
+		// Bytes per texel of the format; 0 for a format this build does not
+		// know, which is what makes a size check refuse the blob instead of
+		// reading past it.
+		[[nodiscard]] static uint32_t BytesPerTexel(TextureFormat format)
+		{
+			switch (format)
+			{
+				case TextureFormat::Rgba8Srgb:
+				case TextureFormat::Rgba8Unorm:
+					return 4;
+				case TextureFormat::R8Unorm:
+					return 1;
+				case TextureFormat::Rgba16Unorm:
+				case TextureFormat::Rgba16Float:
+					return 8;
+				default:
+					return 0;
+			}
+		}
+
+		// The size of level `level`, halved with integer division and floored
+		// at 1 (04-AssetSystem.md section 4.4.2 step 6).
+		[[nodiscard]] std::pair<uint32_t, uint32_t> GetMipSize(uint32_t level) const
+		{
+			uint32_t width = m_Width;
+			uint32_t height = m_Height;
+			for (uint32_t index = 0; index < level; ++index)
+			{
+				width = width > 1 ? width / 2 : 1;
+				height = height > 1 ? height / 2 : 1;
+			}
+			return { width, height };
+		}
+
 	private:
+		// Section 4.4.2's mip chain, kept until the upload context of
+		// 06-Renderer.md section 6.2.11 takes the pixels to the GPU (M5.1).
+		std::vector<std::vector<uint8_t>> m_Mips;
 		uint32_t m_Width = 0;
 		uint32_t m_Height = 0;
 		uint32_t m_MipCount = 1;

@@ -28,6 +28,7 @@
 #include <doctest.h>
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -440,6 +441,31 @@ TEST_SUITE("Unit")
 		CHECK_MESSAGE(decodedClip->GetChannels() == 2, "the channel count survives");
 		CHECK_MESSAGE(decodedClip->GetSampleRate() == 48000, "the sample rate survives");
 
+		// Texture2D: the pixel chain of section 4.6.2's ETEX, mip by mip.
+		constexpr Basalt::AssetHandle textureHandle{ 0x000000000000b44eULL };
+		auto texture = Basalt::CreateRef<Basalt::Texture2D>();
+		texture->SetPixels(2, 2, Basalt::TextureFormat::Rgba8Srgb, 2, Basalt::SamplerSettings{});
+		texture->SetMips({
+			{ 0x10, 0x20, 0x30, 0xff, 0x40, 0x50, 0x60, 0xff, 0x70, 0x80, 0x90, 0xff, 0xa0, 0xb0, 0xc0, 0xff },
+			{ 0xd0, 0xe0, 0xf0, 0xff }
+        });
+		const Basalt::Result<std::vector<uint8_t>> textureBlob = Basalt::AssetSerializer::Serialize(*texture);
+		REQUIRE_MESSAGE(textureBlob.IsOk(), std::string(textureBlob.IsOk() ? "texture cooked" : textureBlob.GetError().Message));
+		const Basalt::Result<Basalt::Ref<Basalt::Asset>> textureBack =
+			Basalt::AssetSerializer::Deserialize(Basalt::AssetType::Texture2D, textureHandle, textureBlob.GetValue(), nullptr);
+		REQUIRE_MESSAGE(textureBack.IsOk(), std::string(textureBack.IsOk() ? "texture decoded" : textureBack.GetError().Message));
+		const Basalt::Ref<Basalt::Texture2D> decodedTexture = std::static_pointer_cast<Basalt::Texture2D>(textureBack.GetValue());
+		CHECK_MESSAGE(decodedTexture->GetWidth() == 2, "the width survives");
+		CHECK_MESSAGE(decodedTexture->GetHeight() == 2, "the height survives");
+		CHECK_MESSAGE(decodedTexture->GetFormat() == Basalt::TextureFormat::Rgba8Srgb, "the format survives");
+		CHECK_MESSAGE(decodedTexture->GetMipCount() == 2, "the mip count survives");
+		const bool baseSurvives = std::equal(
+			texture->GetMip(0).begin(), texture->GetMip(0).end(), decodedTexture->GetMip(0).begin(), decodedTexture->GetMip(0).end());
+		const bool topSurvives = std::equal(
+			texture->GetMip(1).begin(), texture->GetMip(1).end(), decodedTexture->GetMip(1).begin(), decodedTexture->GetMip(1).end());
+		CHECK_MESSAGE(baseSurvives, "the base level survives");
+		CHECK_MESSAGE(topSurvives, "the top level survives");
+
 		// Scene: the document is carried verbatim.
 		Basalt::Json::Document sceneDocument;
 		sceneDocument["Format"] = "Scene";
@@ -462,6 +488,11 @@ TEST_SUITE("Unit")
 			"a foreign magic is corrupt");
 		CHECK_MESSAGE(Basalt::AssetSerializer::Deserialize(Basalt::AssetType::Scene, sceneHandle, meshBlob.GetValue(), nullptr).IsError(),
 			"a mesh blob is not a scene");
+		std::vector<uint8_t> shortMip = textureBlob.GetValue();
+		// Truncate inside the base level: the reader must refuse the size.
+		shortMip.resize(shortMip.size() - 8);
+		CHECK_MESSAGE(Basalt::AssetSerializer::Deserialize(Basalt::AssetType::Texture2D, textureHandle, shortMip, nullptr).IsError(),
+			"a texture blob with a short mip is corrupt");
 		const std::vector<uint8_t> truncated(meshBlob.GetValue().begin(), meshBlob.GetValue().begin() + 8);
 		CHECK_MESSAGE(Basalt::AssetSerializer::Deserialize(Basalt::AssetType::Mesh, meshHandle, truncated, nullptr).IsError(),
 			"a truncated blob is corrupt");

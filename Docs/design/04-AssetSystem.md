@@ -385,7 +385,9 @@ Implements every `AssetManagerBase` operation, plus the operations below. All ar
 | Registry | `Refresh() → AssetRefreshResult` | full rescan of `Assets/`; also RPC `asset.refresh` |
 | | `OnFilesChanged(const FileChangeBatch&)` | called by `FileWatcher` on the main thread (§4.7) |
 | | `GetAllMetadata() → const map<AssetHandle, AssetMetadata>&` | |
-| Import | `ImportAsync(AssetHandle) → JobID` | if already importing, returns the running job and does nothing else |
+| Import | `ImportAsync(AssetHandle) → JobID` | if already importing, returns the running job and does nothing else. `0` for a handle that is unknown or `Missing`; a type no importer covers logs Error and sets `State = Failed` |
+| | `PumpImports()` | runs the main-thread steps (4–6) of every job whose worker part has finished (§4.4). The editor layer calls it once per frame (§10.1.1), which is what makes the import asynchronous without any thread touching the registry |
+| | `UpdateImports()` | `PumpImports()` plus an `ImportAsync` for every `NotLoaded` asset whose type has a registered importer, so an asset that appears on disk is imported without anyone asking |
 | | `Reimport(AssetHandle, const ordered_json* newSettings) → JobID` | bypasses the derived-data cache; null settings = keep current |
 | | `ImportExternalFile(path absoluteSource, string_view destinationFolder, const ordered_json* settings) → JobID` | copies the file into `Assets/<destinationFolder>/`, creates its `.meta`, imports |
 | Authoring | `CreateAsset(AssetType, string_view assetsRelativePath, const ordered_json& data) → Result<AssetHandle>` | writes the file and its `.meta` atomically |
@@ -412,6 +414,8 @@ Implements every `AssetManagerBase` operation, plus the operations below. All ar
 5. Validate every `Script` asset immediately (import on the pool), so script errors surface at project open.
 
 **Shutdown:** cancel running import jobs and wait for them, clear the cache (drop all `Ref`s), clear the registry.
+
+An asset type with **no importer registered** is not importable: `UpdateImports` skips it silently, because in a build where only some importers exist that is the normal state rather than an error. Asking for such an asset through `ImportAsync` is a request that cannot be honoured, and that logs Error.
 
 ### 4.3.2 `RuntimeAssetManager` (in `Basalt`)
 
@@ -566,6 +570,10 @@ Settings validation: unknown keys are ignored with a Warn. Values outside a rang
    - `NormalMap`: decode each texel to `n = rgb * 2 - 1`, average, **renormalise**, re-encode `rgb = n * 0.5 + 0.5`; alpha averaged.
 7. Sampler settings come from the import settings.
 8. Blob: §4.6.2 `ETEX`.
+
+The decoded chain travels in the blob, so a texture asset owns its mip levels until the renderer's upload context
+([06-Renderer.md §6.2.11](06-Renderer.md)) copies them to the GPU. `Texture2D` therefore carries the levels next to its
+`nvrhi::ITexture`, which is also what lets the cooker serialise a texture that was never uploaded.
 
 ### 4.4.3 Environment-map importer (`EnvironmentMapImporter`, version 1)
 

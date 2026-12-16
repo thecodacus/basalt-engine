@@ -1,9 +1,11 @@
 // The editor asset pipeline tests, docs/design/13-Testing.md section 13.3's
 // Asset rows marked [Editor]. M4.3 covers the `.meta` side of the scan: creating
 // a `.meta` for a new source file, keeping a handle across a rename and
-// reporting an orphaned `.meta`. The importer rows (glTF, mips, tangents,
-// derived data, hot reload, scripts, fonts, audio) arrive with the importers.
+// reporting an orphaned `.meta`; M4.4 the derived-data cache and M4.5 the texture
+// importer and its mip chain. The remaining importer rows (glTF, tangents,
+// hot reload, scripts, fonts, audio) arrive with their importers.
 
+#include "Basalt/Asset/Texture2D.h"
 #include "Basalt/Core/UUID.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Serialization/JsonUtils.h"
@@ -12,9 +14,12 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <format>
 #include <regex>
 #include <string>
+#include <thread>
 
 namespace Basalt::Testing
 {
@@ -399,6 +404,117 @@ namespace Basalt::Testing
 			CHECK_MESSAGE(clearedAgain.GetValue() == 0, "clearing an empty cache removed something");
 			std::vector<DerivedDataBlob> afterClear;
 			CHECK(cache.Read(key, afterClear) == DerivedDataReadResult::Miss);
+
+			fixture.Stop();
+		}
+
+		TEST_CASE("Asset: texture mips are correct")
+		{
+			HeadlessEditorFixture fixture;
+			fixture.Start(AssetTestOptions());
+			EditorAssetManager& assets = fixture.GetAssets();
+
+			const std::filesystem::path source = assets.GetAssetsDirectory() / "Textures" / FileSystem::FromUtf8("Checker_256.png");
+			const Result<void> copied = FileSystem::Copy(TestDataFile("Textures/Checker_256.png"), source, false);
+			REQUIRE_MESSAGE(copied.IsOk(), "the test texture could not be copied into Assets");
+
+			const AssetRefreshResult refresh = assets.Refresh();
+			REQUIRE_MESSAGE(refresh.Added.size() == 1, "the scan did not register the texture");
+			const AssetHandle handle = refresh.Added.front();
+
+			// Section 4.3.1: the frame loop runs the CPU part of the import on
+			// the worker pool and finishes it on the main thread, so the test
+			// ticks until the imported object is in the cache. The deadline keeps
+			// a hung import from stalling the suite forever. Sleeping first and
+			// stepping a few frames per pass keeps the wait short and the frame
+			// count low; the decode itself takes a handful of milliseconds.
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			while (!assets.IsAssetLoaded(handle) && std::chrono::steady_clock::now() < deadline)
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+				fixture.Tick(4);
+			}
+			CHECK_MESSAGE(assets.IsAssetLoaded(handle), "the imported texture is not in the object cache");
+			CHECK_MESSAGE(assets.IsIdle(), "an import is still running after the texture is cached");
+			Ref<Texture2D> texture = assets.GetAsset<Texture2D>(handle);
+			REQUIRE_MESSAGE(texture != nullptr, "the imported texture has no object");
+
+			CHECK_MESSAGE(texture->GetWidth() == 256, "the texture is not 256 wide");
+			CHECK_MESSAGE(texture->GetHeight() == 256, "the texture is not 256 high");
+			CHECK_MESSAGE(texture->GetFormat() == TextureFormat::Rgba8Srgb, "a colour texture imported as the wrong format");
+
+			// Section 4.4.2 step 5: a 256x256 texture has nine levels, each half
+			// the previous one in both dimensions.
+			const std::vector<std::vector<uint8_t>>& mips = texture->GetMips();
+			CHECK_MESSAGE(mips.size() == 9, "the mip chain has " << mips.size() << " levels, expected 9");
+			for (uint32_t level = 0; level < 9; ++level)
+			{
+				const uint32_t expectedSize = 256u >> level;
+				const std::pair<uint32_t, uint32_t> size = texture->GetMipSize(level);
+				CHECK_MESSAGE(size.first == expectedSize, "level " << level << " is not " << expectedSize << " wide");
+				CHECK_MESSAGE(size.second == expectedSize, "level " << level << " is not " << expectedSize << " high");
+				if (level >= mips.size()) continue;
+				const std::vector<uint8_t>& mip = mips[level];
+				CHECK_MESSAGE(mip.size() == static_cast<size_t>(expectedSize) * expectedSize * 4u,
+					"level " << level << " holds " << mip.size() << " bytes");
+			}
+			if (mips.size() != 9)
+			{
+				fixture.Stop();
+				return;
+			}
+
+			// The base level is the decoded source, so its bytes are the sRGB
+			// samples of the file.
+			CHECK_MESSAGE(mips.front().size() == 256u * 256u * 4u, "the base level is not 256x256 RGBA");
+
+			// Section 4.4.2: the chain is built in linear space, so the 1x1 level
+			// is the linear average of every texel encoded back to sRGB.
+			const std::vector<uint8_t>& top = mips.back();
+			REQUIRE_MESSAGE(top.size() == 4, "the top level is not one RGBA texel");
+			double redSum = 0.0;
+			double greenSum = 0.0;
+			double blueSum = 0.0;
+			size_t texels = 0;
+			for (size_t index = 0; index + 3 < mips.front().size(); index += 4)
+			{
+				for (uint32_t channel = 0; channel < 3; ++channel)
+				{
+					const double stored = static_cast<double>(mips.front()[index + channel]) / 255.0;
+					// The standard sRGB transfer function.
+					const double linear = stored <= 0.04045 ? stored / 12.92 : std::pow((stored + 0.055) / 1.055, 2.4);
+					switch (channel)
+					{
+						case 0:
+							redSum += linear;
+							break;
+						case 1:
+							greenSum += linear;
+							break;
+						default:
+							blueSum += linear;
+							break;
+					}
+				}
+				++texels;
+			}
+			REQUIRE_MESSAGE(texels == 256u * 256u, "the base level does not hold 65536 texels");
+
+			const auto encodeSrgb = [](double linearValue)
+			{
+				const double clamped = std::clamp(linearValue, 0.0, 1.0);
+				return clamped <= 0.0031308 ? clamped * 12.92 : 1.055 * std::pow(clamped, 1.0 / 2.4) - 0.055;
+			};
+			const double sums[3] = { redSum, greenSum, blueSum };
+			for (uint32_t channel = 0; channel < 3; ++channel)
+			{
+				const double expected = encodeSrgb(sums[channel] / static_cast<double>(texels));
+				const double actual = static_cast<double>(top[channel]) / 255.0;
+				// One 8-bit step of slack: the importer averages in linear space
+				// and rounds once on the way out.
+				CHECK_MESSAGE(std::fabs(expected - actual) <= 1.0 / 255.0 + 1e-9,
+					"channel " << channel << ": the 1x1 mip is " << actual << ", expected " << expected);
+			}
 
 			fixture.Stop();
 		}
