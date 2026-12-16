@@ -1,0 +1,62 @@
+// AssetSerializer: the runtime blob codecs of 04-AssetSystem.md section
+// 4.6.2. The exporter cooks every asset into one of these blobs and
+// RuntimeAssetManager reads them back; the editor writes the same JSON to
+// .mat and .prefab files through the asset classes themselves.
+//
+// Every blob is little-endian with no implicit padding and starts with the
+// 16-byte common header: magic, format version, asset type and reserved
+// flags. Strings are UTF-8 without a terminator, prefixed by their byte
+// length; the length width is part of each layout.
+
+#pragma once
+
+#include "Basalt/Asset/Asset.h"
+#include "Basalt/Asset/AssetTypes.h"
+#include "Basalt/Core/Base.h"
+#include "Basalt/Core/Result.h"
+
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace Basalt
+{
+	class GraphicsDevice;
+
+	// The blob format version written by 1.0 (04 section 4.6.2).
+	inline constexpr uint32_t AssetBlobVersion = 1;
+
+	// The per-type magics, in the order the section 4.6.2 tables list them.
+	inline constexpr char BlobMagicTexture[4] = { 'E', 'T', 'E', 'X' };
+	inline constexpr char BlobMagicEnvironment[4] = { 'E', 'E', 'N', 'V' };
+	inline constexpr char BlobMagicMesh[4] = { 'E', 'M', 'S', 'H' };
+	inline constexpr char BlobMagicMaterial[4] = { 'E', 'M', 'A', 'T' };
+	inline constexpr char BlobMagicPrefab[4] = { 'E', 'P', 'F', 'B' };
+	inline constexpr char BlobMagicScene[4] = { 'E', 'S', 'C', 'N' };
+	inline constexpr char BlobMagicScript[4] = { 'E', 'S', 'C', 'R' };
+	inline constexpr char BlobMagicAudioClip[4] = { 'E', 'A', 'U', 'D' };
+	inline constexpr char BlobMagicFont[4] = { 'E', 'F', 'N', 'T' };
+
+	// Encodes and decodes runtime blobs. Both directions are pure: no file
+	// access, no state, and no logging except through the returned errors.
+	class AssetSerializer
+	{
+	public:
+		// One blob for `asset`, ready for PakWriter. Texture2D,
+		// EnvironmentMap and Font need GPU pixels this build cannot read
+		// back yet, so they report UnsupportedFormat until the importers
+		// that produce them exist.
+		[[nodiscard]] static Result<std::vector<uint8_t>> Serialize(const Asset& asset);
+
+		// Reads one blob into a fresh asset of `type`. The handle comes from
+		// the pak, never from the blob: a blob is content, not identity.
+		//
+		// `device` uploads GPU resources; with --null-gpu it is null, and
+		// the CPU-side fields are filled while the GPU handles stay null.
+		//
+		// A blob that is too short, has the wrong magic, a newer format
+		// version, or a size that contradicts its header is CorruptAsset.
+		[[nodiscard]] static Result<Ref<Asset>> Deserialize(
+			AssetType type, AssetHandle handle, std::span<const uint8_t> blob, GraphicsDevice* device);
+	};
+} // namespace Basalt

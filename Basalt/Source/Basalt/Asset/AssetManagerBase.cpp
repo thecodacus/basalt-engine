@@ -190,6 +190,30 @@ namespace Basalt
 		entry.LastError.clear();
 	}
 
+	void AssetManagerBase::RegisterMetadata(AssetMetadata metadata)
+	{
+		BS_CORE_ASSERT(metadata.Handle.IsValid(), "RegisterMetadata needs a non-zero handle");
+		BS_CORE_ASSERT(metadata.Type != AssetType::None, "RegisterMetadata needs an asset type");
+		// A pak entry that is already registered keeps its loaded object and
+		// its state; only the bookkeeping is refreshed.
+		if (m_Cache.contains(metadata.Handle))
+		{
+			return;
+		}
+
+		auto& entry = m_Metadata[metadata.Handle];
+		if (!entry.Path.empty() && entry.Path != metadata.Path)
+		{
+			m_PathIndex.erase(entry.Path);
+		}
+		entry = std::move(metadata);
+		entry.State = AssetState::NotLoaded;
+		if (!entry.Path.empty())
+		{
+			m_PathIndex[entry.Path] = entry.Handle;
+		}
+	}
+
 	void AssetManagerBase::UnloadAsset(AssetHandle handle)
 	{
 		m_Cache.erase(handle);

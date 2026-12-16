@@ -1,0 +1,671 @@
+#include "Basalt/Asset/AssetSerializer.h"
+
+#include "Basalt/Asset/AudioClip.h"
+#include "Basalt/Asset/Material.h"
+#include "Basalt/Asset/Mesh.h"
+#include "Basalt/Asset/Prefab.h"
+#include "Basalt/Asset/SceneAsset.h"
+#include "Basalt/Asset/ScriptAsset.h"
+#include "Basalt/Core/Log.h"
+#include "Basalt/Reflection/EnumTraits.h"
+#include "Basalt/Renderer/GraphicsDevice.h"
+#include "Basalt/Scene/Components.h"
+#include "Basalt/Serialization/BinaryStream.h"
+#include "Basalt/Serialization/JsonUtils.h"
+
+#include <cstring>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace Basalt
+{
+	namespace
+	{
+		// Refuse what a corrupt header cannot legitimately claim, rather than
+		// allocating what it asks for.
+		constexpr uint32_t MaxBlobJsonBytes = 512u * 1024u * 1024u;
+		constexpr uint32_t MaxBlobSourceBytes = 64u * 1024u * 1024u;
+		constexpr uint32_t MaxBlobScriptErrors = 64u * 1024u;
+		constexpr uint32_t MaxBlobVertices = 64u * 1024u * 1024u;
+		constexpr uint32_t MaxBlobIndices = 128u * 1024u * 1024u;
+		constexpr uint32_t MaxBlobSubmeshes = 64u * 1024u;
+
+		// The 16-byte common header (04 section 4.6.2).
+		void WriteHeader(BinaryStreamWriter& writer, const char (&magic)[4], AssetType type)
+		{
+			writer.WriteBytes(std::span(reinterpret_cast<const uint8_t*>(magic), 4));
+			writer.Write<uint32_t>(AssetBlobVersion);
+			writer.Write<uint32_t>(static_cast<uint32_t>(type));
+			writer.Write<uint32_t>(0);
+		}
+
+		// Reads and validates the common header. A blob holding a different
+		// type than the caller asked for is refused instead of misread.
+		Result<void> ReadHeader(BinaryStreamReader& reader, const char (&expectedMagic)[4], AssetType expected)
+		{
+			char magic[4] = {};
+			for (char& byte : magic)
+				byte = static_cast<char>(reader.Read<uint8_t>());
+			const uint32_t version = reader.Read<uint32_t>();
+			const uint32_t typeValue = reader.Read<uint32_t>();
+			const uint32_t flags = reader.Read<uint32_t>();
+			if (!reader.IsOk()) return MakeError(ErrorCode::CorruptAsset, "blob is shorter than a header");
+			if (std::memcmp(magic, expectedMagic, 4) != 0)
+				return MakeError(
+					ErrorCode::CorruptAsset, "blob magic is <{:.4s}>, not <{:.4s}>", std::string(magic, 4), std::string(expectedMagic, 4));
+			if (version > AssetBlobVersion)
+				return MakeError(ErrorCode::VersionTooNew, "blob format version {} is newer than this build", version);
+			if (typeValue != static_cast<uint32_t>(expected))
+				return MakeError(
+					ErrorCode::CorruptAsset, "blob holds asset type {}, asked for {}", typeValue, static_cast<uint32_t>(expected));
+			if (flags != 0) return MakeError(ErrorCode::CorruptAsset, "blob header has non-zero reserved flags");
+			return {};
+		}
+
+		// The u16- and u32-length-prefixed strings of section 4.6.2. The
+		// reader refuses a length that runs past the end of the blob instead
+		// of allocating what a corrupt header claims.
+		void WriteShortString(BinaryStreamWriter& writer, std::string_view text)
+		{
+			writer.Write<uint16_t>(static_cast<uint16_t>(text.size()));
+			writer.WriteBytes(std::span(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+		}
+
+		Result<std::string> ReadShortString(BinaryStreamReader& reader, std::span<const uint8_t> blob, std::string_view what)
+		{
+			const uint16_t length = reader.Read<uint16_t>();
+			if (!reader.IsOk()) return MakeError(ErrorCode::CorruptAsset, "blob ends inside the {} length", what);
+			if (length > reader.GetRemaining()) return MakeError(ErrorCode::CorruptAsset, "blob ends inside the {} text", what);
+			std::string text;
+			text.resize(length);
+			if (length > 0) std::memcpy(text.data(), blob.data() + reader.GetPosition(), length);
+			reader.Skip(length);
+			return text;
+		}
+
+		// A JSON document as a u32 byte length plus its bytes (04 section
+		// 4.6.2, the EMAT/EPFB/ESCN row).
+		void WriteJson(BinaryStreamWriter& writer, const Json::Document& document)
+		{
+			const std::string text = Json::DumpCompact(document);
+			writer.Write<uint32_t>(static_cast<uint32_t>(text.size()));
+			writer.WriteBytes(std::span(reinterpret_cast<const uint8_t*>(text.data()), text.size()));
+		}
+
+		Result<Json::Document> ReadJson(BinaryStreamReader& reader, std::span<const uint8_t> blob)
+		{
+			const uint32_t length = reader.Read<uint32_t>();
+			if (!reader.IsOk() || length > MaxBlobJsonBytes) return MakeError(ErrorCode::CorruptAsset, "blob ends inside the JSON length");
+			if (length > reader.GetRemaining()) return MakeError(ErrorCode::CorruptAsset, "blob ends inside the JSON text");
+			std::string text;
+			text.resize(length);
+			if (length > 0) std::memcpy(text.data(), blob.data() + reader.GetPosition(), length);
+			reader.Skip(length);
+			return Json::Parse(text, "pak blob");
+		}
+
+		std::vector<uint8_t> Uint32Bytes(std::span<const uint32_t> values)
+		{
+			std::vector<uint8_t> bytes(values.size() * sizeof(uint32_t));
+			if (!values.empty()) std::memcpy(bytes.data(), values.data(), bytes.size());
+			return bytes;
+		}
+
+		// The material document. Section 4.7 writes exactly this to a .mat
+		// file, so the cooked blob and the editor file cannot drift. Enum
+		// values are integers because AlphaMode and Shading are not reflected.
+		Json::Document MaterialToJson(const MaterialParameters& parameters)
+		{
+			Json::Document document;
+			document["Format"] = "Material";
+			document["Version"] = AssetBlobVersion;
+
+			Json::Document values;
+			values["Shading"] = static_cast<uint32_t>(parameters.Shading);
+			values["BaseColor"] = Json::FromVec4(parameters.BaseColor);
+			values["BaseColorMap"] = Json::FromUUID(parameters.BaseColorMap);
+			values["Metallic"] = Json::FromFloat(parameters.Metallic);
+			values["Roughness"] = Json::FromFloat(parameters.Roughness);
+			values["MetallicRoughnessMap"] = Json::FromUUID(parameters.MetallicRoughnessMap);
+			values["NormalMap"] = Json::FromUUID(parameters.NormalMap);
+			values["NormalScale"] = Json::FromFloat(parameters.NormalScale);
+			values["OcclusionMap"] = Json::FromUUID(parameters.OcclusionMap);
+			values["OcclusionStrength"] = Json::FromFloat(parameters.OcclusionStrength);
+			values["Emissive"] = Json::FromVec3(parameters.Emissive);
+			values["EmissiveStrength"] = Json::FromFloat(parameters.EmissiveStrength);
+			values["EmissiveMap"] = Json::FromUUID(parameters.EmissiveMap);
+			values["AlphaMode"] = static_cast<uint32_t>(parameters.Alpha);
+			values["AlphaCutoff"] = Json::FromFloat(parameters.AlphaCutoff);
+			values["DoubleSided"] = parameters.DoubleSided;
+			values["UVOffset"] = Json::FromVec2(parameters.UVOffset);
+			values["UVScale"] = Json::FromVec2(parameters.UVScale);
+			values["UVRotation"] = Json::FromFloat(parameters.UVRotation);
+			document["Parameters"] = std::move(values);
+			return document;
+		}
+
+		// Fills a MaterialParameters from the document. Every field keeps its
+		// default when the blob omits it, so a blob cooked by an older build
+		// still loads; a field that is present but malformed is CorruptAsset.
+		Result<MaterialParameters> MaterialFromJson(const Json::Document& document)
+		{
+			if (!document.contains("Parameters") || !document["Parameters"].is_object())
+				return MakeError(ErrorCode::CorruptAsset, "material blob has no Parameters object");
+			const Json::Document& values = document["Parameters"];
+			MaterialParameters parameters;
+
+			auto context = [](std::string_view key) { return std::string("/Parameters/") + std::string(key); };
+			auto readFloat = [&values, &context](std::string_view key, float& target) -> Result<void>
+			{
+				if (!values.contains(key)) return {};
+				const std::string path = context(key);
+				const Result<float> value = Json::ToFloat(values[key], path);
+				if (value.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", value.GetError().Message);
+				target = value.GetValue();
+				return {};
+			};
+			auto readVector = [&values, &context](std::string_view key, auto& target) -> Result<void>
+			{
+				if (!values.contains(key) || values[key].is_null()) return {};
+				const std::string path = context(key);
+				using Vec = std::decay_t<decltype(target)>;
+				if constexpr (std::is_same_v<Vec, glm::vec2>)
+				{
+					const Result<glm::vec2> value = Json::ToVec2(values[key], path);
+					if (value.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", value.GetError().Message);
+					target = value.GetValue();
+				}
+				else
+				{
+					const Result<glm::vec3> value = Json::ToVec3(values[key], path);
+					if (value.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", value.GetError().Message);
+					target = value.GetValue();
+				}
+				return {};
+			};
+			auto readUuid = [&values, &context](std::string_view key, AssetHandle& target) -> Result<void>
+			{
+				if (!values.contains(key) || values[key].is_null()) return {};
+				const std::string path = context(key);
+				const Result<UUID> value = Json::ToUUID(values[key], path);
+				if (value.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", value.GetError().Message);
+				target = value.GetValue();
+				return {};
+			};
+			auto readBool = [&values, &context](std::string_view key, bool& target) -> Result<void>
+			{
+				if (!values.contains(key)) return {};
+				const std::string path = context(key);
+				const Result<bool> value = Json::ToBool(values[key], path);
+				if (value.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", value.GetError().Message);
+				target = value.GetValue();
+				return {};
+			};
+			auto readEnum = [&values, &context](std::string_view key, uint32_t& target, uint32_t highest) -> Result<void>
+			{
+				if (!values.contains(key)) return {};
+				const std::string path = context(key);
+				const Result<uint32_t> value = Json::ToUInt32(values[key], path);
+				if (value.IsError() || value.GetValue() > highest) return MakeError(ErrorCode::CorruptAsset, "{} is out of range", key);
+				target = value.GetValue();
+				return {};
+			};
+
+			uint32_t shading = static_cast<uint32_t>(parameters.Shading);
+			uint32_t alpha = static_cast<uint32_t>(parameters.Alpha);
+			const Result<void> failed = [&]() -> Result<void>
+			{
+				if (const Result<void> inner = readEnum("Shading", shading, 1); inner.IsError()) return inner;
+				if (!values.contains("BaseColor")) return MakeError(ErrorCode::CorruptAsset, "material blob has no BaseColor");
+				const Result<glm::vec4> baseColor = Json::ToVec4(values["BaseColor"], "/Parameters/BaseColor");
+				if (baseColor.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", baseColor.GetError().Message);
+				parameters.BaseColor = baseColor.GetValue();
+				if (const Result<void> inner = readUuid("BaseColorMap", parameters.BaseColorMap); inner.IsError()) return inner;
+				if (const Result<void> inner = readFloat("Metallic", parameters.Metallic); inner.IsError()) return inner;
+				if (const Result<void> inner = readFloat("Roughness", parameters.Roughness); inner.IsError()) return inner;
+				if (const Result<void> inner = readUuid("MetallicRoughnessMap", parameters.MetallicRoughnessMap); inner.IsError())
+					return inner;
+				if (const Result<void> inner = readUuid("NormalMap", parameters.NormalMap); inner.IsError()) return inner;
+				if (const Result<void> inner = readFloat("NormalScale", parameters.NormalScale); inner.IsError()) return inner;
+				if (const Result<void> inner = readUuid("OcclusionMap", parameters.OcclusionMap); inner.IsError()) return inner;
+				if (const Result<void> inner = readFloat("OcclusionStrength", parameters.OcclusionStrength); inner.IsError()) return inner;
+				if (const Result<void> inner = readVector("Emissive", parameters.Emissive); inner.IsError()) return inner;
+				if (const Result<void> inner = readFloat("EmissiveStrength", parameters.EmissiveStrength); inner.IsError()) return inner;
+				if (const Result<void> inner = readUuid("EmissiveMap", parameters.EmissiveMap); inner.IsError()) return inner;
+				if (const Result<void> inner = readEnum("AlphaMode", alpha, 2); inner.IsError()) return inner;
+				if (const Result<void> inner = readFloat("AlphaCutoff", parameters.AlphaCutoff); inner.IsError()) return inner;
+				if (const Result<void> inner = readBool("DoubleSided", parameters.DoubleSided); inner.IsError()) return inner;
+				if (const Result<void> inner = readVector("UVOffset", parameters.UVOffset); inner.IsError()) return inner;
+				if (const Result<void> inner = readVector("UVScale", parameters.UVScale); inner.IsError()) return inner;
+				if (const Result<void> inner = readFloat("UVRotation", parameters.UVRotation); inner.IsError()) return inner;
+				return {};
+			}();
+			if (failed.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", failed.GetError().Message);
+			parameters.Shading = static_cast<ShadingModel>(shading);
+			parameters.Alpha = static_cast<AlphaMode>(alpha);
+			return parameters;
+		}
+
+		// The prefab root (05 section 5.6.1): the one entity without a
+		// Parent, or "Root" when the document says so.
+		UUID PrefabRootFrom(const Json::Document& document)
+		{
+			UUID root = UUID(0);
+			if (document.contains("Root"))
+			{
+				const Result<UUID> stated = Json::ToUUID(document["Root"], "/Root");
+				if (stated.IsOk()) root = stated.GetValue();
+			}
+			if (document.contains("Entities") && document["Entities"].is_array())
+			{
+				for (const Json::Document& entity : document["Entities"])
+				{
+					if (!entity.is_object() || entity.contains("Parent")) continue;
+					const Result<UUID> id = Json::ToUUID(entity, "/Entities/ID");
+					if (!id.IsOk()) continue;
+					// "Root" wins when both are present and the document is
+					// self-consistent, which is the only case that matters.
+					if (!root.IsValid()) root = id.GetValue();
+				}
+			}
+			return root;
+		}
+
+		// The property schema as the array of 04 section 4.6.2 spells it.
+		Json::Document PropertiesToJson(const std::vector<ScriptPropertyDesc>& properties)
+		{
+			Json::Document array = Json::Document::array();
+			for (const ScriptPropertyDesc& property : properties)
+			{
+				Json::Document entry;
+				entry["Name"] = property.Name;
+				entry["Type"] = static_cast<uint32_t>(property.Type);
+				entry["Default"] = property.Default;
+				if (property.Min.has_value()) entry["Min"] = *property.Min;
+				if (property.Max.has_value()) entry["Max"] = *property.Max;
+				if (!property.EnumValues.empty()) entry["Values"] = property.EnumValues;
+				if (!property.Tooltip.empty()) entry["Tooltip"] = property.Tooltip;
+				array.push_back(std::move(entry));
+			}
+			return array;
+		}
+
+		Result<std::vector<ScriptPropertyDesc>> PropertiesFromJson(const Json::Document& array)
+		{
+			std::vector<ScriptPropertyDesc> properties;
+			if (!array.is_array()) return MakeError(ErrorCode::CorruptAsset, "script blob has no property array");
+			for (const Json::Document& entry : array)
+			{
+				ScriptPropertyDesc property;
+				if (!entry.contains("Name")) return MakeError(ErrorCode::CorruptAsset, "a script property has no name");
+				const Result<std::string> name = Json::ToString(entry["Name"], "/Properties/Name");
+				if (name.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", name.GetError().Message);
+				property.Name = name.GetValue();
+				if (!entry.contains("Type")) return MakeError(ErrorCode::CorruptAsset, "a script property has no type");
+				const Result<uint32_t> type = Json::ToUInt32(entry["Type"], "/Properties/Type");
+				if (type.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", type.GetError().Message);
+				if (type.GetValue() > static_cast<uint32_t>(ScriptPropertyType::EnvironmentMap))
+					return MakeError(ErrorCode::CorruptAsset, "script blob has an unknown property type");
+				property.Type = static_cast<ScriptPropertyType>(type.GetValue());
+				if (entry.contains("Default")) property.Default = entry["Default"];
+				if (entry.contains("Min"))
+				{
+					const Result<float> value = Json::ToFloat(entry["Min"], "/Properties/Min");
+					if (value.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", value.GetError().Message);
+					property.Min = value.GetValue();
+				}
+				if (entry.contains("Max"))
+				{
+					const Result<float> value = Json::ToFloat(entry["Max"], "/Properties/Max");
+					if (value.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", value.GetError().Message);
+					property.Max = value.GetValue();
+				}
+				if (entry.contains("Values") && entry["Values"].is_array())
+				{
+					for (const Json::Document& value : entry["Values"])
+					{
+						const Result<std::string> text = Json::ToString(value, "/Properties/Values");
+						if (text.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", text.GetError().Message);
+						property.EnumValues.push_back(text.GetValue());
+					}
+				}
+				if (entry.contains("Tooltip"))
+				{
+					const Result<std::string> text = Json::ToString(entry["Tooltip"], "/Properties/Tooltip");
+					if (text.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", text.GetError().Message);
+					property.Tooltip = text.GetValue();
+				}
+				properties.push_back(std::move(property));
+			}
+			return properties;
+		}
+
+		// Reads `count` floats out of the blob at the reader's position. The
+		// bounds check happens before the copy, so a corrupt count cannot make
+		// the loader read past the end of the blob.
+		Result<std::vector<float>> ReadFloats(
+			BinaryStreamReader& reader, std::span<const uint8_t> blob, size_t count, std::string_view what)
+		{
+			const size_t bytes = count * sizeof(float);
+			if (bytes > reader.GetRemaining()) return MakeError(ErrorCode::CorruptAsset, "{}", what);
+			std::vector<float> values(count);
+			if (count > 0) std::memcpy(values.data(), blob.data() + reader.GetPosition(), bytes);
+			reader.Skip(bytes);
+			return values;
+		}
+
+		Result<std::vector<uint32_t>> ReadUInt32s(
+			BinaryStreamReader& reader, std::span<const uint8_t> blob, size_t count, std::string_view what)
+		{
+			const size_t bytes = count * sizeof(uint32_t);
+			if (bytes > reader.GetRemaining()) return MakeError(ErrorCode::CorruptAsset, "{}", what);
+			std::vector<uint32_t> values(count);
+			if (count > 0) std::memcpy(values.data(), blob.data() + reader.GetPosition(), bytes);
+			reader.Skip(bytes);
+			return values;
+		}
+	} // namespace
+
+	Result<std::vector<uint8_t>> AssetSerializer::Serialize(const Asset& asset)
+	{
+		BinaryStreamWriter writer;
+		switch (asset.GetAssetType())
+		{
+			case AssetType::Material:
+			{
+				const auto& material = static_cast<const Material&>(asset);
+				WriteHeader(writer, BlobMagicMaterial, AssetType::Material);
+				WriteJson(writer, MaterialToJson(material.GetParameters()));
+				return writer.GetBuffer();
+			}
+			case AssetType::Prefab:
+			{
+				const auto& prefab = static_cast<const Prefab&>(asset);
+				WriteHeader(writer, BlobMagicPrefab, AssetType::Prefab);
+				WriteJson(writer, prefab.GetDocument());
+				return writer.GetBuffer();
+			}
+			case AssetType::Scene:
+			{
+				const auto& scene = static_cast<const SceneAsset&>(asset);
+				WriteHeader(writer, BlobMagicScene, AssetType::Scene);
+				WriteJson(writer, scene.GetDocument());
+				return writer.GetBuffer();
+			}
+			case AssetType::Script:
+			{
+				const auto& script = static_cast<const ScriptAsset&>(asset);
+				WriteHeader(writer, BlobMagicScript, AssetType::Script);
+				WriteShortString(writer, script.GetChunkName());
+				writer.WriteString(script.GetSource());
+				const std::vector<ScriptError>& errors = script.GetErrors();
+				writer.Write<uint32_t>(static_cast<uint32_t>(errors.size()));
+				for (const ScriptError& error : errors)
+				{
+					writer.Write<uint32_t>(error.Line);
+					WriteShortString(writer, error.Message);
+				}
+				WriteJson(writer, PropertiesToJson(script.GetProperties()));
+				return writer.GetBuffer();
+			}
+			case AssetType::AudioClip:
+			{
+				const auto& clip = static_cast<const AudioClip&>(asset);
+				WriteHeader(writer, BlobMagicAudioClip, AssetType::AudioClip);
+				writer.Write<uint8_t>(static_cast<uint8_t>(clip.GetMode()));
+				writer.Write<uint8_t>(static_cast<uint8_t>(clip.GetChannels()));
+				writer.Write<uint16_t>(0);
+				writer.Write<uint32_t>(clip.GetSampleRate());
+				writer.Write<float>(clip.GetDuration());
+				WriteShortString(writer, clip.GetVfsPath());
+				return writer.GetBuffer();
+			}
+			case AssetType::Mesh:
+			{
+				const auto& mesh = static_cast<const Mesh&>(asset);
+				const std::vector<uint32_t>& indices = mesh.GetIndices();
+				const std::vector<glm::vec3>& positions = mesh.GetPositions();
+				const std::vector<VertexAttributes>& attributes = mesh.GetAttributes();
+				const std::vector<Submesh>& submeshes = mesh.GetSubmeshes();
+				const std::vector<AssetHandle>& materials = mesh.GetDefaultMaterials();
+
+				WriteHeader(writer, BlobMagicMesh, AssetType::Mesh);
+				writer.Write<uint32_t>(static_cast<uint32_t>(positions.size()));
+				writer.Write<uint32_t>(static_cast<uint32_t>(indices.size()));
+				writer.Write<uint32_t>(static_cast<uint32_t>(submeshes.size()));
+				writer.Write<uint32_t>(0);
+				writer.WriteVec3(mesh.GetBounds().Min);
+				writer.WriteVec3(mesh.GetBounds().Max);
+				for (size_t index = 0; index < submeshes.size(); ++index)
+				{
+					const Submesh& submesh = submeshes[index];
+					writer.Write<uint32_t>(submesh.IndexOffset);
+					writer.Write<uint32_t>(submesh.IndexCount);
+					writer.Write<uint32_t>(submesh.VertexOffset);
+					writer.Write<uint32_t>(submesh.VertexCount);
+					writer.WriteVec3(submesh.LocalBounds.Min);
+					writer.WriteVec3(submesh.LocalBounds.Max);
+					// 0 means "the default lit material" (04 section 4.6.2).
+					writer.Write<uint64_t>(index < materials.size() ? materials[index].GetValue() : 0);
+					WriteShortString(writer, submesh.Name);
+				}
+				for (const glm::vec3& position : positions)
+					writer.WriteVec3(position);
+				for (const VertexAttributes& vertex : attributes)
+				{
+					writer.WriteVec3(vertex.Normal);
+					writer.WriteVec4(vertex.Tangent);
+					writer.WriteVec2(vertex.UV0);
+				}
+				writer.WriteBytes(Uint32Bytes(indices));
+				return writer.GetBuffer();
+			}
+			default:
+				// NOTE (M4.5): the Texture2D and EnvironmentMap blobs carry GPU
+				// pixel data this build cannot read back yet, and NOTE (M4.9) the
+				// font atlas likewise. Their codecs land with the importers that
+				// produce them, so nothing can cook a blob it cannot describe.
+				return MakeError(
+					ErrorCode::UnsupportedFormat, "'{}' blobs arrive with their importer", AssetTypeToString(asset.GetAssetType()));
+		}
+	}
+
+	Result<Ref<Asset>> AssetSerializer::Deserialize(
+		AssetType type, AssetHandle handle, std::span<const uint8_t> blob, GraphicsDevice* device)
+	{
+		BinaryStreamReader reader(blob);
+		// A loaded asset carries CPU data only: the GPU upload belongs to the
+		// renderer's command lists (04 section 4.10). `device` is the seam
+		// that upload hooks into once the importers exist.
+		(void)device;
+		switch (type)
+		{
+			case AssetType::Material:
+			{
+				if (const Result<void> header = ReadHeader(reader, BlobMagicMaterial, type); header.IsError())
+				{
+					return MakeError(ErrorCode::CorruptAsset, "{}", header.GetError().Message);
+				}
+				const Result<Json::Document> document = ReadJson(reader, blob);
+				if (document.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", document.GetError().Message);
+				const Result<MaterialParameters> parameters = MaterialFromJson(document.GetValue());
+				if (parameters.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", parameters.GetError().Message);
+				auto material = CreateRef<Material>();
+				material->SetHandle(handle);
+				material->SetParametersForLoad(parameters.GetValue());
+				Ref<Asset> result = material;
+				return result;
+			}
+			case AssetType::Prefab:
+			{
+				if (const Result<void> header = ReadHeader(reader, BlobMagicPrefab, type); header.IsError())
+				{
+					return MakeError(ErrorCode::CorruptAsset, "{}", header.GetError().Message);
+				}
+				const Result<Json::Document> document = ReadJson(reader, blob);
+				if (document.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", document.GetError().Message);
+				auto prefab = CreateRef<Prefab>();
+				prefab->SetHandle(handle);
+				prefab->SetData(document.GetValue(), PrefabRootFrom(document.GetValue()));
+				Ref<Asset> result = prefab;
+				return result;
+			}
+			case AssetType::Scene:
+			{
+				if (const Result<void> header = ReadHeader(reader, BlobMagicScene, type); header.IsError())
+				{
+					return MakeError(ErrorCode::CorruptAsset, "{}", header.GetError().Message);
+				}
+				const Result<Json::Document> document = ReadJson(reader, blob);
+				if (document.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", document.GetError().Message);
+				auto scene = CreateRef<SceneAsset>();
+				scene->SetHandle(handle);
+				scene->SetData(document.GetValue());
+				Ref<Asset> result = scene;
+				return result;
+			}
+			case AssetType::Script:
+			{
+				if (const Result<void> header = ReadHeader(reader, BlobMagicScript, type); header.IsError())
+				{
+					return MakeError(ErrorCode::CorruptAsset, "{}", header.GetError().Message);
+				}
+				const Result<std::string> chunk = ReadShortString(reader, blob, "chunk name");
+				if (chunk.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", chunk.GetError().Message);
+				const std::string source = reader.ReadString(MaxBlobSourceBytes);
+				if (!reader.IsOk()) return MakeError(ErrorCode::CorruptAsset, "script blob ends inside its source");
+				const uint32_t errorCount = reader.Read<uint32_t>();
+				if (!reader.IsOk() || errorCount > MaxBlobScriptErrors)
+					return MakeError(ErrorCode::CorruptAsset, "script blob claims too many errors");
+				std::vector<ScriptError> errors;
+				errors.reserve(errorCount);
+				for (uint32_t index = 0; index < errorCount; ++index)
+				{
+					const uint32_t line = reader.Read<uint32_t>();
+					const Result<std::string> message = ReadShortString(reader, blob, "error message");
+					if (message.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", message.GetError().Message);
+					errors.push_back(ScriptError{ line, message.GetValue() });
+				}
+				// The property schema is a JSON array, so it uses the same
+				// u32-length framing as every other document in a blob.
+				const Result<Json::Document> properties = ReadJson(reader, blob);
+				if (properties.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", properties.GetError().Message);
+				const Result<std::vector<ScriptPropertyDesc>> decoded = PropertiesFromJson(properties.GetValue());
+				if (decoded.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", decoded.GetError().Message);
+				auto script = CreateRef<ScriptAsset>();
+				script->SetHandle(handle);
+				script->SetData(source, chunk.GetValue(), decoded.GetValue(), std::move(errors));
+				Ref<Asset> result = script;
+				return result;
+			}
+			case AssetType::AudioClip:
+			{
+				if (const Result<void> header = ReadHeader(reader, BlobMagicAudioClip, type); header.IsError())
+				{
+					return MakeError(ErrorCode::CorruptAsset, "{}", header.GetError().Message);
+				}
+				const uint8_t mode = reader.Read<uint8_t>();
+				const uint8_t channels = reader.Read<uint8_t>();
+				const uint16_t reserved = reader.Read<uint16_t>();
+				const uint32_t sampleRate = reader.Read<uint32_t>();
+				const float duration = reader.Read<float>();
+				const Result<std::string> path = ReadShortString(reader, blob, "clip path");
+				if (!reader.IsOk() || path.IsError()) return MakeError(ErrorCode::CorruptAsset, "audio clip blob is truncated");
+				if (reserved != 0) return MakeError(ErrorCode::CorruptAsset, "audio clip blob has a non-zero reserved field");
+				if (mode > static_cast<uint8_t>(AudioClip::LoadMode::Stream))
+					return MakeError(ErrorCode::CorruptAsset, "audio clip blob has an unknown load mode");
+				if (channels == 0 || channels > 2) return MakeError(ErrorCode::CorruptAsset, "audio clip blob has an odd channel count");
+				auto clip = CreateRef<AudioClip>();
+				clip->SetHandle(handle);
+				clip->SetData(path.GetValue(), static_cast<AudioClip::LoadMode>(mode), duration, channels, sampleRate);
+				Ref<Asset> result = clip;
+				return result;
+			}
+			case AssetType::Mesh:
+			{
+				if (const Result<void> header = ReadHeader(reader, BlobMagicMesh, type); header.IsError())
+				{
+					return MakeError(ErrorCode::CorruptAsset, "{}", header.GetError().Message);
+				}
+				const uint32_t vertexCount = reader.Read<uint32_t>();
+				const uint32_t indexCount = reader.Read<uint32_t>();
+				const uint32_t submeshCount = reader.Read<uint32_t>();
+				const uint32_t reserved = reader.Read<uint32_t>();
+				const glm::vec3 boundsMin = reader.ReadVec3();
+				const glm::vec3 boundsMax = reader.ReadVec3();
+				if (!reader.IsOk()) return MakeError(ErrorCode::CorruptAsset, "mesh blob is truncated in its header");
+				if (reserved != 0) return MakeError(ErrorCode::CorruptAsset, "mesh blob has a non-zero reserved field");
+				if (vertexCount > MaxBlobVertices || indexCount > MaxBlobIndices || submeshCount > MaxBlobSubmeshes)
+					return MakeError(ErrorCode::CorruptAsset, "mesh blob claims too much data");
+
+				std::vector<Submesh> submeshes;
+				std::vector<AssetHandle> materials;
+				submeshes.reserve(submeshCount);
+				for (uint32_t index = 0; index < submeshCount; ++index)
+				{
+					Submesh submesh;
+					submesh.IndexOffset = reader.Read<uint32_t>();
+					submesh.IndexCount = reader.Read<uint32_t>();
+					submesh.VertexOffset = reader.Read<uint32_t>();
+					submesh.VertexCount = reader.Read<uint32_t>();
+					submesh.LocalBounds.Min = reader.ReadVec3();
+					submesh.LocalBounds.Max = reader.ReadVec3();
+					const uint64_t materialHandle = reader.Read<uint64_t>();
+					const Result<std::string> name = ReadShortString(reader, blob, "submesh name");
+					if (!reader.IsOk() || name.IsError())
+						return MakeError(ErrorCode::CorruptAsset, "mesh blob is truncated in its submeshes");
+					submesh.Name = name.GetValue();
+					submeshes.emplace_back(submesh);
+					if (materialHandle != 0) materials.emplace_back(materialHandle);
+				}
+
+				const Result<std::vector<float>> positionFloats =
+					ReadFloats(reader, blob, static_cast<size_t>(vertexCount) * 3, "mesh blob is shorter than its positions");
+				if (positionFloats.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", positionFloats.GetError().Message);
+				// Attributes are one 36-byte block per vertex (04 section 4.6.2):
+				// normal f32x3, tangent f32x4, uv f32x2, in that order.
+				const size_t attributeBytes = static_cast<size_t>(vertexCount) * (3 + 4 + 2) * sizeof(float);
+				if (attributeBytes > reader.GetRemaining())
+					return MakeError(ErrorCode::CorruptAsset, "mesh blob is shorter than its attributes");
+				std::vector<uint8_t> attributeBlock(attributeBytes);
+				if (attributeBytes > 0) std::memcpy(attributeBlock.data(), blob.data() + reader.GetPosition(), attributeBytes);
+				reader.Skip(attributeBytes);
+				std::vector<VertexAttributes> attributes(static_cast<size_t>(vertexCount));
+				constexpr size_t attributeStride = (3 + 4 + 2) * sizeof(float);
+				for (uint32_t index = 0; index < vertexCount; ++index)
+				{
+					const uint8_t* base = attributeBlock.data() + static_cast<size_t>(index) * attributeStride;
+					VertexAttributes& vertex = attributes[index];
+					std::memcpy(&vertex.Normal, base, sizeof(glm::vec3));
+					std::memcpy(&vertex.Tangent, base + sizeof(glm::vec3), sizeof(glm::vec4));
+					std::memcpy(&vertex.UV0, base + sizeof(glm::vec3) + sizeof(glm::vec4), sizeof(glm::vec2));
+				}
+
+				const Result<std::vector<uint32_t>> indices =
+					ReadUInt32s(reader, blob, indexCount, "mesh blob is shorter than its indices");
+				if (indices.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", indices.GetError().Message);
+
+				const std::vector<float>& positionData = positionFloats.GetValue();
+				std::vector<glm::vec3> positions(static_cast<size_t>(vertexCount));
+				for (uint32_t index = 0; index < vertexCount; ++index)
+				{
+					const size_t triple = static_cast<size_t>(index) * 3;
+					positions[index] = { positionData[triple], positionData[triple + 1], positionData[triple + 2] };
+				}
+
+				auto mesh = CreateRef<Mesh>();
+				mesh->SetHandle(handle);
+				mesh->SetData(std::move(positions), std::move(attributes), indices.GetValue(), std::move(submeshes), std::move(materials));
+				// The bounds in the blob are a check, not the source of truth: a
+				// mesh that disagrees with its own submeshes is corrupt.
+				if (glm::length(mesh->GetBounds().Min - boundsMin) > 0.001f || glm::length(mesh->GetBounds().Max - boundsMax) > 0.001f)
+					return MakeError(ErrorCode::CorruptAsset, "mesh blob bounds disagree with its submeshes");
+				Ref<Asset> result = mesh;
+				return result;
+			}
+			default:
+				return MakeError(ErrorCode::UnsupportedFormat, "'{}' blobs arrive with their importer", AssetTypeToString(type));
+		}
+	}
+} // namespace Basalt

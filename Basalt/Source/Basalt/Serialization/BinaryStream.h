@@ -32,13 +32,15 @@ namespace Basalt
 		template<typename T>
 		struct UnderlyingOf
 		{
-			using type = T;
+			// CamelCase because 14-CodeStyle.md requires it of every type
+			// alias, the conventional `type` included.
+			using Type = T;
 		};
 		template<typename T>
 			requires std::is_enum_v<T>
 		struct UnderlyingOf<T>
 		{
-			using type = std::underlying_type_t<T>;
+			using Type = std::underlying_type_t<T>;
 		};
 	} // namespace Detail
 
@@ -53,7 +55,7 @@ namespace Basalt
 			requires std::is_arithmetic_v<T> || std::is_enum_v<T>
 		void Write(const T& value)
 		{
-			using Underlying = typename Detail::UnderlyingOf<T>::type;
+			using Underlying = typename Detail::UnderlyingOf<T>::Type;
 			const Underlying widened = static_cast<Underlying>(value);
 			const uint8_t* bytes = reinterpret_cast<const uint8_t*>(&widened);
 			WriteBytes(std::span(bytes, sizeof(Underlying)));
@@ -134,7 +136,7 @@ namespace Basalt
 			requires std::is_arithmetic_v<T> || std::is_enum_v<T>
 		T Read()
 		{
-			using Underlying = typename Detail::UnderlyingOf<T>::type;
+			using Underlying = typename Detail::UnderlyingOf<T>::Type;
 			Underlying value{};
 			const uint8_t* bytes = reinterpret_cast<uint8_t*>(&value);
 			ReadInto(std::span<uint8_t>(const_cast<uint8_t*>(bytes), sizeof(Underlying)));

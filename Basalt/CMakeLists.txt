@@ -20,6 +20,8 @@ add_library(Basalt STATIC
 	Source/Basalt/Asset/AssetTypes.cpp
 	Source/Basalt/Asset/BuiltinAssets.cpp
 	Source/Basalt/Asset/BuiltinMeshes.cpp
+	Source/Basalt/Asset/AssetSerializer.cpp
+	Source/Basalt/Asset/RuntimeAssetManager.cpp
 	Source/Basalt/Core/Application.cpp
 	Source/Basalt/Core/Assert.cpp
 	Source/Basalt/Core/Clock.cpp

@@ -119,6 +119,12 @@ namespace Basalt
 		// is cached as Loaded. BuiltinAssets and the subclass's loader use it.
 		void RegisterAsset(Ref<Asset> asset, AssetMetadata metadata, AssetFlags flags = AssetFlags::None);
 
+		// Register metadata for an asset that is not loaded yet. The runtime
+		// manager does this for every pak entry when a pak mounts, so paths,
+		// types and validity answers work before anything is read (section
+		// 4.3.2). A later RegisterAsset for the same handle replaces it.
+		void RegisterMetadata(AssetMetadata metadata);
+
 		// Drop a loaded object and mark the entry Missing. The metadata stays, so
 		// FindAssetByPath keeps working.
 		void UnloadAsset(AssetHandle handle);

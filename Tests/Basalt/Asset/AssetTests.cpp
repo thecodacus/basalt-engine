@@ -8,19 +8,29 @@
 #include "Basalt/Asset/Asset.h"
 
 #include "Basalt/Asset/AssetManagerBase.h"
+#include "Basalt/Asset/AssetMetadata.h"
+#include "Basalt/Asset/AssetSerializer.h"
+#include "Basalt/Asset/AudioClip.h"
 #include "Basalt/Asset/BuiltinAssets.h"
 #include "Basalt/Asset/BuiltinMeshes.h"
 #include "Basalt/Asset/Material.h"
 #include "Basalt/Asset/Mesh.h"
+#include "Basalt/Asset/Prefab.h"
+#include "Basalt/Asset/RuntimeAssetManager.h"
+#include "Basalt/Asset/SceneAsset.h"
+#include "Basalt/Asset/ScriptAsset.h"
 #include "Basalt/Asset/Texture2D.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/UUID.h"
+#include "Basalt/FileSystem/PakWriter.h"
 #include "Common/TestEnvironment.h"
 
 #include <doctest.h>
 #include <glm/glm.hpp>
 
 #include <cmath>
+#include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -247,5 +257,217 @@ TEST_SUITE("Unit")
 			const Basalt::AABB& bounds = data.Submeshes[0].LocalBounds;
 			CHECK_MESSAGE(glm::all(glm::greaterThanEqual(bounds.Max, bounds.Min)), (label + " bounds are not inverted"));
 		}
+	}
+
+	TEST_CASE("Asset: runtime manager loads from pak")
+	{
+		Basalt::Testing::TestEnvironment env;
+		const std::filesystem::path pakPath = env.GetTempDirectory() / "Game.pak";
+
+		// A material and a prefab, cooked exactly the way the exporter cooks
+		// them (section 4.6): one AssetSerializer blob per asset, written by
+		// PakWriter into a single pak.
+		constexpr Basalt::AssetHandle materialHandle{ 0x000000000000a11fULL };
+		constexpr Basalt::AssetHandle prefabHandle{ 0x000000000000b22eULL };
+		constexpr const char* prefabRoot = "0000000000000071";
+
+		Basalt::MaterialParameters parameters;
+		parameters.BaseColor = glm::vec4(0.25f, 0.5f, 0.75f, 1.0f);
+		parameters.Metallic = 0.9f;
+		parameters.Roughness = 0.1f;
+		parameters.DoubleSided = true;
+		auto source = Basalt::CreateRef<Basalt::Material>();
+		source->SetParametersForLoad(parameters);
+		const Basalt::Result<std::vector<uint8_t>> materialBlob = Basalt::AssetSerializer::Serialize(*source);
+		REQUIRE_MESSAGE(
+			materialBlob.IsOk(), (std::string("material blob: ") + (materialBlob.IsOk() ? "" : materialBlob.GetError().Message)));
+
+		Basalt::Json::Document document;
+		document["Format"] = "Prefab";
+		document["Version"] = 1;
+		document["Root"] = prefabRoot;
+		Basalt::Json::Document entity;
+		entity["ID"] = prefabRoot;
+		entity["Name"] = "Block";
+		entity["Components"] = Basalt::Json::Document::object();
+		document["Entities"] = Basalt::Json::Document::array();
+		document["Entities"].push_back(entity);
+		auto prefab = Basalt::CreateRef<Basalt::Prefab>();
+		const Basalt::Result<Basalt::UUID> rootId = Basalt::UUID::FromString(prefabRoot);
+		REQUIRE_MESSAGE(rootId.IsOk(), "the test's prefab root is a valid UUID");
+		prefab->SetData(document, rootId.GetValue());
+		const Basalt::Result<std::vector<uint8_t>> prefabBlob = Basalt::AssetSerializer::Serialize(*prefab);
+		REQUIRE_MESSAGE(prefabBlob.IsOk(), (std::string("prefab blob: ") + (prefabBlob.IsOk() ? "" : prefabBlob.GetError().Message)));
+
+		std::vector<Basalt::PakInput> inputs;
+		inputs.push_back({ materialHandle.GetValue(), static_cast<uint32_t>(Basalt::AssetType::Material), "Materials/Brass.mat",
+			materialBlob.GetValue() });
+		inputs.push_back(
+			{ prefabHandle.GetValue(), static_cast<uint32_t>(Basalt::AssetType::Prefab), "Prefabs/Block.prefab", prefabBlob.GetValue() });
+		const Basalt::Result<void> written = Basalt::PakWriter::Write(pakPath, inputs);
+		REQUIRE_MESSAGE(written.IsOk(), (std::string("pak write: ") + (written.IsOk() ? "" : written.GetError().Message)));
+
+		Basalt::RuntimeAssetManager manager;
+		const std::filesystem::path paks[] = { pakPath };
+		const Basalt::Result<void> initialized = manager.Initialize(paks);
+		REQUIRE_MESSAGE(initialized.IsOk(), (std::string("pak mount: ") + (initialized.IsOk() ? "" : initialized.GetError().Message)));
+
+		// Both assets are known by path before anything is loaded (section
+		// 4.3.2: the metadata of every pak entry is registered at mount).
+		CHECK_MESSAGE(manager.FindAssetByPath("Materials/Brass.mat") == materialHandle, "the material is found by path");
+		CHECK_MESSAGE(manager.FindAssetByPath("Prefabs/Block.prefab") == prefabHandle, "the prefab is found by path");
+		CHECK_FALSE(manager.IsAssetLoaded(materialHandle));
+
+		// Load 1: the material by handle.
+		const Basalt::Ref<Basalt::Material> loadedMaterial = manager.GetAsset<Basalt::Material>(materialHandle);
+		REQUIRE_MESSAGE(loadedMaterial != nullptr, "the material loads from the pak");
+		CHECK_MESSAGE(loadedMaterial->GetHandle() == materialHandle, "the object carries the pak's handle");
+		CHECK_MESSAGE(glm::length(loadedMaterial->GetParameters().BaseColor - parameters.BaseColor) < 1e-6f,
+			"the base colour survives the round trip");
+		CHECK_MESSAGE(loadedMaterial->GetParameters().Metallic == doctest::Approx(0.9f), "the metallic survives");
+		CHECK_MESSAGE(loadedMaterial->GetParameters().Roughness == doctest::Approx(0.1f), "the roughness survives");
+		CHECK_MESSAGE(loadedMaterial->GetParameters().DoubleSided, "the double-sided flag survives");
+		CHECK_MESSAGE(manager.IsAssetLoaded(materialHandle), "the material is loaded");
+		CHECK_MESSAGE(manager.GetAssetType(materialHandle) == Basalt::AssetType::Material, "the type is the pak's type");
+		const Basalt::AssetMetadata* metadata = manager.GetMetadata(materialHandle);
+		REQUIRE_MESSAGE(metadata != nullptr, "the pak entry has metadata");
+		CHECK_MESSAGE(metadata->Path == "Materials/Brass.mat", "the metadata keeps the pak's path");
+
+		// Load 2: the same material by path, which must hit the cache.
+		const Basalt::AssetHandle materialByPath = manager.FindAssetByPath("Materials/Brass.mat");
+		const Basalt::Ref<Basalt::Material> materialAgain = manager.GetAsset<Basalt::Material>(materialByPath);
+		CHECK_MESSAGE(materialAgain == loadedMaterial, "the second load is the cached object");
+
+		// Load 3: the prefab by handle, root entity included.
+		const Basalt::Ref<Basalt::Prefab> loadedPrefab = manager.GetAsset<Basalt::Prefab>(prefabHandle);
+		REQUIRE_MESSAGE(loadedPrefab != nullptr, "the prefab loads from the pak");
+		CHECK_MESSAGE(loadedPrefab->GetRootEntity() == rootId.GetValue(), "the prefab keeps its root entity");
+		CHECK_MESSAGE(loadedPrefab->GetDocument().contains("Entities"), "the prefab keeps its entities");
+
+		// Load 4: the same prefab by path.
+		const Basalt::AssetHandle prefabByPath = manager.FindAssetByPath("Prefabs/Block.prefab");
+		const Basalt::Ref<Basalt::Prefab> prefabAgain = manager.GetAsset<Basalt::Prefab>(prefabByPath);
+		CHECK_MESSAGE(prefabAgain == loadedPrefab, "the prefab by path is the cached object");
+
+		// A handle the pak does not hold serves the error asset, as everywhere
+		// else (section 4.8), and the manager unloads cleanly.
+		CHECK_MESSAGE(manager.GetAsset<Basalt::Material>(UnknownHandle) != nullptr, "an unknown handle falls back");
+		manager.Shutdown();
+		CHECK_MESSAGE(!manager.IsAssetLoaded(materialHandle), "shutdown drops the cache");
+	}
+
+	// The runtime blob codecs of 04-AssetSystem.md section 4.6.2 are shared by
+	// every manager, so a field that silently disappears here would ship in a
+	// cooked game. This is the codec's own safety net for the types the pak
+	// test does not cover.
+	TEST_CASE("Asset: cooked blobs round trip every cooked type")
+	{
+		Basalt::Testing::TestEnvironment env;
+		constexpr Basalt::AssetHandle meshHandle{ 0x000000000000c33dULL };
+		constexpr Basalt::AssetHandle scriptHandle{ 0x000000000000d44cULL };
+		constexpr Basalt::AssetHandle clipHandle{ 0x000000000000e55bULL };
+		constexpr Basalt::AssetHandle sceneHandle{ 0x000000000000f66aULL };
+
+		// Mesh: the built-in cube, so the geometry is the well-formed one.
+		const Basalt::BuiltinMeshData cube = Basalt::BuiltinMeshes::BuildCube();
+		auto mesh = Basalt::CreateRef<Basalt::Mesh>();
+		mesh->SetData(cube.Positions, cube.Attributes, cube.Indices, cube.Submeshes,
+			std::vector<Basalt::AssetHandle>{ Basalt::AssetHandle(Basalt::BuiltinAssets::MaterialDefaultLit) });
+		const Basalt::Result<std::vector<uint8_t>> meshBlob = Basalt::AssetSerializer::Serialize(*mesh);
+		REQUIRE_MESSAGE(meshBlob.IsOk(), std::string(meshBlob.IsOk() ? "mesh cooked" : meshBlob.GetError().Message));
+		const Basalt::Result<Basalt::Ref<Basalt::Asset>> meshBack =
+			Basalt::AssetSerializer::Deserialize(Basalt::AssetType::Mesh, meshHandle, meshBlob.GetValue(), nullptr);
+		REQUIRE_MESSAGE(meshBack.IsOk(), std::string(meshBack.IsOk() ? "mesh decoded" : meshBack.GetError().Message));
+		const Basalt::Ref<Basalt::Mesh> decodedMesh = std::static_pointer_cast<Basalt::Mesh>(meshBack.GetValue());
+		CHECK_MESSAGE(decodedMesh->GetHandle() == meshHandle, "the decoded mesh carries the handle it was given");
+		CHECK_MESSAGE(decodedMesh->GetPositions() == mesh->GetPositions(), "the positions survive");
+		CHECK_MESSAGE(decodedMesh->GetIndices() == mesh->GetIndices(), "the indices survive");
+		CHECK_MESSAGE(decodedMesh->GetAttributes().size() == mesh->GetAttributes().size(), "the attributes survive");
+		CHECK_MESSAGE(decodedMesh->GetAttributes()[0].Normal == mesh->GetAttributes()[0].Normal, "the first normal survives");
+		CHECK_MESSAGE(decodedMesh->GetAttributes()[0].Tangent == mesh->GetAttributes()[0].Tangent, "the first tangent survives");
+		CHECK_MESSAGE(decodedMesh->GetSubmeshes()[0].Name == "Cube_0", "the submesh name survives");
+		CHECK_MESSAGE(decodedMesh->GetDefaultMaterials().size() == 1, "the default material survives");
+		CHECK_MESSAGE(!decodedMesh->GetDefaultMaterials().empty(), "the default material is there to compare");
+		if (!decodedMesh->GetDefaultMaterials().empty())
+		{
+			CHECK_MESSAGE(decodedMesh->GetDefaultMaterials()[0] == Basalt::AssetHandle(Basalt::BuiltinAssets::MaterialDefaultLit),
+				"the default material is the lit one");
+		}
+		CHECK_MESSAGE(glm::length(decodedMesh->GetBounds().Min - mesh->GetBounds().Min) < 1e-6f, "the bounds survive");
+
+		// Script: source, chunk name, one error and one property schema.
+		auto script = Basalt::CreateRef<Basalt::ScriptAsset>();
+		Basalt::ScriptPropertyDesc property;
+		property.Name = "Speed";
+		property.Type = Basalt::ScriptPropertyType::Float;
+		property.Default = 3.5;
+		property.Min = 0.0;
+		property.Max = 10.0;
+		property.Tooltip = "metres per second";
+		script->SetData("return {}", "game/player",
+			{
+				property
+        },
+			{ Basalt::ScriptError{ 4, "expected ')'" } });
+		const Basalt::Result<std::vector<uint8_t>> scriptBlob = Basalt::AssetSerializer::Serialize(*script);
+		REQUIRE_MESSAGE(scriptBlob.IsOk(), std::string(scriptBlob.IsOk() ? "script cooked" : scriptBlob.GetError().Message));
+		const Basalt::Result<Basalt::Ref<Basalt::Asset>> scriptBack =
+			Basalt::AssetSerializer::Deserialize(Basalt::AssetType::Script, scriptHandle, scriptBlob.GetValue(), nullptr);
+		REQUIRE_MESSAGE(scriptBack.IsOk(), std::string(scriptBack.IsOk() ? "script decoded" : scriptBack.GetError().Message));
+		const Basalt::Ref<Basalt::ScriptAsset> decodedScript = std::static_pointer_cast<Basalt::ScriptAsset>(scriptBack.GetValue());
+		CHECK_MESSAGE(decodedScript->GetSource() == "return {}", "the source survives");
+		CHECK_MESSAGE(decodedScript->GetChunkName() == "game/player", "the chunk name survives");
+		CHECK_MESSAGE(decodedScript->GetProperties().size() == 1, "one property survives");
+		CHECK_MESSAGE(decodedScript->GetProperties()[0].Name == "Speed", "the property name survives");
+		CHECK_MESSAGE(decodedScript->GetProperties()[0].Type == Basalt::ScriptPropertyType::Float, "the property type survives");
+		CHECK_MESSAGE(decodedScript->GetProperties()[0].Tooltip == "metres per second", "the tooltip survives");
+		CHECK_MESSAGE(decodedScript->GetErrors().size() == 1, "the error list survives");
+		CHECK_MESSAGE(decodedScript->GetErrors()[0].Line == 4, "the error line survives");
+		CHECK_MESSAGE(decodedScript->GetErrors()[0].Message == "expected ')'", "the error message survives");
+
+		// AudioClip: metadata only, the encoded file is a raw pak entry.
+		auto clip = Basalt::CreateRef<Basalt::AudioClip>();
+		clip->SetData("assets://Audio/LineClear.ogg", Basalt::AudioClip::LoadMode::Stream, 1.25f, 2, 48000);
+		const Basalt::Result<std::vector<uint8_t>> clipBlob = Basalt::AssetSerializer::Serialize(*clip);
+		REQUIRE_MESSAGE(clipBlob.IsOk(), std::string(clipBlob.IsOk() ? "clip cooked" : clipBlob.GetError().Message));
+		const Basalt::Result<Basalt::Ref<Basalt::Asset>> clipBack =
+			Basalt::AssetSerializer::Deserialize(Basalt::AssetType::AudioClip, clipHandle, clipBlob.GetValue(), nullptr);
+		REQUIRE_MESSAGE(clipBack.IsOk(), std::string(clipBack.IsOk() ? "clip decoded" : clipBack.GetError().Message));
+		const Basalt::Ref<Basalt::AudioClip> decodedClip = std::static_pointer_cast<Basalt::AudioClip>(clipBack.GetValue());
+		CHECK_MESSAGE(decodedClip->GetVfsPath() == "assets://Audio/LineClear.ogg", "the clip path survives");
+		CHECK_MESSAGE(decodedClip->GetMode() == Basalt::AudioClip::LoadMode::Stream, "the load mode survives");
+		CHECK_MESSAGE(decodedClip->GetDuration() == doctest::Approx(1.25f), "the duration survives");
+		CHECK_MESSAGE(decodedClip->GetChannels() == 2, "the channel count survives");
+		CHECK_MESSAGE(decodedClip->GetSampleRate() == 48000, "the sample rate survives");
+
+		// Scene: the document is carried verbatim.
+		Basalt::Json::Document sceneDocument;
+		sceneDocument["Format"] = "Scene";
+		sceneDocument["Version"] = 1;
+		sceneDocument["Entities"] = Basalt::Json::Document::array();
+		auto scene = Basalt::CreateRef<Basalt::SceneAsset>();
+		scene->SetData(sceneDocument);
+		const Basalt::Result<std::vector<uint8_t>> sceneBlob = Basalt::AssetSerializer::Serialize(*scene);
+		REQUIRE_MESSAGE(sceneBlob.IsOk(), std::string(sceneBlob.IsOk() ? "scene cooked" : sceneBlob.GetError().Message));
+		const Basalt::Result<Basalt::Ref<Basalt::Asset>> sceneBack =
+			Basalt::AssetSerializer::Deserialize(Basalt::AssetType::Scene, sceneHandle, sceneBlob.GetValue(), nullptr);
+		REQUIRE_MESSAGE(sceneBack.IsOk(), std::string(sceneBack.IsOk() ? "scene decoded" : sceneBack.GetError().Message));
+		const Basalt::Ref<Basalt::SceneAsset> decodedScene = std::static_pointer_cast<Basalt::SceneAsset>(sceneBack.GetValue());
+		CHECK_MESSAGE(decodedScene->GetDocument() == sceneDocument, "the scene document survives verbatim");
+
+		// Corruption is refused, never guessed at.
+		std::vector<uint8_t> wrongMagic = meshBlob.GetValue();
+		wrongMagic[0] = 'X';
+		CHECK_MESSAGE(Basalt::AssetSerializer::Deserialize(Basalt::AssetType::Mesh, meshHandle, wrongMagic, nullptr).IsError(),
+			"a foreign magic is corrupt");
+		CHECK_MESSAGE(Basalt::AssetSerializer::Deserialize(Basalt::AssetType::Scene, sceneHandle, meshBlob.GetValue(), nullptr).IsError(),
+			"a mesh blob is not a scene");
+		const std::vector<uint8_t> truncated(meshBlob.GetValue().begin(), meshBlob.GetValue().begin() + 8);
+		CHECK_MESSAGE(Basalt::AssetSerializer::Deserialize(Basalt::AssetType::Mesh, meshHandle, truncated, nullptr).IsError(),
+			"a truncated blob is corrupt");
+		std::vector<uint8_t> empty;
+		CHECK_MESSAGE(Basalt::AssetSerializer::Deserialize(Basalt::AssetType::Mesh, meshHandle, empty, nullptr).IsError(),
+			"an empty blob is corrupt");
+		CHECK_MESSAGE(Basalt::AssetSerializer::Serialize(*mesh).IsOk(), "the cube still cooks");
 	}
 }

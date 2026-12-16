@@ -424,6 +424,8 @@ Implements only the `AssetManagerBase` operations, plus:
 
 `GetAsset` reads the entry from the pak (§4.6.3), calls `AssetSerializer::Deserialize`, uploads GPU data, caches the `Ref` and returns it. It has no importers, no `.meta` files, no file watching and no derived-data cache.
 
+The device the deserializer uploads through arrives in the constructor (`RuntimeAssetManager(GraphicsDevice*)`, null under `--null-gpu`), because it outlives every `Initialize`. `Initialize` registers the metadata of every asset entry through the base's protected `RegisterMetadata`, which is why `FindAssetByPath`, `IsAssetHandleValid` and `GetAssetType` answer for the whole game before anything is read. It also registers the built-ins when nobody has (§4.9), so the error assets of §4.8 are always there.
+
 ### 4.3.3 `AssetSerializer`
 
 Two static operations:

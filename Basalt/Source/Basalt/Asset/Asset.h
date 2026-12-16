@@ -14,6 +14,8 @@
 
 namespace Basalt
 {
+	class AssetSerializer;
+
 	class Asset
 	{
 	public:
@@ -48,8 +50,11 @@ namespace Basalt
 		Asset() = default;
 
 		// Section 4.2.1: the handle and the flags are set by the manager that
-		// registers the object, which is why it is the only friend.
+		// registers the object, so those two are friends. AssetSerializer is one
+		// because a cooked blob's identity comes from the pak entry, and the
+		// object it decodes has to carry it before the manager caches it.
 		friend class AssetManagerBase;
+		friend class AssetSerializer;
 
 		void SetHandle(AssetHandle handle) { m_Handle = handle; }
 		void SetFlags(AssetFlags flags) { m_Flags = flags; }
