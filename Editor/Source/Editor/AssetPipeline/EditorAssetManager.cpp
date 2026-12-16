@@ -1297,6 +1297,13 @@ namespace Basalt::Editor
 		metadata.Handle = handle.GetValue();
 		metadata.Path = std::string(assetsRelativePath);
 		metadata.Type = type;
+		// The importer version the `.meta` was just written with has to be
+		// recorded here as well. `AssetMetadata` defaults it to 0 while an
+		// `AssetMetaFile` defaults to 1, so leaving it out makes the registry and
+		// the file disagree forever: section 4.7 step 3 compares the two, sees a
+		// difference on every `.meta` event this write caused, and re-imports the
+		// asset a second time.
+		metadata.ImporterVersion = meta.ImporterVersion;
 		metadata.Settings = meta.Settings;
 		metadata.SourceHash = SourceHashOf(source);
 		metadata.State = AssetState::NotLoaded;

@@ -17,6 +17,7 @@
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Serialization/JsonUtils.h"
 #include "Common/FakeClock.h"
+#include "Editor/AssetPipeline/AssetMetaFile.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
 
 #include <doctest.h>
@@ -1186,6 +1187,19 @@ namespace Basalt::Testing
 			const std::filesystem::path source = assets.GetAssetsDirectory() / "Materials" / FileSystem::FromUtf8("Brass.mat");
 			CHECK_MESSAGE(FileSystem::Exists(source), "CreateAsset did not write the .mat file");
 			CHECK_MESSAGE(FileSystem::Exists(MetaPathFor(source)), "CreateAsset did not write the .meta file");
+
+			// Section 4.7 step 3 compares the registry's importer version with the
+			// one in the `.meta` and re-imports when they differ, so the two have to
+			// agree from the moment the asset is created. Left at the registry's
+			// default they never would, and every `.meta` event this write caused
+			// would re-import the asset a second time.
+			const AssetMetadata* createdMetadata = assets.GetMetadata(handle);
+			REQUIRE_MESSAGE(createdMetadata != nullptr, "the created material has no metadata");
+			const Result<Basalt::Editor::AssetMetaFile> createdMeta = Basalt::Editor::AssetMetaFile::ReadFile(MetaPathFor(source));
+			REQUIRE_MESSAGE(createdMeta.IsOk(), "the created .meta could not be read");
+			CHECK_MESSAGE(createdMetadata->ImporterVersion == createdMeta.GetValue().ImporterVersion,
+				"the registry and the .meta disagree about the importer version (" << createdMetadata->ImporterVersion << " vs "
+																				   << createdMeta.GetValue().ImporterVersion << ")");
 
 			std::string stillWaiting;
 			const bool imported = WaitForImports(fixture, assets, "Materials", std::chrono::seconds(1), stillWaiting);
