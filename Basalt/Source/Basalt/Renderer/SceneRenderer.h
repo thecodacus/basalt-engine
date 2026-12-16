@@ -1,31 +1,56 @@
-// SceneRenderer, docs/design/06-Renderer.md sections 6.4.5, 6.4.6 and 6.6.1.
+// SceneRenderer, docs/design/06-Renderer.md sections 6.4.5, 6.4.6, 6.6.1 and
+// 6.14.
+//
+// One view's renderer: it owns its FrameResources, its command list and its
+// per-frame buffers (section 6.14.3), and Render records and executes the whole
+// frame's passes in a single command list.
 //
 // What M5.2 of 16-ImplementationPlan.md owns is pass 0: the CPU half of frame
 // setup. It takes a RenderScene, culls it, sorts it, batches the identical
-// draws into instances and fills RendererStats. The GPU half, which records the
-// passes into one command list, lands with M5.3.
+// draws into instances and fills RendererStats. M5.3 adds pass 2, the
+// depth/normal prepass; the remaining passes arrive with M5.4 to M5.7.
 //
 // Main-thread only (section 6.1.6). Every list is a member vector cleared each
 // frame with its capacity kept, so a steady frame count does not allocate.
 
 #pragma once
 
+#include "Basalt/Renderer/FrameResources.h"
+#include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Renderer/RenderScene.h"
 #include "Basalt/Renderer/RendererStats.h"
+#include "Basalt/Renderer/ShaderInterop.h"
 
 #include <glm/glm.hpp>
+#include <nvrhi/nvrhi.h>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace Basalt
 {
+	class AssetManagerBase;
+	class GraphicsDevice;
 	class Material;
 	class Mesh;
+
+	// Section 6.14.1. One per view; several may exist, and each renders
+	// independently so an editor thumbnail does not disturb a viewport.
+	struct SceneRendererSpecification
+	{
+		uint32_t OutputWidth = 1280;
+		uint32_t OutputHeight = 720;
+		bool EnableEntityIdPass = false;
+		// The prefix of every frame texture's debug name.
+		std::string DebugName = "SceneRenderer";
+	};
 
 	// One drawIndexed's worth of work: a contiguous run of instances of the
 	// same submesh, material and mesh (section 6.4.6). The instances are
@@ -43,13 +68,32 @@ namespace Basalt
 	class SceneRenderer
 	{
 	public:
+		// The parameterless constructor exists so that the CPU half, Prepare, is
+		// usable without a device; Render on such a renderer does nothing and
+		// logs once. Every real renderer is built by the second constructor.
+		//
+		// NOTE (spec divergence): section 6.14.1 gives the constructor the device
+		// and the specification only. PrepareMaterial (section 6.5.1) resolves a
+		// material's texture handles, which needs an asset registry, and this is
+		// the renderer that calls it.
 		SceneRenderer() = default;
+		SceneRenderer(GraphicsDevice& device, AssetManagerBase& assets, const SceneRendererSpecification& specification);
+		~SceneRenderer();
 
 		SceneRenderer(const SceneRenderer&) = delete;
 		SceneRenderer& operator=(const SceneRenderer&) = delete;
 
-		// NOTE (M5.3): Initialize and Render arrive with the passes. Render
-		// records the whole frame into one nvrhi command list.
+		// Records and executes one frame (section 6.6.1). The passes that exist
+		// so far run in one command list; the rest of the list is filled in by
+		// M5.4 to M5.7.
+		void Render(const RenderScene& scene);
+
+		// Takes effect at the next Render (section 6.14.1).
+		void SetOutputSize(uint32_t width, uint32_t height);
+
+		// The D32 depth target, at the internal resolution. Null until the first
+		// successful Render.
+		[[nodiscard]] nvrhi::ITexture* GetDepth() const;
 
 		// Pass 0: cull, sort and batch `scene`, and fill GetStats.
 		//
@@ -71,7 +115,79 @@ namespace Basalt
 		// The instance matrices of the batched items, in sorted order.
 		[[nodiscard]] std::span<const glm::mat4> GetInstances() const { return m_Instances; }
 
+		// The full 128-byte instance records (section 6.4.7), in the same order.
+		[[nodiscard]] std::span<const InstanceData> GetInstanceData() const { return m_InstanceData; }
+
 	private:
+		// The internal resolution: output x RenderScale, at least 64x64
+		// (section 6.6.1).
+		[[nodiscard]] uint32_t GetInternalWidth() const;
+		[[nodiscard]] uint32_t GetInternalHeight() const;
+
+		// Drops and rebuilds the frame textures when any of the four values of
+		// section 6.14.2 changed.
+		void EnsureFrameResources();
+
+		// Fills the ViewConstants of section 6.4.7 into this frame's slot. The
+		// write to the volatile constant buffer happens on the frame's command
+		// list (UploadViewConstants), because nvrhi tracks volatile writes per
+		// command list.
+		void FillViewConstants(const RenderScene& scene);
+
+		// Records the volatile writes of this frame's ViewConstants and
+		// ShadowConstants on the command list that binds them.
+		void UploadFrameConstants(nvrhi::ICommandList* commandList);
+
+		// Writes the instance records to the structured buffer of section 6.4.7.
+		void WriteInstances();
+
+		// The volatile view-constant buffers and the instance buffer, created
+		// once (section 6.4.7).
+		void CreatePerFrameBuffers();
+
+		// The prepass pipeline of one ALPHA_MODE permutation with one cull mode
+		// (section 6.6.3: "cull per material").
+		[[nodiscard]] nvrhi::GraphicsPipelineHandle GetDepthPrepassPipeline(uint32_t alphaMode, bool doubleSided);
+
+		// The set 0 of this frame: the view constants, the instance buffer and
+		// the section 6.3.6 substitutes for everything else.
+		void BuildViewBindingSet();
+
+		// Normals + Depth, at the internal resolution. Cached, because a resize
+		// invalidates it and everything else does too.
+		[[nodiscard]] nvrhi::IFramebuffer* GetPrepassFramebuffer();
+
+		// Pass 2 (section 6.6.3). Returns the drawIndexed count it recorded.
+		[[nodiscard]] uint32_t RenderDepthPrepass(nvrhi::ICommandList* commandList);
+
+		// True when a Render was asked for without a device.
+		void WarnNoDeviceOnce();
+
+		GraphicsDevice* m_Device = nullptr;
+		AssetManagerBase* m_Assets = nullptr;
+		SceneRendererSpecification m_Specification;
+		FrameResources m_Resources;
+		bool m_NoDeviceWarned = false;
+
+		// One command list per renderer, reused (section 6.14.3).
+		nvrhi::CommandListHandle m_CommandList;
+		// Section 6.3.1: the handle owns the framebuffer, so the renderer holds a
+		// handle and never a bare IFramebuffer pointer.
+		nvrhi::FramebufferHandle m_Framebuffer;
+		uint64_t m_InstanceCapacityBytes = 0;
+		// The volatile view-constant buffer, one per frame in flight so that two
+		// frames in flight never write the same one (section 6.4.7).
+		std::vector<nvrhi::BufferHandle> m_ViewConstants;
+		std::array<ViewConstants, GraphicsDevice::FramesInFlight> m_ViewConstantData{};
+		nvrhi::BufferHandle m_InstanceBuffer;
+		nvrhi::BufferHandle m_ShadowConstants;
+		ShadowConstants m_ShadowConstantData{};
+		nvrhi::BindingSetHandle m_ViewBindingSet;
+		std::vector<InstanceData> m_InstanceData;
+		// The last internal size the frame textures were built for, so a resize
+		// is detected without asking FrameResources.
+		uint32_t m_DesiredInternalWidth = 0;
+		uint32_t m_DesiredInternalHeight = 0;
 		// Frame-local ids, section 6.4.6: the first time a pointer is seen this
 		// frame it gets the next id, counting from 0. Both maps are cleared every
 		// frame along with their counter, so the ids a frame uses are always the

@@ -37,9 +37,9 @@ namespace Basalt
 		nvrhi::RenderState State;
 		// Set 0 and set 1 (06 section 6.3.6); null where a set is unused.
 		std::array<nvrhi::BindingLayoutHandle, 2> BindingLayouts{ nullptr, nullptr };
-		// NOTE (M5.3): the PositionOnly and Full layouts of 06 section 6.4.1 are
-		// built where the passes that bind them are, because a layout is only
-		// useful next to the shaders that read it.
+		// The PositionOnly and Full input layouts of 06 section 6.4.1 are built
+		// once by Renderer::Initialize and shared by every pass (06 section
+		// 6.14.3: device-lifetime resources live on the Renderer facade).
 		nvrhi::FramebufferInfo FramebufferInfo;
 	};
 

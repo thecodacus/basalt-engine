@@ -110,8 +110,12 @@ namespace Basalt
 			IncrementVersion();
 		}
 
+		// The GPU state of a material belongs to the renderer, which builds and
+		// rebuilds it in place (06-Renderer.md section 6.5.1). It is mutable for
+		// that reason: a scene holds const Material* (section 6.4.3), and
+		// preparing a material for the frame must not have to const_cast one.
 		[[nodiscard]] MaterialRenderData* GetRenderData() const { return m_RenderData.get(); }
-		void SetRenderData(Scope<MaterialRenderData> renderData) { m_RenderData = std::move(renderData); }
+		void SetRenderData(Scope<MaterialRenderData> renderData) const { m_RenderData = std::move(renderData); }
 
 		// Filled by AssetSerializer and the importers.
 		void SetParametersForLoad(const MaterialParameters& parameters) { m_Parameters = parameters; }
@@ -133,6 +137,6 @@ namespace Basalt
 		}
 
 		MaterialParameters m_Parameters;
-		Scope<MaterialRenderData> m_RenderData;
+		mutable Scope<MaterialRenderData> m_RenderData;
 	};
 }

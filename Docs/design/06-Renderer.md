@@ -559,6 +559,24 @@ When a resource doesn't exist this frame (no sky, no shadows), a 1×1 dummy of t
 
 Draws always use `startInstance = 0` (DXC's `SV_InstanceID` then equals Vulkan's `InstanceIndex` with no base-instance ambiguity).
 
+Two things the layout item alone does not cover, both found by the validation layer:
+
+- **Every binding set must also carry `nvrhi::BindingSetItem::PushConstants(2, sizeof(DrawConstants))`.** The layout item reserves the range; the *set* item is what makes `setPushConstants` legal, and a set without it makes the call an error ("setPushConstants is only valid when a graphics ... state is set" is what a failed `setGraphicsState` reports next, which hides the real cause).
+- **The layout item slot is the HLSL register number.** Set 0's SRVs are `t0`..`t11` at slots 0..11 and its samplers `s0`..`s3` at slots 0..3; set 1's are `t0`..`t4` and `s0`..`s4`. `BindingSetItem::Texture_SRV(slot, ...)` and `Sampler(slot, ...)` take that same number. `registerSpace` is 0 for set 0 and 1 for set 1, with `registerSpaceIsDescriptorSet = true`.
+
+### 6.3.6.1 Resource states
+
+NVRHI tracks a resource's state **per command list**, so a resource the device owns rather than a pass has to say once what state it lives in:
+
+| Resource | How its state is declared |
+|---|---|
+| Mesh buffers (§6.4.2) | `initialState` + `keepInitialState` on the descriptor |
+| `MaterialConstants`, `Instances` | `initialState = Common` + `keepInitialState` |
+| The set-0 dummies and the built-in textures | `ICommandList::setPermanentTextureState(t, ShaderResource)` / `setPermanentBufferState(b, ShaderResource)` once, in `Renderer::Initialize` |
+| `Depth`, `Normals` and every other attachment | nothing on the descriptor; the pass that owns them calls `beginTrackingTextureState` and then clears them (§6.6.2) |
+
+`keepInitialState` must **not** be used with `initialState = Common` on a texture: NVRHI returns such a texture to `Common` when a command list closes, `Common` is `VK_IMAGE_LAYOUT_UNDEFINED`, and the barrier NVRHI records then trips its own assertion. Attachments instead have no initial state at all, and the pass that clears and writes them declares the prior state.
+
 **Compute-pass layouts** are listed with each pass. Each compute pass has one set (`space0`), and its constants are a volatile constant buffer at `b0`.
 
 ### 6.3.7 Structures shared with shaders
@@ -746,6 +764,8 @@ There are two vertex streams, so depth-only passes fetch only positions:
 - Two `nvrhi::InputLayout`s exist:
   - `PositionOnly` (stream 0): shadow Opaque;
   - `Full` (streams 0 + 1): everything else, including shadow Mask and the prepass, because the prepass writes normals.
+- **The order of the attributes in the layout is what maps to a SPIR-V location**, not the order of the declarations in HLSL: DXC numbers `VertexInput` locations by declaration order, while NVRHI's Vulkan backend numbers them by the order of the `nvrhi::VertexAttributeDesc`s passed to `createInputLayout`. `Full` therefore lists Position, Normal, **UV0**, Tangent — locations 0, 1, 2, 3 — so `TEXCOORD0` is location 2 and `TANGENT` is location 3 in every shader. Offsets and strides are as in the table above.
+- A pass whose vertex shader does not read every attribute of `Full` makes the validation layer report `WARNING-Shader-OutputNotConsumed` for the locations it ignores (the prepass reads Position and Normal, so location 3 is unused). It is a warning about an unused input, not an error, and it is the accepted cost of one layout for every pass; nothing is disabled to hide it.
 
 ### 6.4.2 Mesh (GPU side)
 
@@ -972,6 +992,7 @@ It runs after `TransformSystem::Update` (chapter 05 §5.8, step 10). For edit-mo
   - per-pass compute constants: 16.
 - **Instance capacity:** when the frame needs more instances than the capacity, the buffer is recreated at double size, up to 1,048,576 instances (128 MB). Beyond that, extra items are dropped and `BS_CORE_ERROR_TAG("Renderer", "Instance limit (1048576) exceeded; {} draws dropped", n)` is logged once per second.
 - **Upload mechanics:** `nvrhi::ICommandList::writeBuffer` copies through NVRHI's internal upload ring. Copies run in command order on the single queue, so frame N+1's copy cannot overtake frame N's draws, and one buffer instance per resource is enough.
+- **A volatile constant buffer is written on the command list that binds it**, not on `GetUploadCommandList()`. NVRHI records volatile writes per command list (`m_VolatileBufferStates`) and rejects a binding of a volatile buffer the current list has not written; the engine's own §6.1.7 rule that only the main thread records command lists makes this a one-line change of list, not a threading problem.
 - **Static data** (mesh buffers, material constants, textures) is uploaded at creation and when it changes. Each upload uses `GraphicsDevice::GetUploadCommandList()`: opened, written, closed and executed immediately, without waiting.
 - **Upload budget:** the editor finalises imported assets at most 64 MB of uploads per frame, deferring the rest to the next frame. Runtime scene preload has no budget.
 

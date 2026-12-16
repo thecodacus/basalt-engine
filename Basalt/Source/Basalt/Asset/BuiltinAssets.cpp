@@ -98,10 +98,10 @@ namespace Basalt
 		Ref<Texture2D> MakeTexture(uint32_t width, uint32_t height, TextureFormat format, const SamplerSettings& sampler)
 		{
 			Ref<Texture2D> texture = CreateRef<Texture2D>();
-			// NOTE (M4.5): the pixel content is generated with the mip chain, so
-			// there is nothing to upload yet; a built-in texture carries this
-			// description only. MakeTexture is called without a device for that
-			// reason.
+			// The GPU state of a built-in is attached by the renderer: the
+			// generated pixels go up in Renderer::Initialize (06-Renderer.md
+			// section 6.10.5), because the device may not exist when the asset
+			// manager is built. So MakeTexture is called without a device.
 			texture->SetPixels(width, height, format, 1, sampler);
 			return texture;
 		}

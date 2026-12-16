@@ -267,4 +267,17 @@ namespace Basalt
 	static_assert(sizeof(ClusterAABB) == 32);
 	static_assert(offsetof(ClusterAABB, Min) == 0);
 	static_assert(offsetof(ClusterAABB, Max) == 16);
+
+	// The 8 bytes of push constants every mesh draw carries (06-Renderer.md
+	// section 6.3.6). In HLSL it is the [[vk::push_constant]] global g_Draw of
+	// Bindings.hlsli; the Vulkan backend fixes the push-constant range at
+	// 0..size, so the slot only has to avoid b0 and b1 for nvrhi's validation.
+	struct DrawConstants
+	{
+		uint32_t InstanceOffset; // 0: first InstanceData index of this draw
+		uint32_t DrawFlags;      // 4: bit 0, the material is double-sided
+	};
+	static_assert(sizeof(DrawConstants) == 8);
+	static_assert(offsetof(DrawConstants, InstanceOffset) == 0);
+	static_assert(offsetof(DrawConstants, DrawFlags) == 4);
 }

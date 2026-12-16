@@ -6,9 +6,9 @@
 // Every test here is CPU-only: extraction reads the ECS and the asset registry,
 // and culling, sorting and batching are arithmetic. The two tests the plan
 // names for M5.2 therefore assert on the statistics of the frame setup that
-// produces the draw list; NOTE (M5.3): when the passes land, Render records the
-// draws those batches describe and the same assertions hold against the calls
-// it actually issues.
+// produces the draw list. SceneRenderer::Render now counts the drawIndexed
+// calls of every pass that runs into RendererStats::DrawCalls (06 section 6.15),
+// so these statistics are the ones a frame really issues.
 
 #include "Basalt/Asset/BuiltinAssets.h"
 #include "Basalt/Asset/Material.h"

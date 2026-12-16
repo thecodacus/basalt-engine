@@ -8,8 +8,8 @@
 //
 // The builders here are pure functions of MaterialParameters, so they are unit
 // tested without a GPU.
-// NOTE (M5.5): PrepareMaterial, which creates the constant buffer and the set-1
-// binding set, lands with the first pass that binds set 1.
+// Renderer::PrepareMaterial creates the constant buffer and the set-1 binding
+// set (06-Renderer.md section 6.5.1).
 
 #pragma once
 
