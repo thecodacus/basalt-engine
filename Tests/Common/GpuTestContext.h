@@ -2,14 +2,15 @@
 //
 // A TestEnvironment that owns a headless graphics device, renders capture
 // routines into an offscreen target and compares the results with the golden
-// images of Tests/Goldens (13 sections 13.5.1 and 13.5.3). NOTE (M5): the
-// SceneRenderer access and the RenderScene overload of RenderAndCapture
-// arrive with the renderer; today the context renders whatever a capture
-// routine records.
+// images of Tests/Goldens (13 sections 13.5.1 and 13.5.3). There are two
+// capture paths: CaptureScene steps a SceneRenderer through real frames and
+// reads back its SceneColor, and RenderAndCapture records a routine into a
+// target the context owns, for the tests that drive nvrhi directly.
 
 #pragma once
 
 #include "Basalt/Core/Base.h"
+#include "Basalt/Renderer/RenderScene.h"
 #include "Common/ImageCompare.h"
 #include "Common/TestEnvironment.h"
 
@@ -23,6 +24,7 @@
 namespace Basalt
 {
 	class GraphicsDevice;
+	class SceneRenderer;
 	class Window;
 }
 
@@ -53,9 +55,13 @@ namespace Basalt::Testing
 	// One frame of a capture: record the clears, draws and copies of the
 	// frame into `commandList`. After the last frame GpuTestContext copies
 	// target.Color into the readback staging texture.
-	// NOTE (M5): the SceneRenderer overload of RenderAndCapture replaces
-	// this routine-based capture.
 	using CaptureRoutine = std::function<void(nvrhi::ICommandList& commandList, const CaptureTarget& target)>;
+
+	// One frame of a SceneRenderer capture: build and return the RenderScene of
+	// frame `frameNumber`, stepping the caller's own scene first if it has one.
+	// The context runs the whole frame protocol of 06-Renderer.md section 6.2.7
+	// around it.
+	using SceneRendererFrame = std::function<RenderScene(uint32_t frameNumber)>;
 
 	class GpuTestContext : public TestEnvironment
 	{
@@ -69,8 +75,7 @@ namespace Basalt::Testing
 		GpuTestContext& operator=(GpuTestContext&&) = delete;
 
 		// The validation-enabled device, two frames in flight, chosen by
-		// --gpu (13 section 13.2.2). NOTE (M5): the SceneRenderer access
-		// arrives with the renderer.
+		// --gpu (13 section 13.2.2).
 		nvrhi::IDevice* GetDevice() const;
 
 		// The device itself, for the tests that exercise Basalt's own device API
@@ -86,13 +91,28 @@ namespace Basalt::Testing
 		// frame, so the final frame is what the readback returns.
 		Image RenderAndCapture(const CaptureRoutine& routine, uint32_t width = 640, uint32_t height = 360, int frame = 60);
 
+		// Renders `frame` frames through `renderer` and returns what it drew into
+		// SceneColor: an RGBA8 image of the size `renderer` was given, with the
+		// linear colour encoded by the sRGB OETF (13 sections 13.2.2 and 13.5.1).
+		//
+		// The OETF lives here rather than in a pass because the output passes
+		// (tonemap and sRGB encode) arrive later than the passes this captures;
+		// when they land, the capture has to go through them instead.
+		// NOTE (M5.7): route the capture through the temporary output pass.
+		//
+		// `renderer` must have been constructed with an output size of width by
+		// height, and the scene of every frame must describe the same view, or the
+		// image is whatever the last frame drew.
+		Image CaptureScene(
+			SceneRenderer& renderer, const SceneRendererFrame& sceneOfFrame, uint32_t width, uint32_t height, int frame = 60);
+
 		// Compares `image` with Tests/Goldens/<goldenName>.png using the
 		// current golden mode (13 sections 13.2.2 and 13.5.3). On a mismatch
 		// it writes <build>/test-results/Goldens/<goldenName>.actual.png and
 		// <goldenName>.diff.png and fails with the comparison statistics.
 		// With --update-goldens <dir> it writes <dir>/<goldenName>.png and
-		// passes. NOTE (M5): Tools/update_goldens.sh rewrites manifest.json;
-		// this class only writes the images.
+		// passes. Tools/update_goldens.sh also rewrites manifest.json; this
+		// class only writes the images.
 		void CheckGolden(const Image& image, std::string_view goldenName);
 
 	private:

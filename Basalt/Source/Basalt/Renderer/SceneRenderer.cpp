@@ -249,8 +249,8 @@ namespace Basalt
 			}
 			else
 			{
-				m_OpaqueBatches.push_back(
-					DrawBatch{ static_cast<uint32_t>(m_Instances.size()), 1, item.MeshAsset, item.MaterialAsset, item.SubmeshIndex });
+				m_OpaqueBatches.push_back(DrawBatch{ static_cast<uint32_t>(m_Instances.size()), 1, item.MeshAsset, item.MaterialAsset,
+					item.SubmeshIndex, (item.Flags & MeshItemFlags::Mirrored) != 0 });
 			}
 			m_Instances.push_back(item.World);
 			m_InstanceData.push_back(MakeInstanceData(item));
@@ -510,12 +510,40 @@ namespace Basalt
 			? glm::vec2(scene.Camera.OrthographicHeight * scene.Camera.AspectRatio, scene.Camera.OrthographicHeight) * 0.5f
 			: glm::vec2(tanHalfFov * scene.Camera.AspectRatio, tanHalfFov);
 		constants.DebugView = static_cast<uint32_t>(scene.DebugView);
+
+		// Section 6.3.7, bits of ViewConstants::Flags. The orthographic bit is the
+		// one the cluster binning reads, so it is always written.
+		// NOTE (M6.6): HasSky, from Environment.Map.
+		// NOTE (M5.8): Shadows.
+		// NOTE (M8.1): AmbientOcclusion.
+		constants.Flags = scene.Camera.IsOrthographic ? ViewFlag::Orthographic : 0u;
+
+		// Section 6.3.7: the ambient term of 6.5.5 step 10 and the directional
+		// lights, which live in the view constants rather than in a buffer. The
+		// first four are the ones the shaders can read; a scene with more is a
+		// mistake the extraction does not make, and the rest would need a buffer.
+		constants.AmbientColor = scene.Environment.AmbientColor;
+		constants.SkyIntensity = scene.Environment.Intensity;
+		constants.DirectionalLightCount = std::min<uint32_t>(static_cast<uint32_t>(scene.DirectionalLights.size()), 4);
+		for (uint32_t index = 0; index < constants.DirectionalLightCount; ++index)
+		{
+			const RenderDirectionalLight& light = scene.DirectionalLights[index];
+			DirectionalLightGpu& target = constants.DirectionalLights[index];
+			target.DirectionToLight = glm::normalize(light.DirectionToLight);
+			target.Radiance = light.Color * light.Intensity;
+			target.TanHalfAngularDiameter = std::tan(std::max(light.AngularDiameter, 0.0f) * 0.5f);
+			// Section 6.5.4: ShadowIndex 0 means the cascades and
+			// NoShadowIndex means no shadow at all. There are no shadow maps
+			// until M5.8, so every light says "none".
+			target.ShadowIndex = NoShadowIndex;
+		}
+
 		// Section 6.6.4: the cluster grid, and the light count of the list
-		// BuildLightList produced. The directional lights are filled by the pass
-		// that reads them.
+		// BuildLightList produced.
 		constants.LightCount = static_cast<uint32_t>(m_LightData.size());
 		UpdateClusterGrid(scene);
-		// NOTE (M5.5): DirectionalLights and the sky fields of ViewConstants.
+		// NOTE (M5.5): the sky fields of ViewConstants, which have no meaning
+		// before the sky passes exist.
 		// NOTE (M6.2): SkySH, the sky rotation and PrefilteredMaxMip.
 	}
 
@@ -604,7 +632,7 @@ namespace Basalt
 		uploads->writeBuffer(m_InstanceBuffer.Get(), m_InstanceData.data(), neededBytes);
 	}
 
-	nvrhi::GraphicsPipelineHandle SceneRenderer::GetDepthPrepassPipeline(uint32_t alphaMode, bool doubleSided)
+	nvrhi::GraphicsPipelineHandle SceneRenderer::GetDepthPrepassPipeline(uint32_t alphaMode, bool doubleSided, bool mirrored)
 	{
 		PipelineCache* pipelines = Renderer::GetPipelineCache();
 		ShaderLibrary* shaders = Renderer::GetShaderLibrary();
@@ -641,8 +669,12 @@ namespace Basalt
 		// Section 6.5.1: a double-sided material draws both faces, which is what
 		// section 6.6.3's "cull per material" asks for.
 		state.rasterState.setCullMode(doubleSided ? nvrhi::RasterCullMode::None : nvrhi::RasterCullMode::Back);
-		// CCW front faces (section 6.1.3), as in the orientation test.
-		state.rasterState.setFrontCounterClockwise(true);
+		// CCW front faces (section 6.1.3), as in the orientation test. Section
+		// 6.4.6: a mirrored item has a negative-determinant world matrix, which
+		// flips the winding of every triangle, so it draws with the front-face
+		// winding inverted. The flag is part of the pipeline key, so the two
+		// variants are separate cache entries.
+		state.rasterState.setFrontCounterClockwise(!mirrored);
 
 		GraphicsPipelineKey key;
 		key.VertexShader = vertexShader;
@@ -741,6 +773,71 @@ namespace Basalt
 		}
 	}
 
+	bool SceneRenderer::RecordBatchDraw(nvrhi::ICommandList* commandList, nvrhi::GraphicsPipelineHandle pipeline,
+		nvrhi::IFramebuffer* framebuffer, const nvrhi::ViewportState& viewport, const DrawBatch& batch, bool doubleSided)
+	{
+		const Material* material = batch.Material;
+		const Mesh* mesh = batch.Mesh;
+		if (material == nullptr || mesh == nullptr || batch.SubmeshIndex >= mesh->GetSubmeshes().size())
+		{
+			return false;
+		}
+
+		MaterialRenderData* renderData = Renderer::PrepareMaterial(*m_Device, *material, *m_Assets);
+		if (renderData == nullptr || renderData->BindingSet == nullptr)
+		{
+			return false;
+		}
+
+		const Submesh& submesh = mesh->GetSubmeshes()[batch.SubmeshIndex];
+
+		nvrhi::GraphicsState state;
+		state.setPipeline(pipeline);
+		state.setFramebuffer(framebuffer);
+		state.setViewport(viewport);
+		// Section 6.6.1: set 0 is the view of this frame and set 1 the material.
+		state.addBindingSet(m_ViewBindingSet);
+		state.addBindingSet(renderData->BindingSet);
+
+		// The two streams of section 6.4.1. The stride is in the input layout, not
+		// here.
+		nvrhi::VertexBufferBinding positions;
+		positions.setBuffer(mesh->GetPositionBuffer());
+		positions.setSlot(0);
+		positions.setOffset(0);
+		state.addVertexBuffer(positions);
+
+		nvrhi::VertexBufferBinding attributes;
+		attributes.setBuffer(mesh->GetAttributeBuffer());
+		attributes.setSlot(1);
+		attributes.setOffset(0);
+		state.addVertexBuffer(attributes);
+
+		nvrhi::IndexBufferBinding indices;
+		indices.setBuffer(mesh->GetIndexBuffer());
+		indices.setFormat(nvrhi::Format::R32_UINT);
+		indices.setOffset(0);
+		state.setIndexBuffer(indices);
+
+		commandList->setGraphicsState(state);
+
+		DrawConstants drawConstants{};
+		drawConstants.InstanceOffset = batch.FirstInstance;
+		drawConstants.DrawFlags = doubleSided ? 1u : 0u;
+		commandList->setPushConstants(&drawConstants, sizeof(drawConstants));
+
+		// Section 6.3.6: startInstance is always 0, so the shader's SV_InstanceID
+		// is the instance index within the batch and the buffer offset comes from
+		// DrawConstants::InstanceOffset instead.
+		// nvrhi::DrawArguments::vertexCount is the *index* count here, because the
+		// Vulkan backend's first parameter is the index count.
+		commandList->drawIndexed(nvrhi::DrawArguments()
+									 .setVertexCount(submesh.IndexCount)
+									 .setInstanceCount(batch.InstanceCount)
+									 .setStartIndexLocation(submesh.IndexOffset));
+		return true;
+	}
+
 	uint32_t SceneRenderer::RenderDepthPrepass(nvrhi::ICommandList* commandList)
 	{
 		nvrhi::IFramebuffer* framebuffer = GetPrepassFramebuffer();
@@ -769,8 +866,7 @@ namespace Basalt
 		for (const DrawBatch& batch : m_OpaqueBatches)
 		{
 			const Material* material = batch.Material;
-			const Mesh* mesh = batch.Mesh;
-			if (material == nullptr || mesh == nullptr || batch.SubmeshIndex >= mesh->GetSubmeshes().size())
+			if (material == nullptr)
 			{
 				continue;
 			}
@@ -784,71 +880,157 @@ namespace Basalt
 			}
 			const bool doubleSided = material->GetParameters().DoubleSided;
 
-			nvrhi::GraphicsPipelineHandle pipeline = GetDepthPrepassPipeline(alpha == AlphaMode::Mask ? 1u : 0u, doubleSided);
+			nvrhi::GraphicsPipelineHandle pipeline =
+				GetDepthPrepassPipeline(alpha == AlphaMode::Mask ? 1u : 0u, doubleSided, batch.Mirrored);
 			if (pipeline == nullptr)
 			{
 				continue;
 			}
 
-			MaterialRenderData* renderData = Renderer::PrepareMaterial(*m_Device, *material, *m_Assets);
-			if (renderData == nullptr || renderData->BindingSet == nullptr)
+			if (RecordBatchDraw(commandList, pipeline, framebuffer, viewport, batch, doubleSided))
+			{
+				++draws;
+			}
+		}
+		return draws;
+	}
+
+	nvrhi::GraphicsPipelineHandle SceneRenderer::GetForwardPipeline(uint32_t alphaMode, bool doubleSided, bool mirrored)
+	{
+		PipelineCache* pipelines = Renderer::GetPipelineCache();
+		ShaderLibrary* shaders = Renderer::GetShaderLibrary();
+		if (pipelines == nullptr || shaders == nullptr)
+		{
+			return nullptr;
+		}
+
+		// Section 6.3.3: the forward pass has three permutation axes. The shadow
+		// quality is the low variant for every pass until the shadow maps exist
+		// (section 6.5.4), so SHADOW_QUALITY is pinned rather than chosen.
+		// NOTE (M7.2): pick SHADOW_QUALITY_HIGH once PCSS lands.
+		constexpr std::string_view file = "ForwardLit";
+		const std::vector<ShaderDefine> defines{
+			{ .Name = "ALPHA_MODE",     .Value = static_cast<int32_t>(alphaMode) },
+            { .Name = "UNLIT",          .Value = 0                               },
+			{ .Name = "SHADOW_QUALITY", .Value = 0                               }
+		};
+		nvrhi::ShaderHandle vertexShader = shaders->Get(file, "ForwardVS", nvrhi::ShaderType::Vertex, defines);
+		nvrhi::ShaderHandle pixelShader = shaders->Get(file, "ForwardPS", nvrhi::ShaderType::Pixel, defines);
+		if (vertexShader == nullptr || pixelShader == nullptr)
+		{
+			return nullptr;
+		}
+
+		nvrhi::FramebufferInfo framebufferInfo;
+		framebufferInfo.colorFormats.push_back(nvrhi::Format::RGBA16_FLOAT);
+		framebufferInfo.depthFormat = nvrhi::Format::D32;
+
+		nvrhi::RenderState state;
+		// Section 6.5.1: the depth test is GreaterOrEqual against the prepass's
+		// depth and never writes it; the forward pass has no blending.
+		state.depthStencilState.setDepthTestEnable(true);
+		state.depthStencilState.setDepthWriteEnable(false);
+		state.depthStencilState.setDepthFunc(nvrhi::ComparisonFunc::GreaterOrEqual);
+		state.rasterState.setCullMode(doubleSided ? nvrhi::RasterCullMode::None : nvrhi::RasterCullMode::Back);
+		// The winding rule of section 6.4.6, the same one the prepass uses, so the
+		// two passes agree on which fragments are inside.
+		state.rasterState.setFrontCounterClockwise(!mirrored);
+
+		GraphicsPipelineKey key;
+		key.VertexShader = vertexShader;
+		key.PixelShader = pixelShader;
+		key.InputLayout = Renderer::GetFullLayout();
+		key.Topology = nvrhi::PrimitiveType::TriangleList;
+		key.State = state;
+		key.BindingLayouts = { Renderer::GetViewSetLayout(), Renderer::GetMaterialSetLayout() };
+		key.FramebufferInfo = framebufferInfo;
+		return pipelines->GetGraphics(key);
+	}
+
+	nvrhi::IFramebuffer* SceneRenderer::GetForwardFramebuffer()
+	{
+		if (m_ForwardFramebuffer)
+		{
+			return m_ForwardFramebuffer.Get();
+		}
+		nvrhi::FramebufferDesc description;
+		description.addColorAttachment(m_Resources.GetSceneColor());
+		description.setDepthAttachment(m_Resources.GetDepth());
+		m_ForwardFramebuffer = m_Device->GetDevice()->createFramebuffer(description);
+		if (!m_ForwardFramebuffer)
+		{
+			BS_CORE_ERROR_TAG("Renderer", "the forward framebuffer of '{}' could not be created", m_Specification.DebugName);
+			return nullptr;
+		}
+		return m_ForwardFramebuffer.Get();
+	}
+
+	uint32_t SceneRenderer::RenderForwardOpaque(nvrhi::ICommandList* commandList, const RenderScene& scene)
+	{
+		nvrhi::IFramebuffer* framebuffer = GetForwardFramebuffer();
+		if (framebuffer == nullptr)
+		{
+			return 0;
+		}
+
+		const float width = static_cast<float>(GetInternalWidth());
+		const float height = static_cast<float>(GetInternalHeight());
+		nvrhi::ViewportState viewport;
+		viewport.addViewportAndScissorRect(nvrhi::Viewport(width, height));
+
+		commandList->beginMarker("ForwardOpaque");
+
+		// Section 6.6.2: SceneColor is cleared to the camera's clear colour,
+		// because the skybox pass that would cover it does not exist yet.
+		// NOTE (M8.3): the clear value is the clear colour divided by the current
+		// exposure, so it displays at its nominal value, and it is (0, 0, 0, 1)
+		// once a skybox is shown.
+		const nvrhi::TextureSubresourceSet entire{};
+		commandList->beginTrackingTextureState(m_Resources.GetSceneColor(), entire, nvrhi::ResourceStates::Common);
+		const glm::vec4 clear = scene.Camera.ClearColor;
+		commandList->clearTextureFloat(m_Resources.GetSceneColor(), entire, nvrhi::Color(clear.x, clear.y, clear.z, clear.w));
+
+		uint32_t draws = 0;
+		for (const DrawBatch& batch : m_OpaqueBatches)
+		{
+			const Material* material = batch.Material;
+			if (material == nullptr)
+			{
+				continue;
+			}
+			const AlphaMode alpha = material->GetParameters().Alpha;
+			if (alpha == AlphaMode::Blend)
+			{
+				continue;
+			}
+			const bool doubleSided = material->GetParameters().DoubleSided;
+
+			// Section 6.6.5: Opaque and Mask, in the prepass's order. The
+			// permutation repeats the clip, which keeps derivatives consistent.
+			nvrhi::GraphicsPipelineHandle pipeline = GetForwardPipeline(alpha == AlphaMode::Mask ? 1u : 0u, doubleSided, batch.Mirrored);
+			if (pipeline == nullptr)
 			{
 				continue;
 			}
 
-			const Submesh& submesh = mesh->GetSubmeshes()[batch.SubmeshIndex];
-
-			nvrhi::GraphicsState state;
-			state.setPipeline(pipeline);
-			state.setFramebuffer(framebuffer);
-			state.setViewport(viewport);
-			state.addBindingSet(m_ViewBindingSet);
-			state.addBindingSet(renderData->BindingSet);
-
-			// The two streams of section 6.4.1. The stride is in the input
-			// layout, not here.
-			nvrhi::VertexBufferBinding positions;
-			positions.setBuffer(mesh->GetPositionBuffer());
-			positions.setSlot(0);
-			positions.setOffset(0);
-			state.addVertexBuffer(positions);
-
-			nvrhi::VertexBufferBinding attributes;
-			attributes.setBuffer(mesh->GetAttributeBuffer());
-			attributes.setSlot(1);
-			attributes.setOffset(0);
-			state.addVertexBuffer(attributes);
-
-			nvrhi::IndexBufferBinding indices;
-			indices.setBuffer(mesh->GetIndexBuffer());
-			indices.setFormat(nvrhi::Format::R32_UINT);
-			indices.setOffset(0);
-			state.setIndexBuffer(indices);
-
-			commandList->setGraphicsState(state);
-
-			DrawConstants drawConstants{};
-			drawConstants.InstanceOffset = batch.FirstInstance;
-			drawConstants.DrawFlags = doubleSided ? 1u : 0u;
-			commandList->setPushConstants(&drawConstants, sizeof(drawConstants));
-
-			// Section 6.3.6: startInstance is always 0, so the shader's
-			// SV_InstanceID is the instance index within the batch and the
-			// buffer offset comes from DrawConstants::InstanceOffset instead.
-			// nvrhi::DrawArguments::vertexCount is the *index* count here,
-			// because the Vulkan backend's first parameter is the index count.
-			commandList->drawIndexed(nvrhi::DrawArguments()
-										 .setVertexCount(submesh.IndexCount)
-										 .setInstanceCount(batch.InstanceCount)
-										 .setStartIndexLocation(submesh.IndexOffset));
-			++draws;
+			if (RecordBatchDraw(commandList, pipeline, framebuffer, viewport, batch, doubleSided))
+			{
+				++draws;
+			}
 		}
+
+		commandList->endMarker();
 		return draws;
 	}
 
 	nvrhi::ITexture* SceneRenderer::GetDepth() const
 	{
 		return m_Resources.GetDepth();
+	}
+
+	nvrhi::ITexture* SceneRenderer::GetSceneColor() const
+	{
+		return m_Resources.GetSceneColor();
 	}
 
 	void SceneRenderer::BuildLightList(const RenderScene& scene)
@@ -1089,6 +1271,23 @@ namespace Basalt
 			}
 		}
 
+		// The read-back lags the copy by a frame, so the first frames read a
+		// staging buffer nothing has written yet. Freshly allocated host memory is
+		// not zero, and a garbage counter here becomes a warning about a hundred
+		// million overflowing clusters, so both are cleared to zero once.
+		if (nvrhi::ICommandList* uploads = m_Device->GetUploadCommandList())
+		{
+			const uint32_t zero[4] = { 0, 0, 0, 0 };
+			for (uint32_t index = 0; index < GraphicsDevice::FramesInFlight; ++index)
+			{
+				if (m_FeedbackStaging[index] != nullptr)
+				{
+					uploads->writeBuffer(m_FeedbackStaging[index].Get(), zero, sizeof(zero));
+				}
+			}
+			m_Device->SubmitUploadCommandList();
+		}
+
 		// Both compute pipelines of pass 3. A blob that does not resolve is an
 		// error logged once here and the dispatch is skipped every frame
 		// (section 6.16), rather than a retry every frame.
@@ -1283,19 +1482,23 @@ namespace Basalt
 
 		UploadFrameConstants(commandList);
 
-		// Pass 2: the depth/normal prepass (section 6.6.3). Passes 4 to 11 arrive
-		// with M5.4 to M5.7 and join this one command list.
-		const uint32_t drawn = RenderDepthPrepass(commandList);
+		// Pass 2: the depth/normal prepass (section 6.6.3). Passes 4 and 6 to 11
+		// arrive with M5.6 to M5.7 and join this one command list.
+		const uint32_t prepassDraws = RenderDepthPrepass(commandList);
 
 		// Pass 3: the cluster AABB build and the light culling (section 6.6.4).
 		RenderLightCulling(commandList);
 
+		// Pass 5: the forward opaque pass (section 6.6.5), which reads the depth
+		// the prepass wrote and the clusters pass 3 produced.
+		const uint32_t forwardDraws = RenderForwardOpaque(commandList, scene);
+
 		commandList->close();
 		m_Device->GetDevice()->executeCommandList(commandList);
 
-		// Section 6.15 counts drawIndexed calls. Pass 2 is the only pass so far,
-		// so its count is the frame's; when the rest land, this becomes the sum
-		// over the passes that ran.
-		m_Stats.DrawCalls = drawn;
+		// Section 6.15: DrawCalls counts every drawIndexed the frame issued, the
+		// prepass included, and OpaqueDrawCalls is pass 5 alone.
+		m_Stats.DrawCalls = prepassDraws + forwardDraws;
+		m_Stats.OpaqueDrawCalls = forwardDraws;
 	}
 } // namespace Basalt

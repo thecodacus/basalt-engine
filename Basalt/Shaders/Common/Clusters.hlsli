@@ -12,10 +12,29 @@
 #define ClusterLightBatch 128u
 #define ClusterMaxLights 128u
 
+#include "Common/ShaderInterop.hlsli"
+
 // 06 section 6.6.4 step 3: clusterIndex = x + 16 * (y + 9 * slice).
 uint ClusterIndex(uint x, uint y, uint slice)
 {
 	return x + ClusterCountX * (y + ClusterCountY * slice);
+}
+
+// The same index for a fragment, which is what the forward pass needs. SV_Position
+// is in framebuffer coordinates with y pointing down from the top-left, the same
+// origin ClusterBuild.hlsl measures its tiles from, so the tile indices are the
+// plain floor of the position over the tile size. zLinear is the view-space
+// distance from the eye in metres; an orthographic camera bins it linearly and a
+// perspective one logarithmically (06 section 6.6.4).
+uint ClusterIndexForPixel(
+	float2 pixelPosition, float zLinear, float tileSizeX, float tileSizeY, bool isOrthographic, float sliceScale, float sliceBias)
+{
+	const uint x = min(uint(floor(pixelPosition.x / max(tileSizeX, 1e-4f))), ClusterCountX - 1u);
+	const uint y = min(uint(floor(pixelPosition.y / max(tileSizeY, 1e-4f))), ClusterCountY - 1u);
+	const float binned = isOrthographic ? (max(zLinear, 0.0f) * sliceScale + sliceBias)
+									   : (log(max(zLinear, 1e-4f)) * sliceScale + sliceBias);
+	const uint slice = uint(clamp(floor(binned), 0.0f, float(ClusterCountZ - 1u)));
+	return ClusterIndex(x, y, slice);
 }
 
 // A sphere of radius r at c intersects the box [aabbMin, aabbMax] when the

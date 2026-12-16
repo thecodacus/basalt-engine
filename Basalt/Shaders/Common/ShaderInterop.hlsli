@@ -6,6 +6,8 @@
 // layout and std430 coincide. The C++ mirrors are in Renderer/ShaderInterop.h
 // with static_asserts for every size and offset; the GPU test "ShaderInterop:
 // layouts" verifies the field order empirically.
+#ifndef BASALT_SHADER_INTEROP_HLSLI
+#define BASALT_SHADER_INTEROP_HLSLI
 
 struct DirectionalLightGpu
 {
@@ -147,3 +149,5 @@ struct ClusterAABB                   // 32 bytes
 	float4 Min;                       // xyz view-space, w = 0
 	float4 Max;
 };
+
+#endif // BASALT_SHADER_INTEROP_HLSLI

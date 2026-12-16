@@ -20,13 +20,14 @@ add_executable(BasaltTests
 	Basalt/Platform/FileWatcherTests.cpp
 	Basalt/Platform/HeadlessWindowTests.cpp
 	Basalt/Reflection/ReflectionTests.cpp
+	Basalt/Renderer/ClusterTests.cpp
+	Basalt/Renderer/ForwardLightingTests.cpp
 	Basalt/Renderer/GraphicsDeviceTests.cpp
 	Basalt/Renderer/GpuResourceTests.cpp
-	Basalt/Renderer/PrepassTests.cpp
-	Basalt/Renderer/RenderSceneTests.cpp
-	Basalt/Renderer/ClusterTests.cpp
 	Basalt/Renderer/OrientationTests.cpp
+	Basalt/Renderer/PrepassTests.cpp
 	Basalt/Renderer/ProjectionTests.cpp
+	Basalt/Renderer/RenderSceneTests.cpp
 	Basalt/Renderer/ShaderInteropTests.cpp
 	Basalt/Renderer/ShaderLibraryTests.cpp
 	Basalt/Scene/RuntimeUpdateTests.cpp

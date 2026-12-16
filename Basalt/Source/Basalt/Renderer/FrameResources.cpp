@@ -45,6 +45,7 @@ namespace Basalt
 		m_Textures.clear();
 		m_Depth = nullptr;
 		m_Normals = nullptr;
+		m_SceneColor = nullptr;
 		m_Device = nullptr;
 		m_IsValid = false;
 	}
@@ -86,7 +87,16 @@ namespace Basalt
 			return MakeError(ErrorCode::DeviceError, "the frame normal target could not be created");
 		}
 
-		// NOTE (M5.5): SceneColor. NOTE (M8.1): the AO chain. NOTE (M5.7):
+		// SceneColor is the linear HDR target of the opaque and transparent
+		// passes (6.6.1 pass 5 and 7). It is never cleared: every pixel is covered
+		// by the skybox or by geometry, and 6.6.2 lists no clear for it.
+		m_SceneColor = CreateTexture(gpu, "SceneColor", nvrhi::Format::RGBA16_FLOAT, m_InternalWidth, m_InternalHeight, 1, true);
+		if (m_SceneColor == nullptr)
+		{
+			return MakeError(ErrorCode::DeviceError, "the frame scene-colour target could not be created");
+		}
+
+		// NOTE (M8.1): the AO chain. NOTE (M5.7):
 		// BloomChain, Ldr and Output. NOTE (M9.1): EntityId when enabled.
 
 		m_IsValid = true;

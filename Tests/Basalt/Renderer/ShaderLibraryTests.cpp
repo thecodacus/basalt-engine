@@ -256,25 +256,29 @@ namespace
 		return device->createBindingLayout(desc);
 	}
 
-	// Every vertex shader in both configs reads at most three vertex attributes
-	// (POSITION, NORMAL, and TEXCOORD0/COLOR0 at locations 0..2). A graphics
-	// pipeline must describe every location its vertex stage reads
-	// (VUID-VkGraphicsPipelineCreateInfo-Input-07904); this test never draws, so
-	// the formats and stride only have to be plausible. NVRHI assigns the SPIR-V
-	// location by attribute order, so three attributes cover locations 0..2.
+	// The four vertex attributes of section 6.4.1's Full layout, in its order:
+	// POSITION, NORMAL, TEXCOORD0, TANGENT at locations 0..3, which is what
+	// NVRHI's numbering by attribute order gives. A graphics pipeline must
+	// describe every location its vertex stage reads
+	// (VUID-VkGraphicsPipelineCreateInfo-Input-07904), and this test never
+	// draws, so the formats and the stride only have to be plausible. A layout
+	// that is a superset of what a shader reads is what makes one layout serve
+	// every entry in both configs.
 	nvrhi::InputLayoutHandle CreateMeshInputLayout(nvrhi::IDevice* device)
 	{
-		nvrhi::VertexAttributeDesc attributes[3];
-		const nvrhi::Format formats[3] = { nvrhi::Format::RGB32_FLOAT, nvrhi::Format::RGB32_FLOAT, nvrhi::Format::RG32_FLOAT };
-		const char* names[3] = { "POSITION", "NORMAL", "TEXCOORD0" };
-		for (size_t index = 0; index < 3; ++index)
+		constexpr size_t attributeCount = 4;
+		nvrhi::VertexAttributeDesc attributes[attributeCount];
+		const nvrhi::Format formats[attributeCount] = { nvrhi::Format::RGB32_FLOAT, nvrhi::Format::RGB32_FLOAT, nvrhi::Format::RG32_FLOAT,
+			nvrhi::Format::RGB32_FLOAT };
+		const char* names[attributeCount] = { "POSITION", "NORMAL", "TEXCOORD0", "TANGENT" };
+		for (size_t index = 0; index < attributeCount; ++index)
 		{
 			attributes[index].name = names[index];
 			attributes[index].format = formats[index];
 			attributes[index].offset = 0;
-			attributes[index].elementStride = 32;
+			attributes[index].elementStride = 36;
 		}
-		return device->createInputLayout(attributes, 3);
+		return device->createInputLayout(attributes, attributeCount);
 	}
 
 	// The complementary graphics stage of the same config file (the pixel stage

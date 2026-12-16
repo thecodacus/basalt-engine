@@ -536,7 +536,7 @@ The cache key is the string `file|entry|NAME=V;NAME=V` with defines sorted by na
 | `s2` | `PointClamp` | point, clamp |
 | `s3` | `ShadowCompare` | linear min/mag, point mip, `ClampToEdge`, `reductionType = SamplerReductionType::Comparison`. NVRHI's Vulkan backend fixes the compare op to `VK_COMPARE_OP_LESS` (verified in `src/vulkan/vulkan-texture.cpp` at the pinned commit), so `SampleCmp` returns 1 when `reference < stored`: with reversed-Z, the receiver is **farther** from the light than the occluder, i.e. **shadowed**. Every shadow lookup therefore uses `ShadowTap(tex, coord, ref) = 1 − SampleCmpLevelZero(ShadowCompare, coord, ref)`, which returns *lit*. |
 
-When a resource doesn't exist this frame (no sky, no shadows), a 1×1 dummy of the right dimension and format is bound: black cube, depth 0.0 textures, which read as "lit" because `ref < 0` is never true.
+When a resource doesn't exist this frame (no sky, no shadows), a 1×1 dummy of the right dimension and format is bound: a black sky cube, depth 0.0 shadow textures, which read as "lit" because `ref < 0` is never true, white occlusion, and a BrdfLut of `(1, 0)` — the neutral split-sum pair, which makes the multiscatter energy compensation of §6.5.3 a no-op until the real table exists (§6.7.6). A dummy is bound and read, so its contents are always defined; an uninitialized image reads as whatever the allocator left behind.
 
 **Set 1, `MaterialSet`** (one per `Material`, cached on it; visibility = pixel, plus vertex for Mask):
 

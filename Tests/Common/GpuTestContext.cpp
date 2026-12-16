@@ -4,12 +4,15 @@
 
 #include "Basalt/Core/Window.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
+#include "Basalt/Renderer/SceneRenderer.h"
 #include "Common/EngineTestArgs.h"
 
 #include <doctest.h>
 #include <stb_image.h>
 #include <stb_image_write.h>
 
+#include <bit>
+#include <cmath>
 #include <cstring>
 #include <sstream>
 #include <string>
@@ -74,8 +77,7 @@ namespace Basalt::Testing
 	GpuTestContext::~GpuTestContext()
 	{
 		// 13 section 13.2.2: wait for the GPU to go idle; the device and then
-		// the window are destroyed in reverse declaration order. NOTE (M5):
-		// the renderer is destroyed here as well.
+		// the window are destroyed in reverse declaration order.
 		m_Device->WaitIdle();
 	}
 
@@ -133,7 +135,6 @@ namespace Basalt::Testing
 		// One command list records all frames: the fresh textures start in
 		// ResourceStates::Common (the orientation test's first-render comment)
 		// and the static M2 scenes render the same image every frame.
-		// NOTE (M5): the SceneRenderer overload steps the simulation per frame.
 		nvrhi::CommandListHandle commandList = device->createCommandList(nvrhi::CommandListParameters());
 		REQUIRE_MESSAGE(commandList != nullptr, "could not create the capture command list");
 		commandList->open();
@@ -172,6 +173,138 @@ namespace Basalt::Testing
 		return image;
 	}
 
+	// A staging texture holds the format's own representation, so an
+	// RGBA16_FLOAT readback is four IEEE 754 half floats per texel. This decodes
+	// one, including subnormals and the infinities.
+	float DecodeHalfFloat(uint16_t half)
+	{
+		const uint32_t sign = static_cast<uint32_t>(half & 0x8000u) << 16;
+		const uint32_t exponent = (half >> 10) & 0x1Fu;
+		const uint32_t mantissa = half & 0x3FFu;
+		uint32_t bits = 0;
+		if (exponent == 0u)
+		{
+			if (mantissa == 0u)
+			{
+				bits = sign;
+			}
+			else
+			{
+				// A subnormal half: shift the mantissa until its implicit one is
+				// set, and take the lost shifts out of the exponent.
+				uint32_t shifted = mantissa;
+				uint32_t shift = 1u;
+				while ((shifted & 0x400u) == 0u)
+				{
+					shifted <<= 1;
+					shift += 1;
+				}
+				shifted &= 0x3FFu;
+				const uint32_t biased = 127u - 15u + 1u - shift;
+				bits = sign | (biased << 23) | (shifted << 13);
+			}
+		}
+		else if (exponent == 31u)
+		{
+			bits = sign | 0x7F800000u | (mantissa << 13);
+		}
+		else
+		{
+			bits = sign | ((exponent + 127u - 15u) << 23) | (mantissa << 13);
+		}
+		return std::bit_cast<float>(bits);
+	}
+
+	// The sRGB OETF, the inverse of the decode the hardware does for an sRGB
+	// texture (13 section 13.5.1: the captured image is sRGB-encoded).
+	uint8_t EncodeChannel(float linear)
+	{
+		const float clamped = linear > 0.0f ? (linear < 1.0f ? linear : 1.0f) : 0.0f;
+		const float encoded = clamped <= 0.0031308f ? clamped * 12.92f : 1.055f * std::pow(clamped, 1.0f / 2.4f) - 0.055f;
+		return static_cast<uint8_t>(std::lround(encoded * 255.0f));
+	}
+
+	Image GpuTestContext::CaptureScene(
+		SceneRenderer& renderer, const SceneRendererFrame& sceneOfFrame, uint32_t width, uint32_t height, int frame)
+	{
+		REQUIRE_MESSAGE(frame >= 1, "CaptureScene needs at least one frame");
+		REQUIRE_MESSAGE(sceneOfFrame != nullptr, "CaptureScene needs a frame routine");
+
+		nvrhi::IDevice* device = GetDevice();
+
+		// The whole frame protocol of 06-Renderer.md section 6.2.7, per frame:
+		// the fence slot is only reset by BeginFrame and the frame index only
+		// advances in Present.
+		for (uint32_t frameNumber = 1; frameNumber <= static_cast<uint32_t>(frame); ++frameNumber)
+		{
+			REQUIRE_MESSAGE(GetGraphicsDevice().BeginFrame(), "BeginFrame failed");
+			const RenderScene scene = sceneOfFrame(frameNumber);
+			renderer.Render(scene);
+			GetGraphicsDevice().EndFrame();
+			GetGraphicsDevice().Present();
+		}
+		GetGraphicsDevice().WaitIdle();
+
+		// SceneColor is RGBA16_FLOAT, so the readback has the same format and the
+		// encode happens on the CPU.
+		nvrhi::TextureDesc stagingDesc;
+		stagingDesc.setDebugName("GpuTestContextSceneReadback");
+		stagingDesc.setWidth(width);
+		stagingDesc.setHeight(height);
+		stagingDesc.setFormat(nvrhi::Format::RGBA16_FLOAT);
+		nvrhi::StagingTextureHandle staging = device->createStagingTexture(stagingDesc, nvrhi::CpuAccessMode::Read);
+		REQUIRE_MESSAGE(staging != nullptr, "could not create the scene readback staging texture");
+
+		REQUIRE_MESSAGE(renderer.GetSceneColor() != nullptr, "the renderer drew no SceneColor");
+		{
+			nvrhi::CommandListHandle commandList = device->createCommandList();
+			REQUIRE_MESSAGE(commandList != nullptr, "could not create the capture command list");
+			commandList->open();
+			// NVRHI tracks resource states per command list, and this one has no
+			// record of the renderer's SceneColor. The forward pass last used it as
+			// a colour attachment and NVRHI leaves it in that state (it does not
+			// transition at the end of a render pass), so declaring it RenderTarget
+			// here inserts the COLOR_ATTACHMENT-to-TRANSFER_SRC barrier the copy
+			// needs. Declaring Common instead would emit no barrier and read the
+			// image in the wrong layout.
+			commandList->beginTrackingTextureState(
+				renderer.GetSceneColor(), nvrhi::TextureSubresourceSet(), nvrhi::ResourceStates::RenderTarget);
+			commandList->copyTexture(staging, nvrhi::TextureSlice(), renderer.GetSceneColor(), nvrhi::TextureSlice());
+			commandList->close();
+			device->executeCommandList(commandList);
+			device->waitForIdle();
+		}
+
+		size_t rowPitch = 0;
+		void* mappedPixels = device->mapStagingTexture(staging, nvrhi::TextureSlice(), nvrhi::CpuAccessMode::Read, &rowPitch);
+		REQUIRE_MESSAGE(mappedPixels != nullptr, "could not map the scene readback texture");
+
+		Image image;
+		image.Width = width;
+		image.Height = height;
+		image.Pixels.resize(static_cast<size_t>(width) * height * 4);
+		if (mappedPixels != nullptr)
+		{
+			const uint16_t* source = static_cast<const uint16_t*>(mappedPixels);
+			const size_t rowStride = rowPitch / sizeof(uint16_t);
+			for (uint32_t row = 0; row < height; ++row)
+			{
+				const uint16_t* sourceRow = source + row * rowStride;
+				uint8_t* destination = &image.Pixels[static_cast<size_t>(row) * width * 4];
+				for (uint32_t column = 0; column < width; ++column)
+				{
+					const uint16_t* texel = sourceRow + static_cast<size_t>(column) * 4;
+					destination[column * 4 + 0] = EncodeChannel(DecodeHalfFloat(texel[0]));
+					destination[column * 4 + 1] = EncodeChannel(DecodeHalfFloat(texel[1]));
+					destination[column * 4 + 2] = EncodeChannel(DecodeHalfFloat(texel[2]));
+					destination[column * 4 + 3] = 255;
+				}
+			}
+		}
+		device->unmapStagingTexture(staging);
+		return image;
+	}
+
 	void GpuTestContext::CheckGolden(const Image& image, std::string_view goldenName)
 	{
 		const EngineTestSettings& settings = GetEngineTestSettings();
@@ -188,9 +321,9 @@ namespace Basalt::Testing
 
 		if (!std::filesystem::exists(goldenPath))
 		{
-			// NOTE (M5): Tools/update_goldens.sh generates missing goldens in
-			// the CI container; until then every golden is committed with the
-			// test that checks it.
+			// Tools/update_goldens.sh generates the missing goldens in the CI
+			// container; a golden is committed together with the test that
+			// checks it.
 			FAIL_CHECK("golden '" << name << "' does not exist at " << goldenPath);
 			return;
 		}

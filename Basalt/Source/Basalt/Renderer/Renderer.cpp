@@ -9,6 +9,8 @@
 #include "Basalt/Renderer/ShaderLibrary.h"
 #include "Basalt/Renderer/TextureGpu.h"
 
+#include <cstdint>
+#include <cstring>
 #include <format>
 #include <vector>
 
@@ -255,10 +257,15 @@ namespace Basalt
 			return texture;
 		}
 
+		// Half floats for the two values the dummies need. 0.0 and 1.0 are exact
+		// in IEEE 754 binary16, so no conversion is needed at run time.
+		static constexpr uint16_t HalfZero = 0x0000;
+		static constexpr uint16_t HalfOne = 0x3C00;
+
 		// One 1x1 texture of the dimension and format a set-0 slot expects.
 		// Section 6.3.6 asks for "a 1x1 dummy of the right dimension and format";
-		// the contents are irrelevant because no shader reads a slot whose real
-		// resource is absent.
+		// FillDummyTexture below gives each one defined contents, because a shader
+		// does read the substitutes before the resources they stand in for exist.
 		[[nodiscard]] nvrhi::TextureHandle MakeDummyTexture(nvrhi::IDevice* device, const char* name, nvrhi::Format format, bool isCube)
 		{
 			nvrhi::TextureDesc description;
@@ -294,13 +301,6 @@ namespace Basalt
 
 		void CreateDummies(nvrhi::IDevice* device)
 		{
-			struct TextureSpec
-			{
-				const char* Name;
-				nvrhi::Format Format;
-				bool IsCube;
-				uint32_t ArraySize;
-			};
 			// Every format follows the declaration in Bindings.hlsli, which
 			// follows section 6.3.6: the shadow maps are D32 read as R32_FLOAT.
 			Dummies.CascadeShadowMap = MakeDummyTexture(device, "CascadeShadowMap", nvrhi::Format::R32_FLOAT, false);
@@ -316,26 +316,66 @@ namespace Basalt
 			Dummies.ClusterLightIndices = MakeDummyBuffer(device, "ClusterLightIndices");
 			Dummies.ExposureBuffer = MakeDummyBuffer(device, "ExposureBuffer");
 
+			// A dummy is bound every frame and read by the shader, so its content
+			// has to be defined: an uninitialized image reads as whatever the
+			// allocator left behind. Section 6.3.6 names the values -- a black sky,
+			// depth 0.0 shadows, white occlusion -- and the BrdfLut gets the
+			// neutral pair (scale 1, bias 0), which makes the multiscatter
+			// compensation of section 6.5.3 a no-op until the real table lands in
+			// M6.6. A dummy that happens to read as 0 would turn that
+			// compensation into f0 * 10000 and blow out every highlight.
+			const float depthZero = 0.0f;
+			const uint16_t black[4] = { HalfZero, HalfZero, HalfZero, HalfZero };
+			const uint16_t neutralLut[2] = { HalfOne, HalfZero };
+			const uint8_t opaqueWhite[4] = { 255, 255, 255, 255 };
+
+			struct DummyFill
+			{
+				nvrhi::ITexture* Texture = nullptr;
+				const void* Texel = nullptr;
+				size_t TexelSize = 0;
+				uint32_t ArraySize = 1;
+			};
+			const DummyFill fills[] = {
+				{ Dummies.CascadeShadowMap.Get(), &depthZero,  sizeof(depthZero),   1 },
+				{ Dummies.SpotShadowAtlas.Get(),  &depthZero,  sizeof(depthZero),   1 },
+				{ Dummies.PointShadowCubes.Get(), &depthZero,  sizeof(depthZero),   6 },
+				{ Dummies.SkyPrefiltered.Get(),   black,       sizeof(black),       6 },
+				{ Dummies.BrdfLut.Get(),          neutralLut,  sizeof(neutralLut),  1 },
+				{ Dummies.SkyRadiance.Get(),      black,       sizeof(black),       6 },
+				{ Dummies.AmbientOcclusion.Get(), opaqueWhite, sizeof(opaqueWhite), 1 },
+			};
+
 			// Section 6.3.6 binds every dummy in the set-0 descriptor set every
-			// frame, and nothing ever writes to one: a substitute is bound, read as
-			// a shader resource, and dropped. Declaring that state once, permanently,
-			// is what keeps the frame's command lists from having to declare a prior
-			// state for a resource the device owns.
+			// frame, and nothing ever writes to one afterwards: a substitute is
+			// bound, read as a shader resource, and dropped. Declaring that state
+			// once, permanently, is what keeps the frame's command lists from
+			// having to declare a prior state for a resource the device owns. The
+			// fill happens in the same list, before that permanent state, because
+			// NVRHI tracks states per command list and a write needs a declared
+			// prior state of its own.
 			nvrhi::CommandListHandle states = device->createCommandList();
 			states->open();
-			for (nvrhi::ITexture* texture : { Dummies.CascadeShadowMap.Get(), Dummies.SpotShadowAtlas.Get(), Dummies.PointShadowCubes.Get(),
-					 Dummies.SkyPrefiltered.Get(), Dummies.BrdfLut.Get(), Dummies.AmbientOcclusion.Get(), Dummies.SkyRadiance.Get() })
+			const nvrhi::TextureSubresourceSet entire(
+				0, nvrhi::TextureSubresourceSet::AllMipLevels, 0, nvrhi::TextureSubresourceSet::AllArraySlices);
+			for (const DummyFill& fill : fills)
 			{
-				if (texture != nullptr)
+				if (fill.Texture == nullptr)
 				{
-					// A brand new image has no recorded state, so the list is told
-					// it starts Common before the permanent transition away from it.
-					states->beginTrackingTextureState(texture,
-						nvrhi::TextureSubresourceSet(
-							0, nvrhi::TextureSubresourceSet::AllMipLevels, 0, nvrhi::TextureSubresourceSet::AllArraySlices),
-						nvrhi::ResourceStates::Common);
-					states->setPermanentTextureState(texture, nvrhi::ResourceStates::ShaderResource);
+					continue;
 				}
+				// A brand new image has no recorded state, so the list is told it
+				// starts Common before the write and before the permanent
+				// transition away from it.
+				states->beginTrackingTextureState(fill.Texture, entire, nvrhi::ResourceStates::Common);
+				std::vector<uint8_t> row(fill.TexelSize);
+				std::memcpy(row.data(), fill.Texel, fill.TexelSize);
+				const size_t pitch = static_cast<size_t>(fill.Texture->getDesc().width) * fill.TexelSize;
+				for (uint32_t slice = 0; slice < fill.ArraySize; ++slice)
+				{
+					states->writeTexture(fill.Texture, slice, 0, row.data(), pitch);
+				}
+				states->setPermanentTextureState(fill.Texture, nvrhi::ResourceStates::ShaderResource);
 			}
 			for (nvrhi::IBuffer* buffer :
 				{ Dummies.Lights.Get(), Dummies.ClusterLightCounts.Get(), Dummies.ClusterLightIndices.Get(), Dummies.ExposureBuffer.Get() })

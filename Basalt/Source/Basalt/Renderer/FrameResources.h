@@ -6,7 +6,8 @@
 // target is allocated for real, because NVRHI already inserts the barriers a
 // frame graph would otherwise be needed for.
 //
-// M5.3 owns Depth and Normals, the two the prepass writes. The rest are listed
+// M5.3 owns Depth and Normals, the two the prepass writes, and M5.5 adds
+// SceneColor. The rest are listed
 // in section 6.14.2 and land with the milestone that first reads them; each has
 // a NOTE where it belongs.
 
@@ -90,7 +91,10 @@ namespace Basalt
 		// (section 6.6.3).
 		[[nodiscard]] nvrhi::ITexture* GetNormals() const { return m_Normals; }
 
-		// NOTE (M5.5): SceneColor, RGBA16_FLOAT, internal size.
+		// RGBA16_FLOAT, internal size: the linear HDR colour the opaque and the
+		// transparent passes draw into and every later pass reads (6.6.1).
+		[[nodiscard]] nvrhi::ITexture* GetSceneColor() const { return m_SceneColor; }
+
 		// NOTE (M8.1): AmbientOcclusion, AODepthMips, AORaw, AOPing.
 		// NOTE (M5.7): BloomChain, Ldr and Output (RGBA8_UNORM at the output
 		// size, the screenshot copy source).
@@ -104,6 +108,7 @@ namespace Basalt
 
 		nvrhi::TextureHandle m_Depth;
 		nvrhi::TextureHandle m_Normals;
+		nvrhi::TextureHandle m_SceneColor;
 
 		// The refcounted handles, so a resize cannot drop a texture that an
 		// in-flight command list still reads.

@@ -399,7 +399,7 @@ The following tests are added by this chapter:
 NOTE on the two rows above: M5.2 of [16-ImplementationPlan.md](16-ImplementationPlan.md) delivers the CPU half of frame setup only — extraction, culling, sorting and batching — while the passes that issue the draws are M5.3 to M5.7. Both tests therefore drive `SceneRenderer::Prepare` and assert on the `RendererStats` and the batch list it produces, which is exactly the draw list the opaque pass consumes. They stay in the GPU suite and gain a real capture when M5.5 lands; the assertions do not change, because the batch count *is* the draw-call count the pass issues.
 
 NOTE on `Renderer: every pass runs validation clean`: the name is fixed by the plan and the gate does not change as the passes land — a frame runs and nothing may be logged as an error. M5.3 delivers the depth/normal prepass, so the test today builds a one-quad scene with a camera, draws five frames through `Renderer::Initialize` and the prepass, and fails on any `VALIDATION`, `VUID`, "could not be created" or "failed" message in the log ring buffer. The feature list in the left column (shadows, GTAO, bloom, exposure, FXAA, overlay) grows with M5.4 to M5.7 and the scene in this test grows with it.
-| `Renderer: golden materials` | the metal/roughness grid and the `MetalRoughSpheres`, `TextureTransformTest`, `NormalTangentMirrorTest` and `AlphaBlendModeTest` models | captured per §13.5.2 | matches golden `Renderer_Materials` |
+| `Renderer: golden materials` | a row of built-in spheres, one per material: metal and roughness at both extremes and in between, an emissive surface, an Unlit one, a Mask one and a double-sided one | captured per §13.5.2 | matches golden `Renderer_Materials` |
 | `Renderer: golden shadows` | the shadow test scene | captured | matches golden `Renderer_Shadows` |
 | `Renderer: golden ibl` | `DamagedHelmet` under `TestStudio_1k.hdr` | captured | matches golden `Renderer_IBL` |
 | `Renderer: golden gtao` | the stairs-and-corner scene | captured | matches golden `Renderer_GTAO` |
@@ -408,6 +408,8 @@ NOTE on `Renderer: every pass runs validation clean`: the name is fixed by the p
 | `Renderer: golden quality presets` | the shadow test scene | captured once per quality preset | matches goldens `Renderer_Quality_Low`, `Renderer_Quality_Medium`, `Renderer_Quality_High`, `Renderer_Quality_Ultra` |
 | `Renderer: golden debug views` | the materials scene | captured once per value of `DebugViewMode` ([06-Renderer.md §6.17](06-Renderer.md)) | matches golden `Renderer_DebugView_<View>` for each |
 | `Renderer: golden coverage` [Unit] | `Tests/Goldens/manifest.json` | it is compared with the `DebugViewMode` and `QualityPreset` enums | every enum value has a listed golden, and every listed file exists |
+
+NOTE on `Renderer: golden materials`: the row above names the Khronos models `MetalRoughSpheres`, `TextureTransformTest`, `NormalTangentMirrorTest` and `AlphaBlendModeTest`. Only the editor's glTF importer can read them and `BasaltTests` deliberately does not link the editor library ([02-RepoAndBuild.md §2.1](02-RepoAndBuild.md)), so the scene is built from `BuiltinMeshes` until a renderer-side importer exists. The built-in spheres cover the same surface-evaluation axes (06 §6.5.2): both extremes of metal and roughness, emissive, the Unlit branch, a Mask material and a double-sided one. The models join the scene when the importer does; the golden is regenerated with `Tools/update_goldens.sh` when that happens.
 
 The scene-level goldens listed in [06-Renderer.md §6.18](06-Renderer.md) (`Cam_Materials`, `Cam_Shadows`, `Cam_IBL`, `Cam_AO`, `Cam_Transparency`, `Cam_Text`, `Cam_Bloom`) are the FeatureTest camera goldens `FeatureTest_Cam_*`, checked by `FeatureTest: goldens` (§13.3.3).
 
@@ -694,7 +696,8 @@ CI always passes `--test-report` explicitly, so it doesn't depend on the default
   |---|---|---|
   | `Format` | string | `"GoldenManifest"` |
   | `Version` | int | `1` |
-  | `CiImage` | string | the CI image the goldens were made with, for example `"engine-ci:2026.12.1"` |
+  | `CiImage` | string | the CI image the goldens are bound to, for example `"engine-ci:2026.12.1"` |
+  | `CapturedOn` | string | what actually produced the images: the `CiImage` tag when `Tools/update_goldens.sh` ran in the container, otherwise a description of the machine. It differs from `CiImage` only until the goldens are regenerated in the CI image |
   | `Renderer` | string | the Vulkan device name reported by lavapipe, for example `"llvmpipe (lavapipe)"` |
   | `Goldens` | array | one object per golden: `Name` (string, the golden name), `Width` and `Height` (int, 640 and 360), `Frame` (int, the captured frame, 60) |
 

@@ -63,6 +63,10 @@ namespace Basalt
 		const Mesh* Mesh = nullptr;
 		const Material* Material = nullptr;
 		uint32_t SubmeshIndex = 0;
+		// Section 6.4.6: a mirrored item flips its triangle winding, so it draws
+		// with the front-face winding inverted and never shares a batch with a
+		// normal one.
+		bool Mirrored = false;
 	};
 
 	class SceneRenderer
@@ -94,6 +98,11 @@ namespace Basalt
 		// The D32 depth target, at the internal resolution. Null until the first
 		// successful Render.
 		[[nodiscard]] nvrhi::ITexture* GetDepth() const;
+
+		// The RGBA16_FLOAT SceneColor the opaque and transparent passes draw into,
+		// at the internal resolution. Null until the first successful Render
+		// (section 6.6.1 pass 5).
+		[[nodiscard]] nvrhi::ITexture* GetSceneColor() const;
 
 		// Pass 0: cull, sort and batch `scene`, and fill GetStats.
 		//
@@ -178,13 +187,27 @@ namespace Basalt
 		// seconds (section 6.6.4).
 		void UpdateLightOverflow();
 
+		// The forward-opaque pipeline of one ALPHA_MODE permutation, one cull mode
+		// and one front-face winding (section 6.6.5). SHADOW_QUALITY is always the
+		// low variant until the shadow maps exist (section 6.5.4).
+		[[nodiscard]] nvrhi::GraphicsPipelineHandle GetForwardPipeline(uint32_t alphaMode, bool doubleSided, bool mirrored);
+
+		// SceneColor + Depth, at the internal resolution. Cached like the prepass
+		// framebuffer.
+		[[nodiscard]] nvrhi::IFramebuffer* GetForwardFramebuffer();
+
+		// Pass 5 (section 6.6.5): the Opaque and Mask batches into SceneColor.
+		// Returns the drawIndexed count it recorded.
+		[[nodiscard]] uint32_t RenderForwardOpaque(nvrhi::ICommandList* commandList, const RenderScene& scene);
+
 		// The volatile view-constant buffers and the instance buffer, created
 		// once (section 6.4.7).
 		void CreatePerFrameBuffers();
 
-		// The prepass pipeline of one ALPHA_MODE permutation with one cull mode
-		// (section 6.6.3: "cull per material").
-		[[nodiscard]] nvrhi::GraphicsPipelineHandle GetDepthPrepassPipeline(uint32_t alphaMode, bool doubleSided);
+		// The prepass pipeline of one ALPHA_MODE permutation, one cull mode and one
+		// front-face winding (section 6.6.3: "cull per material", section 6.4.6:
+		// mirrored items invert the winding).
+		[[nodiscard]] nvrhi::GraphicsPipelineHandle GetDepthPrepassPipeline(uint32_t alphaMode, bool doubleSided, bool mirrored);
 
 		// The set 0 of this frame: the view constants, the instance buffer and
 		// the section 6.3.6 substitutes for everything else.
@@ -193,6 +216,14 @@ namespace Basalt
 		// Normals + Depth, at the internal resolution. Cached, because a resize
 		// invalidates it and everything else does too.
 		[[nodiscard]] nvrhi::IFramebuffer* GetPrepassFramebuffer();
+
+		// One drawIndexed of a batch: the two vertex streams, the index buffer,
+		// both binding sets and the push constants of section 6.3.6. The prepass
+		// and the forward pass draw the same batches differently, so everything
+		// they share lives here. Returns false when the batch has no mesh, no
+		// material or no render data.
+		bool RecordBatchDraw(nvrhi::ICommandList* commandList, nvrhi::GraphicsPipelineHandle pipeline, nvrhi::IFramebuffer* framebuffer,
+			const nvrhi::ViewportState& viewport, const DrawBatch& batch, bool doubleSided);
 
 		// Pass 2 (section 6.6.3). Returns the drawIndexed count it recorded.
 		[[nodiscard]] uint32_t RenderDepthPrepass(nvrhi::ICommandList* commandList);
@@ -215,6 +246,7 @@ namespace Basalt
 		// Section 6.3.1: the handle owns the framebuffer, so the renderer holds a
 		// handle and never a bare IFramebuffer pointer.
 		nvrhi::FramebufferHandle m_Framebuffer;
+		nvrhi::FramebufferHandle m_ForwardFramebuffer;
 		uint64_t m_InstanceCapacityBytes = 0;
 		// The volatile view-constant buffer, one per frame in flight so that two
 		// frames in flight never write the same one (section 6.4.7).
