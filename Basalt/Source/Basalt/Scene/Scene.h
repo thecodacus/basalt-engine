@@ -4,15 +4,13 @@
 // root list and the creation counter. It is not copyable; scenes are owned
 // by Ref<Scene> (the editor holds the edit scene and the play copy).
 //
-// NOTE (M3.8): the destructor must call OnRuntimeStop() first when the
-// scene is Running or Paused (section 5.1.2); the runtime update skeleton
-// adds that then, together with the state machine and the runtime context.
-
 #pragma once
 
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Result.h"
+#include "Basalt/Core/Time.h"
 #include "Basalt/Scene/Entity.h"
+#include "Basalt/Scene/RuntimeContext.h"
 #include "Basalt/Serialization/JsonUtils.h"
 
 #include <entt/entt.hpp>
@@ -28,6 +26,15 @@
 
 namespace Basalt
 {
+	// The state a scene is in (section 5.1.2). Only a Running or Paused scene
+	// owns runtime state: physics bodies, audio instances, accumulated time.
+	enum class SceneState : uint8_t
+	{
+		Edit = 0,
+		Running = 1,
+		Paused = 2
+	};
+
 	class Scene
 	{
 	public:
@@ -36,6 +43,10 @@ namespace Basalt
 
 		Scene(const Scene&) = delete;
 		Scene& operator=(const Scene&) = delete;
+
+		// Stops the scene first when it is Running or Paused (section 5.1.2),
+		// so a session that forgets to stop its scene still tears it down.
+		~Scene();
 
 		// --- Creation (section 5.7.1) ---
 
@@ -54,9 +65,9 @@ namespace Basalt
 		// A deep copy for play mode (section 5.4.1): the same entities with the
 		// same UUIDs, names, hierarchy and component values, so that
 		// SceneSerializer::Serialize of the copy equals the source's byte for
-		// byte. The source is left untouched.
-		// NOTE (M3.8): section 5.4.1 asserts the source is in Edit; the scene
-		// state machine arrives with the runtime update skeleton.
+		// byte. The source is left untouched, and section 5.4.1 requires it to
+		// be in Edit: a copy of a running scene would carry its runtime state
+		// into a scene that never asked for it.
 		// NOTE (M3.6): section 5.1.2's SceneSettings is copied as well once it
 		// exists.
 		[[nodiscard]] static Ref<Scene> Copy(const Ref<Scene>& source);
@@ -111,27 +122,113 @@ namespace Basalt
 		// Running or Paused it forwards to PhysicsSystem::NotifyTransformChanged.
 		void NotifyTransformChanged(Entity entity);
 
+		// --- Runtime (sections 5.7.4, 5.8) ---
+
+		// Starts the scene running, in the order physics bodies, audio sources,
+		// scripts (section 5.7.4). Asserts the scene is in Edit: a play session
+		// copies the edit scene first (section 5.4.1) and never starts it twice.
+		// An error in the preload, physics or audio stages is logged and the
+		// scene still starts; only an assertion stops it.
+		Result<void> OnRuntimeStart(const RuntimeContext& context);
+
+		// Stops the scene in the reverse order, scripts, audio, physics
+		// (section 5.7.5), and destroys whatever the destroy queue still holds
+		// without running any callback. Does nothing in Edit, so the destructor
+		// can call it unconditionally.
+		void OnRuntimeStop();
+
+		// One runtime frame, in the fixed stage order of section 5.8.1. The
+		// stages that belong to scripting, physics and audio are empty until
+		// those subsystems exist.
+		void OnUpdateRuntime(Timestep ts);
+
+		// The editor's per-frame call: it runs TransformSystem::Update and
+		// nothing else (section 5.1.2), so the viewport shows moves the editor
+		// itself makes without simulating the game.
+		void OnUpdateEditor(Timestep ts);
+
+		// Running <-> Paused (section 5.1.2). A paused scene still runs its
+		// frame, with DeltaTime frozen to 0 and only the PausedUpdate scripts
+		// called (section 5.8.1 step 2); an Edit scene has nothing to pause.
+		void SetPaused(bool paused);
+
+		// Runs exactly `frames` runtime updates while Paused, each with the
+		// fixed delta time, ignoring the pause (section 5.1.2). Asserts the
+		// scene is Paused: stepping a running scene would hide a stall.
+		void Step(uint32_t frames = 1);
+
+		// Records the scene a Scene.Load request wants (section 5.8.1). The
+		// play session consumes it after the frame; Consume returns 0 when no
+		// request is pending.
+		void RequestLoadScene(UUID scene);
+		UUID ConsumePendingSceneLoad();
+
+		SceneState GetState() const;
+		bool IsRunning() const;
+
+		const TimeState& GetTime() const;
+		TimeState& GetTime();
+
+		// The context of the current or last run; all its pointers are null
+		// until the scene has started.
+		const RuntimeContext& GetRuntimeContext() const;
+
+		// The ordered stages of one runtime frame (section 5.8.1). They are
+		// named because the stage order is part of the contract and has to be
+		// observable before the subsystems those stages call exist.
+		enum class RuntimeStage : uint8_t
+		{
+			Time,
+			PausedScripts,
+			FixedUpdate,
+			PhysicsStep,
+			ContactEvents,
+			Update,
+			LateUpdate,
+			Transforms,
+			Destroy,
+			Audio,
+			Overlay
+		};
+
+		// One trace entry: a stage entry with an invalid entity, or a stage
+		// entry followed by one per entity that stage visited. Every record is
+		// built with both fields; the initializer only makes the type
+		// default-constructible.
+		struct RuntimeStageRecord
+		{
+			RuntimeStage Stage = RuntimeStage::Time;
+			Entity Entity;
+		};
+
+		// Recording is off by default, so a frame that nobody watches stores
+		// nothing. While it is on, every runtime frame clears the trace and
+		// fills it in order, which is how section 5.8.1's order and the
+		// section 5.7.3 rule that inactive entities get no updates are asserted
+		// (13-Testing.md section 13.2.5).
+		void SetRuntimeStageTracing(bool enabled);
+		std::span<const RuntimeStageRecord> GetRuntimeStageTrace() const;
+		void ClearRuntimeStageTrace();
+
 		// --- Destruction (section 5.7.2) ---
 
 		// Marks `entity` and every descendant with PendingDestroyTag, so
 		// IsValid() turns false at once and the flush removes the whole
-		// subtree, then queues the entity's UUID for FlushDestroyQueue.
+		// subtree, then queues the entity's UUID for FlushDestroyQueue. In Edit
+		// the subtree is removed straight away instead (section 5.7.2).
 		// Destroying an entity that is invalid or already pending does nothing
 		// and logs one Warn.
-		// NOTE (M3.8): section 5.7.2 destroys immediately in Edit and defers
-		// only when Running or Paused; the state machine that tells the two
-		// apart arrives with the runtime update skeleton, so until then
-		// destruction is always deferred.
 		void DestroyEntity(Entity entity);
 
 		// Removes every entity queued by DestroyEntity, descendants included,
 		// from its parent's Children (or the root list), the UUID map and the
 		// registry.
-		// NOTE (M3.8/M11-M13): the spec's fixed per-entity order -- coroutines,
-		// OnDisable, OnDestroy, physics body, audio -- and the 16-round cascade
-		// arrive with the runtime update skeleton, whose stage bodies stay empty
-		// until M11-M13; a flush that re-enters DestroyEntity then drains in
-		// rounds. With no callbacks yet, one pass is enough.
+		// Drains in rounds of at most 16 (section 5.7.2), so a callback that
+		// destroys further entities is handled in the next round and a cascade
+		// that never settles is logged and finished without callbacks.
+		// NOTE (M11-M13): the spec's fixed per-entity order -- coroutines,
+		// OnDisable, OnDestroy, physics body, audio -- is empty until those
+		// subsystems exist.
 		void FlushDestroyQueue();
 
 	private:
@@ -172,6 +269,31 @@ namespace Basalt
 		// the document and saving writes them back unchanged. The serializer is
 		// the only reader and writer, which is why it is a friend instead.
 		std::unordered_map<UUID, Json::Document> m_UnknownEntityData;
+
+		// Records the trace entry `record` when tracing is on.
+		void RecordStage(const RuntimeStageRecord& record);
+
+		// Section 5.8.1 step 3: one fixed step of the simulation.
+		void RunFixedStep(float fixedDt);
+
+		// One of the stages that iterate the scene rather than a single entity.
+		// Each records its own name and then every entity it would touch: an
+		// entity in creation order whose effective activity is true, the order
+		// and the filter section 5.8.2 rule 1 and section 5.7.3 fix.
+		void RunEntityStage(RuntimeStage stage);
+
+		SceneState m_State = SceneState::Edit;
+		RuntimeContext m_RuntimeContext;
+		TimeState m_Time;
+		float m_FixedStepAccumulator = 0.0f; // seconds (section 5.8.1 step 3)
+		// 0 = none. UUID() draws a random value, so "no request" has to be
+		// spelled out (section 5.1.2).
+		UUID m_PendingSceneLoad = UUID(0);
+		bool m_Stepping = false;          // inside Step(), so the pause does not apply
+		double m_LastBehindWarning = 0.0; // wall seconds of the last "falling behind"
+
+		bool m_StageTracing = false;
+		std::vector<RuntimeStageRecord> m_StageTrace;
 
 		friend class SceneSerializer;
 	};

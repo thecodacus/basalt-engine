@@ -145,6 +145,8 @@ Vulkan validation messages are logged under tag `Vulkan` at `Error` level ([03-C
 
 **`FakeClock`** implements the engine's clock interface (`IClock`: current time in seconds as a double) and can be advanced by a number of seconds. The file watcher, `Timer`, the editor autosave timer and the RPC frame-slice timer each take a clock; the default is the real steady clock, and tests pass a `FakeClock`.
 
+**Scene stage trace.** While `Scene::SetRuntimeStageTracing(true)` is on, a scene records the runtime stages of [05-ECS-Scene.md §5.8.1](05-ECS-Scene.md): one entry per stage in the frame's order, followed by one entry per entity that stage visited. Recording is off by default and every frame starts a fresh trace, so a normal run stores nothing. It exists because the stages that call scripting, physics and audio stay empty until those subsystems exist, while the frame order and the rule that inactive entities get no updates have to be asserted long before then (16-ImplementationPlan.md, M3.8). `Tests/Basalt/Scene/RuntimeUpdateTests.cpp` uses it for `Scene: runtime stages run in order` and for the stage-hook form of `Scene: inactive entities receive no updates`.
+
 **Test utilities** (`TestUtils`):
 
 | Utility | Contract |

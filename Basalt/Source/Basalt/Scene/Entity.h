@@ -107,9 +107,11 @@ namespace Basalt
 		bool IsActive();
 
 		// Adds or removes InactiveTag (section 5.7.3).
-		// NOTE (M3.8): fire the runtime activation flow of section 5.7.3
-		// once the runtime update skeleton exists; in Edit the tag alone is
-		// the state.
+		// NOTE (M11-M13): section 5.7.3 also walks the subtree in pre-order and
+		// notifies scripts, physics and audio of every entity whose effective
+		// activity changed; those three do not exist yet, so the tag is all
+		// there is to record. The scene state machine that tells Edit from a
+		// run arrived with M3.8.
 		void SetActive(bool active);
 
 		// Invalid for roots (section 5.1.1).

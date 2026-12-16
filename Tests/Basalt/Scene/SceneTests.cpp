@@ -245,6 +245,11 @@ TEST_SUITE("Unit")
 
 		Basalt::Scene scene("TestScene");
 		Basalt::Entity entity = scene.CreateEntity("Entity");
+		// Section 5.7.2 defers only while the scene is running; an Edit scene
+		// removes the subtree at once, so the deferral is asserted on a running
+		// scene, which is the state this test is about.
+		const Basalt::Result<void> started = scene.OnRuntimeStart({});
+		CHECK(started.IsOk());
 
 		// The destroy is deferred: the entity is queued, not removed yet.
 		scene.DestroyEntity(entity);
@@ -304,6 +309,9 @@ TEST_SUITE("Unit")
 
 		Basalt::Scene scene("TestScene");
 		Basalt::Entity entity = scene.CreateEntity("Entity");
+		// The pending-destroy warning belongs to the running path (section 5.7.2).
+		const Basalt::Result<void> started = scene.OnRuntimeStart({});
+		CHECK(started.IsOk());
 
 		scene.DestroyEntity(entity); // first destroy: queued, now pending
 		scene.DestroyEntity(entity); // second: already pending, so a no-op

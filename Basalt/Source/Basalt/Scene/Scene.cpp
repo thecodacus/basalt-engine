@@ -3,6 +3,7 @@
 #include "Basalt/Scene/Scene.h"
 
 #include "Basalt/Core/Assert.h"
+#include "Basalt/Core/Clock.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
@@ -14,14 +15,42 @@
 #include <glm/gtx/matrix_decompose.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <unordered_map>
 #include <utility>
 
 namespace Basalt
 {
+	namespace
+	{
+		// Section 5.8.1 step 3.1: the ceiling on fixed steps per frame. The
+		// scene's own Settings.Physics.MaxFixedStepsPerFrame (range 1-16,
+		// default 5) overrides it once SceneSettings exists.
+		// NOTE (M3.6): SceneSettings arrives with the scene settings.
+		constexpr uint32_t MaxFixedStepsPerFrame = 5;
+
+		// Section 5.8.1 step 3.2: the "falling behind" warning is throttled to
+		// one per five wall seconds. This is a log throttle, not simulation, so
+		// reading the steady clock here does not break section 5.8.2 rule 7.
+		constexpr double FallingBehindWarnInterval = 5.0;
+
+		// Section 5.7.2: a destroy cascade that needs more rounds than this is
+		// a bug in whatever destroys from a callback; the rest is destroyed
+		// without callbacks rather than looping forever.
+		constexpr uint32_t MaxDestroyRounds = 16;
+	}
+
 	Scene::Scene(std::string name) : m_Name(std::move(name))
 	{
+	}
+
+	Scene::~Scene()
+	{
+		// Section 5.1.2: a scene that is still running is stopped first, so
+		// OnSceneStop still runs while everything the scripts can query is
+		// alive. OnRuntimeStop does nothing in Edit.
+		OnRuntimeStop();
 	}
 
 	Entity Scene::CreateEntity(std::string_view name, Entity parent)
@@ -318,8 +347,8 @@ namespace Basalt
 		// Section 5.3.5: in Edit this does nothing. When Running or Paused it
 		// forwards to PhysicsSystem::NotifyTransformChanged, which queues a
 		// teleport for the entity's body on the next fixed step.
-		// NOTE (M3.8/M12): the scene state machine (M3.8) and PhysicsSystem
-		// (M12) do not exist yet, so there is nothing to forward to.
+		// NOTE (M12): PhysicsSystem does not exist yet, so there is nothing to
+		// forward to even when the scene is running.
 		(void)entity;
 	}
 
@@ -359,34 +388,57 @@ namespace Basalt
 			}
 		}
 
-		// Section 5.7.2 step 3: queue the entity for the flush. NOTE (M3.8):
-		// in Edit this destroys immediately instead; that path arrives with
-		// the scene state machine.
+		// Section 5.7.2 step 3: in Edit the subtree is removed straight away;
+		// only a running scene defers it to the end-of-frame flush, because
+		// scripts, physics and audio still have to see the entity this frame.
+		if (m_State == SceneState::Edit)
+		{
+			RemoveSubtree(entity.GetHandle());
+			return;
+		}
 		m_DestroyQueue.push_back(entity.GetUUID());
 	}
 
 	void Scene::FlushDestroyQueue()
 	{
-		// Drain the queue before walking it: a flush that re-enters
-		// DestroyEntity (from a script callback, once those exist) appends to
-		// the fresh queue instead of invalidating the one being walked.
-		std::vector<UUID> queue;
-		queue.swap(m_DestroyQueue);
-
-		// NOTE (M3.8/M11-M13): section 5.7.2 fixes a per-entity order --
-		// coroutines, OnDisable, OnDestroy, physics body, audio, registry
-		// destroy -- and drains in up to 16 rounds when a callback destroys
-		// further entities. Those stage bodies are empty until M11-M13, so
-		// nothing can re-enter DestroyEntity here and one pass always empties
-		// the queue; the round loop lands with the runtime update skeleton.
-		for (UUID rootUuid : queue)
+		// NOTE (M11-M13): section 5.7.2 fixes a per-entity order -- coroutines,
+		// OnDisable, OnDestroy, physics body, audio, registry destroy -- and
+		// every one of those stages is empty until its subsystem exists, so
+		// nothing can re-enter DestroyEntity here yet. The round loop is in
+		// place for the day one does.
+		for (uint32_t round = 0; round < MaxDestroyRounds && !m_DestroyQueue.empty(); ++round)
 		{
-			auto it = m_UUIDMap.find(rootUuid);
-			if (it == m_UUIDMap.end() || !m_Registry.valid(it->second))
+			// Drain the queue before walking it: a flush that re-enters
+			// DestroyEntity appends to the fresh queue instead of invalidating
+			// the one being walked.
+			std::vector<UUID> queue;
+			queue.swap(m_DestroyQueue);
+
+			for (UUID rootUuid : queue)
 			{
-				continue; // already removed as part of an earlier subtree
+				auto it = m_UUIDMap.find(rootUuid);
+				if (it == m_UUIDMap.end() || !m_Registry.valid(it->second))
+				{
+					continue; // already removed as part of an earlier subtree
+				}
+				RemoveSubtree(it->second);
 			}
-			RemoveSubtree(it->second);
+		}
+
+		if (!m_DestroyQueue.empty())
+		{
+			BS_CORE_ERROR_TAG(
+				"Scene", "Destroy cascade exceeded {} rounds; remaining entities destroyed without callbacks", MaxDestroyRounds);
+			std::vector<UUID> queue;
+			queue.swap(m_DestroyQueue);
+			for (UUID rootUuid : queue)
+			{
+				auto it = m_UUIDMap.find(rootUuid);
+				if (it != m_UUIDMap.end() && m_Registry.valid(it->second))
+				{
+					RemoveSubtree(it->second);
+				}
+			}
 		}
 	}
 
@@ -444,6 +496,7 @@ namespace Basalt
 	Ref<Scene> Scene::Copy(const Ref<Scene>& source)
 	{
 		BS_CORE_ASSERT(source != nullptr, "Scene::Copy needs a source scene");
+		BS_CORE_ASSERT(source->GetState() == SceneState::Edit, "Scene::Copy needs the source scene in Edit");
 
 		auto copy = std::make_shared<Scene>(source->GetName());
 		// NOTE (M3.6): section 5.4.1 step 1 also copies the scene settings; they
@@ -673,6 +726,284 @@ namespace Basalt
 			if (!walk(Entity(it->second, this)))
 			{
 				return;
+			}
+		}
+	}
+
+	// ---------------------------------------------------------------------------
+	// Runtime (sections 5.7.4, 5.8)
+	// ---------------------------------------------------------------------------
+
+	Result<void> Scene::OnRuntimeStart(const RuntimeContext& context)
+	{
+		BS_CORE_ASSERT(m_State == SceneState::Edit, "Scene::OnRuntimeStart needs a scene in Edit");
+
+		// Step 1: the context is copied, not borrowed: the scene keeps working
+		// while the session that handed it over is replaced (section 5.1.2).
+		m_RuntimeContext = context;
+
+		// Step 2: PreloadDependencies loads every referenced asset, so a load
+		// never stalls on an import mid-frame. Its failures are already logged
+		// and resolve to error assets.
+		// NOTE (M4): the asset manager does not exist yet.
+
+		// Step 3: physics bodies for every eligible entity, in creation order.
+		// NOTE (M12): PhysicsSystem does not exist yet.
+
+		// Step 4: one audio source instance per AudioSource entity, each
+		// PlayOnStart one already playing.
+		// NOTE (M13): AudioEngine does not exist yet.
+
+		// Step 5: the scene is running from here on, and its clock starts at
+		// zero with a clean accumulator.
+		m_Time = TimeState{};
+		m_Time.Deterministic = context.Deterministic;
+		m_FixedStepAccumulator = 0.0f;
+		m_LastBehindWarning = 0.0;
+		m_State = SceneState::Running;
+
+		// Step 6: script instances for every Script in creation order, then
+		// OnCreate for all of them and OnEnable for the active ones.
+		// NOTE (M11): ScriptEngine does not exist yet.
+
+		// Step 7: the world matrices are current before the first frame.
+		TransformSystem::Update(*this);
+		return {};
+	}
+
+	void Scene::OnRuntimeStop()
+	{
+		if (m_State == SceneState::Edit)
+		{
+			return;
+		}
+
+		// The stop order is the start order reversed, so a callback still runs
+		// while everything it can query is alive.
+		// NOTE (M11): Scripts->OnSceneStop, in reverse creation order.
+		// NOTE (M13): every audio source instance is stopped and destroyed.
+		// NOTE (M12): PhysicsSystem::Shutdown, then the system is destroyed.
+
+		// Step 4: entities the destroy queue still holds never see a callback;
+		// they are removed as they would be with every stage empty.
+		FlushDestroyQueue();
+
+		m_FixedStepAccumulator = 0.0f;
+		m_PendingSceneLoad = UUID(0);
+		m_Stepping = false;
+		m_State = SceneState::Edit;
+	}
+
+	void Scene::OnUpdateRuntime(Timestep ts)
+	{
+		// An Edit scene has no runtime state to advance; the editor calls
+		// OnUpdateEditor for those (section 5.1.2).
+		if (m_State == SceneState::Edit)
+		{
+			return;
+		}
+
+		if (m_StageTracing)
+		{
+			m_StageTrace.clear();
+		}
+		RecordStage({ RuntimeStage::Time, {} });
+
+		// Step 1: the clock. A paused scene freezes DeltaTime by way of the
+		// TimeScale of section 3.7, so TimeSinceStart and FrameCount still
+		// advance exactly as the formula says and only the delta is zero.
+		const float savedTimeScale = m_Time.TimeScale;
+		if (m_State == SceneState::Paused && !m_Stepping)
+		{
+			m_Time.TimeScale = 0.0f;
+		}
+		m_Time.Update(ts);
+		m_Time.TimeScale = savedTimeScale;
+
+		const float deltaTime = m_Time.DeltaTime;
+
+		// Step 2: a paused scene runs only the PausedUpdate scripts, then the
+		// stages that do not depend on the passage of time.
+		if (m_State == SceneState::Paused && !m_Stepping)
+		{
+			RunEntityStage(RuntimeStage::PausedScripts);
+			RunEntityStage(RuntimeStage::Transforms);
+			RunEntityStage(RuntimeStage::Destroy);
+			RunEntityStage(RuntimeStage::Audio);
+			RunEntityStage(RuntimeStage::Overlay);
+			return;
+		}
+
+		// Step 3: the fixed-step loop, the same shape as the physics loop of
+		// 07-Physics.md section 7.4.3.
+		const float fixedDt = m_Time.FixedDeltaTime;
+		const float maxSteps = static_cast<float>(MaxFixedStepsPerFrame) * fixedDt;
+		if (deltaTime > maxSteps)
+		{
+			const double now = IClock::GetSteadyClock().Now();
+			if (now - m_LastBehindWarning >= FallingBehindWarnInterval)
+			{
+				m_LastBehindWarning = now;
+				BS_CORE_WARN_TAG("Scene", "Simulation is falling behind");
+			}
+		}
+		m_FixedStepAccumulator += std::min(deltaTime, maxSteps);
+		while (m_FixedStepAccumulator >= fixedDt)
+		{
+			RunFixedStep(fixedDt);
+			m_FixedStepAccumulator -= fixedDt;
+		}
+
+		// Steps 4 to 9.
+		RunEntityStage(RuntimeStage::Update);
+		RunEntityStage(RuntimeStage::LateUpdate);
+		RunEntityStage(RuntimeStage::Transforms);
+		RunEntityStage(RuntimeStage::Destroy);
+		RunEntityStage(RuntimeStage::Audio);
+		RunEntityStage(RuntimeStage::Overlay);
+	}
+
+	void Scene::OnUpdateEditor(Timestep ts)
+	{
+		// Section 5.1.2: the editor's per-frame call runs the transform pass
+		// and nothing else, so the viewport is current without simulating the
+		// game. The timestep belongs to the input and animation stages that
+		// follow the editor milestones.
+		(void)ts;
+		TransformSystem::Update(*this);
+	}
+
+	void Scene::SetPaused(bool paused)
+	{
+		// Section 5.1.2: Running <-> Paused. An Edit scene has nothing to
+		// pause; starting and stopping a run is the session's job (M14).
+		if (m_State == SceneState::Running)
+		{
+			m_State = paused ? SceneState::Paused : SceneState::Running;
+		}
+		else if (m_State == SceneState::Paused && !paused)
+		{
+			m_State = SceneState::Running;
+		}
+	}
+
+	void Scene::Step(uint32_t frames)
+	{
+		BS_CORE_ASSERT(m_State == SceneState::Paused, "Scene::Step needs a paused scene");
+		for (uint32_t frame = 0; frame < frames; ++frame)
+		{
+			// Inside Step the pause does not apply (section 5.8.1 step 2) and
+			// the delta is the fixed one (section 5.1.2).
+			m_Stepping = true;
+			OnUpdateRuntime(Timestep(m_Time.FixedDeltaTime));
+			m_Stepping = false;
+		}
+	}
+
+	void Scene::RequestLoadScene(UUID scene)
+	{
+		// Section 5.8.1: the request is only recorded; the session performs the
+		// load after the frame, so nothing observes a half-loaded scene.
+		m_PendingSceneLoad = scene;
+	}
+
+	UUID Scene::ConsumePendingSceneLoad()
+	{
+		const UUID pending = m_PendingSceneLoad;
+		m_PendingSceneLoad = UUID(0);
+		return pending;
+	}
+
+	SceneState Scene::GetState() const
+	{
+		return m_State;
+	}
+
+	bool Scene::IsRunning() const
+	{
+		return m_State == SceneState::Running || m_State == SceneState::Paused;
+	}
+
+	const TimeState& Scene::GetTime() const
+	{
+		return m_Time;
+	}
+
+	TimeState& Scene::GetTime()
+	{
+		return m_Time;
+	}
+
+	const RuntimeContext& Scene::GetRuntimeContext() const
+	{
+		return m_RuntimeContext;
+	}
+
+	void Scene::SetRuntimeStageTracing(bool enabled)
+	{
+		m_StageTracing = enabled;
+		if (!enabled)
+		{
+			m_StageTrace.clear();
+		}
+	}
+
+	std::span<const Scene::RuntimeStageRecord> Scene::GetRuntimeStageTrace() const
+	{
+		return m_StageTrace;
+	}
+
+	void Scene::ClearRuntimeStageTrace()
+	{
+		m_StageTrace.clear();
+	}
+
+	void Scene::RecordStage(const RuntimeStageRecord& record)
+	{
+		if (m_StageTracing)
+		{
+			m_StageTrace.push_back(record);
+		}
+	}
+
+	void Scene::RunFixedStep(float fixedDt)
+	{
+		// Section 5.8.1 step 3.4, in the spec's order: scripts first, so a
+		// script's change is in the step that reads it, then physics, then the
+		// contacts physics produced.
+		RunEntityStage(RuntimeStage::FixedUpdate);
+		// NOTE (M12): Physics->FixedStep(fixedDt) -- changes, teleports,
+		// kinematics, characters, the step, the pull and the contacts.
+		RunEntityStage(RuntimeStage::PhysicsStep);
+		// NOTE (M11/M12): Scripts->DispatchContactEvents of the events
+		// Physics->ConsumeContactEvents produced, in the order of
+		// 07-Physics.md section 7.4.4.
+		RunEntityStage(RuntimeStage::ContactEvents);
+		(void)fixedDt;
+	}
+
+	void Scene::RunEntityStage(RuntimeStage stage)
+	{
+		RecordStage({ stage, {} });
+
+		// NOTE (M11-M13): each of these stages calls a subsystem -- the script
+		// engine for FixedUpdate, Update, LateUpdate and PausedScripts,
+		// PhysicsSystem for PhysicsStep and ContactEvents, AudioEngine for
+		// Audio, the overlay collector for Overlay. Until those exist the
+		// stage visits the entities it would have visited: every live entity in
+		// creation order (section 5.8.2 rule 1) whose effective activity is
+		// true, so an entity under an inactive ancestor is skipped too
+		// (section 5.7.3). Recording that walk is what makes the order and the
+		// inactive rule observable while the bodies are still empty.
+		if (!m_StageTracing)
+		{
+			return;
+		}
+		for (Entity entity : GetEntitiesInCreationOrder())
+		{
+			if (entity.IsValid() && entity.IsActive())
+			{
+				RecordStage({ stage, entity });
 			}
 		}
 	}
