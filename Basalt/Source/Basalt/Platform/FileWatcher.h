@@ -24,6 +24,11 @@
 
 namespace Basalt
 {
+	// The editor's default ignore list (03 section 3.8.5) as a predicate: a
+	// ".tmp" suffix, a ".tmp-" infix, and anything under Cache/, Build/ or
+	// .basalt/. Pass it to SetIgnorePredicate.
+	[[nodiscard]] bool IsEditorIgnoredFile(const std::filesystem::path& path);
+
 	// One reported change (03 section 3.8.5). A rename appears as one
 	// Removed and one Added change.
 	struct FileChange

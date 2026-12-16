@@ -237,6 +237,24 @@ namespace Basalt
 		m_Cache[handle] = std::move(object);
 	}
 
+	bool AssetManagerBase::ReplaceLoadedContents(AssetHandle handle, const Ref<Asset>& fresh, uint64_t sourceHash)
+	{
+		const auto cached = m_Cache.find(handle);
+		if (cached == m_Cache.end() || cached->second == nullptr) return false;
+		if (fresh == nullptr || cached->second->GetAssetType() != fresh->GetAssetType()) return false;
+
+		cached->second->ReplaceContents(*fresh);
+
+		const auto entry = m_Metadata.find(handle);
+		if (entry != m_Metadata.end())
+		{
+			entry->second.SourceHash = sourceHash;
+			entry->second.State = AssetState::Loaded;
+			entry->second.LastError.clear();
+		}
+		return true;
+	}
+
 	void AssetManagerBase::UnloadAsset(AssetHandle handle)
 	{
 		m_Cache.erase(handle);

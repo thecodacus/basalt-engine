@@ -5,10 +5,11 @@
 // M4.3 delivers the scan side: `Refresh` walks `Assets/`, creates a `.meta` for
 // every source file that has none, reads the ones that exist, keeps a handle
 // stable across a rename, resolves handle collisions and reports sources whose
-// file is gone. M4.4 adds the derived-data cache and M4.5 the import sequence of
-// section 4.4: `ImportAsync` runs an importer on the worker pool and
-// `PumpImports` finishes the job on the main thread. Hot reload arrives with
-// M4.11; see the NOTE comments below.
+// file is gone. M4.4 adds the derived-data cache, M4.5 the import sequence of
+// section 4.4 (`ImportAsync` runs an importer on the worker pool and
+// `PumpImports` finishes the job on the main thread) and M4.7 the authoring
+// operations of section 4.3.1 together with the hot reload of section 4.7. The
+// remaining NOTE comments name the milestone that finishes each piece.
 
 #pragma once
 
@@ -23,6 +24,7 @@
 #include <atomic>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <map>
 #include <optional>
@@ -51,6 +53,19 @@ namespace Basalt::Editor
 		// files, each already logged.
 		std::vector<std::string> Warnings;
 	};
+
+	// Section 4.7 step 1: one debounced batch of changes under `Assets/`. The
+	// paths are assets-relative, the form the registry and the logs use; the
+	// editor's file watcher reports absolute ones and converts them.
+	struct FileChangeBatch
+	{
+		std::vector<std::filesystem::path> Added;
+		std::vector<std::filesystem::path> Modified;
+		std::vector<std::filesystem::path> Removed;
+	};
+
+	// The id AddReloadListener answers with (section 4.3.1).
+	using CallbackID = uint64_t;
 
 	class EditorAssetManager : public AssetManagerBase
 	{
@@ -105,6 +120,32 @@ namespace Basalt::Editor
 		// to change the file or its settings first.
 		void UpdateImports();
 
+		// Section 4.3.1: the `FileWatcher`'s debounced batch (section 4.7). A
+		// modified source reloads its loaded asset in place, so a held `Ref` keeps
+		// pointing at the same object with the new contents; a new file gets its
+		// `.meta` and is registered without importing; a deleted one becomes
+		// Missing and drops its object.
+		//
+		// NOTE (M4.11): steps 2 and 3 of section 4.7 -- a move seen as one Removed
+		// and one Added, and a `.meta` edited by hand -- arrive with the rest of
+		// the hot reload, together with the dependency graph that drives it.
+		void OnFilesChanged(const FileChangeBatch& batch);
+
+		// Section 4.3.1's hot reload listeners. A callback runs on the main thread
+		// after an asset's contents were replaced in place, with the handle of the
+		// asset that changed (section 4.7 step 6).
+		CallbackID AddReloadListener(std::function<void(AssetHandle)> callback);
+		void RemoveReloadListener(CallbackID id);
+
+		// Section 4.3.1's authoring operations: `CreateAsset` writes a new file
+		// and its `.meta` atomically and registers it, `SetAssetData` rewrites an
+		// existing one and reloads it in place.
+		// NOTE (M9): Prefab, Folder and Scene take their documents with the scene
+		// and prefab importers.
+		[[nodiscard]] Result<AssetHandle> CreateAsset(AssetType type, std::string_view assetsRelativePath, const Json::Document& data);
+		// NOTE (M9): a Prefab document arrives with the prefab importer.
+		[[nodiscard]] Result<void> SetAssetData(AssetHandle handle, const Json::Document& data);
+
 		const Project& GetProject() const { return *m_Project; }
 		const std::filesystem::path& GetAssetsDirectory() const { return m_AssetsDirectory; }
 
@@ -157,6 +198,10 @@ namespace Basalt::Editor
 			// checks it between levels.
 			std::atomic<bool> CancelRequested;
 			bool Finished = false;
+			// Section 4.7 step 6: this job re-imports an asset that is already
+			// loaded, so a finished one replaces the contents of the object every
+			// holder has instead of registering a new object.
+			bool Reload = false;
 
 			// std::atomic has no usable default constructor here, so the flag is
 			// initialised explicitly.
@@ -172,6 +217,27 @@ namespace Basalt::Editor
 
 		// Steps 4 to 6 for a job whose CPU part is done.
 		void CompleteImport(std::unique_ptr<ImportJob> job, const ImportResult& result);
+
+		// The body of ImportAsync; `reload` marks the job as the reload of an
+		// already loaded asset (section 4.7 step 5).
+		uint64_t ImportAsyncInternal(AssetHandle handle, bool reload);
+
+		// True while a job for the handle is on the pool, which is when
+		// ImportAsyncInternal would answer with that job's id.
+		bool HasRunningImport(AssetHandle handle) const;
+
+		// Section 4.7 step 5: the hash of the source file as it stands, or 0 when
+		// it cannot be read.
+		[[nodiscard]] uint64_t SourceHashOf(const std::filesystem::path& sourcePath) const;
+
+		// Section 4.7 step 6.3: every listener, in registration order.
+		void NotifyReloaded(AssetHandle handle);
+
+		// Section 4.3.1's authoring side: writes `data` to a `.mat` file and its
+		// `.meta`, both atomically. The handle comes from `meta`, so the caller
+		// keeps the same handle across a rewrite.
+		[[nodiscard]] Result<AssetHandle> WriteMaterialFile(
+			const std::filesystem::path& sourcePath, const Json::Document& data, const AssetMetaFile& meta);
 
 		Importer* FindImporter(AssetType type) const;
 
@@ -198,9 +264,18 @@ namespace Basalt::Editor
 		// The importers, in registration order; the first one whose type matches
 		// answers.
 		std::vector<Scope<Importer>> m_Importers;
+		// Section 4.3.1's reload listeners, keyed by the id they were added with so
+		// a listener added from inside another one lands after the one that added
+		// it. Main thread only.
+		std::map<CallbackID, std::function<void(AssetHandle)>> m_ReloadListeners;
+		CallbackID m_NextListenerId = 1;
 		// unique_ptr keeps a job's address stable, which ImportContext's
 		// CancelRequested pointer needs.
 		std::vector<std::unique_ptr<ImportJob>> m_Jobs;
+
+		// Reloads a writer asked for while an import of the same asset was still
+		// running: 4.3.1's SetAssetData must not be answered by the stale result.
+		std::vector<AssetHandle> m_ReloadRequested;
 		uint64_t m_NextJobId = 1;
 	};
 } // namespace Basalt::Editor

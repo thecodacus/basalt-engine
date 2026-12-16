@@ -9,6 +9,7 @@
 #pragma once
 
 #include "Basalt/Core/Base.h"
+#include "Basalt/Core/Clock.h"
 #include "Basalt/Core/Layer.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Core/Time.h"
@@ -48,6 +49,12 @@ namespace Basalt::Editor
 
 		[[nodiscard]] Result<void> CloseProject(bool force = false);
 
+		// The clock the project's file watcher runs on (04-AssetSystem.md section
+		// 4.7 step 1); null means the process steady clock. Set it before
+		// OpenProject: the watcher is built when a project opens. A test drives
+		// the debounce with the FakeClock of 13-Testing.md section 13.2.5.
+		void SetFileWatcherClock(const IClock* clock) { m_FileClock = clock; }
+
 		// RequestQuit: the application exits at the end of the current frame;
 		// the shutdown order of section 10.1.1 runs in the destructor.
 		// NOTE (M9): the session lock and the exit code it writes.
@@ -68,5 +75,8 @@ namespace Basalt::Editor
 		ThreadPool& m_Pool;
 		GraphicsDevice* m_Device;
 		std::unique_ptr<EditorContext> m_Context;
+		// SetFileWatcherClock's value; non-owning, so it has to outlive the
+		// project the watcher watches.
+		const IClock* m_FileClock = nullptr;
 	};
 } // namespace Basalt::Editor

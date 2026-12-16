@@ -4,6 +4,7 @@
 #include "Basalt/Core/Events/Event.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/ThreadPool.h"
+#include "Basalt/Platform/FileWatcher.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "EditorContext.h"
 #include "Project/Project.h"
@@ -33,6 +34,11 @@ namespace Basalt::Editor
 
 		// A first scan imports whatever is already on disk.
 		m_Context->GetAssetManager()->Refresh();
+
+		// Section 4.7 step 1: from here on, the file watcher feeds the manager's
+		// hot reload. It starts after the first scan so the scan, not the watcher,
+		// registers what is already on disk.
+		m_Context->StartFileWatcher(m_FileClock);
 		return {};
 	}
 
@@ -92,14 +98,50 @@ namespace Basalt::Editor
 
 	void EditorLayer::OnUpdate(Timestep /*ts*/)
 	{
+		EditorAssetManager* assets = m_Context->GetAssetManager();
+		if (assets == nullptr) return;
+
+		// Section 4.7 step 1: the changes the watcher reported since the last frame
+		// are grouped into one batch and handed over before the imports advance, so
+		// a file that changed is reloaded in the frame that noticed it.
+		if (FileWatcher* watcher = m_Context->GetFileWatcher(); watcher != nullptr)
+		{
+			const std::vector<FileChange> changes = watcher->ConsumeChanges();
+			if (!changes.empty())
+			{
+				FileChangeBatch batch;
+				for (const FileChange& change : changes)
+				{
+					// Section 4.7 wants assets-relative paths; a change the watcher
+					// cannot place under Assets/ is not an asset.
+					std::error_code ec;
+					const std::filesystem::path relative = std::filesystem::relative(change.Path, assets->GetAssetsDirectory(), ec);
+					if (ec || relative.empty()) continue;
+					switch (change.Type)
+					{
+						case FileChange::Kind::Added:
+							batch.Added.push_back(relative);
+							break;
+						case FileChange::Kind::Modified:
+							batch.Modified.push_back(relative);
+							break;
+						case FileChange::Kind::Removed:
+							batch.Removed.push_back(relative);
+							break;
+					}
+				}
+				if (!batch.Added.empty() || !batch.Modified.empty() || !batch.Removed.empty())
+				{
+					assets->OnFilesChanged(batch);
+				}
+			}
+		}
+
 		// Section 4.3.1: the asset imports advance once per frame, on the main
 		// thread, between the update and the render of section 10.1.1. The rest
 		// of that frame order lives here once the play session, the RPC commands
 		// and the panels exist.
-		if (m_Context->GetAssetManager() != nullptr)
-		{
-			m_Context->GetAssetManager()->UpdateImports();
-		}
+		assets->UpdateImports();
 	}
 
 	void EditorLayer::OnImGuiRender()

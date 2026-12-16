@@ -3,12 +3,25 @@
 #include "Basalt/Platform/FileWatcher.h"
 
 #include "Basalt/Core/Assert.h"
+#include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Platform/PlatformUtils.h"
 
+#include <string>
 #include <system_error>
 
 namespace Basalt
 {
+	bool IsEditorIgnoredFile(const std::filesystem::path& path)
+	{
+		for (const auto& part : path)
+		{
+			const std::string segment = FileSystem::ToUtf8(part);
+			if (segment == "Cache" || segment == "Build" || segment == ".basalt") return true;
+		}
+		const std::string name = FileSystem::ToUtf8(path.filename());
+		return name.ends_with(".tmp") || name.find(".tmp-") != std::string::npos;
+	}
+
 	FileWatcher::FileWatcher(std::chrono::milliseconds pollInterval, std::chrono::milliseconds debounce, const IClock& clock)
 		: m_PollInterval(pollInterval),
 		  m_Debounce(debounce),
@@ -129,7 +142,14 @@ namespace Basalt
 			if (now >= nextScan)
 			{
 				ScanOnce(now);
-				nextScan = now + pollSeconds;
+				// The next scan is one interval after the scheduled time rather than
+				// after the scan, so a slow scan does not stretch the schedule and a
+				// caller that drives the clock in fixed steps still gets a scan every
+				// pollInterval. A schedule that fell further behind than one interval
+				// (the thread was descheduled, or the clock jumped) resumes from now
+				// instead of catching up one scan at a time.
+				nextScan += pollSeconds;
+				if (nextScan < now - pollSeconds) nextScan = now + pollSeconds;
 			}
 			else
 			{

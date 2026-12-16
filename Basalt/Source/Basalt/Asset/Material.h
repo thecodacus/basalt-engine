@@ -10,6 +10,7 @@
 #include "Basalt/Asset/Asset.h"
 #include "Basalt/Core/Assert.h"
 #include "Basalt/Core/Log.h"
+#include "Basalt/Reflection/EnumTraits.h"
 
 #include <glm/glm.hpp>
 
@@ -23,6 +24,7 @@ namespace Basalt
 		Lit = 0,
 		Unlit = 1
 	};
+	BS_REFLECT_ENUM(ShadingModel, "Lit", "Unlit")
 
 	enum class AlphaMode : uint8_t
 	{
@@ -30,6 +32,7 @@ namespace Basalt
 		Mask = 1,
 		Blend = 2
 	};
+	BS_REFLECT_ENUM(AlphaMode, "Opaque", "Mask", "Blend")
 
 	// The fields of a .mat file; the JSON key of Alpha is "AlphaMode".
 	struct MaterialParameters

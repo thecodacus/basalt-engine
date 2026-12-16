@@ -105,6 +105,7 @@ namespace Basalt::Testing
 		specification.FrameRateLimit = 0.0f;
 
 		m_Application = CreateScope<Editor::EditorApplication>(specification);
+		m_Application->GetEditorLayer().SetFileWatcherClock(options.FileClock);
 
 		// The project opens after the application exists (10-Editor.md section
 		// 10.1.1 step 5); Project::Open takes the folder or the .bsproj.

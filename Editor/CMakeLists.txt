@@ -7,6 +7,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/AssetPipeline/DerivedDataCache.cpp
 	Source/Editor/AssetPipeline/EditorAssetManager.cpp
 	Source/Editor/AssetPipeline/GltfImporter.cpp
+	Source/Editor/AssetPipeline/MaterialImporter.cpp
 	Source/Editor/AssetPipeline/ModelManifest.cpp
 	Source/Editor/AssetPipeline/TextureAssets.cpp
 	Source/Editor/AssetPipeline/TextureImporter.cpp

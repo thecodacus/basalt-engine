@@ -12,6 +12,7 @@
 #include "Basalt/Core/UUID.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Serialization/JsonUtils.h"
+#include "Common/FakeClock.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
 
 #include <doctest.h>
@@ -56,6 +57,21 @@ namespace Basalt::Testing
 			const Result<std::string> handle = Json::ToString(document.GetValue()["Handle"], "Handle");
 			CHECK_MESSAGE(handle.IsOk(), "the meta file has no Handle");
 			return handle.IsOk() ? handle.GetValue() : std::string{};
+		}
+
+		// Ticks the frame loop until `condition` holds or `budget` of real time has
+		// gone by, whichever comes first. The budget keeps a test that waits for a
+		// worker pool thread finite on a loaded machine.
+		template<typename Condition>
+		void WaitUntil(std::chrono::seconds budget, Condition condition, HeadlessEditorFixture& fixture)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + budget;
+			while (std::chrono::steady_clock::now() < deadline)
+			{
+				if (condition()) return;
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+				fixture.Tick(1);
+			}
 		}
 
 		// How many Warn records since the test started match `messageRegex`.
@@ -588,6 +604,206 @@ namespace Basalt::Testing
 				CHECK_MESSAGE(std::fabs(expected - actual) <= 1.0 / 255.0 + 1e-9,
 					"channel " << channel << ": the 1x1 mip is " << actual << ", expected " << expected);
 			}
+
+			fixture.Stop();
+		}
+
+		// Section 4.4.5 and 4.2.2: a `.mat` file is read into the parameters, the
+		// fields it leaves out keep their defaults and a value outside its range is
+		// clamped with one Warn per field. A key the format does not have is a typo
+		// in a file an agent wrote, so it warns and is ignored.
+		TEST_CASE("Asset: material document defaults and validation")
+		{
+			// The watcher runs on a clock the test never advances: this test is
+			// about the importer, and a scan arriving on its own would make the
+			// warning counts below depend on the machine.
+			FakeClock clock;
+			HeadlessEditorFixture fixture;
+			EditorFixtureOptions options = AssetTestOptions();
+			options.FileClock = &clock;
+			fixture.Start(options);
+			EditorAssetManager& assets = fixture.GetAssets();
+
+			Json::Document written = Json::Document::object();
+			written["Format"] = "Material";
+			written["Version"] = 1;
+			written["BaseColor"] = Json::Document::array({ 2.0, -1.0, 0.5, 4.0 });
+			written["Roughness"] = 2.0;
+			written["Roughniss"] = 0.3; // a typo: the importer warns and ignores it
+			const std::filesystem::path source = assets.GetAssetsDirectory() / "Materials" / FileSystem::FromUtf8("Probe.mat");
+			const Result<void> wrote = Json::WriteFile(source, written);
+			REQUIRE_MESSAGE(wrote.IsOk(), "the material file could not be written");
+
+			// The file is written behind the editor's back so the importer, and not
+			// the writer, is what validates it; the scan then picks it up.
+			assets.Refresh();
+
+			std::string stillWaiting;
+			const bool imported = WaitForImports(fixture, assets, "Materials", std::chrono::seconds(1), stillWaiting);
+			REQUIRE_MESSAGE(imported, "the material was not imported: " << stillWaiting);
+			const AssetHandle handle = assets.FindAssetByPath("Materials/Probe.mat");
+			REQUIRE_MESSAGE(handle.IsValid(), "the scan did not register the material");
+
+			const Ref<Material> material = assets.GetAsset<Material>(handle);
+			REQUIRE_MESSAGE(material != nullptr, "the imported material is null");
+			const MaterialParameters& parameters = material->GetParameters();
+
+			// Clamped, not rejected: the renderer must never see 2 or -1.
+			CHECK_MESSAGE(std::fabs(parameters.BaseColor.r - 1.0f) < 1e-6f, "the red channel is " << parameters.BaseColor.r);
+			CHECK_MESSAGE(std::fabs(parameters.BaseColor.g - 0.0f) < 1e-6f, "the green channel is " << parameters.BaseColor.g);
+			CHECK_MESSAGE(std::fabs(parameters.BaseColor.b - 0.5f) < 1e-6f, "the blue channel is " << parameters.BaseColor.b);
+			CHECK_MESSAGE(std::fabs(parameters.BaseColor.a - 1.0f) < 1e-6f, "the alpha channel is " << parameters.BaseColor.a);
+			CHECK_MESSAGE(std::fabs(parameters.Roughness - 1.0f) < 1e-6f, "the roughness is " << parameters.Roughness);
+
+			const size_t clamped = CountWarns(fixture, "clamped from");
+			CHECK_MESSAGE(clamped == 4, "the clamped channels and values logged " << clamped << " Warns, expected 4");
+			const size_t unknown = CountWarns(fixture, "unknown key 'Roughniss'");
+			CHECK_MESSAGE(unknown == 1, "the typo was reported " << unknown << " times, expected 1");
+
+			// Everything the file leaves out keeps the default of section 4.2.2.
+			CHECK_MESSAGE(parameters.Shading == ShadingModel::Lit, "the shading model is not the default");
+			CHECK_MESSAGE(parameters.Alpha == AlphaMode::Opaque, "the alpha mode is not the default");
+			CHECK_MESSAGE(std::fabs(parameters.Metallic - 0.0f) < 1e-6f, "the metallic is not the default");
+			CHECK_MESSAGE(std::fabs(parameters.NormalScale - 1.0f) < 1e-6f, "the normal scale is not the default");
+			CHECK_MESSAGE(std::fabs(parameters.AlphaCutoff - 0.5f) < 1e-6f, "the alpha cutoff is not the default");
+			CHECK_MESSAGE(parameters.DoubleSided == false, "double sided is not the default");
+			CHECK_MESSAGE(glm::all(glm::equal(parameters.UVScale, glm::vec2(1.0f), 1e-6f)), "the UV scale is not the default");
+			CHECK_MESSAGE(parameters.BaseColorMap == AssetHandle(0), "an absent map got a handle");
+
+			// A document of the wrong format is refused rather than read as a
+			// material: the error names the file and the format it found.
+			fixture.ExpectLogError("Asset", "Import failed for", 1);
+			Json::Document prefab = Json::Document::object();
+			prefab["Format"] = "Prefab";
+			prefab["Version"] = 1;
+			const std::filesystem::path wrongSource = assets.GetAssetsDirectory() / "Materials" / FileSystem::FromUtf8("Wrong.mat");
+			const Result<void> wroteWrong = Json::WriteFile(wrongSource, prefab);
+			REQUIRE_MESSAGE(wroteWrong.IsOk(), "the second material file could not be written");
+			assets.Refresh();
+
+			AssetHandle wrong = AssetHandle(0);
+			WaitUntil(
+				std::chrono::seconds(30),
+				[&]
+				{
+					wrong = assets.FindAssetByPath("Materials/Wrong.mat");
+					const AssetMetadata* pending = wrong.IsValid() ? assets.GetMetadata(wrong) : nullptr;
+					return pending != nullptr && pending->State == AssetState::Failed;
+				},
+				fixture);
+			const AssetMetadata* metadata = wrong.IsValid() ? assets.GetMetadata(wrong) : nullptr;
+			const bool failed = metadata != nullptr && metadata->State == AssetState::Failed;
+			CHECK_MESSAGE(failed, "a document of the wrong format was imported as a material");
+			if (metadata != nullptr)
+			{
+				CHECK_MESSAGE(metadata->LastError.find("Format") != std::string::npos,
+					"the failure does not name the format: " << metadata->LastError);
+			}
+
+			fixture.Stop();
+		}
+
+		TEST_CASE("Asset: hot reload swaps contents in place")
+		{
+			// Section 4.7 step 1: the watcher's poll and debounce run on this
+			// clock. It is declared before the fixture because the watcher keeps a
+			// reference to it for as long as the project is open.
+			FakeClock clock;
+			HeadlessEditorFixture fixture;
+			EditorFixtureOptions options = AssetTestOptions();
+			options.FileClock = &clock;
+			fixture.Start(options);
+			EditorAssetManager& assets = fixture.GetAssets();
+
+			// The watcher's first scan is its baseline, so the test thread gives it
+			// a moment in real time; the write below then reads as a change rather
+			// than as the baseline itself.
+			std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+			// Section 4.3.1's CreateAsset writes the file and its `.meta` and
+			// registers the asset, which the frame loop imports.
+			Json::Document created = Json::Document::object();
+			created["BaseColor"] = Json::Document::array({ 1.0, 0.0, 0.0, 1.0 });
+			const Result<AssetHandle> material = assets.CreateAsset(AssetType::Material, "Materials/Brass.mat", created);
+			REQUIRE_MESSAGE(material.IsOk(), "the material could not be created");
+			const AssetHandle handle = material.GetValue();
+			const std::filesystem::path source = assets.GetAssetsDirectory() / "Materials" / FileSystem::FromUtf8("Brass.mat");
+			CHECK_MESSAGE(FileSystem::Exists(source), "CreateAsset did not write the .mat file");
+			CHECK_MESSAGE(FileSystem::Exists(MetaPathFor(source)), "CreateAsset did not write the .meta file");
+
+			std::string stillWaiting;
+			const bool imported = WaitForImports(fixture, assets, "Materials", std::chrono::seconds(1), stillWaiting);
+			REQUIRE_MESSAGE(imported, "the material was not imported: " << stillWaiting);
+
+			const Ref<Material> held = assets.GetAsset<Material>(handle);
+			REQUIRE_MESSAGE(held != nullptr, "the imported material is null");
+
+			// Section 4.3.1's reload listeners: the subsystems of 4.7 step 6.3 hear
+			// about a swap through these.
+			size_t reloads = 0;
+			const Editor::CallbackID listener = assets.AddReloadListener([&reloads](AssetHandle) { ++reloads; });
+			CHECK_MESSAGE(held->GetParameters().BaseColor.r == 1.0f, "the created material is not red");
+
+			// The file is rewritten behind the editor's back, the way an agent, an
+			// external editor or a git checkout would.
+			Json::Document rewritten = Json::Document::object();
+			rewritten["Format"] = "Material";
+			rewritten["Version"] = 1;
+			rewritten["BaseColor"] = Json::Document::array({ 0.0, 0.9, 0.9, 1.0 });
+			rewritten["Roughness"] = 0.35;
+			const Result<void> wrote = Json::WriteFile(source, rewritten);
+			REQUIRE_MESSAGE(wrote.IsOk(), "the material file could not be rewritten");
+
+			// One second of fake time over 60 frames: the watcher polls, debounces
+			// and hands the batch over, and the manager reloads the asset. Every
+			// frame sleeps a little so the watcher thread gets to scan; a frame with
+			// no work in it would never let it run.
+			for (uint32_t frame = 0; frame < 60; ++frame)
+			{
+				clock.Advance(1.0 / 60.0);
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+				fixture.Tick(1);
+			}
+
+			// Section 4.7 reports a change only once it has been stable for the
+			// debounce window, so the batch lands part-way through those frames and
+			// the import it starts runs on the pool; the test waits for it the way
+			// every other test here waits for an import.
+			WaitUntil(std::chrono::seconds(30), [&] { return held->GetParameters().BaseColor.r == 0.0f; }, fixture);
+
+			CHECK_MESSAGE(assets.GetAsset<Material>(handle) == held, "the handle no longer resolves to the loaded object");
+			CHECK_MESSAGE(reloads == 1, "the swap was announced " << reloads << " times, expected 1");
+			CHECK_MESSAGE(std::fabs(held->GetParameters().BaseColor.r - 0.0f) < 1e-6f,
+				"the reloaded base colour is " << held->GetParameters().BaseColor.r << ", expected 0");
+			CHECK_MESSAGE(std::fabs(held->GetParameters().BaseColor.g - 0.9f) < 1e-6f,
+				"the reloaded base colour is " << held->GetParameters().BaseColor.g << ", expected 0.9");
+			CHECK_MESSAGE(std::fabs(held->GetParameters().Roughness - 0.35f) < 1e-6f,
+				"the reloaded roughness is " << held->GetParameters().Roughness << ", expected 0.35");
+
+			// Section 4.3.1's SetAssetData rewrites the file and reloads it in
+			// place, which is what the editor's own edits and asset.setData do.
+			Json::Document edited = Json::Document::object();
+			edited["BaseColor"] = Json::Document::array({ 0.0, 1.0, 0.0, 1.0 });
+			const Result<void> saved = assets.SetAssetData(handle, edited);
+			CHECK_MESSAGE(saved.IsOk(), "SetAssetData failed");
+			WaitUntil(std::chrono::seconds(30), [&] { return held->GetParameters().BaseColor.g == 1.0f; }, fixture);
+			CHECK_MESSAGE(std::fabs(held->GetParameters().BaseColor.g - 1.0f) < 1e-6f,
+				"the saved base colour is " << held->GetParameters().BaseColor.g << ", expected 1");
+			CHECK_MESSAGE(assets.GetAsset<Material>(handle) == held, "SetAssetData replaced the object");
+
+			assets.RemoveReloadListener(listener);
+			CHECK_MESSAGE(reloads == 2, "the save was announced " << reloads << " times, expected 2");
+
+			// What was written is what a material document looks like: the fields
+			// of 04-AssetSystem.md section 4.2.2 with their defaults.
+			const Result<Json::Document> stored = Json::ParseFile(source);
+			REQUIRE_MESSAGE(stored.IsOk(), "the rewritten material file could not be read back");
+			const Result<std::string> shading = Json::ToString(stored.GetValue()["Shading"], "Shading");
+			const bool shadingIsLit = shading.IsOk() && shading.GetValue() == "Lit";
+			CHECK_MESSAGE(shadingIsLit, "the file does not name its shading model");
+			const Result<std::string> alphaMode = Json::ToString(stored.GetValue()["AlphaMode"], "AlphaMode");
+			const bool alphaIsOpaque = alphaMode.IsOk() && alphaMode.GetValue() == "Opaque";
+			CHECK_MESSAGE(alphaIsOpaque, "the file does not name its alpha mode");
 
 			fixture.Stop();
 		}

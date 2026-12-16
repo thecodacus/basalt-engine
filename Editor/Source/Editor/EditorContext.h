@@ -11,7 +11,9 @@
 
 #include "AssetPipeline/EditorAssetManager.h"
 #include "Basalt/Core/Base.h"
+#include "Basalt/Core/Clock.h"
 #include "Basalt/Core/Result.h"
+#include "Basalt/Platform/FileWatcher.h"
 
 #include <filesystem>
 #include <memory>
@@ -43,6 +45,17 @@ namespace Basalt::Editor
 		// Drops both: the asset manager first, then the project it reads from.
 		void ClearActiveProject();
 
+		// Section 4.7 step 1: starts the project's file watcher over its
+		// `Assets/` directory with the section 3.8.5 poll and debounce. `clock`
+		// drives both, and null means the process steady clock; a test drives the
+		// debounce with the FakeClock of 13-Testing.md section 13.2.5. Calling
+		// this twice without StopFileWatcher in between restarts the watcher.
+		void StartFileWatcher(const IClock* clock = nullptr);
+		void StopFileWatcher();
+
+		// Null when no project is open or the watcher is not running.
+		FileWatcher* GetFileWatcher() const { return m_FileWatcher.get(); }
+
 		bool IsProjectOpen() const { return m_Project != nullptr; }
 
 		// Null when no project is open.
@@ -62,5 +75,8 @@ namespace Basalt::Editor
 		// Gizmo, Settings, Commands, Jobs and Dispatcher.
 		Ref<Project> m_Project;
 		Scope<EditorAssetManager> m_Assets;
+		// Section 4.7: the watcher of the open project, owned here because its
+		// life is the project's. StopFileWatcher joins its thread.
+		Scope<FileWatcher> m_FileWatcher;
 	};
 } // namespace Basalt::Editor

@@ -666,7 +666,7 @@ The decoded chain travels in the blob, so a texture asset owns its mip levels un
 ### 4.4.5 Material, Prefab and Scene importers
 
 These are JSON files authored by the editor, agents or humans.
-- The importer parses the JSON. A parse error fails the import: `"JSON parse error at line <l>, column <c>: <message>"`.
+- The importer parses the JSON. A parse error fails the import with the message `Json::Parse` gives every caller: `"<assets-relative path>:<line>:<column>: <what>"`.
 - It checks `Format`, applies migrations ([03-CoreSystems.md §3.11](03-CoreSystems.md)), and validates against the reflection schema (Material: `MaterialParameters`; Prefab/Scene: 05 §5.5).
 - The blob is the compact JSON. `UsesDerivedDataCache() == false`.
 - Dependencies come from asset-handle fields (§4.4.9).

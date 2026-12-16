@@ -140,6 +140,15 @@ namespace Basalt
 		// Give an error asset to a type, for BuiltinAssets::Register.
 		void SetErrorAsset(AssetType type, Ref<Asset> asset);
 
+		// Section 4.7 step 6: a reloaded asset keeps the object every holder has,
+		// so `fresh`'s contents replace its own instead of a new object taking its
+		// place. The entry goes back to Loaded and records `sourceHash`, the hash
+		// of the source `fresh` was imported from.
+		//
+		// False when the handle holds no object or one of another type; the caller
+		// then registers `fresh` the normal way, which is what a first import does.
+		[[nodiscard]] bool ReplaceLoadedContents(AssetHandle handle, const Ref<Asset>& fresh, uint64_t sourceHash);
+
 	private:
 		// The one loading path: cache hit, load, or serve the error asset of
 		// `expected`. `mismatchIsError` distinguishes the two entry points.

@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "Basalt/Core/Clock.h"
 #include "Common/TestEnvironment.h"
 #include "Editor/AssetPipeline/DerivedDataCache.h"
 #include "Editor/AssetPipeline/EditorAssetManager.h"
@@ -44,6 +45,11 @@ namespace Basalt::Testing
 		std::string SampleName;
 		// Runs with no graphics device (01-Architecture.md section 1.7).
 		bool NullGpu = false;
+		// The clock the editor's file watcher runs on (04-AssetSystem.md section
+		// 4.7 step 1); null is the process steady clock. A test that drives the
+		// debounce passes a FakeClock (13-Testing.md section 13.2.5) and declares
+		// it before the fixture, because the watcher keeps a reference to it.
+		const IClock* FileClock = nullptr;
 		uint32_t ViewportWidth = 640;
 		uint32_t ViewportHeight = 360;
 	};

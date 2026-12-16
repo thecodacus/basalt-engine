@@ -8,6 +8,7 @@
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "GltfImporter.h"
+#include "MaterialImporter.h"
 #include "TextureImporter.h"
 
 #include <algorithm>
@@ -70,10 +71,11 @@ namespace Basalt::Editor
 		}
 
 		// Step 2: the importers. One instance per asset type (section 4.4).
-		// NOTE (M4.7): the audio, font, script and environment-map importers
-		// join this list with their milestones.
+		// NOTE (M4.8): the audio, font, script and environment-map importers join
+		// this list with their milestones.
 		RegisterImporter(CreateScope<TextureImporter>());
 		RegisterImporter(CreateScope<GltfImporter>());
+		RegisterImporter(CreateScope<MaterialImporter>());
 
 		// Step 3.
 		Refresh();
@@ -145,6 +147,20 @@ namespace Basalt::Editor
 
 	uint64_t EditorAssetManager::ImportAsync(AssetHandle handle)
 	{
+		return ImportAsyncInternal(handle, false);
+	}
+
+	bool EditorAssetManager::HasRunningImport(AssetHandle handle) const
+	{
+		for (const std::unique_ptr<ImportJob>& job : m_Jobs)
+		{
+			if (job != nullptr && !job->Finished && job->Handle == handle) return true;
+		}
+		return false;
+	}
+
+	uint64_t EditorAssetManager::ImportAsyncInternal(AssetHandle handle, bool reload)
+	{
 		// Section 4.3.1: an import that is already running answers with its job.
 		for (const std::unique_ptr<ImportJob>& job : m_Jobs)
 		{
@@ -173,6 +189,7 @@ namespace Basalt::Editor
 
 		std::unique_ptr<ImportJob> job = StartImport(handle);
 		if (job == nullptr) return 0;
+		job->Reload = reload;
 		const uint64_t id = job->Id;
 		m_Jobs.push_back(std::move(job));
 		// A finished job is swept on the next pump so its caller can still ask
@@ -224,7 +241,10 @@ namespace Basalt::Editor
 				const std::string message = result.GetError().Message;
 				SetState(handle, AssetState::Failed, message);
 				BS_CORE_ERROR_TAG("Asset", "Import failed for '{}': {}", path, message);
+				// The slot is finished, so the sweep below has to run or the job
+				// outlives its result and Shutdown waits on a retrieved future.
 				slot->Finished = true;
+				swept = true;
 				continue;
 			}
 
@@ -239,6 +259,28 @@ namespace Basalt::Editor
 			// here on.
 			std::erase_if(m_Jobs, [](const std::unique_ptr<ImportJob>& job) { return job == nullptr || job->Finished; });
 		}
+
+		// A reload asked for while its asset was being imported starts once the
+		// earlier job is out of the way; ImportAsyncInternal answers with the
+		// running job instead of queueing a second one.
+		if (!m_ReloadRequested.empty())
+		{
+			std::vector<AssetHandle> requested = m_ReloadRequested;
+			m_ReloadRequested.clear();
+			for (const AssetHandle handle : requested)
+			{
+				bool busy = false;
+				for (const std::unique_ptr<ImportJob>& job : m_Jobs)
+				{
+					if (job != nullptr && !job->Finished && job->Handle == handle)
+					{
+						busy = true;
+						break;
+					}
+				}
+				if (!busy) ImportAsyncInternal(handle, true);
+			}
+		}
 	}
 
 	void EditorAssetManager::UpdateImports()
@@ -250,8 +292,8 @@ namespace Basalt::Editor
 		{
 			// An asset type with no importer registered is simply not
 			// importable; asking for it would only log an error every frame.
-			// NOTE (M4.7): the scene, audio, font and script importers fill in
-			// the rest of the types.
+			// NOTE (M4.8): the audio, font, script and scene importers fill in the
+			// rest of the types.
 			if (metadata.State != AssetState::NotLoaded) continue;
 			if (FindImporter(metadata.Type) == nullptr) continue;
 			// A sub-asset has no source file of its own: its blob comes from its
@@ -438,8 +480,19 @@ namespace Basalt::Editor
 		metadata.Type = job->Type;
 		metadata.State = AssetState::Loaded;
 		metadata.LastError.clear();
-		// NOTE (M4.11): a hot reload replaces the object in place instead of
-		// registering a new one.
+
+		// Section 4.7 step 6: a reload replaces the contents of the object every
+		// holder has, so a `Ref` handed out before the change sees the new value.
+		// A first import has nothing to replace, and neither does an asset whose
+		// object was unloaded in the meantime.
+		if (job->Reload &&
+			ReplaceLoadedContents(job->Handle, object.GetValue(), SourceHashOf(m_AssetsDirectory / FileSystem::FromUtf8(metadata.Path))))
+		{
+			NotifyReloaded(job->Handle);
+			job->Finished = true;
+			return;
+		}
+
 		RegisterAsset(std::move(object).GetValue(), metadata);
 		job->Finished = true;
 	}
@@ -860,5 +913,251 @@ namespace Basalt::Editor
 		inputs.SourceHash = metadata.SourceHash;
 		inputs.SettingsJson = settingsJson;
 		return ComputeDerivedDataKey(inputs);
+	}
+
+	uint64_t EditorAssetManager::SourceHashOf(const std::filesystem::path& sourcePath) const
+	{
+		const Result<uint64_t> hash = FileSystem::HashFile(sourcePath);
+		return hash.IsOk() ? hash.GetValue() : 0;
+	}
+
+	CallbackID EditorAssetManager::AddReloadListener(std::function<void(AssetHandle)> callback)
+	{
+		BS_CORE_ASSERT(callback != nullptr, "AddReloadListener needs a callback");
+		const CallbackID id = m_NextListenerId++;
+		m_ReloadListeners.emplace(id, std::move(callback));
+		return id;
+	}
+
+	void EditorAssetManager::RemoveReloadListener(CallbackID id)
+	{
+		m_ReloadListeners.erase(id);
+	}
+
+	void EditorAssetManager::NotifyReloaded(AssetHandle handle)
+	{
+		// Section 4.7 step 6.3: every listener hears about the asset in
+		// registration order. A listener that adds or removes one while this runs
+		// changes the map the next iteration walks, which std::map tolerates.
+		for (const auto& [id, callback] : m_ReloadListeners)
+		{
+			(void)id;
+			callback(handle);
+		}
+	}
+
+	void EditorAssetManager::OnFilesChanged(const FileChangeBatch& batch)
+	{
+		// Section 4.7 step 5: a source that is only touched, or rewritten with the
+		// same bytes, changes nothing.
+		const auto reloadIfChanged = [this](const std::filesystem::path& relative)
+		{
+			if (relative.extension() == ".meta")
+			{
+				// The sidecar carries the handle and the settings, not content, so
+				// its own event says nothing about the asset.
+				// NOTE (M4.11): a hand-edited `.meta` is applied here, which is the
+				// third of section 4.7's steps.
+				return;
+			}
+			const AssetHandle handle = FindAssetByPath(relative.generic_string());
+			if (!handle.IsValid())
+			{
+				BS_CORE_WARN_TAG("Asset", "'{}' changed on disk but is not an asset", relative.generic_string());
+				return;
+			}
+			const AssetMetadata* metadata = GetMetadata(handle);
+			if (metadata == nullptr) return;
+
+			const uint64_t hash = SourceHashOf(m_AssetsDirectory / relative);
+			if (hash == metadata->SourceHash) return;
+
+			if (IsAssetLoaded(handle))
+			{
+				ImportAsyncInternal(handle, true);
+				return;
+			}
+			// Step 5: an asset nobody holds is simply not loaded, so the next
+			// UpdateImports imports the new source. The hash follows the file so the
+			// next scan does not report the same change again.
+			AssetMetadata updated = *metadata;
+			updated.SourceHash = hash;
+			RegisterMetadata(std::move(updated));
+		};
+
+		const auto handleOf = [this](const std::filesystem::path& relative)
+		{
+			const AssetHandle handle = FindAssetByPath(relative.generic_string());
+			if (!handle.IsValid()) BS_CORE_WARN_TAG("Asset", "'{}' changed on disk but is not an asset", relative.generic_string());
+			return handle;
+		};
+
+		for (const std::filesystem::path& relative : batch.Added)
+		{
+			const std::filesystem::path source = m_AssetsDirectory / relative;
+			const AssetType type = AssetMetaFile::TypeForExtension(source);
+			if (type == AssetType::None) continue;
+
+			const std::filesystem::path metaPath = MetaPathFor(source);
+			AssetMetaFile meta;
+			if (const Result<AssetMetaFile> read = AssetMetaFile::ReadFile(metaPath); read.IsOk())
+			{
+				meta = read.GetValue();
+			}
+			else
+			{
+				// Step 4: a new file with no `.meta` of its own gets one with a
+				// fresh handle and the default settings.
+				meta.Handle = UUID();
+				meta.Type = type;
+				if (const Result<void> written = meta.WriteFile(metaPath); written.IsError())
+				{
+					BS_CORE_ERROR_TAG("Asset", "Could not write '{}': {}", FileSystem::ToUtf8(metaPath), written.GetError().Message);
+					continue;
+				}
+				BS_CORE_INFO_TAG("Asset", "Created meta for '{}'", relative.generic_string());
+			}
+
+			// An Added whose handle the registry already knows is not a new asset:
+			// the watcher debounces, so a file written and rewritten inside one
+			// window arrives as a single Added. What the manager has to do about it
+			// is the same as for a modification.
+			if (GetMetadata(meta.Handle) != nullptr)
+			{
+				reloadIfChanged(relative);
+				continue;
+			}
+
+			AssetMetadata metadata;
+			metadata.Handle = meta.Handle;
+			metadata.Path = relative.generic_string();
+			metadata.Type = type;
+			metadata.ImporterVersion = meta.ImporterVersion;
+			metadata.Settings = meta.Settings;
+			metadata.SourceHash = SourceHashOf(source);
+			metadata.State = AssetState::NotLoaded;
+			// Registration does not import: the next UpdateImports picks the asset
+			// up like any other entry the scan registered.
+			// NOTE (M4.8): a Script is validated immediately instead.
+			RegisterMetadata(std::move(metadata));
+		}
+
+		for (const std::filesystem::path& relative : batch.Modified)
+		{
+			reloadIfChanged(relative);
+		}
+
+		for (const std::filesystem::path& relative : batch.Removed)
+		{
+			const AssetHandle handle = handleOf(relative);
+			if (!handle.IsValid()) continue;
+			// Step 8: the `.meta` stays on disk (the user may be mid-move) and the
+			// object goes, so later GetAsset calls serve the error asset.
+			UnloadAsset(handle);
+			BS_CORE_INFO_TAG("Asset", "'{}' is gone; the asset is missing", relative.generic_string());
+		}
+	}
+
+	Result<AssetHandle> EditorAssetManager::CreateAsset(AssetType type, std::string_view assetsRelativePath, const Json::Document& data)
+	{
+		if (type != AssetType::Material)
+		{
+			// NOTE (M9): a Prefab takes a prefab document, a Scene takes a scene
+			// document and a Folder writes no file at all.
+			return MakeError(ErrorCode::UnsupportedFormat, "this build cannot create a {}", AssetTypeToString(type));
+		}
+
+		const std::filesystem::path source = m_AssetsDirectory / FileSystem::FromUtf8(assetsRelativePath);
+		if (FileSystem::Exists(source)) return MakeError(ErrorCode::AlreadyExists, "'{}' already exists", assetsRelativePath);
+
+		// The `.meta` carries the handle, so it is made before the file: a
+		// material whose document is rejected leaves no half-written asset.
+		AssetMetaFile meta;
+		meta.Handle = UUID();
+		meta.Type = type;
+
+		const Result<AssetHandle> handle = WriteMaterialFile(source, data, meta);
+		if (handle.IsError()) return handle;
+
+		AssetMetadata metadata;
+		metadata.Handle = handle.GetValue();
+		metadata.Path = std::string(assetsRelativePath);
+		metadata.Type = type;
+		metadata.Settings = meta.Settings;
+		metadata.SourceHash = SourceHashOf(source);
+		metadata.State = AssetState::NotLoaded;
+		RegisterMetadata(std::move(metadata));
+		return handle;
+	}
+
+	Result<void> EditorAssetManager::SetAssetData(AssetHandle handle, const Json::Document& data)
+	{
+		const AssetMetadata* metadata = GetMetadata(handle);
+		if (metadata == nullptr) return MakeError(ErrorCode::NotFound, "asset {} does not exist", AssetHandleToString(handle));
+		if (metadata->Type != AssetType::Material)
+		{
+			// NOTE (M9): a Prefab document arrives with the prefab importer.
+			return MakeError(ErrorCode::ValidationFailed, "'{}' is not a material", metadata->Path);
+		}
+
+		const std::filesystem::path source = m_AssetsDirectory / FileSystem::FromUtf8(metadata->Path);
+		const Result<AssetMetaFile> existing = AssetMetaFile::ReadFile(MetaPathFor(source));
+		if (existing.IsError()) return MakeError(existing.GetError().Code, "{}", existing.GetError().Message);
+
+		const Result<AssetHandle> written = WriteMaterialFile(source, data, existing.GetValue());
+		if (written.IsError()) return MakeError(written.GetError().Code, "{}", written.GetError().Message);
+
+		// Section 4.3.1: writing the file is what makes the asset reload, so the
+		// new bytes are in place and the import runs straight away. An import that
+		// is already running is answered with its own result, which would be from
+		// the bytes before this write, so that reload waits for it instead.
+		const AssetHandle target = written.GetValue();
+		if (IsAssetLoaded(target))
+		{
+			if (HasRunningImport(target))
+				m_ReloadRequested.push_back(target);
+			else
+				ImportAsyncInternal(target, true);
+			PumpImports();
+		}
+		return {};
+	}
+
+	Result<AssetHandle> EditorAssetManager::WriteMaterialFile(
+		const std::filesystem::path& sourcePath, const Json::Document& data, const AssetMetaFile& meta)
+	{
+		// The parameters go through the same document the importer reads, so a
+		// material this writes and one it imports are the same thing. The document
+		// keeps whatever the caller asked for and gains the defaults on the read
+		// back, which is what asset.getData reports.
+		const Result<MaterialParameters> parameters = AssetSerializer::MaterialParametersFrom(data);
+		if (parameters.IsError()) return MakeError(parameters.GetError().Code, "{}", parameters.GetError().Message);
+
+		auto material = CreateRef<Material>();
+		material->SetParameters(parameters.GetValue());
+
+		const Result<void> created = FileSystem::CreateDirectories(sourcePath.parent_path());
+		if (created.IsError()) return MakeError(created.GetError().Code, "{}", created.GetError().Message);
+
+		// Written next to the target and moved over it: a crash mid-write leaves
+		// the previous file rather than a truncated one (section 4.3.1's
+		// "atomically").
+		const std::filesystem::path temporary = FileSystem::FromUtf8(FileSystem::ToUtf8(sourcePath) + ".tmp");
+		Json::Document document = AssetSerializer::MaterialDocument(material->GetParameters());
+		const Result<void> wrote = Json::WriteFile(temporary, document);
+		if (wrote.IsError()) return MakeError(wrote.GetError().Code, "{}", wrote.GetError().Message);
+
+		if (FileSystem::Exists(sourcePath))
+		{
+			const Result<void> removed = FileSystem::Remove(sourcePath);
+			if (removed.IsError()) return MakeError(removed.GetError().Code, "{}", removed.GetError().Message);
+		}
+		const Result<void> moved = FileSystem::Move(temporary, sourcePath);
+		if (moved.IsError()) return MakeError(moved.GetError().Code, "{}", moved.GetError().Message);
+
+		const Result<void> writtenMeta = meta.WriteFile(MetaPathFor(sourcePath));
+		if (writtenMeta.IsError()) return MakeError(writtenMeta.GetError().Code, "{}", writtenMeta.GetError().Message);
+
+		return meta.Handle;
 	}
 } // namespace Basalt::Editor

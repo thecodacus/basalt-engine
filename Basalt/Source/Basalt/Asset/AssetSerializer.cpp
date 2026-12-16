@@ -12,6 +12,7 @@
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Serialization/BinaryStream.h"
+#include "Basalt/Serialization/JsonMigrations.h"
 #include "Basalt/Serialization/JsonUtils.h"
 
 #include <cstring>
@@ -23,6 +24,16 @@ namespace Basalt
 {
 	namespace
 	{
+		// The material format's version, registered before main the way
+		// 03-CoreSystems.md section 3.11.2 asks for, and the way SceneSerializer
+		// registers "Scene": a version set later -- by a test that installs its own
+		// chain -- has to win. Version 1 has no migration steps yet.
+		[[maybe_unused]] const bool MaterialFormatRegistered = []
+		{
+			JsonMigrations::SetCurrentVersion(MaterialFileFormat, AssetBlobVersion);
+			return true;
+		}();
+
 		// Refuse what a corrupt header cannot legitimately claim, rather than
 		// allocating what it asks for.
 		constexpr uint32_t MaxBlobJsonBytes = 512u * 1024u * 1024u;
@@ -113,115 +124,124 @@ namespace Basalt
 			return bytes;
 		}
 
-		// The material document. Section 4.7 writes exactly this to a .mat
-		// file, so the cooked blob and the editor file cannot drift. Enum
-		// values are integers because AlphaMode and Shading are not reflected.
+		// The material document of a .mat file and of its EMAT blob alike: 04
+		// section 4.2.2 names every field, section 4.6.2 stores the file content
+		// and 03 section 3.11.3 writes an enum as its name. "Format" and
+		// "Version" come first because JsonMigrations::Upgrade reads them.
 		Json::Document MaterialToJson(const MaterialParameters& parameters)
 		{
 			Json::Document document;
-			document["Format"] = "Material";
+			document["Format"] = MaterialFileFormat;
 			document["Version"] = AssetBlobVersion;
 
-			Json::Document values;
-			values["Shading"] = static_cast<uint32_t>(parameters.Shading);
-			values["BaseColor"] = Json::FromVec4(parameters.BaseColor);
-			values["BaseColorMap"] = Json::FromUUID(parameters.BaseColorMap);
-			values["Metallic"] = Json::FromFloat(parameters.Metallic);
-			values["Roughness"] = Json::FromFloat(parameters.Roughness);
-			values["MetallicRoughnessMap"] = Json::FromUUID(parameters.MetallicRoughnessMap);
-			values["NormalMap"] = Json::FromUUID(parameters.NormalMap);
-			values["NormalScale"] = Json::FromFloat(parameters.NormalScale);
-			values["OcclusionMap"] = Json::FromUUID(parameters.OcclusionMap);
-			values["OcclusionStrength"] = Json::FromFloat(parameters.OcclusionStrength);
-			values["Emissive"] = Json::FromVec3(parameters.Emissive);
-			values["EmissiveStrength"] = Json::FromFloat(parameters.EmissiveStrength);
-			values["EmissiveMap"] = Json::FromUUID(parameters.EmissiveMap);
-			values["AlphaMode"] = static_cast<uint32_t>(parameters.Alpha);
-			values["AlphaCutoff"] = Json::FromFloat(parameters.AlphaCutoff);
-			values["DoubleSided"] = parameters.DoubleSided;
-			values["UVOffset"] = Json::FromVec2(parameters.UVOffset);
-			values["UVScale"] = Json::FromVec2(parameters.UVScale);
-			values["UVRotation"] = Json::FromFloat(parameters.UVRotation);
-			document["Parameters"] = std::move(values);
+			document["Shading"] = Json::FromEnum(parameters.Shading);
+			document["BaseColor"] = Json::FromVec4(parameters.BaseColor);
+			document["BaseColorMap"] = Json::FromUUID(parameters.BaseColorMap);
+			document["Metallic"] = Json::FromFloat(parameters.Metallic);
+			document["Roughness"] = Json::FromFloat(parameters.Roughness);
+			document["MetallicRoughnessMap"] = Json::FromUUID(parameters.MetallicRoughnessMap);
+			document["NormalMap"] = Json::FromUUID(parameters.NormalMap);
+			document["NormalScale"] = Json::FromFloat(parameters.NormalScale);
+			document["OcclusionMap"] = Json::FromUUID(parameters.OcclusionMap);
+			document["OcclusionStrength"] = Json::FromFloat(parameters.OcclusionStrength);
+			document["Emissive"] = Json::FromVec3(parameters.Emissive);
+			document["EmissiveStrength"] = Json::FromFloat(parameters.EmissiveStrength);
+			document["EmissiveMap"] = Json::FromUUID(parameters.EmissiveMap);
+			// The field is Alpha; its key is "AlphaMode" (04 section 4.2.2).
+			document["AlphaMode"] = Json::FromEnum(parameters.Alpha);
+			document["AlphaCutoff"] = Json::FromFloat(parameters.AlphaCutoff);
+			document["DoubleSided"] = parameters.DoubleSided;
+			document["UVOffset"] = Json::FromVec2(parameters.UVOffset);
+			document["UVScale"] = Json::FromVec2(parameters.UVScale);
+			document["UVRotation"] = Json::FromFloat(parameters.UVRotation);
 			return document;
 		}
 
-		// Fills a MaterialParameters from the document. Every field keeps its
-		// default when the blob omits it, so a blob cooked by an older build
-		// still loads; a field that is present but malformed is CorruptAsset.
+		// Fills a MaterialParameters from the document. A field the document
+		// omits keeps its default, so a hand-written or agent-written file only
+		// spells out what it cares about; a field that is present but malformed
+		// is CorruptAsset. The caller reports the keys it does not know.
 		Result<MaterialParameters> MaterialFromJson(const Json::Document& document)
 		{
-			if (!document.contains("Parameters") || !document["Parameters"].is_object())
-				return MakeError(ErrorCode::CorruptAsset, "material blob has no Parameters object");
-			const Json::Document& values = document["Parameters"];
+			if (!document.is_object()) return MakeError(ErrorCode::CorruptAsset, "a material document is not a JSON object");
 			MaterialParameters parameters;
 
-			auto context = [](std::string_view key) { return std::string("/Parameters/") + std::string(key); };
-			auto readFloat = [&values, &context](std::string_view key, float& target) -> Result<void>
+			auto readFloat = [&document](std::string_view key, float& target) -> Result<void>
 			{
-				if (!values.contains(key)) return {};
-				const std::string path = context(key);
-				const Result<float> value = Json::ToFloat(values[key], path);
+				if (!document.contains(key)) return {};
+				const std::string path = std::string("/") + std::string(key);
+				const Result<float> value = Json::ToFloat(document[key], path);
 				if (value.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", value.GetError().Message);
 				target = value.GetValue();
 				return {};
 			};
-			auto readVector = [&values, &context](std::string_view key, auto& target) -> Result<void>
+			auto readVector = [&document](std::string_view key, auto& target) -> Result<void>
 			{
-				if (!values.contains(key) || values[key].is_null()) return {};
-				const std::string path = context(key);
+				if (!document.contains(key) || document[key].is_null()) return {};
+				const std::string path = std::string("/") + std::string(key);
 				using Vec = std::decay_t<decltype(target)>;
 				if constexpr (std::is_same_v<Vec, glm::vec2>)
 				{
-					const Result<glm::vec2> value = Json::ToVec2(values[key], path);
+					const Result<glm::vec2> value = Json::ToVec2(document[key], path);
 					if (value.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", value.GetError().Message);
 					target = value.GetValue();
 				}
 				else
 				{
-					const Result<glm::vec3> value = Json::ToVec3(values[key], path);
+					const Result<glm::vec3> value = Json::ToVec3(document[key], path);
 					if (value.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", value.GetError().Message);
 					target = value.GetValue();
 				}
 				return {};
 			};
-			auto readUuid = [&values, &context](std::string_view key, AssetHandle& target) -> Result<void>
+			auto readUuid = [&document](std::string_view key, AssetHandle& target) -> Result<void>
 			{
-				if (!values.contains(key) || values[key].is_null()) return {};
-				const std::string path = context(key);
-				const Result<UUID> value = Json::ToUUID(values[key], path);
+				if (!document.contains(key) || document[key].is_null()) return {};
+				const std::string path = std::string("/") + std::string(key);
+				const Result<UUID> value = Json::ToUUID(document[key], path);
 				if (value.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", value.GetError().Message);
 				target = value.GetValue();
 				return {};
 			};
-			auto readBool = [&values, &context](std::string_view key, bool& target) -> Result<void>
+			auto readBool = [&document](std::string_view key, bool& target) -> Result<void>
 			{
-				if (!values.contains(key)) return {};
-				const std::string path = context(key);
-				const Result<bool> value = Json::ToBool(values[key], path);
+				if (!document.contains(key)) return {};
+				const std::string path = std::string("/") + std::string(key);
+				const Result<bool> value = Json::ToBool(document[key], path);
 				if (value.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", value.GetError().Message);
 				target = value.GetValue();
 				return {};
 			};
-			auto readEnum = [&values, &context](std::string_view key, uint32_t& target, uint32_t highest) -> Result<void>
+			auto readShading = [&document, &parameters]() -> Result<void>
 			{
-				if (!values.contains(key)) return {};
-				const std::string path = context(key);
-				const Result<uint32_t> value = Json::ToUInt32(values[key], path);
-				if (value.IsError() || value.GetValue() > highest) return MakeError(ErrorCode::CorruptAsset, "{} is out of range", key);
-				target = value.GetValue();
+				if (!document.contains("Shading")) return {};
+				const Result<ShadingModel> value = Json::ToEnum<ShadingModel>(document["Shading"], "/Shading");
+				if (value.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", value.GetError().Message);
+				parameters.Shading = value.GetValue();
+				return {};
+			};
+			auto readAlpha = [&document, &parameters]() -> Result<void>
+			{
+				if (!document.contains("AlphaMode")) return {};
+				const Result<AlphaMode> value = Json::ToEnum<AlphaMode>(document["AlphaMode"], "/AlphaMode");
+				if (value.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", value.GetError().Message);
+				parameters.Alpha = value.GetValue();
 				return {};
 			};
 
-			uint32_t shading = static_cast<uint32_t>(parameters.Shading);
-			uint32_t alpha = static_cast<uint32_t>(parameters.Alpha);
+			auto readBaseColor = [&document, &parameters]() -> Result<void>
+			{
+				if (!document.contains("BaseColor")) return {};
+				const Result<glm::vec4> value = Json::ToVec4(document["BaseColor"], "/BaseColor");
+				if (value.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", value.GetError().Message);
+				parameters.BaseColor = value.GetValue();
+				return {};
+			};
+
 			const Result<void> failed = [&]() -> Result<void>
 			{
-				if (const Result<void> inner = readEnum("Shading", shading, 1); inner.IsError()) return inner;
-				if (!values.contains("BaseColor")) return MakeError(ErrorCode::CorruptAsset, "material blob has no BaseColor");
-				const Result<glm::vec4> baseColor = Json::ToVec4(values["BaseColor"], "/Parameters/BaseColor");
-				if (baseColor.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", baseColor.GetError().Message);
-				parameters.BaseColor = baseColor.GetValue();
+				if (const Result<void> inner = readShading(); inner.IsError()) return inner;
+				if (const Result<void> inner = readBaseColor(); inner.IsError()) return inner;
 				if (const Result<void> inner = readUuid("BaseColorMap", parameters.BaseColorMap); inner.IsError()) return inner;
 				if (const Result<void> inner = readFloat("Metallic", parameters.Metallic); inner.IsError()) return inner;
 				if (const Result<void> inner = readFloat("Roughness", parameters.Roughness); inner.IsError()) return inner;
@@ -234,7 +254,7 @@ namespace Basalt
 				if (const Result<void> inner = readVector("Emissive", parameters.Emissive); inner.IsError()) return inner;
 				if (const Result<void> inner = readFloat("EmissiveStrength", parameters.EmissiveStrength); inner.IsError()) return inner;
 				if (const Result<void> inner = readUuid("EmissiveMap", parameters.EmissiveMap); inner.IsError()) return inner;
-				if (const Result<void> inner = readEnum("AlphaMode", alpha, 2); inner.IsError()) return inner;
+				if (const Result<void> inner = readAlpha(); inner.IsError()) return inner;
 				if (const Result<void> inner = readFloat("AlphaCutoff", parameters.AlphaCutoff); inner.IsError()) return inner;
 				if (const Result<void> inner = readBool("DoubleSided", parameters.DoubleSided); inner.IsError()) return inner;
 				if (const Result<void> inner = readVector("UVOffset", parameters.UVOffset); inner.IsError()) return inner;
@@ -243,8 +263,6 @@ namespace Basalt
 				return {};
 			}();
 			if (failed.IsError()) return MakeError(ErrorCode::CorruptAsset, "{}", failed.GetError().Message);
-			parameters.Shading = static_cast<ShadingModel>(shading);
-			parameters.Alpha = static_cast<AlphaMode>(alpha);
 			return parameters;
 		}
 
@@ -367,6 +385,16 @@ namespace Basalt
 			return values;
 		}
 	} // namespace
+
+	Json::Document AssetSerializer::MaterialDocument(const MaterialParameters& parameters)
+	{
+		return MaterialToJson(parameters);
+	}
+
+	Result<MaterialParameters> AssetSerializer::MaterialParametersFrom(const Json::Document& document)
+	{
+		return MaterialFromJson(document);
+	}
 
 	Result<std::vector<uint8_t>> AssetSerializer::Serialize(const Asset& asset)
 	{
