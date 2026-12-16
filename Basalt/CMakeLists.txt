@@ -53,6 +53,8 @@ add_library(Basalt STATIC
 	Source/Basalt/Scene/Scene.cpp
 	Source/Basalt/Scene/SceneSerializer.cpp
 	Source/Basalt/Scene/TransformSystem.cpp
+	Source/Basalt/Scripting/ScriptScratch.cpp
+	Source/Basalt/Scripting/ScriptValueTypes.cpp
 	Source/Basalt/Serialization/JsonMigrations.cpp
 	Source/Basalt/Serialization/JsonUtils.cpp)
 

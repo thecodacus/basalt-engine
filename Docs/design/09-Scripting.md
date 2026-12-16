@@ -335,6 +335,8 @@ Any failure in steps 1–5 is an engine bug: `BS_CORE_VERIFY`.
 - `WatchdogHook`: if `m_DeadlineActive && steady_clock::now() > m_Deadline`, it calls `luaL_error(L, "script exceeded time budget of %d ms (infinite loop?)", TimeBudgetMs)`. The error unwinds that call only, and the instance becomes faulted (§9.3.7).
 - `TimeBudgetMs` defaults (project settings, §9.9): editor sessions 2000, runtime Debug/Release 10000, runtime Dist 0 (disabled), test runs 2000.
 
+The script importer of [04-AssetSystem.md §4.4.8](04-AssetSystem.md) needs the same three things — allocator, watchdog and sandbox — long before a session VM exists, and it gets them from `Basalt/Scripting/ScriptScratch.h`: `ScratchState` creates a `lua_State` with this allocator (`ScratchLimits::MemoryLimitBytes`), a `LUA_MASKCOUNT` watchdog of `ScratchLimits::TimeBudget` and the §9.3.3 sandbox, and copies whatever the chunk returned out into JSON so the caller never holds a Lua value. The session VM of §9.3.2 reuses `ScriptAllocator`, `WatchdogHook` and the sandbox list rather than reimplementing them.
+
 ### 9.3.4 Lifecycle callbacks
 
 All callbacks are optional methods on the class, called with `self` = the instance table:

@@ -2,12 +2,14 @@
 // Asset rows marked [Editor]. M4.3 covers the `.meta` side of the scan: creating
 // a `.meta` for a new source file, keeping a handle across a rename and
 // reporting an orphaned `.meta`; M4.4 the derived-data cache and M4.5 the texture
-// importer and its mip chain. The remaining importer rows (glTF, tangents,
-// hot reload, scripts, fonts, audio) arrive with their importers.
+// importer and its mip chain, M4.7 the material document and the in-place reload,
+// M4.8 the script importer. The remaining importer rows (tangents, fonts, audio)
+// arrive with their importers.
 
 #include "Basalt/Asset/Material.h"
 #include "Basalt/Asset/Mesh.h"
 #include "Basalt/Asset/Prefab.h"
+#include "Basalt/Asset/ScriptAsset.h"
 #include "Basalt/Asset/Texture2D.h"
 #include "Basalt/Core/UUID.h"
 #include "Basalt/FileSystem/FileSystem.h"
@@ -699,6 +701,160 @@ namespace Basalt::Testing
 				CHECK_MESSAGE(metadata->LastError.find("Format") != std::string::npos,
 					"the failure does not name the format: " << metadata->LastError);
 			}
+
+			fixture.Stop();
+		}
+
+		// Section 4.4.8: a script is checked in a scratch Lua state, its
+		// `Properties` table becomes the schema, and a script with errors still
+		// imports because the editor has to be able to show them.
+		TEST_CASE("Asset: script import extracts properties")
+		{
+			FakeClock clock;
+			HeadlessEditorFixture fixture;
+			EditorFixtureOptions options = AssetTestOptions();
+			options.FileClock = &clock;
+			fixture.Start(options);
+			EditorAssetManager& assets = fixture.GetAssets();
+
+			// The broken script reports its syntax error as one Error (section
+			// 9.2.2), and the import itself succeeds.
+			fixture.ExpectLogError("Asset", "Scripts/Broken.lua:", 1);
+
+			const std::filesystem::path scripts = assets.GetAssetsDirectory() / "Scripts";
+			for (const std::string_view file : { std::string_view("AllProperties.lua"), std::string_view("Broken.lua") })
+			{
+				const std::filesystem::path target = scripts / FileSystem::FromUtf8(file);
+				const Result<void> copied = FileSystem::Copy(TestDataFile("Lua/" + std::string(file)), target, true);
+				REQUIRE_MESSAGE(copied.IsOk(), "the test script '" << file << "' could not be copied into Assets");
+			}
+			// An unknown descriptor key warns and is ignored (section 4.4.8 step 5).
+			WriteTextFile(scripts / FileSystem::FromUtf8("Typo.lua"),
+				"local Typo = {}\nTypo.Properties = { Speed = { Type = \"Float\", Rang = 1 } }\nreturn Typo\n");
+
+			assets.Refresh();
+
+			std::string stillWaiting;
+			const bool imported = WaitForImports(fixture, assets, "Scripts", std::chrono::seconds(10), stillWaiting);
+			REQUIRE_MESSAGE(imported, "the scripts were not imported: " << stillWaiting);
+
+			const auto findProperty = [](const std::vector<ScriptPropertyDesc>& properties, std::string_view name)
+			{
+				const auto found = std::find_if(
+					properties.begin(), properties.end(), [name](const ScriptPropertyDesc& property) { return property.Name == name; });
+				return found == properties.end() ? nullptr : &*found;
+			};
+
+			const AssetHandle handle = assets.FindAssetByPath("Scripts/AllProperties.lua");
+			REQUIRE_MESSAGE(handle.IsValid(), "the scan did not register the script");
+			const Ref<ScriptAsset> script = assets.GetAsset<ScriptAsset>(handle);
+			REQUIRE_MESSAGE(script != nullptr, "the imported script is null");
+
+			CHECK_MESSAGE(script->IsValid(), "a valid script was recorded as errored");
+			CHECK_MESSAGE(script->GetChunkName() == "@Scripts/AllProperties.lua", "the chunk name is '" << script->GetChunkName() << "'");
+			CHECK_FALSE_MESSAGE(script->GetSource().empty(), "the source did not reach the asset");
+
+			const std::vector<ScriptPropertyDesc>& properties = script->GetProperties();
+			// One property per type of 09-Scripting.md section 9.2.2.
+			CHECK_MESSAGE(properties.size() == 19, "the schema has " << properties.size() << " properties, expected 19");
+			CHECK_MESSAGE(std::is_sorted(properties.begin(), properties.end(),
+							  [](const ScriptPropertyDesc& left, const ScriptPropertyDesc& right) { return left.Name < right.Name; }),
+				"the schema is not sorted by name");
+
+			const ScriptPropertyDesc* axis = findProperty(properties, "Axis");
+			REQUIRE_MESSAGE(axis != nullptr, "the Vec3 property is missing");
+			CHECK(axis->Type == ScriptPropertyType::Vec3);
+			CHECK(axis->Tooltip == "The axis to spin around");
+			REQUIRE(axis->Default.is_array());
+			CHECK(axis->Default.size() == 3);
+			CHECK(axis->Default.at(1) == 1.0);
+
+			const ScriptPropertyDesc* count = findProperty(properties, "Count");
+			REQUIRE_MESSAGE(count != nullptr, "the Int property is missing");
+			CHECK(count->Type == ScriptPropertyType::Int);
+			CHECK(count->Default == 5);
+			REQUIRE(count->Min.has_value());
+			REQUIRE(count->Max.has_value());
+			CHECK(*count->Min == 0.0);
+			CHECK(*count->Max == 10.0);
+
+			const ScriptPropertyDesc* difficulty = findProperty(properties, "Difficulty");
+			REQUIRE_MESSAGE(difficulty != nullptr, "the Enum property is missing");
+			CHECK(difficulty->Type == ScriptPropertyType::Enum);
+			CHECK(difficulty->EnumValues.size() == 3);
+			CHECK(difficulty->Default == "Hard");
+
+			const ScriptPropertyDesc* enabled = findProperty(properties, "Enabled");
+			REQUIRE_MESSAGE(enabled != nullptr, "the Bool property is missing");
+			CHECK(enabled->Type == ScriptPropertyType::Bool);
+			CHECK(enabled->Default == true);
+
+			const ScriptPropertyDesc* fov = findProperty(properties, "Fov");
+			REQUIRE_MESSAGE(fov != nullptr, "the Float property is missing");
+			CHECK(fov->Type == ScriptPropertyType::Float);
+			CHECK(fov->Default == 2.5);
+			REQUIRE(fov->Min.has_value());
+			CHECK(*fov->Min == 10.0);
+
+			const ScriptPropertyDesc* label = findProperty(properties, "Label");
+			REQUIRE_MESSAGE(label != nullptr, "the String property is missing");
+			CHECK(label->Default == "Hello");
+
+			const ScriptPropertyDesc* offset = findProperty(properties, "Offset");
+			REQUIRE_MESSAGE(offset != nullptr, "the Vec2 property is missing");
+			CHECK(offset->Default.size() == 2);
+
+			const ScriptPropertyDesc* corners = findProperty(properties, "Corners");
+			REQUIRE_MESSAGE(corners != nullptr, "the Vec4 property is missing");
+			CHECK(corners->Default.size() == 4);
+
+			const ScriptPropertyDesc* tint = findProperty(properties, "Tint");
+			REQUIRE_MESSAGE(tint != nullptr, "the Color property is missing");
+			CHECK(tint->Type == ScriptPropertyType::Color);
+			CHECK(tint->Default.size() == 4);
+			CHECK(tint->Default.at(1) == 0.5);
+
+			const ScriptPropertyDesc* rotation = findProperty(properties, "Rotation");
+			REQUIRE_MESSAGE(rotation != nullptr, "the Quat property is missing");
+			CHECK(rotation->Type == ScriptPropertyType::Quat);
+			REQUIRE(rotation->Default.is_array());
+			CHECK(rotation->Default.at(3) == 1.0);
+
+			// Entity and the asset types take no default (section 9.2.2).
+			for (const std::pair<std::string_view, ScriptPropertyType> expected : {
+					 std::pair<std::string_view, ScriptPropertyType>{ "Target", ScriptPropertyType::Entity         },
+					 std::pair<std::string_view, ScriptPropertyType>{ "Prefab", ScriptPropertyType::Prefab         },
+					 std::pair<std::string_view, ScriptPropertyType>{ "Stage",  ScriptPropertyType::Scene          },
+					 std::pair<std::string_view, ScriptPropertyType>{ "Skin",   ScriptPropertyType::Material       },
+					 std::pair<std::string_view, ScriptPropertyType>{ "Body",   ScriptPropertyType::Mesh           },
+					 std::pair<std::string_view, ScriptPropertyType>{ "Decal",  ScriptPropertyType::Texture        },
+					 std::pair<std::string_view, ScriptPropertyType>{ "Cue",    ScriptPropertyType::AudioClip      },
+					 std::pair<std::string_view, ScriptPropertyType>{ "Face",   ScriptPropertyType::Font           },
+					 std::pair<std::string_view, ScriptPropertyType>{ "Sky",    ScriptPropertyType::EnvironmentMap }
+            })
+			{
+				const ScriptPropertyDesc* property = findProperty(properties, expected.first);
+				REQUIRE_MESSAGE(property != nullptr, "the property is missing: " << expected.first);
+				CHECK_MESSAGE(property->Type == expected.second, "the wrong type for " << expected.first);
+				CHECK_MESSAGE(property->Default.is_null(), "a default for " << expected.first);
+				const bool unbounded = !property->Min.has_value() && !property->Max.has_value();
+				CHECK_MESSAGE(unbounded, "a range for " << expected.first);
+			}
+
+			// Section 4.4.8 step 6: the broken script imports too, with its error.
+			const AssetHandle brokenHandle = assets.FindAssetByPath("Scripts/Broken.lua");
+			CHECK_MESSAGE(brokenHandle.IsValid(), "the scan did not register the broken script");
+			const Ref<ScriptAsset> broken = assets.GetAsset<ScriptAsset>(brokenHandle);
+			REQUIRE_MESSAGE(broken != nullptr, "the broken script is null");
+			CHECK_FALSE_MESSAGE(broken->IsValid(), "a script with a syntax error is valid");
+			const std::vector<ScriptError>& errors = broken->GetErrors();
+			REQUIRE_MESSAGE(errors.size() == 1, "the broken script has " << errors.size() << " errors, expected 1");
+			CHECK_MESSAGE(errors.front().Line > 0, "the error has no line number");
+			CHECK_FALSE_MESSAGE(errors.front().Message.empty(), "the error has no message");
+			CHECK_FALSE_MESSAGE(broken->GetSource().empty(), "the source of a broken script was dropped");
+
+			const size_t unknown = CountWarns(fixture, "unknown key 'Rang'");
+			CHECK_MESSAGE(unknown == 1, "the unknown key was reported " << unknown << " times, expected 1");
 
 			fixture.Stop();
 		}
