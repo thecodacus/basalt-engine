@@ -268,6 +268,20 @@ namespace Basalt
 		it->second.State = AssetState::Missing;
 	}
 
+	bool AssetManagerBase::UpdateAssetMetadata(AssetHandle handle, const std::function<void(AssetMetadata&)>& edit)
+	{
+		const auto it = m_Metadata.find(handle);
+		if (it == m_Metadata.end()) return false;
+
+		const std::string previousPath = it->second.Path;
+		edit(it->second);
+		if (it->second.Path == previousPath) return true;
+
+		if (!previousPath.empty()) m_PathIndex.erase(previousPath);
+		if (!it->second.Path.empty()) m_PathIndex[it->second.Path] = handle;
+		return true;
+	}
+
 	void AssetManagerBase::SetState(AssetHandle handle, AssetState state, std::string lastError)
 	{
 		const auto it = m_Metadata.find(handle);

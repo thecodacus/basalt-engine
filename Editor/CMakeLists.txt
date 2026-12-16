@@ -3,6 +3,7 @@
 # asset importers/cooker, gizmos and the exporter. Never linked into BasaltRuntime.
 
 add_library(BasaltEditorLib STATIC
+	Source/Editor/AssetPipeline/AssetDependencies.cpp
 	Source/Editor/AssetPipeline/AssetMetaFile.cpp
 	Source/Editor/AssetPipeline/AudioClipImporter.cpp
 	Source/Editor/AssetPipeline/DerivedDataCache.cpp

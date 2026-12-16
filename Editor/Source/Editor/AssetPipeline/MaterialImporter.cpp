@@ -1,5 +1,6 @@
 #include "MaterialImporter.h"
 
+#include "AssetDependencies.h"
 #include "Basalt/Asset/AssetSerializer.h"
 #include "Basalt/Asset/Material.h"
 #include "Basalt/Core/Log.h"
@@ -17,19 +18,6 @@ namespace Basalt::Editor
 	namespace
 	{
 		constexpr std::string_view Extensions[] = { ".mat" };
-
-		// Section 4.4.9: for a Material the dependencies are its five map fields.
-		std::vector<AssetHandle> DependenciesOf(const MaterialParameters& parameters)
-		{
-			std::vector<AssetHandle> dependencies;
-			const AssetHandle maps[] = { parameters.BaseColorMap, parameters.MetallicRoughnessMap, parameters.NormalMap,
-				parameters.OcclusionMap, parameters.EmissiveMap };
-			for (const AssetHandle map : maps)
-			{
-				if (map.IsValid()) dependencies.push_back(map);
-			}
-			return dependencies;
-		}
 	} // namespace
 
 	std::span<const std::string_view> MaterialImporter::GetExtensions() const
@@ -99,7 +87,7 @@ namespace Basalt::Editor
 		if (blob.IsError()) return MakeError(blob.GetError().Code, "{}", blob.GetError().Message);
 
 		result.Blob = blob.GetValue();
-		result.Dependencies = DependenciesOf(material->GetParameters());
+		result.Dependencies = MaterialMapDependencies(material->GetParameters());
 		return result;
 	}
 } // namespace Basalt::Editor

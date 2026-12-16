@@ -194,31 +194,57 @@ namespace Basalt
 			if (last != m_LastScan.end() && last->second == state) continue; // stable, nothing pending
 
 			// Changed since the last scan, or still changing: keep the kind
-			// of an existing pending entry and restart the window.
+			// of an existing pending entry and restart the window. A path that
+			// was pending a removal and is back was never reported as gone, so
+			// it stays an addition rather than a removal.
 			FileChange::Kind kind = FileChange::Kind::Modified;
 			if (pendingIt != m_Pending.end())
-				kind = pendingIt->second.Kind;
+			{
+				kind = pendingIt->second.Present ? pendingIt->second.Kind : FileChange::Kind::Added;
+			}
 			else if (last == m_LastScan.end())
+			{
 				kind = FileChange::Kind::Added;
+			}
 			m_Pending[path] = PendingChange{ kind, state, true, nowSeconds };
 		}
 
-		// Removals.
+		// Removals. The first scan over the previous listing opens the window for
+		// a path that has gone; the second walks the open windows, because
+		// m_LastScan no longer holds a deleted path from the next scan on and a
+		// removal that has not been stable for the whole debounce would otherwise
+		// never be reported.
 		for (const auto& [path, state] : m_LastScan)
 		{
 			if (current.contains(path)) continue;
 
-			auto pendingIt = m_Pending.find(path);
-			if (pendingIt == m_Pending.end() || pendingIt->second.Present)
+			const auto pendingIt = m_Pending.find(path);
+			if (pendingIt != m_Pending.end())
 			{
-				m_Pending[path] = PendingChange{ FileChange::Kind::Removed, state, false, nowSeconds };
+				// Gone again inside the window it was written in: one report, as a
+				// removal of the whole episode.
+				if (pendingIt->second.Present) m_Pending[path] = PendingChange{ FileChange::Kind::Removed, state, false, nowSeconds };
 				continue;
 			}
-			if (nowSeconds - pendingIt->second.FirstChanged >= debounceSeconds)
+			m_Pending[path] = PendingChange{ FileChange::Kind::Removed, state, false, nowSeconds };
+		}
+
+		for (auto pendingIt = m_Pending.begin(); pendingIt != m_Pending.end();)
+		{
+			// A pending entry the additions loop above reset is one for a file
+			// that is here again; only the open removals are due here.
+			if (pendingIt->second.Present || current.contains(pendingIt->first))
 			{
-				m_Changes.push_back(FileChange{ FileChange::Kind::Removed, path });
-				m_Pending.erase(pendingIt);
+				++pendingIt;
+				continue;
 			}
+			if (nowSeconds - pendingIt->second.FirstChanged < debounceSeconds)
+			{
+				++pendingIt;
+				continue;
+			}
+			m_Changes.push_back(FileChange{ FileChange::Kind::Removed, pendingIt->first });
+			pendingIt = m_Pending.erase(pendingIt);
 		}
 
 		m_LastScan = current;

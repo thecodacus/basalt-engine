@@ -91,6 +91,42 @@ TEST_SUITE("Unit")
 				reported.push_back(std::move(changes));
 			}
 		}
+
+		// A deletion is reported the same way, once the path has been gone for
+		// the whole debounce window: section 4.7 step 2 pairs an `Added` with a
+		// `Removed` to recognise a move, which needs the removal to arrive at
+		// all. Collected separately so the assertions below only see phase one.
+		const std::filesystem::path doomed = root / "Doomed.txt";
+		REQUIRE(FileSystem::WriteText(doomed, "here").IsOk());
+		double addedAt = -1.0;
+		double removedAt = -1.0;
+		size_t removalReports = 0;
+		const double deletionDeadline = clock.Now() + 6.0;
+		bool deleted = false;
+		while (clock.Now() < deletionDeadline && removedAt < 0.0)
+		{
+			// Delete only once the addition has been reported, so the two cannot
+			// arrive in one change set.
+			if (!deleted && addedAt >= 0.0 && clock.Now() > addedAt + 0.4)
+			{
+				REQUIRE(FileSystem::Remove(doomed).IsOk());
+				deleted = true;
+			}
+			clock.Advance(0.02);
+			// Real time for the watcher thread to notice the clock moved.
+			std::this_thread::sleep_for(std::chrono::milliseconds(3));
+			for (const FileChange& change : watcher.ConsumeChanges())
+			{
+				if (change.Path != doomed) continue;
+				if (addedAt < 0.0 && change.Type == FileChange::Kind::Added) addedAt = clock.Now();
+				if (change.Type == FileChange::Kind::Removed)
+				{
+					removedAt = clock.Now();
+					++removalReports;
+				}
+			}
+		}
+
 		watcher.Stop();
 
 		// Exactly one change set, for the watched file only, as an addition.
@@ -104,5 +140,12 @@ TEST_SUITE("Unit")
 		// the step granularity of this loop.
 		CHECK(reportedAt >= lastWriteTime + 0.3);
 		CHECK(reportedAt <= lastWriteTime + 0.3 + 2.0 * 0.1 + 0.05);
+
+		// The deletion arrived once, and only after the debounce window had run
+		// since the file was written in the first place.
+		CHECK_MESSAGE(removedAt >= 0.0, "the watcher never reported the deletion");
+		CHECK_MESSAGE(removalReports == 1, "the deletion was reported " << removalReports << " times, expected 1");
+		CHECK_MESSAGE(removedAt >= addedAt + 0.25,
+			"the deletion was reported " << removedAt - addedAt << " s after the addition, expected at least the debounce window");
 	}
 }

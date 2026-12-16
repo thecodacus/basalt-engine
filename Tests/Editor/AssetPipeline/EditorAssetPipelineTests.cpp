@@ -1194,6 +1194,25 @@ namespace Basalt::Testing
 			const Ref<Material> held = assets.GetAsset<Material>(handle);
 			REQUIRE_MESSAGE(held != nullptr, "the imported material is null");
 
+			// The watcher is driven by the fake clock, so a test that only ticks
+			// frames freezes the very thing it waits for. This advances the clock
+			// while it waits, which is what a frame of a running editor does: the
+			// watcher polls, debounces and hands a batch over inside a second or so
+			// of the clock's own time, and the import a batch starts runs on the
+			// pool. The budget keeps a test that waits for something that never
+			// arrives finite on a loaded machine.
+			const auto pumpUntil = [&clock, &fixture](std::chrono::seconds budget, const auto& condition)
+			{
+				const auto deadline = std::chrono::steady_clock::now() + budget;
+				while (std::chrono::steady_clock::now() < deadline)
+				{
+					if (condition()) return;
+					clock.Advance(1.0 / 60.0);
+					std::this_thread::sleep_for(std::chrono::milliseconds(5));
+					fixture.Tick(1);
+				}
+			};
+
 			// Section 4.3.1's reload listeners: the subsystems of 4.7 step 6.3 hear
 			// about a swap through these.
 			size_t reloads = 0;
@@ -1210,22 +1229,10 @@ namespace Basalt::Testing
 			const Result<void> wrote = Json::WriteFile(source, rewritten);
 			REQUIRE_MESSAGE(wrote.IsOk(), "the material file could not be rewritten");
 
-			// One second of fake time over 60 frames: the watcher polls, debounces
-			// and hands the batch over, and the manager reloads the asset. Every
-			// frame sleeps a little so the watcher thread gets to scan; a frame with
-			// no work in it would never let it run.
-			for (uint32_t frame = 0; frame < 60; ++frame)
-			{
-				clock.Advance(1.0 / 60.0);
-				std::this_thread::sleep_for(std::chrono::milliseconds(5));
-				fixture.Tick(1);
-			}
-
 			// Section 4.7 reports a change only once it has been stable for the
-			// debounce window, so the batch lands part-way through those frames and
-			// the import it starts runs on the pool; the test waits for it the way
-			// every other test here waits for an import.
-			WaitUntil(std::chrono::seconds(30), [&] { return held->GetParameters().BaseColor.r == 0.0f; }, fixture);
+			// debounce window, so the batch lands part-way through the wait and the
+			// import it starts runs on the pool.
+			pumpUntil(std::chrono::seconds(30), [&] { return held->GetParameters().BaseColor.r == 0.0f; });
 
 			CHECK_MESSAGE(assets.GetAsset<Material>(handle) == held, "the handle no longer resolves to the loaded object");
 			CHECK_MESSAGE(reloads == 1, "the swap was announced " << reloads << " times, expected 1");
@@ -1242,13 +1249,58 @@ namespace Basalt::Testing
 			edited["BaseColor"] = Json::Document::array({ 0.0, 1.0, 0.0, 1.0 });
 			const Result<void> saved = assets.SetAssetData(handle, edited);
 			CHECK_MESSAGE(saved.IsOk(), "SetAssetData failed");
-			WaitUntil(std::chrono::seconds(30), [&] { return held->GetParameters().BaseColor.g == 1.0f; }, fixture);
+			pumpUntil(std::chrono::seconds(30), [&] { return held->GetParameters().BaseColor.g == 1.0f; });
 			CHECK_MESSAGE(std::fabs(held->GetParameters().BaseColor.g - 1.0f) < 1e-6f,
 				"the saved base colour is " << held->GetParameters().BaseColor.g << ", expected 1");
 			CHECK_MESSAGE(assets.GetAsset<Material>(handle) == held, "SetAssetData replaced the object");
 
 			assets.RemoveReloadListener(listener);
 			CHECK_MESSAGE(reloads == 2, "the save was announced " << reloads << " times, expected 2");
+
+			// Section 4.3.1 step 4 and 4.4.9: a second material that maps a built-in
+			// texture gives the graph something to say. The importer reports the map
+			// when it imports, and the scan reports it for a file it never imports.
+			const AssetHandle white = assets.FindAssetByPath("engine://Textures/White");
+			const AssetHandle flatNormal = assets.FindAssetByPath("engine://Textures/FlatNormal");
+			const bool builtinsRegistered = white.IsValid() && flatNormal.IsValid();
+			REQUIRE_MESSAGE(builtinsRegistered, "the built-in textures are not registered");
+
+			Json::Document mapped = Json::Document::object();
+			mapped["BaseColor"] = Json::Document::array({ 1.0, 1.0, 1.0, 1.0 });
+			mapped["BaseColorMap"] = Json::FromUUID(white);
+			const Result<AssetHandle> second = assets.CreateAsset(AssetType::Material, "Materials/Mapped.mat", mapped);
+			REQUIRE_MESSAGE(second.IsOk(), "the second material could not be created");
+			const std::filesystem::path secondSource = assets.GetAssetsDirectory() / "Materials" / FileSystem::FromUtf8("Mapped.mat");
+
+			std::string secondWaiting;
+			const bool secondImported = WaitForImports(fixture, assets, "Materials", std::chrono::seconds(1), secondWaiting);
+			REQUIRE_MESSAGE(secondImported, "the second material was not imported: " << secondWaiting);
+
+			const std::vector<AssetHandle> expected = { white };
+			const AssetHandle mappedHandle = second.GetValue();
+			const std::vector<AssetHandle> whiteDependents = assets.GetDependents(white);
+			CHECK_MESSAGE(assets.GetDependencies(mappedHandle) == expected, "the material does not report its map as a dependency");
+			CHECK_MESSAGE(std::find(whiteDependents.begin(), whiteDependents.end(), mappedHandle) != whiteDependents.end(),
+				"the texture does not list the material that maps it");
+			CHECK_MESSAGE(assets.GetDependencies(handle).empty(), "the unmapped material reports dependencies");
+
+			// The graph follows a reload, so a stale edge cannot outlive the file it
+			// came from.
+			Json::Document remapped = Json::Document::object();
+			remapped["Format"] = "Material";
+			remapped["Version"] = 1;
+			remapped["BaseColor"] = Json::Document::array({ 1.0, 1.0, 1.0, 1.0 });
+			remapped["BaseColorMap"] = Json::FromUUID(flatNormal);
+			const Result<void> remappedWrite = Json::WriteFile(secondSource, remapped);
+			REQUIRE_MESSAGE(remappedWrite.IsOk(), "the second material file could not be rewritten");
+			pumpUntil(std::chrono::seconds(30), [&assets, mappedHandle, flatNormal]
+				{ return assets.GetDependencies(mappedHandle) == std::vector<AssetHandle>{ flatNormal }; });
+			const std::vector<AssetHandle> remappedExpectation = { flatNormal };
+			const std::vector<AssetHandle> whiteDependentsAfter = assets.GetDependents(white);
+			CHECK_MESSAGE(assets.GetDependencies(mappedHandle) == remappedExpectation,
+				"the reloaded material still reports the texture it no longer maps");
+			CHECK_MESSAGE(std::find(whiteDependentsAfter.begin(), whiteDependentsAfter.end(), mappedHandle) == whiteDependentsAfter.end(),
+				"the texture still lists the material that stopped mapping it");
 
 			// What was written is what a material document looks like: the fields
 			// of 04-AssetSystem.md section 4.2.2 with their defaults.
@@ -1260,6 +1312,45 @@ namespace Basalt::Testing
 			const Result<std::string> alphaMode = Json::ToString(stored.GetValue()["AlphaMode"], "AlphaMode");
 			const bool alphaIsOpaque = alphaMode.IsOk() && alphaMode.GetValue() == "Opaque";
 			CHECK_MESSAGE(alphaIsOpaque, "the file does not name its alpha mode");
+
+			// Section 4.7 step 2: the source and its `.meta` leave under one name and
+			// arrive under another. The watcher reports that as one Removed and one
+			// Added, and the manager has to read it as a move: the same handle, the
+			// same object, and no re-import.
+			const std::filesystem::path movedSource = assets.GetAssetsDirectory() / "Materials" / FileSystem::FromUtf8("Bronze.mat");
+			const std::filesystem::path movedMeta = MetaPathFor(movedSource);
+			const uint32_t versionBeforeMove = held->GetVersion();
+			const size_t reloadsBeforeMove = reloads;
+			const Result<void> moved = FileSystem::Move(source, movedSource);
+			REQUIRE_MESSAGE(moved.IsOk(), "the material file could not be moved");
+			const Result<void> movedSidecar = FileSystem::Move(MetaPathFor(source), movedMeta);
+			REQUIRE_MESSAGE(movedSidecar.IsOk(), "the meta file could not be moved");
+
+			pumpUntil(std::chrono::seconds(30), [&assets, handle] { return assets.FindAssetByPath("Materials/Bronze.mat") == handle; });
+
+			CHECK_MESSAGE(assets.FindAssetByPath("Materials/Bronze.mat") == handle, "the moved file did not keep its handle");
+			CHECK_MESSAGE(!assets.FindAssetByPath("Materials/Brass.mat").IsValid(), "the old path still resolves");
+			CHECK_MESSAGE(assets.GetAsset<Material>(handle) == held, "the move replaced the loaded object");
+			CHECK_MESSAGE(held->GetVersion() == versionBeforeMove,
+				"the move re-imported the asset (version " << held->GetVersion() << ", expected " << versionBeforeMove << ")");
+			CHECK_MESSAGE(reloads == reloadsBeforeMove, "the move announced a reload");
+
+			// Section 4.7 step 3: a `.meta` edited behind the editor's back. The
+			// material importer knows no settings, so a new key in the sidecar makes
+			// the manager re-read it and re-import the asset.
+			const Result<Json::Document> sidecar = Json::ParseFile(movedMeta);
+			REQUIRE_MESSAGE(sidecar.IsOk(), "the meta file could not be read");
+			Json::Document editedMeta = sidecar.GetValue();
+			editedMeta["Settings"]["AtlasSize"] = 64;
+			const Result<void> wroteMeta = Json::WriteFile(movedMeta, editedMeta);
+			REQUIRE_MESSAGE(wroteMeta.IsOk(), "the meta file could not be rewritten");
+
+			// The re-import is the observable: section 4.7 step 3 asks for one when
+			// the settings changed, and a reload bumps the object's version.
+			pumpUntil(std::chrono::seconds(30), [&held, versionBeforeMove] { return held->GetVersion() > versionBeforeMove; });
+
+			CHECK_MESSAGE(assets.GetAsset<Material>(handle) == held, "the meta edit replaced the loaded object");
+			CHECK_MESSAGE(held->GetVersion() > versionBeforeMove, "the meta edit did not reload the asset");
 
 			fixture.Stop();
 		}

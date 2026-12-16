@@ -20,6 +20,7 @@
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/UUID.h"
 
+#include <functional>
 #include <map>
 #include <span>
 #include <string>
@@ -130,6 +131,15 @@ namespace Basalt
 		void UnloadAsset(AssetHandle handle);
 
 		void SetState(AssetHandle handle, AssetState state, std::string lastError = {});
+
+		// Section 4.7's hot reload: the editor edits fields of a registry entry
+		// whose object is already loaded -- the path when the source file moved
+		// behind its back, the settings when a `.meta` was edited by hand.
+		// RegisterMetadata deliberately leaves a loaded asset alone, so these edits
+		// get their own door. The object and the state are untouched either way, and
+		// a changed Path is re-indexed here so FindAssetByPath follows it.
+		// False for a handle the registry does not know.
+		bool UpdateAssetMetadata(AssetHandle handle, const std::function<void(AssetMetadata&)>& edit);
 
 		// Cache an object for a handle whose metadata keeps a container type.
 		// Section 4.2.1: a Model is a container with no runtime class of its own,

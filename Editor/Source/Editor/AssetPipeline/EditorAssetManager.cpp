@@ -1,5 +1,6 @@
 #include "EditorAssetManager.h"
 
+#include "AssetDependencies.h"
 #include "AudioClipImporter.h"
 #include "Basalt/Asset/AssetSerializer.h"
 #include "Basalt/Asset/BuiltinAssets.h"
@@ -27,6 +28,13 @@ namespace Basalt::Editor
 		bool IsProjectPath(std::string_view path)
 		{
 			return !path.starts_with("engine://");
+		}
+
+		// What GetDependencies and GetDependents answer for a handle with no entry.
+		const std::vector<AssetHandle>& EmptyHandleList()
+		{
+			static const std::vector<AssetHandle> Empty;
+			return Empty;
 		}
 
 		// Section 4.1: these are never assets, whatever their extension.
@@ -465,6 +473,10 @@ namespace Basalt::Editor
 				return;
 			}
 			RegisterContainerAsset(job->Handle, std::move(object).GetValue());
+			// Section 4.3.1 step 4: the graph is filled by an import that succeeded.
+			// A failed one keeps the edges the previous one left, because section
+			// 4.7 step 7 keeps its old contents too.
+			SetDependencies(job->Handle, result.Dependencies);
 			job->Finished = true;
 			return;
 		}
@@ -486,6 +498,9 @@ namespace Basalt::Editor
 		metadata.Type = job->Type;
 		metadata.State = AssetState::Loaded;
 		metadata.LastError.clear();
+
+		// Section 4.3.1 step 4: as above for a Model, and for the same reason.
+		SetDependencies(job->Handle, result.Dependencies);
 
 		// Section 4.7 step 6: a reload replaces the contents of the object every
 		// holder has, so a `Ref` handed out before the change sees the new value.
@@ -731,6 +746,12 @@ namespace Basalt::Editor
 			// source hash here; the re-import that follows a change does.
 			RegisterMetadata(std::move(metadata));
 
+			// Section 4.3.1 step 4: the JSON asset types are scanned here so the graph
+			// is right for a file that has never been imported. A Material that does
+			// import overwrites this with the importer's answer, which is the same
+			// list read from the decoded parameters rather than from the text.
+			SetDependencies(handle, ScanJsonDependencies(entry.Type, entry.SourcePath));
+
 			// Sub-assets come from the .meta; their path is the parent's plus
 			// the key (section 4.1). A key that is not "<Type>:<Name>" or a null
 			// handle cannot be registered, so it is reported and skipped instead
@@ -797,6 +818,8 @@ namespace Basalt::Editor
 			BS_CORE_WARN_TAG("Asset", "Asset '{}' is missing (handle {})", path, AssetHandleToString(handle));
 			// UnloadAsset keeps the metadata and marks the entry Missing.
 			UnloadAsset(handle);
+			// Section 4.3.1: the graph describes a file, and the file is gone.
+			ForgetDependencies(handle);
 			result.Removed.push_back(handle);
 		}
 
@@ -940,6 +963,78 @@ namespace Basalt::Editor
 		m_ReloadListeners.erase(id);
 	}
 
+	const std::vector<AssetHandle>& EditorAssetManager::GetDependencies(AssetHandle handle) const
+	{
+		const auto found = m_Dependencies.find(handle);
+		return found != m_Dependencies.end() ? found->second : EmptyHandleList();
+	}
+
+	const std::vector<AssetHandle>& EditorAssetManager::GetDependents(AssetHandle handle) const
+	{
+		const auto found = m_Dependents.find(handle);
+		return found != m_Dependents.end() ? found->second : EmptyHandleList();
+	}
+
+	// One asset's edges. The reverse map is rebuilt for the handles involved, so a
+	// reload that drops a map reference does not leave a stale dependent behind.
+	void EditorAssetManager::SetDependencies(AssetHandle handle, std::span<const AssetHandle> dependencies)
+	{
+		std::vector<AssetHandle> next;
+		next.reserve(dependencies.size());
+		for (const AssetHandle dependency : dependencies)
+		{
+			// A dependency on itself is not one, and neither is an invalid handle a
+			// document wrote for "none".
+			if (!dependency.IsValid() || dependency == handle) continue;
+			if (std::find(next.begin(), next.end(), dependency) != next.end()) continue;
+			next.push_back(dependency);
+		}
+
+		auto forget = [this, handle](const AssetHandle& dependent)
+		{
+			auto entry = m_Dependents.find(dependent);
+			if (entry == m_Dependents.end()) return;
+			std::erase(entry->second, handle);
+			if (entry->second.empty()) m_Dependents.erase(entry);
+		};
+
+		if (const auto previous = m_Dependencies.find(handle); previous != m_Dependencies.end())
+		{
+			for (const AssetHandle dependency : previous->second)
+				forget(dependency);
+		}
+		m_Dependencies.erase(handle);
+
+		for (const AssetHandle dependency : next)
+		{
+			// Inserted in place so every dependent list stays sorted by owner, which
+			// is the order a caller of GetDependents reads it in.
+			std::vector<AssetHandle>& list = m_Dependents[dependency];
+			list.insert(std::lower_bound(list.begin(), list.end(), handle), handle);
+		}
+
+		if (!next.empty()) m_Dependencies.emplace(handle, std::move(next));
+	}
+
+	void EditorAssetManager::ForgetDependencies(AssetHandle handle)
+	{
+		if (const auto previous = m_Dependencies.find(handle); previous != m_Dependencies.end())
+		{
+			for (const AssetHandle dependency : previous->second)
+			{
+				auto entry = m_Dependents.find(dependency);
+				if (entry == m_Dependents.end()) continue;
+				std::erase(entry->second, handle);
+				if (entry->second.empty()) m_Dependents.erase(entry);
+			}
+		}
+		m_Dependencies.erase(handle);
+
+		// The asset may itself be a dependency of others; those keep their edge,
+		// because what they reference is the handle and the handle still resolves
+		// to the error asset until the reference is edited away.
+	}
+
 	void EditorAssetManager::NotifyReloaded(AssetHandle handle)
 	{
 		// Section 4.7 step 6.3: every listener hears about the asset in
@@ -952,6 +1047,89 @@ namespace Basalt::Editor
 		}
 	}
 
+	// Section 4.7 step 2. The object every holder has stays the one it was, so a
+	// move is the only change in this file that touches no import at all.
+	void EditorAssetManager::ApplyMove(AssetHandle handle, std::string_view newPath)
+	{
+		const std::string path(newPath);
+		UpdateAssetMetadata(handle, [path](AssetMetadata& metadata) { metadata.Path = path; });
+
+		// A sub-asset's path is its parent's plus its key (section 4.2.3), so it
+		// follows the parent.
+		for (const auto& [subHandle, metadata] : GetAllMetadata())
+		{
+			if (metadata.Parent != handle) continue;
+			const std::string subPath = path + "#" + metadata.SubAssetKey;
+			UpdateAssetMetadata(subHandle, [subPath](AssetMetadata& entry) { entry.Path = subPath; });
+		}
+	}
+
+	// Section 4.7 step 3. The `.meta` carries the handle and the settings, so this
+	// is where a `git pull`, a text editor or a script that rewrote it lands.
+	void EditorAssetManager::ApplyMetaChange(const std::filesystem::path& relative)
+	{
+		const std::filesystem::path metaPath = m_AssetsDirectory / relative;
+		const Result<AssetMetaFile> onDisk = AssetMetaFile::ReadFile(metaPath);
+		// A `.meta` that cannot be read is section 4.8's business, and the scan is
+		// where it is dealt with: it renames the file aside and writes a fresh one.
+		if (onDisk.IsError()) return;
+
+		const std::string sourceRelative = std::filesystem::relative(SourcePathForMeta(metaPath), m_AssetsDirectory).generic_string();
+		const AssetHandle handle = FindAssetByPath(sourceRelative);
+		if (!handle.IsValid()) return; // An orphan `.meta`; the scan reports it.
+		const AssetMetadata* metadata = GetMetadata(handle);
+		if (metadata == nullptr) return;
+
+		const AssetMetaFile& fresh = onDisk.GetValue();
+		if (fresh.Handle.IsValid() && fresh.Handle != metadata->Handle)
+		{
+			if (GetMetadata(fresh.Handle) != nullptr) return; // Already registered elsewhere.
+
+			// A changed handle is a remove and an add: the old entry loses its object
+			// and its graph edges, and the new handle takes the path.
+			UnloadAsset(handle);
+			ForgetDependencies(handle);
+			BS_CORE_INFO_TAG(
+				"Asset", "'{}' changed its handle to {}; the old references break", sourceRelative, AssetHandleToString(fresh.Handle));
+
+			AssetMetadata rehome;
+			rehome.Handle = fresh.Handle;
+			rehome.Path = sourceRelative;
+			rehome.Type = metadata->Type;
+			rehome.ImporterVersion = fresh.ImporterVersion;
+			rehome.Settings = fresh.Settings;
+			rehome.SourceHash = metadata->SourceHash;
+			rehome.State = AssetState::NotLoaded;
+			RegisterMetadata(std::move(rehome));
+			// NOTE (M4.11): the sub-asset keys of a hand-edited `.meta` are not
+			// re-homed here; a MoveAsset call (section 4.3.1) carries them when the
+			// authoring operations land in M9.
+			return;
+		}
+
+		if (fresh.Settings == metadata->Settings && fresh.ImporterVersion == metadata->ImporterVersion) return;
+
+		UpdateAssetMetadata(handle,
+			[&fresh](AssetMetadata& entry)
+			{
+				entry.Settings = fresh.Settings;
+				entry.ImporterVersion = fresh.ImporterVersion;
+			});
+
+		// A type with no importer cannot be re-imported, and asking anyway would log
+		// an Error for a file the build simply cannot read.
+		if (FindImporter(metadata->Type) == nullptr) return;
+		ImportAsyncInternal(handle, IsAssetLoaded(handle));
+	}
+
+	std::vector<AssetHandle> EditorAssetManager::GetAssetDependencies(AssetHandle handle)
+	{
+		// Section 4.3.1: Preload walks the dependency graph, so an asset whose
+		// material references a texture imports the texture first.
+		if (const auto found = m_Dependencies.find(handle); found != m_Dependencies.end()) return found->second;
+		return {};
+	}
+
 	void EditorAssetManager::OnFilesChanged(const FileChangeBatch& batch)
 	{
 		// Section 4.7 step 5: a source that is only touched, or rewritten with the
@@ -960,10 +1138,7 @@ namespace Basalt::Editor
 		{
 			if (relative.extension() == ".meta")
 			{
-				// The sidecar carries the handle and the settings, not content, so
-				// its own event says nothing about the asset.
-				// NOTE (M4.11): a hand-edited `.meta` is applied here, which is the
-				// third of section 4.7's steps.
+				ApplyMetaChange(relative);
 				return;
 			}
 			const AssetHandle handle = FindAssetByPath(relative.generic_string());
@@ -986,9 +1161,7 @@ namespace Basalt::Editor
 			// Step 5: an asset nobody holds is simply not loaded, so the next
 			// UpdateImports imports the new source. The hash follows the file so the
 			// next scan does not report the same change again.
-			AssetMetadata updated = *metadata;
-			updated.SourceHash = hash;
-			RegisterMetadata(std::move(updated));
+			UpdateAssetMetadata(handle, [hash](AssetMetadata& metadata) { metadata.SourceHash = hash; });
 		};
 
 		const auto handleOf = [this](const std::filesystem::path& relative)
@@ -997,6 +1170,35 @@ namespace Basalt::Editor
 			if (!handle.IsValid()) BS_CORE_WARN_TAG("Asset", "'{}' changed on disk but is not an asset", relative.generic_string());
 			return handle;
 		};
+
+		// Section 4.7 step 2: a source and its `.meta` that left under one name and
+		// arrived under another are a move, not a delete and an add. The batch is
+		// matched before anything is processed, so the Added half is not read as a
+		// new asset and the Removed half does not mark the entry Missing.
+		std::map<AssetHandle, std::filesystem::path> moves;
+		std::set<std::string> removed;
+		for (const std::filesystem::path& relative : batch.Removed)
+			removed.insert(relative.generic_string());
+		for (const std::filesystem::path& relative : batch.Added)
+		{
+			const std::filesystem::path source = m_AssetsDirectory / relative;
+			if (AssetMetaFile::TypeForExtension(source) == AssetType::None) continue;
+			const Result<AssetMetaFile> meta = AssetMetaFile::ReadFile(MetaPathFor(source));
+			if (meta.IsError() || !meta.GetValue().Handle.IsValid()) continue;
+
+			const AssetHandle handle = meta.GetValue().Handle;
+			const AssetMetadata* previous = GetMetadata(handle);
+			const std::string newPath = relative.generic_string();
+			if (previous == nullptr || previous->Path == newPath) continue;
+			// The old path has to be one the batch removed, or this is a copy rather
+			// than a move and both assets keep their own entry.
+			if (!removed.contains(previous->Path)) continue;
+			moves.emplace(handle, relative);
+		}
+		for (const auto& [handle, destination] : moves)
+		{
+			ApplyMove(handle, destination.generic_string());
+		}
 
 		for (const std::filesystem::path& relative : batch.Added)
 		{
@@ -1024,6 +1226,8 @@ namespace Basalt::Editor
 				BS_CORE_INFO_TAG("Asset", "Created meta for '{}'", relative.generic_string());
 			}
 
+			if (moves.contains(meta.Handle)) continue; // Applied above as a move.
+
 			// An Added whose handle the registry already knows is not a new asset:
 			// the watcher debounces, so a file written and rewritten inside one
 			// window arrives as a single Added. What the manager has to do about it
@@ -1045,7 +1249,9 @@ namespace Basalt::Editor
 			// Registration does not import: the next UpdateImports picks the asset
 			// up like any other entry the scan registered.
 			// NOTE (M4.8): a Script is validated immediately instead.
+			const AssetHandle registered = metadata.Handle;
 			RegisterMetadata(std::move(metadata));
+			SetDependencies(registered, ScanJsonDependencies(type, source));
 		}
 
 		for (const std::filesystem::path& relative : batch.Modified)
@@ -1057,9 +1263,11 @@ namespace Basalt::Editor
 		{
 			const AssetHandle handle = handleOf(relative);
 			if (!handle.IsValid()) continue;
+			if (moves.contains(handle)) continue; // The entry moved; see above.
 			// Step 8: the `.meta` stays on disk (the user may be mid-move) and the
 			// object goes, so later GetAsset calls serve the error asset.
 			UnloadAsset(handle);
+			ForgetDependencies(handle);
 			BS_CORE_INFO_TAG("Asset", "'{}' is gone; the asset is missing", relative.generic_string());
 		}
 	}

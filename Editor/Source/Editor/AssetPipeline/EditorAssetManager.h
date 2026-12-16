@@ -124,11 +124,9 @@ namespace Basalt::Editor
 		// modified source reloads its loaded asset in place, so a held `Ref` keeps
 		// pointing at the same object with the new contents; a new file gets its
 		// `.meta` and is registered without importing; a deleted one becomes
-		// Missing and drops its object.
-		//
-		// NOTE (M4.11): steps 2 and 3 of section 4.7 -- a move seen as one Removed
-		// and one Added, and a `.meta` edited by hand -- arrive with the rest of
-		// the hot reload, together with the dependency graph that drives it.
+		// Missing and drops its object. A source and its `.meta` that left and
+		// arrived together are one move (step 2), and a `.meta` edited by hand is
+		// re-read (step 3).
 		void OnFilesChanged(const FileChangeBatch& batch);
 
 		// Section 4.3.1's hot reload listeners. A callback runs on the main thread
@@ -136,6 +134,14 @@ namespace Basalt::Editor
 		// asset that changed (section 4.7 step 6).
 		CallbackID AddReloadListener(std::function<void(AssetHandle)> callback);
 		void RemoveReloadListener(CallbackID id);
+
+		// Section 4.3.1's dependency graph, direct references only: callers walk it
+		// transitively. An entry is filled when the asset is first imported and, for
+		// the JSON asset types, at every scan (section 4.4.9), so it is right for a
+		// file that has never been imported. A handle nobody references answers with
+		// an empty vector.
+		[[nodiscard]] const std::vector<AssetHandle>& GetDependencies(AssetHandle handle) const;
+		[[nodiscard]] const std::vector<AssetHandle>& GetDependents(AssetHandle handle) const;
 
 		// Section 4.3.1's authoring operations: `CreateAsset` writes a new file
 		// and its `.meta` atomically and registers it, `SetAssetData` rewrites an
@@ -155,6 +161,10 @@ namespace Basalt::Editor
 		DerivedDataCache& GetDerivedDataCache();
 
 	protected:
+		// Section 4.3.1: Preload walks the graph, so an editor preload pulls in the
+		// assets behind it.
+		std::vector<AssetHandle> GetAssetDependencies(AssetHandle handle) override;
+
 		// Decodes the blob of an imported asset (section 4.4 step 5). An asset
 		// that has not been imported yet has no blob, so `GetAsset` serves the
 		// type's error asset with one Warn, exactly as it does for a missing
@@ -233,6 +243,22 @@ namespace Basalt::Editor
 		// Section 4.7 step 6.3: every listener, in registration order.
 		void NotifyReloaded(AssetHandle handle);
 
+		// Section 4.3.1 step 4: records what `handle` references, rebuilding the
+		// reverse edges. Self-references, invalid handles and duplicates are dropped.
+		void SetDependencies(AssetHandle handle, std::span<const AssetHandle> dependencies);
+		// Drops an entry's own edges, which is what happens when its source is gone
+		// (section 4.7 step 8) and the object it described is unloaded.
+		void ForgetDependencies(AssetHandle handle);
+
+		// Section 4.7 step 2: the registry follows a file that moved behind the
+		// editor's back. The handle and its object stay, the path and the sub-asset
+		// paths under it change, and nothing is re-imported.
+		void ApplyMove(AssetHandle handle, std::string_view newPath);
+
+		// Section 4.7 step 3: a `.meta` the user or a git checkout changed. A new
+		// handle is a remove and an add; new settings re-import the asset.
+		void ApplyMetaChange(const std::filesystem::path& relative);
+
 		// Section 4.3.1's authoring side: writes `data` to a `.mat` file and its
 		// `.meta`, both atomically. The handle comes from `meta`, so the caller
 		// keeps the same handle across a rewrite.
@@ -276,6 +302,10 @@ namespace Basalt::Editor
 		// Reloads a writer asked for while an import of the same asset was still
 		// running: 4.3.1's SetAssetData must not be answered by the stale result.
 		std::vector<AssetHandle> m_ReloadRequested;
+		// Section 4.3.1's graph, in both directions. Main thread only: the scan,
+		// the import completions and the watcher's batch all run there.
+		std::map<AssetHandle, std::vector<AssetHandle>> m_Dependencies;
+		std::map<AssetHandle, std::vector<AssetHandle>> m_Dependents;
 		uint64_t m_NextJobId = 1;
 	};
 } // namespace Basalt::Editor

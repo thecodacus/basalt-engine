@@ -917,6 +917,7 @@ The on-disk format is specified in [04-AssetSystem.md §4.6](04-AssetSystem.md).
 - A dedicated low-priority thread scans every `pollInterval`, comparing each file's (size, mtime) with the previous scan.
 - A change is reported only after the path has been stable for `debounce`, so editors that write in several steps produce one event.
 - A rename appears as `Removed` + `Added`.
+- A path is reported `Removed` once it has been absent for `debounce`, and once only: the pending removal has to survive the scans that follow the one that first saw the file disappear, or a deletion whose window had not elapsed yet would never be reported at all. A file that reappears inside the window is reported as an addition instead, and the two never arrive in the same change set.
 - The default ignore predicate (set by the editor) skips names ending in `.tmp`, names containing `.tmp-`, and anything under `Cache/`, `Build/` or `.basalt/`.
 - **Why polling:** it is portable and simple, and fast enough for the project sizes in scope (≤ 20,000 files ≈ 20,000 `stat` calls per 500 ms). Native watchers (ReadDirectoryChangesW, FSEvents, inotify) differ in semantics and failure modes across the three OSes.
 
