@@ -46,13 +46,17 @@ TEST_SUITE("Unit")
 		// are exact, --no-intro drops the banner.
 		// NOTE (M1.10): the native narrow path conversion is banned until
 		// FileSystem::ToUtf8 lands (14-CodeStyle.md 14.3.2); marker is below.
-		const int status = Basalt::Testing::RunChildProcess(BS_TEST_EXECUTABLE,
+		int status = 0;
+		const bool started = Basalt::Testing::RunChildProcess(BS_TEST_EXECUTABLE,
 			{ "--test-suite=SelfTestProbe", "--no-skip", "--no-breaks", "--no-colors", "--no-intro" },
-			outputFile.string()); // check-allow: string()
+			outputFile.string(), // check-allow: string()
+			status);
 
-		// Both probes fail, so the nested run exits non-zero. Positive, so a
-		// child that never started (-1) cannot pass as a failing one.
-		CHECK_MESSAGE(status > 0, "RunChildProcess status: ", status);
+		// Both probes fail, so the nested run exits non-zero. The child having
+		// run at all is required, or an empty output would look like a probe
+		// that logged nothing.
+		REQUIRE_MESSAGE(started, "the child never started: ", outputFile.string()); // check-allow: string()
+		CHECK_MESSAGE(status != 0, "RunChildProcess status: ", status);
 
 		const std::string output = Basalt::Testing::TestUtils::ReadTextFile(outputFile);
 

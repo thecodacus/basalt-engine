@@ -21,12 +21,13 @@ TEST_SUITE("Unit")
 		// Run `BasaltTests --death-test verify` as a child process; its
 		// stderr is redirected into a file because the scenario aborts.
 		const std::string errFile = "basalt-verify-death-stderr.txt";
-		const int status = Basalt::Testing::RunChildProcess(BS_TEST_EXECUTABLE, { "--death-test", "verify" }, errFile);
+		int status = 0;
+		const bool started = Basalt::Testing::RunChildProcess(BS_TEST_EXECUTABLE, { "--death-test", "verify" }, errFile, status);
 
-		// The child ran and terminated abnormally. RunChildProcess returns a
-		// positive exit code, or 128 plus the signal; -1 means it could not be
-		// started at all, which is not the same thing as aborting.
-		CHECK_MESSAGE(status > 0, "RunChildProcess status: ", status);
+		// The child ran and terminated abnormally, which is what the scenario
+		// asks for. A status of zero would mean it survived the verify.
+		REQUIRE_MESSAGE(started, "the child never started: ", errFile);
+		CHECK_MESSAGE(status != 0, "RunChildProcess status: ", status);
 
 		// Its stderr contains the verify message.
 		std::FILE* file = std::fopen(errFile.c_str(), "r");

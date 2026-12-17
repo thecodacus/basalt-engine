@@ -26,7 +26,8 @@ namespace Basalt::Testing
 		return "\"" + argument + "\"";
 	}
 
-	int RunChildProcess(const std::string& executable, const std::vector<std::string>& arguments, const std::string& outputFile)
+	bool RunChildProcess(
+		const std::string& executable, const std::vector<std::string>& arguments, const std::string& outputFile, int& exitStatus)
 	{
 		std::string commandLine = "\"" + executable + "\"";
 		for (const std::string& argument : arguments)
@@ -34,9 +35,22 @@ namespace Basalt::Testing
 
 		// CREATE_ALWAYS truncates, so a previous run's output can never be read
 		// back as this one's.
+		//
+		// The handle has to be inheritable, and CreateFileA only makes one when
+		// it is given a SECURITY_ATTRIBUTES that says so: with nullptr the
+		// handle stays private to this process, CreateProcess copies the
+		// STARTUPINFO fields into the child unchanged and without validation,
+		// and the child then writes to a handle value that means nothing in its
+		// own process. The writes fail silently, so the child looks like it ran
+		// and produced nothing.
+		SECURITY_ATTRIBUTES security{};
+		security.nLength = static_cast<DWORD>(sizeof(security));
+		security.lpSecurityDescriptor = nullptr;
+		security.bInheritHandle = TRUE;
+
 		const HANDLE output =
-			::CreateFileA(outputFile.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-		if (output == INVALID_HANDLE_VALUE) return -1;
+			::CreateFileA(outputFile.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &security, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+		if (output == INVALID_HANDLE_VALUE) return false;
 
 		STARTUPINFOA startup{};
 		// MSVC: SIZE_T to DWORD (C4267 under /W4 /WX).
@@ -48,27 +62,37 @@ namespace Basalt::Testing
 		PROCESS_INFORMATION process{};
 		// The executable is named explicitly instead of being left to the first
 		// token of the command line, so the loader resolves its path the way the
-		// parent already did.
+		// parent already did. bInheritHandles stays TRUE: with
+		// STARTF_USESTDHANDLES the redirected handles must be inheritable *and*
+		// inherited for the child to receive them (STARTUPINFO documentation).
 		const BOOL started =
 			::CreateProcessA(executable.c_str(), commandLine.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &startup, &process);
 
-		int exitCode = -1;
-		if (started != FALSE)
+		if (started == FALSE)
 		{
-			::WaitForSingleObject(process.hProcess, INFINITE);
-			DWORD code = 0;
-			if (::GetExitCodeProcess(process.hProcess, &code) != FALSE) exitCode = static_cast<int>(code);
-			::CloseHandle(process.hProcess);
-			::CloseHandle(process.hThread);
+			::CloseHandle(output);
+			return false;
 		}
-		::CloseHandle(output);
-		return exitCode;
+
+		::CloseHandle(process.hThread);
+		::WaitForSingleObject(process.hProcess, INFINITE);
+		DWORD code = 0;
+		// A crashed child reports an NTSTATUS here, which is a large unsigned
+		// value and reads as negative in an int. That is the status the tests
+		// want; only "could not read it" is a failure to report.
+		const bool reported = ::GetExitCodeProcess(process.hProcess, &code) != FALSE;
+		::CloseHandle(process.hProcess);
+		if (!reported) return false;
+
+		exitStatus = static_cast<int>(code);
+		return true;
 	}
 #else
-	int RunChildProcess(const std::string& executable, const std::vector<std::string>& arguments, const std::string& outputFile)
+	bool RunChildProcess(
+		const std::string& executable, const std::vector<std::string>& arguments, const std::string& outputFile, int& exitStatus)
 	{
 		const int output = ::open(outputFile.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-		if (output < 0) return -1;
+		if (output < 0) return false;
 
 		std::vector<char*> argv;
 		argv.reserve(arguments.size() + 2);
@@ -92,9 +116,9 @@ namespace Basalt::Testing
 
 		::close(output);
 		int status = 0;
-		if (::waitpid(pid, &status, 0) < 0) return -1;
-		if (WIFEXITED(status)) return WEXITSTATUS(status);
-		return 128 + WTERMSIG(status);
+		if (::waitpid(pid, &status, 0) < 0) return false;
+		exitStatus = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+		return true;
 	}
 #endif
 } // namespace Basalt::Testing

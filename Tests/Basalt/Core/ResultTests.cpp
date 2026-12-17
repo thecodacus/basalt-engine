@@ -111,10 +111,12 @@ TEST_SUITE("Unit")
 		// in a child process because it terminates this one (the same pattern
 		// as 'Log: verify aborts in subprocess').
 		const std::string errFile = "basalt-result-get-value-death-stderr.txt";
-		const int status = Basalt::Testing::RunChildProcess(BS_TEST_EXECUTABLE, { "--death-test", "result-get-value" }, errFile);
+		int status = 0;
+		const bool started = Basalt::Testing::RunChildProcess(BS_TEST_EXECUTABLE, { "--death-test", "result-get-value" }, errFile, status);
 
-		// Positive: the child ran and aborted, it did not fail to start (-1).
-		CHECK_MESSAGE(status > 0, "RunChildProcess status: ", status);
+		// The child ran and aborted; a zero status would mean it did not.
+		REQUIRE_MESSAGE(started, "the child never started: ", errFile);
+		CHECK_MESSAGE(status != 0, "RunChildProcess status: ", status);
 
 		std::FILE* file = std::fopen(errFile.c_str(), "r");
 		REQUIRE_MESSAGE(file != nullptr, "cannot open ", errFile);
@@ -132,10 +134,12 @@ TEST_SUITE("Unit")
 		// GetError() on a successful result is a bug and the verify aborts;
 		// again in a child process.
 		const std::string errFile2 = "basalt-result-get-error-death-stderr.txt";
-		const int status2 =
-			Basalt::Testing::RunChildProcess(BS_TEST_EXECUTABLE, { "--death-test", "result-get-error-on-success" }, errFile2);
+		int status2 = 0;
+		const bool started2 =
+			Basalt::Testing::RunChildProcess(BS_TEST_EXECUTABLE, { "--death-test", "result-get-error-on-success" }, errFile2, status2);
 
-		CHECK_MESSAGE(status2 > 0, "RunChildProcess status: ", status2);
+		REQUIRE_MESSAGE(started2, "the child never started: ", errFile2);
+		CHECK_MESSAGE(status2 != 0, "RunChildProcess status: ", status2);
 
 		std::FILE* file2 = std::fopen(errFile2.c_str(), "r");
 		REQUIRE_MESSAGE(file2 != nullptr, "cannot open ", errFile2);
