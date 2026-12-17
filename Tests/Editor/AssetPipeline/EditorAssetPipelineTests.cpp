@@ -854,7 +854,7 @@ namespace Basalt::Testing
 			CHECK(rotation->Default.at(3) == 1.0);
 
 			// Entity and the asset types take no default (section 9.2.2).
-			for (const std::pair<std::string_view, ScriptPropertyType> expected : {
+			for (const auto& expected : {
 					 std::pair<std::string_view, ScriptPropertyType>{ "Target", ScriptPropertyType::Entity         },
 					 std::pair<std::string_view, ScriptPropertyType>{ "Prefab", ScriptPropertyType::Prefab         },
 					 std::pair<std::string_view, ScriptPropertyType>{ "Stage",  ScriptPropertyType::Scene          },

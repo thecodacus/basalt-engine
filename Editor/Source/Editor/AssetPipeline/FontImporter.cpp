@@ -278,7 +278,7 @@ namespace Basalt::Editor
 		// when even the largest does not.
 		std::optional<PackedAtlas> PackGlyphs(std::vector<RasterisedGlyph>& glyphs, uint32_t maxSize)
 		{
-			for (const auto [width, height] : AtlasSizes(maxSize))
+			for (const auto& [width, height] : AtlasSizes(maxSize))
 			{
 				std::optional<PackedAtlas> packed = PackInto(glyphs, width, height);
 				if (packed.has_value()) return packed;

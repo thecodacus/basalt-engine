@@ -210,7 +210,7 @@ namespace Basalt::Editor
 			Extraction& extraction)
 		{
 			const bool bounded = type == ScriptPropertyType::Int || type == ScriptPropertyType::Float;
-			for (const std::pair<std::string_view, bool> bound : {
+			for (const auto& bound : {
 					 std::pair<std::string_view, bool>{ "Min", true  },
                       { "Max", false }
             })
