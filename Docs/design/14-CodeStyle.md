@@ -169,6 +169,7 @@ Tiny example of brace, indentation and member style:
 - Use `BS_CORE_ASSERT` for programmer errors only (invariants, preconditions inside the engine).
 - Use `BS_CORE_VERIFY` for invariants whose violation would corrupt user data even in Dist.
 - Never assert on user, agent or file input. Validate it and return a `Result` error ([03-CoreSystems.md §3.1](03-CoreSystems.md)).
+- **Code whose only use is an assert does not exist in Dist.** Wrap it in `#if defined(BS_ENABLE_ASSERTS)` rather than leaving it to run and be discarded: the value it computes becomes an unused variable (an error under `-Werror`), and in a hot path the discarded work is real work. A validation routine that is nothing but asserts is guarded whole, definition and call together, so Dist has neither an empty function nor an unused one.
 - **Log message style:**
   - start with a capital letter;
   - no trailing period;

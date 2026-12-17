@@ -18,9 +18,12 @@ namespace Basalt
 		// The dependent template call is hoisted out of the assert condition:
 		// bugprone-assert-side-effect treats it as a side effect, and the
 		// hoisted call keeps the check running in release builds, where the
-		// assert itself is not evaluated.
+		// assert itself is not evaluated. Dist has no asserts, so the query is
+		// not made at all rather than made and thrown away.
+#if defined(BS_ENABLE_ASSERTS)
 		const bool absent = !HasComponent<T>();
 		BS_CORE_ASSERT(absent, "component already present on the entity");
+#endif
 		// NOTE (M3.8): run the component descriptor's OnAdded hook through
 		// ComponentRegistry (section 5.7.1); the hooks act only while the
 		// scene is Running or Paused, a gate that lands with the scene state
@@ -43,8 +46,10 @@ namespace Basalt
 	{
 		BS_CORE_ASSERT(IsValid(), "GetComponent on an invalid entity");
 		// Hoisted out of the assert condition; see AddComponent.
+#if defined(BS_ENABLE_ASSERTS)
 		const bool present = m_Scene->m_Registry.all_of<T>(m_Handle);
 		BS_CORE_ASSERT(present, "entity does not have the component");
+#endif
 		return m_Scene->m_Registry.get<T>(m_Handle);
 	}
 
@@ -53,8 +58,10 @@ namespace Basalt
 	{
 		BS_CORE_ASSERT(IsValid(), "GetComponent on an invalid entity");
 		// Hoisted out of the assert condition; see AddComponent.
+#if defined(BS_ENABLE_ASSERTS)
 		const bool present = m_Scene->m_Registry.all_of<T>(m_Handle);
 		BS_CORE_ASSERT(present, "entity does not have the component");
+#endif
 		// The constness of the handle does not make the component data const
 		// (section 5.1.1 lists GetComponent as const and non-const with the
 		// same return type), so the mutable reference is returned as is.

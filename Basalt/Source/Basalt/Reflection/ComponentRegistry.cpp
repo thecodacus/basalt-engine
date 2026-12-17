@@ -267,6 +267,11 @@ namespace Basalt
 
 		// The startup self-test of 03 section 3.10.4: runs in Debug and Release right
 		// after RegisterEngineComponents and asserts the registration is coherent.
+		// Dist has no asserts, so the self-test does not exist there: its body is a
+		// sequence of asserts and the values they read, and building it (decoding
+		// every enumerator name, parsing every TestValue) would be work nobody
+		// looks at. The definition goes with the call, so Dist has no unused one.
+#if defined(BS_ENABLE_ASSERTS)
 		void RunRegistrationSelfTest()
 		{
 			for (const ComponentDescriptor& descriptor : ComponentRegistry::GetAll())
@@ -339,6 +344,7 @@ namespace Basalt
 				}
 			}
 		}
+#endif
 	} // namespace
 
 	const FieldDescriptor* ComponentDescriptor::FindField(std::string_view name) const
@@ -353,7 +359,9 @@ namespace Basalt
 	void ComponentRegistry::Initialize()
 	{
 		RegisterEngineComponents();
+#if defined(BS_ENABLE_ASSERTS)
 		RunRegistrationSelfTest();
+#endif
 	}
 
 	void ComponentRegistry::Shutdown()

@@ -160,7 +160,9 @@ namespace Basalt
 		ComponentDescriptor descriptor = Reflection::Describe<T>();
 		[[maybe_unused]] const ComponentDescriptor* const existing = FindByName(descriptor.Name);
 		BS_CORE_ASSERT(existing == nullptr, "component '{}' is already registered", descriptor.Name);
-		for (const FieldDescriptor& field : descriptor.Fields)
+		// Maybe-unused: the loop body is an assert, and in Dist the assert and
+		// with it every use of the loop variable compiles to nothing.
+		for ([[maybe_unused]] const FieldDescriptor& field : descriptor.Fields)
 			BS_CORE_ASSERT(
 				(field.Flags & FieldFlags::RuntimeOnly) == FieldFlags::None || (field.Flags & FieldFlags::Serialize) == FieldFlags::None,
 				"field '{}.{}' combines RuntimeOnly with Serialize", descriptor.Name, field.Name);
