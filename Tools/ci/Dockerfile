@@ -74,23 +74,25 @@ RUN test -f /opt/vulkansdk/x86_64/lib/VulkanLoader/lib/libvulkan.so \
     && /usr/local/bin/llvm-symbolizer --version > /dev/null \
     && /opt/vulkansdk/x86_64/bin/dxc --version > /dev/null
 
-# Lavapipe is the CI Vulkan device (13 section 13.8.1). VK_ICD_FILENAMES is
-# the same file for loaders that do not know VK_DRIVER_FILES. VK_ADD_LAYER_PATH
-# points the loader at the SDK's validation layer manifests: it does not
-# search $VULKAN_SDK by itself, and Gpu tests always run with validation
-# enabled (13 section 13.2).
-ENV VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
-ENV VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+# Lavapipe is the CI Vulkan device (13 section 13.8.1), and the loader finds it
+# in its own system directory: the ICD name is deliberately *not* pinned. Mesa
+# renamed its manifests (lvp_icd.x86_64.json up to 24.x, lvp_icd.json from
+# 25.x), and an image that names one file makes every Gpu test fail with "No
+# Vulkan physical device was found" the first time Mesa is upgraded. The loader
+# skips the manifests whose hardware is absent, so on a runner with no GPU it
+# still lands on lavapipe.
+# VK_ADD_LAYER_PATH points the loader at the SDK's validation layer manifests:
+# it does not search $VULKAN_SDK by itself, and Gpu tests always run with
+# validation enabled (13 section 13.2).
 ENV VK_ADD_LAYER_PATH=/opt/vulkansdk/x86_64/share/vulkan/explicit_layer.d
 
-# The Gpu tests need a Vulkan device and lavapipe is the one they get, so the
-# image proves the loader can see it: this is the enumeration the tests perform,
-# and an image whose ICD does not load fails here rather than in a dozen tests
-# with "No Vulkan physical device was found".
-# VK_LOADER_DEBUG=all: when the check fails it says *why* - which ICD the
-# loader could not open, or the error vkCreateInstance returned - instead of
-# only that the process exited 1.
-RUN VK_LOADER_DEBUG=all vulkaninfo --summary
+# The Gpu tests need a Vulkan device, so the image proves the loader can see
+# one: this is the enumeration the tests perform, and an image with no usable
+# ICD fails here rather than in a dozen tests. VK_LOADER_DEBUG=all: when the
+# check fails it says *why* - which manifest the loader could not open, or the
+# error vkCreateInstance returned - and not only that the process exited 1.
+RUN ls -l /usr/share/vulkan/icd.d/ \
+    && VK_LOADER_DEBUG=all vulkaninfo --summary
 
 # The Mesa version is part of the golden-image binding. A Dockerfile LABEL
 # cannot run a command, so it goes to a file the jobs read instead of a label
