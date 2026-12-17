@@ -5,12 +5,14 @@
 // the blend state; the surface evaluation is identical.
 //
 // Surface evaluation is 6.5.2, the BRDF is 6.5.3, direct light is 6.5.4 and the
-// ambient term is 6.5.5 without the sky half (the sky lands in M6.6).
+// ambient term is 6.5.5.
 
 #include "Common/Bindings.hlsli"
 #include "Common/Brdf.hlsli"
 #include "Common/Clusters.hlsli"
+#include "Common/Math.hlsli"
 #include "Common/Permutations.hlsli"
+#include "Common/SH.hlsli"
 
 // The vertex streams of 6.4.1. NVRHI numbers a location by the order of the
 // input layout's attributes, so with the Full layout TEXCOORD0 is location 2 and
@@ -134,12 +136,53 @@ float4 ForwardPS(ForwardVSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 
 	// 6.5.5 step 2 without the AO texture, which lands with GTAO in M8.1: the
 	// material's occlusion is the only visibility term, and there is no bent
-	// normal to bend toward.
+	// normal to bend toward, so the SH lookup uses the shading normal.
 	const float visibility = ao;
 
-	// 6.5.5 step 10 without the sky: the flat AmbientColor term, times the
-	// material's occlusion. Step 11 adds the direct lights and the emissive below.
-	float3 color = diffuseColor * View.AmbientColor * visibility;
+	// 6.5.5 steps 1 and 10, the ambient term. Step 11 adds the direct lights and
+	// the emissive to it below.
+	float3 color;
+	if ((View.Flags & ViewFlagHasSky) != 0u)
+	{
+		// Step 1: every sky lookup goes through the rotation, so the irradiance and
+		// the reflection agree on which way the sun is.
+		const float3 rotatedNormal = RotateY(normal, View.SkyRotationCos, View.SkyRotationSin);
+
+		// Step 3: the SH irradiance. The coefficients are already divided by pi, so
+		// what comes out is irradiance and not radiance.
+		const float3 irradiance = ShIrradiance(View.SkySH, rotatedNormal);
+
+		// Step 4: the two halves of the split sum, with F0 folded into the scale.
+		const float3 E = f0 * dfg.x + dfg.y;
+
+		// Steps 5 and 6: the dominant reflection direction of Lagarde 2014, and the
+		// prefiltered lobe at the roughness that direction belongs to.
+		const float3 reflection = reflect(-view, normal);
+		const float roughnessWeight = (1.0f - alphaR) * (sqrt(1.0f - alphaR) + alphaR);
+		const float3 dominant = normalize(lerp(normal, reflection, roughnessWeight));
+		const float3 prefiltered = SkyPrefiltered.SampleLevel(LinearClamp,
+			RotateY(dominant, View.SkyRotationCos, View.SkyRotationSin), perceptualRoughness * View.PrefilteredMaxMip).rgb;
+
+		// Step 8: the specular occlusion. It uses the same visibility the diffuse
+		// lobe gets, which is what makes a crevice dark in the reflection too.
+		const float specOcc = saturate(pow(NoV + visibility, exp2(-16.0f * alphaR - 1.0f)) - 1.0f + visibility);
+
+		// Step 7 without GTAO: MultiBounce of 6.9.5 is a function of the
+		// screen-space visibility, so until the AO texture exists the multi-bounce
+		// term is the material's own occlusion.
+		// NOTE (M8.1): vMB = MultiBounce(v, diffuseColor) once v comes from the AO
+		// texture rather than from the material.
+		const float vMB = visibility;
+
+		// Step 9, then the SkyIntensity of step 10.
+		const float3 diffuseIBL = diffuseColor * irradiance * (1.0f - E) * vMB;
+		const float3 specularIBL = prefiltered * E * EnergyCompensation(f0, dfg) * specOcc;
+		color = (diffuseIBL + specularIBL) * View.SkyIntensity;
+	}
+	else
+	{
+		color = diffuseColor * View.AmbientColor * visibility;
+	}
 
 	// The directional lights live in the view constants (6.3.7); point and spot
 	// lights come from the cluster lists (6.5.4).
@@ -211,15 +254,7 @@ float4 ForwardPS(ForwardVSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 				 radiance;
 	}
 
-	// 6.5.5 step 11: the ambient term, the direct lights and the emissive. The
-	// sky half of the ambient term arrives with M6.6; until then the flag is off
-	// and this is the flat AmbientColor term above.
-	if ((View.Flags & ViewFlagHasSky) != 0u)
-	{
-		// NOTE (M6.6): irradiance from SkySH, the prefiltered reflection and the
-		// specular occlusion of 6.5.5 steps 3 to 9.
-	}
-
+	// 6.5.5 step 11: the ambient term, the direct lights and the emissive.
 	color += emissive;
 
 	return FinishOutput(color, alpha);

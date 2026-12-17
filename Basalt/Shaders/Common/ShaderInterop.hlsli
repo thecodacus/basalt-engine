@@ -51,7 +51,7 @@ struct ViewConstants                 // cbuffer b0, space0, 784 bytes
 	float4 SkySH[9];                  // 624..768: rgb = C_lm, a unused
 	float2 ViewRayScale;              // 768
 	uint DebugView;                   // 776
-	float Padding0;                   // 780
+	float SkyboxBlur;                // 780: 0..1, SkyLight.SkyboxBlur
 };
 
 // The bits of ViewConstants::Flags. The C++ mirrors are ViewFlag* in

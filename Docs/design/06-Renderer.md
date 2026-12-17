@@ -628,7 +628,7 @@ NVRHI tracks a resource's state **per command list**, so a resource the device o
 | 624 | `SkySH[9]` | float4 ×9 | rgb = coefficient `C_lm` (§6.7.4), a unused; ends at 768 |
 | 768 | `ViewRayScale` | float2 | perspective: `(tan(fovX/2), tan(fovY/2))`; orthographic: `(halfWidth, halfHeight)` in metres |
 | 776 | `DebugView` | uint | §6.17 |
-| 780 | `Padding0` | float | 0 |
+| 780 | `SkyboxBlur` | float | `SkyLight.SkyboxBlur`, 0..1 (§6.6.6) |
 
 **`LightData`**, `StructuredBuffer` element, 64 B:
 

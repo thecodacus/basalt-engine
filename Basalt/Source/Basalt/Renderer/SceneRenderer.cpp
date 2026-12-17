@@ -1,6 +1,7 @@
 #include "Basalt/Renderer/SceneRenderer.h"
 
 #include "Basalt/Asset/AssetManagerBase.h"
+#include "Basalt/Asset/EnvironmentMap.h"
 #include "Basalt/Asset/Material.h"
 #include "Basalt/Asset/Mesh.h"
 #include "Basalt/Asset/Texture2D.h"
@@ -466,20 +467,40 @@ namespace Basalt
 			description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(3, m_InstanceBuffer.Get()));
 		}
 
-		// Everything else in set 0 binds its section 6.3.6 substitute. A pass
-		// that reads one of them adds the real resource to its own set before
-		// it records.
+		// Section 6.3.6: everything else in set 0 binds its substitute. A pass that
+		// reads one of them adds the real resource to its own set before it records.
+		// The three sky slots are the exception: the environment map is a real asset
+		// with a real lifetime, so the frame's map replaces them when there is one.
 		const DummyResources& dummies = Renderer::GetDummyResources();
+		nvrhi::ITexture* skyPrefiltered = dummies.SkyPrefiltered.Get();
+		nvrhi::ITexture* skyRadiance = dummies.SkyRadiance.Get();
+		if (m_FrameEnvironmentMap != nullptr)
+		{
+			if (m_FrameEnvironmentMap->GetPrefilteredCube() != nullptr)
+			{
+				skyPrefiltered = m_FrameEnvironmentMap->GetPrefilteredCube();
+			}
+			if (m_FrameEnvironmentMap->GetRadianceCube() != nullptr)
+			{
+				skyRadiance = m_FrameEnvironmentMap->GetRadianceCube();
+			}
+		}
+		// The BrdfLut is not a per-scene resource: Renderer::Initialize generates it
+		// once (section 6.7.6), so every frame binds the real table and the
+		// neutral (1, 0) substitute is only the fallback for a device that failed to
+		// build it.
+		nvrhi::TextureHandle brdfLut = Renderer::GetBrdfLut();
+
 		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, dummies.Lights.Get()));
 		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, dummies.ClusterLightCounts.Get()));
 		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, dummies.ClusterLightIndices.Get()));
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(4, dummies.CascadeShadowMap.Get()));
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(5, dummies.SpotShadowAtlas.Get()));
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(6, dummies.PointShadowCubes.Get()));
-		description.addItem(nvrhi::BindingSetItem::Texture_SRV(7, dummies.SkyPrefiltered.Get()));
-		description.addItem(nvrhi::BindingSetItem::Texture_SRV(8, dummies.BrdfLut.Get()));
+		description.addItem(nvrhi::BindingSetItem::Texture_SRV(7, skyPrefiltered));
+		description.addItem(nvrhi::BindingSetItem::Texture_SRV(8, brdfLut != nullptr ? brdfLut.Get() : dummies.BrdfLut.Get()));
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(9, dummies.AmbientOcclusion.Get()));
-		description.addItem(nvrhi::BindingSetItem::Texture_SRV(10, dummies.SkyRadiance.Get()));
+		description.addItem(nvrhi::BindingSetItem::Texture_SRV(10, skyRadiance));
 		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(11, dummies.ExposureBuffer.Get()));
 
 		const std::span<const nvrhi::SamplerHandle> samplers = Renderer::GetViewSamplers();
@@ -528,18 +549,26 @@ namespace Basalt
 		constants.DebugView = static_cast<uint32_t>(scene.DebugView);
 
 		// Section 6.3.7, bits of ViewConstants::Flags. The orthographic bit is the
-		// one the cluster binning reads, so it is always written.
-		// NOTE (M6.6): HasSky, from Environment.Map.
+		// one the cluster binning reads, so it is always written. HasSky is the
+		// environment map of section 6.6.6: with one, the ambient term of 6.5.5 is
+		// the split-sum IBL rather than a flat colour.
 		// NOTE (M5.8): Shadows.
 		// NOTE (M8.1): AmbientOcclusion.
-		constants.Flags = scene.Camera.IsOrthographic ? ViewFlag::Orthographic : 0u;
+		const RenderEnvironment& environment = scene.Environment;
+		m_FrameEnvironmentMap = environment.Map;
+		uint32_t flags = scene.Camera.IsOrthographic ? ViewFlag::Orthographic : 0u;
+		if (environment.Map != nullptr)
+		{
+			flags |= ViewFlag::HasSky;
+		}
+		constants.Flags = flags;
 
 		// Section 6.3.7: the ambient term of 6.5.5 step 10 and the directional
 		// lights, which live in the view constants rather than in a buffer. The
 		// first four are the ones the shaders can read; a scene with more is a
 		// mistake the extraction does not make, and the rest would need a buffer.
-		constants.AmbientColor = scene.Environment.AmbientColor;
-		constants.SkyIntensity = scene.Environment.Intensity;
+		constants.AmbientColor = environment.AmbientColor;
+		constants.SkyIntensity = environment.Intensity;
 		constants.DirectionalLightCount = std::min<uint32_t>(static_cast<uint32_t>(scene.DirectionalLights.size()), 4);
 		for (uint32_t index = 0; index < constants.DirectionalLightCount; ++index)
 		{
@@ -558,10 +587,30 @@ namespace Basalt
 		// BuildLightList produced.
 		constants.LightCount = static_cast<uint32_t>(m_LightData.size());
 		UpdateClusterGrid(scene);
-		// NOTE (M5.5): the sky fields of ViewConstants, which have no meaning
-		// before the sky passes exist.
-		// NOTE (M6.3): SkySH. NOTE (M6.4): PrefilteredMaxMip. NOTE (M6.6): the sky
-		// rotation, which needs the `EnvironmentMap` asset to be bound.
+
+		// Section 6.3.7: the sky, which only means something when the scene has an
+		// environment map. Without one the HasSky bit is off, the shaders take the
+		// AmbientColor branch of 6.5.5 step 10 and none of this is read; it is still
+		// written, because a stale value in a constant buffer is a worse bug than a
+		// value nobody looks at.
+		if (const EnvironmentMap* map = environment.Map)
+		{
+			const std::array<glm::vec3, 9>& coefficients = map->GetSH9();
+			for (uint32_t index = 0; index < 9; ++index)
+			{
+				constants.SkySH[index] = glm::vec4(coefficients[index], 0.0f);
+			}
+			// Section 6.3.7 stores the rotation negated, because 6.5.5 step 1
+			// rotates the lookup directions by -Rotation.
+			const float radians = -environment.Rotation;
+			constants.SkyRotationCos = std::cos(radians);
+			constants.SkyRotationSin = std::sin(radians);
+			// The last mip of the prefiltered cube, which is what a roughness of 1
+			// samples and what the skybox blur scales (section 6.6.6).
+			const uint32_t mipCount = map->GetPrefilteredMipCount();
+			constants.PrefilteredMaxMip = static_cast<float>(mipCount > 0 ? mipCount - 1 : 0);
+		}
+		constants.SkyboxBlur = environment.SkyboxBlur;
 	}
 
 	void SceneRenderer::UploadFrameConstants(nvrhi::ICommandList* commandList)
@@ -1057,6 +1106,106 @@ namespace Basalt
 
 		commandList->endMarker();
 		return draws;
+	}
+
+	// Section 6.6.6: the skybox pass.
+	//
+	// The vertex stage is the shared Common/Fullscreen.hlsl one: the fullscreen
+	// triangle sits at NDC z = 0, which is the far plane in this engine's reversed-Z
+	// (section 6.1.3), so depth-testing GreaterOrEqual against a Depth buffer cleared
+	// to 0.0 lets the sky through exactly where nothing drew. Moving the triangle to a
+	// negative NDC z would push it outside the range the projection can address and
+	// the whole pass would rasterise nothing.
+	nvrhi::GraphicsPipelineHandle SceneRenderer::GetSkyboxPipeline()
+	{
+		PipelineCache* pipelines = Renderer::GetPipelineCache();
+		ShaderLibrary* shaders = Renderer::GetShaderLibrary();
+		if (pipelines == nullptr || shaders == nullptr)
+		{
+			return nullptr;
+		}
+
+		nvrhi::ShaderHandle vertexShader = shaders->Get("Common/Fullscreen.hlsl", "FullscreenVS", nvrhi::ShaderType::Vertex);
+		nvrhi::ShaderHandle pixelShader = shaders->Get("Skybox.hlsl", "SkyboxPS", nvrhi::ShaderType::Pixel);
+		if (vertexShader == nullptr || pixelShader == nullptr)
+		{
+			return nullptr;
+		}
+
+		// Section 6.6.2: the skybox draws into SceneColor, which is RGBA16_FLOAT, and
+		// depth-tests against the prepass's depth attachment.
+		nvrhi::FramebufferInfo framebufferInfo;
+		framebufferInfo.colorFormats.push_back(nvrhi::Format::RGBA16_FLOAT);
+		framebufferInfo.depthFormat = nvrhi::Format::D32;
+
+		nvrhi::RenderState state;
+		// Reversed-Z (section 6.1.1): the depth clear 0.0 is the far plane, so a
+		// fragment is nearer when it is greater, and a pixel nothing drew still holds
+		// 0.0 and passes a GreaterOrEqual test. The triangle itself is at NDC z = 0,
+		// which is that same far plane (section 6.1.3).
+		state.depthStencilState.setDepthTestEnable(true);
+		// Never written: the skybox is the last thing behind everything else, and a
+		// depth write here would make the transparent pass's own depth test fail.
+		state.depthStencilState.setDepthWriteEnable(false);
+		state.depthStencilState.setDepthFunc(nvrhi::ComparisonFunc::GreaterOrEqual);
+		// A full-screen triangle has no winding to cull (section 6.6.6).
+		state.rasterState.setCullMode(nvrhi::RasterCullMode::None);
+		state.blendState.setRenderTarget(0, nvrhi::BlendState::RenderTarget().disableBlend());
+
+		GraphicsPipelineKey key;
+		key.VertexShader = vertexShader;
+		key.PixelShader = pixelShader;
+		key.InputLayout = nullptr;
+		key.Topology = nvrhi::PrimitiveType::TriangleList;
+		key.State = state;
+		// Set 0 only: the skybox reads the view constants and nothing else, so a
+		// material set would be a layout the pipeline never declares.
+		key.BindingLayouts = { Renderer::GetViewSetLayout() };
+		key.FramebufferInfo = framebufferInfo;
+		return pipelines->GetGraphics(key);
+	}
+
+	bool SceneRenderer::RenderSkybox(nvrhi::ICommandList* commandList, const RenderScene& scene)
+	{
+		if (commandList == nullptr || m_ViewBindingSet == nullptr)
+		{
+			return false;
+		}
+		// Section 6.6.6: a scene with no environment map has no sky to draw, and one
+		// that asks not to show it draws none either. Either way the pixels behind
+		// stay whatever SceneColor was cleared to.
+		if (scene.Environment.Map == nullptr || !scene.Environment.ShowSkybox)
+		{
+			return false;
+		}
+		nvrhi::GraphicsPipelineHandle pipeline = GetSkyboxPipeline();
+		nvrhi::IFramebuffer* framebuffer = GetForwardFramebuffer();
+		if (pipeline == nullptr || framebuffer == nullptr)
+		{
+			return false;
+		}
+
+		commandList->beginMarker("Skybox");
+		nvrhi::ViewportState viewport;
+		viewport.addViewportAndScissorRect(
+			nvrhi::Viewport(static_cast<float>(GetInternalWidth()), static_cast<float>(GetInternalHeight())));
+
+		nvrhi::GraphicsState state;
+		state.setPipeline(pipeline);
+		state.setFramebuffer(framebuffer);
+		state.setViewport(viewport);
+		state.addBindingSet(m_ViewBindingSet);
+		commandList->setGraphicsState(state);
+
+		// The view layout declares the 8-byte push-constant range of section 6.3.6,
+		// so the validation layer wants it set after every setGraphicsState even
+		// though no skybox shader reads it.
+		const DrawConstants drawConstants{};
+		commandList->setPushConstants(&drawConstants, sizeof(drawConstants));
+
+		commandList->draw(nvrhi::DrawArguments().setVertexCount(3));
+		commandList->endMarker();
+		return true;
 	}
 
 	uint32_t SceneRenderer::RenderForwardTransparent(nvrhi::ICommandList* commandList)
@@ -1587,14 +1736,14 @@ namespace Basalt
 		{
 			if (!candidate.IsSpot)
 			{
-				ordered.push_back(std::move(candidate));
+				ordered.push_back(candidate);
 			}
 		}
 		for (const Candidate& candidate : candidates)
 		{
 			if (candidate.IsSpot)
 			{
-				ordered.push_back(std::move(candidate));
+				ordered.push_back(candidate);
 			}
 		}
 		candidates = std::move(ordered);
@@ -1957,8 +2106,13 @@ namespace Basalt
 		// the prepass wrote and the clusters pass 3 produced.
 		const uint32_t forwardDraws = RenderForwardOpaque(commandList, scene);
 
+		// Pass 6: the skybox (section 6.6.6), over the pixels the prepass left at the
+		// far plane. It draws only when the scene has an environment map and asks to
+		// show it, so it is one draw at most.
+		const bool drewSkybox = RenderSkybox(commandList, scene);
+
 		// Pass 7: the transparent items (section 6.6.7), blended over what pass 5
-		// drew. The skybox of pass 6 is where they would otherwise sit.
+		// drew and pass 6 painted behind.
 		const uint32_t transparentDraws = RenderForwardTransparent(commandList);
 
 		// Pass 11 and pass 12: the tonemap and the resolve into Output. Passes 9
@@ -1976,9 +2130,9 @@ namespace Basalt
 		commandList->close();
 		m_Device->GetDevice()->executeCommandList(commandList);
 
-		// Section 6.15: DrawCalls counts every drawIndexed the frame issued, the
-		// prepass included, and OpaqueDrawCalls is pass 5 alone.
-		m_Stats.DrawCalls = prepassDraws + forwardDraws + transparentDraws;
+		// Section 6.15: DrawCalls counts every draw the frame issued, the prepass and
+		// the skybox included, and OpaqueDrawCalls is pass 5 alone.
+		m_Stats.DrawCalls = prepassDraws + forwardDraws + (drewSkybox ? 1u : 0u) + transparentDraws;
 		m_Stats.OpaqueDrawCalls = forwardDraws;
 	}
 } // namespace Basalt

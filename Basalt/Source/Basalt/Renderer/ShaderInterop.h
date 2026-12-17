@@ -77,7 +77,7 @@ namespace Basalt
 		glm::vec4 SkySH[9];                       // 624..768: rgb = C_lm, a unused
 		glm::vec2 ViewRayScale;                   // 768
 		uint32_t DebugView;                       // 776
-		float Padding0;                           // 780
+		float SkyboxBlur;                         // 780: 0..1, SkyLight.SkyboxBlur
 	};
 	static_assert(sizeof(ViewConstants) == 784);
 	static_assert(offsetof(ViewConstants, View) == 0);
@@ -112,7 +112,7 @@ namespace Basalt
 	static_assert(offsetof(ViewConstants, SkySH) == 624);
 	static_assert(offsetof(ViewConstants, ViewRayScale) == 768);
 	static_assert(offsetof(ViewConstants, DebugView) == 776);
-	static_assert(offsetof(ViewConstants, Padding0) == 780);
+	static_assert(offsetof(ViewConstants, SkyboxBlur) == 780);
 
 	// StructuredBuffer element, 64 bytes.
 	struct alignas(16) LightData

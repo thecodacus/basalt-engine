@@ -29,16 +29,19 @@
 
 #include "Basalt/Asset/BuiltinAssets.h"
 #include "Basalt/Asset/BuiltinMeshes.h"
+#include "Basalt/Asset/EnvironmentMap.h"
 #include "Basalt/Asset/Material.h"
 #include "Basalt/Asset/RuntimeAssetManager.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
+#include "Basalt/Renderer/IblGenerator.h"
 #include "Basalt/Renderer/MeshGpu.h"
 #include "Basalt/Renderer/RenderScene.h"
 #include "Basalt/Renderer/Renderer.h"
 #include "Basalt/Renderer/SceneRenderer.h"
+#include "Basalt/Renderer/ShaderLibrary.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scene/TransformSystem.h"
@@ -51,10 +54,12 @@
 #include <glm/glm.hpp>
 #include <glm/gtx/quaternion.hpp>
 #include <nvrhi/nvrhi.h>
+#include <stb_image.h>
 
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -253,7 +258,7 @@ namespace
 	}
 } // namespace
 
-TEST_SUITE("Renderer")
+TEST_SUITE("Gpu")
 {
 	TEST_CASE("Renderer: mirrored mesh")
 	{
@@ -453,6 +458,153 @@ TEST_SUITE("Renderer")
 		context.CheckGolden(image, "Renderer_Materials");
 	}
 
+	// The fixture HDRI decoded and pushed through the engine's own IBL generator,
+	// which is 06-Renderer.md section 6.7.2's GPU stage driven by hand: the
+	// environment-map importer that normally does this lives in the editor
+	// library, which BasaltTests does not link. Returns the registered handle, or
+	// an invalid one when a step failed.
+	AssetHandle BuildEnvironmentMap(GpuTestContext & context, VirtualFileSystem & fileSystem, TestAssetManager & assets)
+	{
+		constexpr uint32_t FaceSize = 128;
+
+		int width = 0;
+		int height = 0;
+		int channels = 0;
+		const std::string path = std::string(BS_TEST_DATA_DIR) + "/HDRI/TestStudio_1k.hdr";
+		// Owned here: every failure path below returns, and a leaked decode would
+		// hide behind a passing test.
+		const std::unique_ptr<float, void (*)(void*)> pixels(stbi_loadf(path.c_str(), &width, &height, &channels, 4), &stbi_image_free);
+		if (pixels == nullptr)
+		{
+			FAIL_CHECK("could not decode {}: {}", path, stbi_failure_reason());
+			return AssetHandle(0);
+		}
+		// Section 6.7.2 step 1 wants 2:1, and the fixture is 1024x512.
+		const bool isEquirectangular = width == 2 * height && width > 0;
+		if (!isEquirectangular)
+		{
+			FAIL_CHECK("{} is {}x{}, which section 6.7.2 step 1 does not accept", path, width, height);
+			return AssetHandle(0);
+		}
+		// `channels` above is the *file's* channel count, which stb_image reports as
+		// it found it; the buffer is always as wide as the fifth argument asked for,
+		// so an RGBE file decodes to 4-wide rows with alpha 1 and needs no expansion.
+		// Section 6.7.2 step 1's source is RGBA32_FLOAT, which is exactly that.
+
+		Basalt::ShaderLibrary shaders(context.GetDevice(), &fileSystem);
+		Basalt::IblGenerator generator(context.GetDevice(), &shaders);
+
+		nvrhi::IDevice* device = context.GetDevice();
+		nvrhi::TextureDesc sourceDescription;
+		sourceDescription.setDebugName("IblGoldenSource");
+		sourceDescription.setWidth(static_cast<uint32_t>(width));
+		sourceDescription.setHeight(static_cast<uint32_t>(height));
+		sourceDescription.setFormat(nvrhi::Format::RGBA32_FLOAT);
+		nvrhi::TextureHandle source = device->createTexture(sourceDescription);
+		if (source == nullptr)
+		{
+			FAIL_CHECK("could not create the equirectangular source");
+			return AssetHandle(0);
+		}
+
+		nvrhi::CommandListHandle commandList = device->createCommandList();
+		if (commandList == nullptr)
+		{
+			FAIL_CHECK("could not create the IBL command list");
+			return AssetHandle(0);
+		}
+		commandList->open();
+		// A fresh image has no state nvrhi knows (section 6.2.3).
+		commandList->beginTrackingTextureState(source.Get(), nvrhi::TextureSubresourceSet(), nvrhi::ResourceStates::Common);
+		commandList->writeTexture(source.Get(), 0, 0, pixels.get(), static_cast<size_t>(width) * 4u * sizeof(float));
+
+		nvrhi::TextureHandle radiance;
+		{
+			const Basalt::Result<nvrhi::TextureHandle> cube = generator.GenerateRadianceCube(*commandList, source, FaceSize);
+			if (cube.IsError())
+			{
+				FAIL_CHECK("the radiance cube failed: {}", cube.GetError().Message);
+				return AssetHandle(0);
+			}
+			radiance = std::move(cube).GetValue();
+		}
+
+		nvrhi::TextureHandle prefiltered;
+		nvrhi::BufferHandle projection;
+		{
+			const Basalt::Result<nvrhi::BufferHandle> coefficients = generator.GenerateShCoefficients(*commandList, radiance);
+			if (coefficients.IsError())
+			{
+				FAIL_CHECK("the SH projection failed: {}", coefficients.GetError().Message);
+				return AssetHandle(0);
+			}
+			projection = std::move(coefficients).GetValue();
+		}
+		{
+			const Basalt::Result<nvrhi::TextureHandle> cube = generator.GeneratePrefilteredCube(*commandList, radiance, FaceSize);
+			if (cube.IsError())
+			{
+				FAIL_CHECK("the prefiltered cube failed: {}", cube.GetError().Message);
+				return AssetHandle(0);
+			}
+			prefiltered = std::move(cube).GetValue();
+		}
+		commandList->close();
+		device->executeCommandList(commandList);
+
+		std::array<glm::vec3, 9> coefficients{};
+		{
+			// Section 6.7.2 step 6: the result is CPU readable, so mapping it is the
+			// readback. nvrhi's map only orders the mapping against the queue the
+			// buffer was last used in, and the device submits lazily, so the list
+			// that wrote these coefficients may not have run yet; without the wait
+			// below the readback races the projection and returns whatever the
+			// allocator left behind.
+			device->waitForIdle();
+			const float* mapped = static_cast<const float*>(device->mapBuffer(projection, nvrhi::CpuAccessMode::Read));
+			if (mapped == nullptr)
+			{
+				FAIL_CHECK("the SH coefficients could not be mapped");
+				return AssetHandle(0);
+			}
+			for (uint32_t index = 0; index < 9; ++index)
+			{
+				coefficients[index] = glm::vec3(mapped[index * 4 + 0], mapped[index * 4 + 1], mapped[index * 4 + 2]);
+			}
+			device->unmapBuffer(projection);
+		}
+
+		// Both cubes are sampled and never written again, so their state is fixed for
+		// the lifetime of the device exactly like the built-in textures and the
+		// BrdfLut (section 6.2.4). Declaring it permanent is what lets the renderer's
+		// command lists bind them without declaring a prior state; the importer's GPU
+		// stage does the same when it owns the asset.
+		{
+			nvrhi::CommandListHandle states = device->createCommandList();
+			states->open();
+			const nvrhi::TextureHandle cubes[] = { radiance, prefiltered };
+			for (const nvrhi::TextureHandle& cube : cubes)
+			{
+				// The whole mip chain and all six faces, not the default set of one
+				// subresource: a sky samples every mip of the prefiltered cube.
+				const nvrhi::TextureDesc& description = cube->getDesc();
+				const nvrhi::TextureSubresourceSet entire(0, description.mipLevels, 0, description.arraySize);
+				states->beginTrackingTextureState(cube.Get(), entire, nvrhi::ResourceStates::ShaderResource);
+				states->setPermanentTextureState(cube.Get(), nvrhi::ResourceStates::ShaderResource);
+			}
+			states->close();
+			device->executeCommandList(states);
+		}
+
+		const Ref<EnvironmentMap> map = CreateRef<EnvironmentMap>();
+		map->SetSizes(FaceSize, FaceSize);
+		map->SetSH9(coefficients);
+		map->SetCubes(radiance.Get(), prefiltered.Get());
+		// The two cube handles are the asset's; keeping them alive here as well is
+		// harmless and keeps the readback above from dangling.
+		return assets.Register(map, AssetType::EnvironmentMap, "HDRIs/TestStudio_1k", AssetHandle(50));
+	}
+
 	TEST_CASE("Renderer: golden transparency")
 	{
 		// 13-Testing.md section 13.3.2: overlapping blended cubes, captured and
@@ -547,5 +699,132 @@ TEST_SUITE("Renderer")
 		Renderer::Shutdown();
 
 		context.CheckGolden(image, "Renderer_Transparency");
+	}
+
+	TEST_CASE("Renderer: golden ibl")
+	{
+		// 13-Testing.md section 13.3.2: the split-sum IBL of 06-Renderer.md
+		// section 6.5.5 and the skybox of section 6.6.6, captured and compared with
+		// Tests/Goldens/Renderer_IBL.png.
+		//
+		// The scene is deliberately made of surfaces whose IBL response differs
+		// enough that a wrong term shows: a mirror (roughness 0, so the sharpest mip
+		// and the whole specular lobe), a rough metal, a dielectric and a near-black
+		// one whose only light is the sky. They stand on a ground plane under an open
+		// sky, so the skybox of 06-Renderer.md section 6.6.6 fills the upper half of
+		// the frame and the ground the lower half: a pass that never ran, or one that
+		// drew its triangle at the wrong depth, changes most of the frame rather than
+		// a few pixels, and the ground still gives the depth test something to reject
+		// the sky against.
+		GpuTestContext context;
+		REQUIRE(context.GetDevice() != nullptr);
+
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+
+		TestAssetManager assets;
+		const Result<void> initialized = Renderer::Initialize(context.GetGraphicsDevice(), fileSystem);
+		REQUIRE(initialized.IsOk());
+
+		const Fixture fixture = BuildFixture(assets, context);
+		const AssetHandle environment = BuildEnvironmentMap(context, fileSystem, assets);
+		REQUIRE(environment != AssetHandle(0));
+
+		// Four surfaces: mirror, rough metal, dielectric, and a dark one. Their
+		// materials are registered here rather than in BuildFixture, which the
+		// materials golden walks and must not grow.
+		struct Surface
+		{
+			const char* Name;
+			glm::vec4 BaseColor;
+			float Metallic;
+			float Roughness;
+		};
+		constexpr size_t SurfaceCount = 4;
+		const Surface surfaces[SurfaceCount] = {
+			{ "Mirror",       glm::vec4(0.95f, 0.95f, 0.95f, 1.0f), 1.0f, 0.0f  },
+			{ "BrushedMetal", glm::vec4(0.85f, 0.75f, 0.55f, 1.0f), 1.0f, 0.45f },
+			{ "Dielectric",   glm::vec4(0.7f,  0.2f,  0.25f, 1.0f), 0.0f, 0.3f  },
+			{ "Dark",         glm::vec4(0.05f, 0.05f, 0.06f, 1.0f), 0.0f, 0.9f  },
+		};
+
+		std::vector<AssetHandle> materialHandles;
+		for (size_t index = 0; index < SurfaceCount; ++index)
+		{
+			const Surface& surface = surfaces[index];
+			const Ref<Material> material = CreateRef<Material>();
+			MaterialParameters parameters;
+			parameters.BaseColor = surface.BaseColor;
+			parameters.Metallic = surface.Metallic;
+			parameters.Roughness = surface.Roughness;
+			material->SetParameters(parameters);
+			materialHandles.push_back(assets.Register(
+				material, AssetType::Material, std::string("Materials/") + surface.Name, AssetHandle(static_cast<uint32_t>(130 + index))));
+		}
+
+		constexpr uint32_t width = 640;
+		constexpr uint32_t height = 360;
+		// The spheres' centres sit at the camera's eye height, so the horizon runs
+		// through them and each one occludes sky above and ground below.
+		const float rowHeight = 0.5f;
+
+		Scene scene;
+		// The sky, with a rotation that is not zero: a sky whose rotation was dropped
+		// or negated lands the studio's bright panels somewhere else, which moves
+		// every reflection in the row and the whole skybox.
+		Entity sky = scene.CreateEntity("Sky");
+		SkyLightComponent& skyLight = sky.AddComponent<SkyLightComponent>();
+		skyLight.Environment = environment;
+		skyLight.Intensity = 1.0f;
+		skyLight.Rotation = 35.0f;
+		skyLight.ShowSkybox = true;
+		skyLight.SkyboxBlur = 0.0f;
+
+		// No sun: every photon in the frame comes from the environment map, so the
+		// golden pins the IBL and nothing else. A directional light would dominate
+		// the dielectric's specular and hide a wrong diffuse irradiance.
+		const float spacing = 1.3f;
+		const float firstX = -spacing * (static_cast<float>(SurfaceCount) - 1.0f) * 0.5f;
+		for (size_t index = 0; index < SurfaceCount; ++index)
+		{
+			const float x = firstX + spacing * static_cast<float>(index);
+			AddMeshEntity(scene, std::string("Sphere") + surfaces[index].Name, fixture.Sphere, materialHandles[index],
+				glm::vec3(x, rowHeight, 0.0f), glm::vec3(1.0f));
+		}
+
+		// A ground plane whose top surface is at y = 0, so the spheres rest on it.
+		// It is deliberately not a wall filling the frame: a wall at this distance
+		// covers every pixel and the skybox would never be sampled at all.
+		const Ref<Material> groundMaterial = CreateRef<Material>();
+		MaterialParameters groundParameters;
+		groundParameters.BaseColor = glm::vec4(0.3f, 0.3f, 0.34f, 1.0f);
+		groundParameters.Roughness = 0.8f;
+		groundMaterial->SetParameters(groundParameters);
+		const AssetHandle ground = assets.Register(groundMaterial, AssetType::Material, "Materials/IblGround", AssetHandle(140));
+		AddMeshEntity(scene, "Ground", fixture.Cube, ground, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(60.0f, 1.0f, 60.0f));
+
+		AddCamera(scene, glm::vec3(0.0f, rowHeight, 5.5f), glm::vec4(0.02f, 0.02f, 0.03f, 1.0f));
+
+		SceneRendererSpecification specification;
+		specification.DebugName = "IblGolden";
+		specification.OutputWidth = width;
+		specification.OutputHeight = height;
+		SceneRenderer sceneRenderer(context.GetGraphicsDevice(), assets, specification);
+
+		const Image image = context.CaptureScene(
+			sceneRenderer,
+			[&](uint32_t)
+			{
+				RenderScene renderScene;
+				Basalt::TransformSystem::Update(scene);
+				scene.BuildRenderScene(renderScene, &assets, width, height);
+				return renderScene;
+			},
+			width, height, 60);
+
+		context.GetGraphicsDevice().WaitIdle();
+		Renderer::Shutdown();
+
+		context.CheckGolden(image, "Renderer_IBL");
 	}
 } // namespace Basalt

@@ -411,6 +411,15 @@ namespace Basalt
 			}
 		}
 
+		// The copies leave the cube in the copy-destination state, and every consumer
+		// of section 6.7 samples it: the skybox, the prefilter and the SH projection.
+		// Transitioning it here, exactly as BrdfLutGenerator does for its table, is
+		// what lets a later command list bind the cube without declaring a prior
+		// state -- and what stops the driver from sampling an image still in
+		// VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL.
+		list.setTextureState(
+			cube.Get(), nvrhi::TextureSubresourceSet(0, mipCount, 0, CubeFaceCount), nvrhi::ResourceStates::ShaderResource);
+
 		return cube;
 	}
 
@@ -682,6 +691,11 @@ namespace Basalt
 			source.arraySlice = face;
 			list.copyTexture(cube.Get(), destination, radianceCube.Get(), source);
 		}
+
+		// As in GenerateRadianceCube: the last thing this cube sees is a copy, and
+		// what reads it next is a sampler.
+		list.setTextureState(
+			cube.Get(), nvrhi::TextureSubresourceSet(0, mipCount, 0, CubeFaceCount), nvrhi::ResourceStates::ShaderResource);
 
 		return cube;
 	}

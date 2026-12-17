@@ -85,7 +85,7 @@ void ShaderInteropLayoutCS()
 	}
 	LEAF2(view.ViewRayScale)
 	LEAF(view.DebugView)
-	LEAF(view.Padding0)
+	LEAF(view.SkyboxBlur)
 
 	// ShadowConstants (2016 bytes, 504 leaves).
 	const ShadowConstants shadows = g_Shadows[0];

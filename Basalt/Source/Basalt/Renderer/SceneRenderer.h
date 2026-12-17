@@ -212,6 +212,11 @@ namespace Basalt
 		// Returns the drawIndexed count it recorded.
 		[[nodiscard]] uint32_t RenderForwardOpaque(nvrhi::ICommandList* commandList, const RenderScene& scene);
 
+		// Pass 6 (section 6.6.6): the skybox over the pixels the prepass left at
+		// the far plane. Runs only when the scene has an environment map and asks
+		// to show it. Returns true when it recorded the draw.
+		bool RenderSkybox(nvrhi::ICommandList* commandList, const RenderScene& scene);
+
 		// Pass 7 (section 6.6.7): the Blend items, one draw each and back to front,
 		// into SceneColor. Returns the drawIndexed count it recorded.
 		[[nodiscard]] uint32_t RenderForwardTransparent(nvrhi::ICommandList* commandList);
@@ -232,6 +237,11 @@ namespace Basalt
 		// include.
 		[[nodiscard]] nvrhi::GraphicsPipelineHandle GetPostPipeline(
 			std::string_view file, std::string_view entry, std::string_view defineName, int32_t defineValue);
+
+		// Pass 6's pipeline (section 6.6.6): the shared fullscreen triangle, whose
+		// NDC z = 0 is the reversed-Z far plane, into SceneColor, depth-tested
+		// against Depth without writing it.
+		[[nodiscard]] nvrhi::GraphicsPipelineHandle GetSkyboxPipeline();
 
 		// The set-1 binding of one post pass, created every frame.
 		[[nodiscard]] nvrhi::BindingSetHandle RecordPostInput(nvrhi::ITexture* source);
@@ -268,7 +278,9 @@ namespace Basalt
 		[[nodiscard]] nvrhi::GraphicsPipelineHandle GetDepthPrepassPipeline(uint32_t alphaMode, bool doubleSided, bool mirrored);
 
 		// The set 0 of this frame: the view constants, the instance buffer and
-		// the section 6.3.6 substitutes for everything else.
+		// the section 6.3.6 substitutes for everything else. The sky slots bind
+		// the frame's environment map when there is one, which FillViewConstants
+		// remembers because this runs after it and takes no scene.
 		void BuildViewBindingSet();
 
 		// Normals + Depth, at the internal resolution. Cached, because a resize
@@ -316,6 +328,10 @@ namespace Basalt
 
 		GraphicsDevice* m_Device = nullptr;
 		AssetManagerBase* m_Assets = nullptr;
+		// Section 6.6.6: the environment map of the frame being recorded, kept for
+		// BuildViewBindingSet, which binds its two cube maps at t7 and t10 and takes
+		// no scene. Null when the scene has no sky.
+		const class EnvironmentMap* m_FrameEnvironmentMap = nullptr;
 		// One command list per renderer, reused (section 6.14.3).
 		nvrhi::CommandListHandle m_CommandList;
 		// Section 6.3.1: the handle owns the framebuffer, so the renderer holds a

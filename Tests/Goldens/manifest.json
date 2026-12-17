@@ -6,6 +6,12 @@
   "Renderer": "llvmpipe (LLVM 15.0.6, 256 bits)",
   "Goldens": [
     {
+      "Name": "Renderer_IBL",
+      "Width": 640,
+      "Height": 360,
+      "Frame": 60
+    },
+    {
       "Name": "Renderer_Materials",
       "Width": 640,
       "Height": 360,

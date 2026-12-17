@@ -121,6 +121,16 @@ float3 CubeTexelToDirection(uint face, float2 uv)
 	return normalize(CubeFaceForward[face] + (2.0 * uv.x - 1.0) * CubeFaceRight[face] + (1.0 - 2.0 * uv.y) * CubeFaceUp[face]);
 }
 
+// Section 6.5.5 step 1: the sky's rotation about +Y, which the renderer fills
+// into SkyRotationCos and SkyRotationSin from SkyLight.Rotation. Every sky
+// lookup goes through it, the SH irradiance and the prefiltered cube alike, so
+// the two agree on which way the sun is.
+float3 RotateY(float3 direction, float cosAngle, float sinAngle)
+{
+	return float3(cosAngle * direction.x - sinAngle * direction.z, direction.y,
+		sinAngle * direction.x + cosAngle * direction.z);
+}
+
 // The inverse of section 6.7.2's equirectangular convention: the centre of the
 // image (0.5, 0.5) is world -Z and v = 0 is straight up, so
 // u = 0.5 + atan2(d.x, -d.z) / (2 pi) and v = acos(clamp(d.y, -1, 1)) / pi.

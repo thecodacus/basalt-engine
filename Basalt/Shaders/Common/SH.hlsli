@@ -40,6 +40,26 @@ void ShBasisL2(float3 direction, out float coefficients[9])
 	coefficients[8] = kShY22 * (x * x - y * y); // (2, 2)
 }
 
+// Section 6.5.5 step 3: the ambient irradiance a direction receives from the
+// L2 projection of the sky. The coefficients are the ones ShProjectCS wrote,
+// already divided by pi and windowed (section 6.7.4), so the sum is the
+// irradiance and not the radiance. The result is clamped at 0: nine harmonics
+// ring, and a negative irradiance would subtract light.
+//
+// Needs ShBasisL2 above, and `direction` must be unit length.
+float3 ShIrradiance(float4 coefficients[9], float3 direction)
+{
+	float basis[9];
+	ShBasisL2(direction, basis);
+
+	float3 sum = float3(0.0, 0.0, 0.0);
+	[unroll] for (uint index = 0u; index < 9u; ++index)
+	{
+		sum += coefficients[index].rgb * basis[index];
+	}
+	return max(sum, 0.0f);
+}
+
 // Section 6.7.4's cosine lobe A_l per degree l = 0, 1, 2 (Ramamoorthi &
 // Hanrahan 2001) and its Hanning window h_l = (1 + cos(pi l / 4)) / 2 per
 // degree (Sloan 2008). ShReduceCS multiplies both into every coefficient, which
