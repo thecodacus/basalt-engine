@@ -47,6 +47,10 @@ namespace Basalt::Math
 		NegativeZ = 5,
 	};
 
+	// How many faces a cube has, for the array sizes and the byte counts that go
+	// with one.
+	inline constexpr uint32_t CubeFaceCount = static_cast<uint32_t>(CubeFace::NegativeZ) + 1u;
+
 	// One face's axes in world space. Forward points outward from the centre of
 	// the cube; Right and Up are the directions of increasing u and of
 	// decreasing v across the face's texels. All three are unit length and

@@ -143,4 +143,78 @@ namespace Basalt
 		font.SetAtlas(created.GetValue().Get());
 		return {};
 	}
+
+	Result<nvrhi::TextureHandle> TextureGpu::CreateCubeRgba16(
+		GraphicsDevice& device, uint32_t faceSize, uint32_t mipCount, const std::vector<uint8_t>& bytes, const std::string& debugName)
+	{
+		if (faceSize == 0u || (faceSize & (faceSize - 1u)) != 0u)
+		{
+			return MakeError(ErrorCode::ValidationFailed, "a cube face size of {} is not a power of two", faceSize);
+		}
+		if (mipCount == 0u)
+		{
+			return MakeError(ErrorCode::ValidationFailed, "a cube needs at least one mip");
+		}
+
+		// The byte count section 4.6.2 implies, computed before anything is read so
+		// that a truncated blob is refused rather than copied.
+		size_t expected = 0;
+		for (uint32_t level = 0; level < mipCount; ++level)
+		{
+			const size_t side = static_cast<size_t>(faceSize >> level);
+			expected += static_cast<size_t>(Math::CubeFaceCount) * side * side * 8u;
+		}
+		if (bytes.size() != expected)
+		{
+			return MakeError(ErrorCode::ValidationFailed, "cube {} holds {} bytes, expected {} for {}x{} with {} mips", debugName,
+				bytes.size(), expected, faceSize, faceSize, mipCount);
+		}
+
+		nvrhi::TextureDesc description;
+		description.width = faceSize;
+		description.height = faceSize;
+		description.mipLevels = mipCount;
+		description.format = nvrhi::Format::RGBA16_FLOAT;
+		description.dimension = nvrhi::TextureDimension::TextureCube;
+		description.arraySize = Math::CubeFaceCount;
+		description.debugName = debugName;
+		// The whole chain is written below and nothing samples it before that, so
+		// the descriptor carries no initial state; Create's comment above explains
+		// why Common is what gets tracked first.
+		nvrhi::TextureHandle texture = device.GetDevice()->createTexture(description);
+		if (!texture)
+		{
+			return MakeError(ErrorCode::DeviceError, "the GPU refused the cube {}", debugName);
+		}
+
+		nvrhi::ICommandList* commandList = device.GetUploadCommandList();
+		if (!commandList)
+		{
+			return MakeError(ErrorCode::DeviceError, "no upload command list for {}", debugName);
+		}
+		commandList->beginTrackingTextureState(
+			texture.Get(), nvrhi::TextureSubresourceSet(0, mipCount, 0, Math::CubeFaceCount), nvrhi::ResourceStates::Common);
+
+		size_t offset = 0;
+		for (uint32_t level = 0; level < mipCount; ++level)
+		{
+			const size_t side = static_cast<size_t>(faceSize >> level);
+			const size_t rowPitch = side * 8u;
+			for (size_t face = 0; face < Math::CubeFaceCount; ++face)
+			{
+				commandList->writeTexture(texture.Get(), static_cast<uint32_t>(face), level, bytes.data() + offset, rowPitch);
+				offset += side * side * 8u;
+			}
+		}
+		// The whole chain is now written, so the cube leaves this command list the way
+		// every other IBL cube does: in ShaderResource (IblGenerator.cpp sets the same
+		// state for the cubes it produces). Without it a later command list that wants
+		// to read the cube back finds no declared state and reports an unknown prior
+		// state rather than transitioning it, and the skybox would otherwise be able to
+		// sample an image still in the transfer layout.
+		commandList->setTextureState(
+			texture.Get(), nvrhi::TextureSubresourceSet(0, mipCount, 0, Math::CubeFaceCount), nvrhi::ResourceStates::ShaderResource);
+		device.SubmitUploadCommandList();
+		return texture;
+	}
 } // namespace Basalt

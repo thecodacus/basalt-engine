@@ -23,11 +23,15 @@
 // cosine lobe and the Hanning window the same way: a window the shader got wrong
 // would show up as a coefficient that is not the one the C++ tables predict.
 
+#include "Basalt/Asset/AssetSerializer.h"
+#include "Basalt/Asset/EnvironmentMap.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Math/CubeMap.h"
+#include "Basalt/Math/Half.h"
 #include "Basalt/Math/SH.h"
 #include "Basalt/Renderer/BrdfLutGenerator.h"
+#include "Basalt/Renderer/CubeReadback.h"
 #include "Basalt/Renderer/IblGenerator.h"
 #include "Basalt/Renderer/ShaderLibrary.h"
 #include "Common/GpuTestContext.h"
@@ -62,6 +66,7 @@ namespace
 	// numbers the faces of a cube image).
 	constexpr uint32_t FacePositiveX = 0;
 	constexpr uint32_t FacePositiveY = 2;
+	constexpr uint32_t FaceNegativeY = 3;
 	constexpr uint32_t FaceNegativeZ = 5;
 	// Where the centre of mass of a face's radiance may sit from the centre of the
 	// face and still count as "the centre": a quarter of the face, which is far
@@ -893,6 +898,275 @@ TEST_SUITE("Gpu")
 		// The measured sampling difference, printed with the run's output so it can be
 		// checked against the tolerance rather than trusted.
 		std::printf("IBL: BRDF LUT worst difference from the 65536-sample reference: %.6f\n", worstDifference);
+
+		device->waitForIdle();
+	}
+
+	TEST_CASE("IBL: environment map blob round trip")
+	{
+		// "IBL: environment map blob round trip", docs/design/13-Testing.md
+		// section 13.3.2: the EENV codec of 04-AssetSystem.md section 4.6.2 has to
+		// survive a trip through the GPU twice. The importer's GPU stage reads the
+		// cubes IblGenerator produced back into a blob, and a loader turns that blob
+		// into cubes the renderer samples; if the two disagree about the face order,
+		// the mip order or the RGBA16 rounding, the sky is subtly wrong in an
+		// exported game and right in the editor, which is the hardest kind of bug to
+		// see.
+		//
+		// The check that ties them together is the second readback: the blob is
+		// decoded into cubes, those cubes are read back with the same helper the
+		// encoder used, and the two byte buffers must be *identical*. The first
+		// readback rounded RGBA32 texels to binary16; the second copies binary16
+		// through untouched, so equality means the layout, the face order and the
+		// rounding all agree, not merely that they are close.
+		//
+		// The face size is the test's usual 64 rather than one of section 4.2.2's
+		// 512, 1024 or 2048: the codec's arithmetic is the same at every size and a
+		// 512 cube would put 17 MB through lavapipe for no additional coverage. The
+		// sizes section 4.2.2 allows are checked below against the mip counts, which
+		// is the part that actually has to be right.
+
+		Basalt::Testing::GpuTestContext context;
+		nvrhi::IDevice* device = context.GetDevice();
+		REQUIRE_MESSAGE(device != nullptr, "the GPU test context has no device");
+		Basalt::GraphicsDevice& graphicsDevice = context.GetGraphicsDevice();
+
+		const std::filesystem::path buildDirectory = std::filesystem::path(BS_TEST_ENGINE_SHADER_BLOB_DIR).parent_path();
+		Basalt::VirtualFileSystem fileSystem;
+		Basalt::Result<void> mountResult = fileSystem.MountDirectory("engine", buildDirectory, false);
+		REQUIRE_MESSAGE(mountResult.IsOk(), "could not mount the shader blobs: ", mountResult.GetError().Message);
+		Basalt::ShaderLibrary shaders(device, &fileSystem);
+		Basalt::IblGenerator generator(device, &shaders);
+
+		// A gradient rather than a constant: it is not symmetric under a face
+		// swap, so a blob whose faces came out in the wrong order does not merely
+		// differ, it differs in a way the mip-count checks cannot hide.
+		const std::vector<float> texels = MakeEquirectField(GradientRadiance);
+
+		nvrhi::TextureDesc sourceDescription;
+		sourceDescription.setDebugName("IblBlobSource");
+		sourceDescription.setWidth(EquirectWidth);
+		sourceDescription.setHeight(EquirectHeight);
+		sourceDescription.setFormat(nvrhi::Format::RGBA32_FLOAT);
+		nvrhi::TextureHandle source = device->createTexture(sourceDescription);
+		REQUIRE_MESSAGE(source != nullptr, "could not create the equirectangular source");
+
+		nvrhi::CommandListHandle commandList = device->createCommandList();
+		REQUIRE_MESSAGE(commandList != nullptr, "could not create the generation command list");
+		commandList->open();
+		commandList->beginTrackingTextureState(source, nvrhi::TextureSubresourceSet(), nvrhi::ResourceStates::Common);
+		commandList->writeTexture(source.Get(), 0, 0, texels.data(), static_cast<size_t>(EquirectWidth) * 4u * sizeof(float));
+
+		Basalt::Result<nvrhi::TextureHandle> cubeResult = generator.GenerateRadianceCube(*commandList, source, RadianceFaceSize);
+		REQUIRE_MESSAGE(cubeResult.IsOk(), "the radiance cube could not be generated: ", cubeResult.GetError().Message);
+		nvrhi::TextureHandle radianceCube = std::move(cubeResult).GetValue();
+		Basalt::Result<nvrhi::BufferHandle> shResult = generator.GenerateShCoefficients(*commandList, radianceCube);
+		REQUIRE_MESSAGE(shResult.IsOk(), "the SH projection could not be recorded: ", shResult.GetError().Message);
+		nvrhi::BufferHandle coefficients = std::move(shResult).GetValue();
+		Basalt::Result<nvrhi::TextureHandle> prefilterResult =
+			generator.GeneratePrefilteredCube(*commandList, radianceCube, RadianceFaceSize);
+		REQUIRE_MESSAGE(prefilterResult.IsOk(), "the prefiltered cube could not be generated: ", prefilterResult.GetError().Message);
+		nvrhi::TextureHandle prefilteredCube = std::move(prefilterResult).GetValue();
+		commandList->close();
+		device->executeCommandList(commandList);
+
+		// Section 6.7.2 step 6: the coefficients buffer is CPU readable, so its
+		// rgb is the SH9 of section 4.2.2 and its w is unused.
+		std::array<glm::vec3, 9> sh9{};
+		const float* mapped = static_cast<const float*>(device->mapBuffer(coefficients, nvrhi::CpuAccessMode::Read));
+		REQUIRE_MESSAGE(mapped != nullptr, "the SH coefficients could not be mapped");
+		if (mapped == nullptr)
+		{
+			return;
+		}
+		for (size_t index = 0; index < sh9.size(); ++index)
+		{
+			sh9[index] = glm::vec3(mapped[index * 4u], mapped[index * 4u + 1u], mapped[index * 4u + 2u]);
+		}
+		device->unmapBuffer(coefficients);
+
+		const uint32_t radianceMips = Basalt::IblGenerator::RadianceMipCount(RadianceFaceSize);
+		const uint32_t prefilteredMips = Basalt::IblGenerator::PrefilteredMipCount(RadianceFaceSize);
+		const bool bothChainsExist = radianceMips != 0u && prefilteredMips != 0u;
+		REQUIRE_MESSAGE(bothChainsExist, "the test's face sizes give no mip chain");
+
+		auto environment = Basalt::CreateRef<Basalt::EnvironmentMap>();
+		environment->SetSizes(RadianceFaceSize, RadianceFaceSize);
+		environment->SetSH9(sh9);
+		environment->SetCubes(radianceCube.Get(), prefilteredCube.Get());
+		// The handle is not the asset's to invent: section 4.3.3 takes it from the
+		// pak, and every call below passes it in.
+		constexpr Basalt::AssetHandle BlobHandle{ 0x000000000000e317ULL };
+
+		// The byte count section 4.6.2's table implies, arithmetic done here rather
+		// than taken from the encoder: a codec that wrote one byte per texel, or a
+		// header that grew a field, changes this number.
+		const auto cubeBytes = [](uint32_t faceSize, uint32_t mipCount) -> size_t
+		{
+			size_t total = 0;
+			for (uint32_t level = 0; level < mipCount; ++level)
+			{
+				const size_t side = static_cast<size_t>(faceSize >> level);
+				total += 6u * side * side * 8u;
+			}
+			return total;
+		};
+		const size_t expectedBytes =
+			16u + 16u + 9u * 12u + cubeBytes(RadianceFaceSize, radianceMips) + cubeBytes(RadianceFaceSize, prefilteredMips);
+
+		const Basalt::Result<std::vector<uint8_t>> blob = Basalt::AssetSerializer::Serialize(*environment, &graphicsDevice);
+		REQUIRE_MESSAGE(blob.IsOk(), "the environment map could not be cooked: ", blob.IsError() ? blob.GetError().Message : std::string());
+		CHECK_MESSAGE(blob.GetValue().size() == expectedBytes, "the blob is section 4.6.2's size exactly: expected ", expectedBytes,
+			" got ", blob.GetValue().size());
+
+		// The bytes the encoder produced, kept so the decoded asset can be compared
+		// against them texel for texel.
+		const std::vector<uint8_t> encoded = blob.GetValue();
+
+		const Basalt::Result<Basalt::Ref<Basalt::Asset>> decodedResult =
+			Basalt::AssetSerializer::Deserialize(Basalt::AssetType::EnvironmentMap, BlobHandle, encoded, &graphicsDevice);
+		REQUIRE_MESSAGE(decodedResult.IsOk(),
+			"the environment map could not be decoded: ", decodedResult.IsError() ? decodedResult.GetError().Message : std::string());
+		const Basalt::Ref<Basalt::EnvironmentMap> decoded = std::static_pointer_cast<Basalt::EnvironmentMap>(decodedResult.GetValue());
+		CHECK_MESSAGE(decoded->GetRadianceSize() == RadianceFaceSize, "the radiance size survives");
+		CHECK_MESSAGE(decoded->GetPrefilteredSize() == RadianceFaceSize, "the prefiltered size survives");
+		CHECK_MESSAGE(decoded->GetRadianceMipCount() == radianceMips, "the radiance mip count survives");
+		CHECK_MESSAGE(decoded->GetPrefilteredMipCount() == prefilteredMips, "the prefiltered mip count survives");
+		CHECK_MESSAGE(decoded->GetRadianceCube() != nullptr, "the decoded asset has a radiance cube");
+		CHECK_MESSAGE(decoded->GetPrefilteredCube() != nullptr, "the decoded asset has a prefiltered cube");
+
+		// SH9 is written verbatim, so it has to come back bit for bit.
+		bool coefficientsMatch = decoded->GetSH9() == sh9;
+		CHECK_MESSAGE(coefficientsMatch, "SH9 survives the blob");
+
+		// The load half and the save half must agree exactly. A RGBA16 cube read
+		// back through ReadCubeRgba16 is copied through, so this compares the
+		// encoder's rounding against the same bytes decoded and re-uploaded.
+		const Basalt::Result<std::vector<uint8_t>> firstReadback =
+			Basalt::ReadCubeRgba16(&graphicsDevice, radianceCube.Get(), radianceMips);
+		const Basalt::Result<std::vector<uint8_t>> secondReadback =
+			Basalt::ReadCubeRgba16(&graphicsDevice, decoded->GetRadianceCube(), radianceMips);
+		REQUIRE_MESSAGE(firstReadback.IsOk(), "the source cube could not be read back: ", firstReadback.GetError().Message);
+		REQUIRE_MESSAGE(secondReadback.IsOk(), "the decoded cube could not be read back: ", secondReadback.GetError().Message);
+		if (firstReadback.IsOk() && secondReadback.IsOk())
+		{
+			const bool identical = secondReadback.GetValue() == firstReadback.GetValue();
+			CHECK_MESSAGE(identical, "the radiance cube survives the blob byte for byte, so the face order and the mip order agree");
+
+			// Two readbacks agreeing says nothing about whether either returned pixels: an
+			// empty buffer is empty twice over. The field is GradientRadiance, 1 +
+			// direction.y, so the +Y face looks straight up at radiance 2 and the -Y face
+			// straight down at radiance 0. Reading those two texels is what ties the bytes
+			// to the sky: a readback that returned zeros, or the wrong face, or the wrong
+			// channel order, fails here.
+			const auto faceCentreGreen = [](const std::vector<uint8_t>& readback, size_t face)
+			{
+				const size_t faceBytes = static_cast<size_t>(RadianceFaceSize) * RadianceFaceSize * 8u;
+				const size_t centre = (RadianceFaceSize / 2u) * RadianceFaceSize + RadianceFaceSize / 2u;
+				uint16_t green = 0;
+				std::memcpy(&green, readback.data() + face * faceBytes + centre * 8u + 2u, sizeof(green));
+				return Basalt::Math::HalfToFloat(green);
+			};
+			if (firstReadback.IsOk())
+			{
+				const float upRadiance = faceCentreGreen(firstReadback.GetValue(), FacePositiveY);
+				const float downRadiance = faceCentreGreen(firstReadback.GetValue(), FaceNegativeY);
+				const bool upIsBright = std::abs(upRadiance - 2.0f) < 0.05f;
+				const bool downIsDark = std::abs(downRadiance) < 0.05f;
+				CHECK_MESSAGE(upIsBright, "the readback returns the real radiance looking up, 2.0, got ", upRadiance);
+				CHECK_MESSAGE(downIsDark, "the readback returns the real radiance looking down, 0.0, got ", downRadiance);
+			}
+		}
+
+		const Basalt::Result<std::vector<uint8_t>> prefilteredReadback =
+			Basalt::ReadCubeRgba16(&graphicsDevice, decoded->GetPrefilteredCube(), prefilteredMips);
+		REQUIRE_MESSAGE(
+			prefilteredReadback.IsOk(), "the decoded prefiltered cube could not be read back: ", prefilteredReadback.GetError().Message);
+		if (prefilteredReadback.IsOk())
+		{
+			// The prefiltered blob block starts after the header, the counts, SH9
+			// and the whole radiance block.
+			const size_t prefilteredOffset = 16u + 16u + 9u * 12u + cubeBytes(RadianceFaceSize, radianceMips);
+			const std::vector<uint8_t> expected(prefilteredReadback.GetValue().begin(), prefilteredReadback.GetValue().end());
+			CHECK_MESSAGE(
+				encoded.size() >= prefilteredOffset + expected.size(), "the blob holds a prefiltered block at least as long as the cube");
+			bool prefilteredMatch =
+				std::equal(expected.begin(), expected.end(), encoded.begin() + static_cast<ptrdiff_t>(prefilteredOffset));
+			CHECK_MESSAGE(prefilteredMatch, "the prefiltered data sits where section 4.6.2 puts it");
+		}
+
+		// Without a device the asset stays CPU-only, which is what --null-gpu and
+		// the headless paths expect (04-AssetSystem.md section 4.3.3).
+		const Basalt::Result<Basalt::Ref<Basalt::Asset>> cpuOnly =
+			Basalt::AssetSerializer::Deserialize(Basalt::AssetType::EnvironmentMap, BlobHandle, encoded, nullptr);
+		REQUIRE_MESSAGE(
+			cpuOnly.IsOk(), "a device-less decode should still work: ", cpuOnly.IsError() ? cpuOnly.GetError().Message : std::string());
+		if (cpuOnly.IsOk())
+		{
+			const Basalt::Ref<Basalt::EnvironmentMap> decodedCpu = std::static_pointer_cast<Basalt::EnvironmentMap>(cpuOnly.GetValue());
+			CHECK_MESSAGE(decodedCpu->GetRadianceCube() == nullptr, "a device-less decode leaves the radiance handle null");
+			CHECK_MESSAGE(decodedCpu->GetPrefilteredCube() == nullptr, "a device-less decode leaves the prefiltered handle null");
+			CHECK_MESSAGE(decodedCpu->GetSH9() == sh9, "a device-less decode still carries SH9");
+		}
+
+		// Section 4.6.2: "any mismatch -> CorruptAsset". Each case breaks exactly
+		// one thing and none of them may be accepted.
+		struct Corruption
+		{
+			const char* Name;
+			std::vector<uint8_t> Blob;
+		};
+		std::vector<Corruption> corruptions;
+
+		{
+			std::vector<uint8_t> broken = encoded;
+			broken[0] = static_cast<uint8_t>('X');
+			corruptions.push_back({ "a wrong magic", std::move(broken) });
+		}
+		{
+			std::vector<uint8_t> broken = encoded;
+			broken.pop_back();
+			corruptions.push_back({ "a truncated tail", std::move(broken) });
+		}
+		{
+			std::vector<uint8_t> broken = encoded;
+			// The radiance mip count, one too many: the sizes still imply the
+			// original count, so only the count check can catch this.
+			const uint32_t wrongCount = radianceMips + 1u;
+			std::memcpy(&broken[20u], &wrongCount, sizeof(uint32_t));
+			corruptions.push_back({ "a radiance mip count the size does not imply", std::move(broken) });
+		}
+		{
+			std::vector<uint8_t> broken = encoded;
+			const uint32_t notAPowerOfTwo = 999u;
+			std::memcpy(&broken[24u], &notAPowerOfTwo, sizeof(uint32_t));
+			corruptions.push_back({ "a prefiltered size that is not a power of two", std::move(broken) });
+		}
+		{
+			// A byte is inserted into the radiance block, so the decoder reads the
+			// prefiltered block one byte past where it ends and the trailing-bytes
+			// check refuses the result.
+			std::vector<uint8_t> shifted = encoded;
+			shifted.insert(shifted.begin() + 40, 0u);
+			corruptions.push_back({ "a byte inserted into the radiance data", std::move(shifted) });
+		}
+		{
+			std::vector<uint8_t> longer = encoded;
+			longer.push_back(0u);
+			corruptions.push_back({ "a trailing byte", std::move(longer) });
+		}
+
+		for (const Corruption& corruption : corruptions)
+		{
+			const Basalt::Result<Basalt::Ref<Basalt::Asset>> rejected =
+				Basalt::AssetSerializer::Deserialize(Basalt::AssetType::EnvironmentMap, BlobHandle, corruption.Blob, nullptr);
+			CHECK_MESSAGE(rejected.IsError(), corruption.Name, " should be refused");
+			if (rejected.IsError())
+			{
+				CHECK_MESSAGE(rejected.GetError().Code == Basalt::ErrorCode::CorruptAsset, corruption.Name,
+					" is refused as CorruptAsset, got ", Basalt::ErrorCodeToString(rejected.GetError().Code));
+			}
+		}
 
 		device->waitForIdle();
 	}

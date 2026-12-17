@@ -1,6 +1,7 @@
 #include "Basalt/Renderer/IblGenerator.h"
 
 #include "Basalt/Core/Log.h"
+#include "Basalt/Math/CubeMap.h"
 #include "Basalt/Renderer/ShaderInterop.h"
 #include "Basalt/Renderer/ShaderLibrary.h"
 
@@ -16,8 +17,11 @@ namespace Basalt
 	namespace
 	{
 		// The intermediate of 06-Renderer.md section 6.7.2 step 2: six layers, one
-		// per cube face, in the face order of 04-AssetSystem.md section 4.6.2.
-		constexpr uint32_t CubeFaceCount = 6;
+		// per cube face, in the face order of 04-AssetSystem.md section 4.6.2. The one
+		// definition of how many faces a cube has is Math/CubeMap.h -- the EENV readback
+		// addresses the same layers through it, and two literals for one fact is how the
+		// prefiltered mip count below drifted from every consumer of it.
+		constexpr uint32_t CubeFaceCount = Math::CubeFaceCount;
 		// EquirectToCubeCS and CubeDownsampleCS both run 8 x 8 x 1.
 		constexpr uint32_t ThreadGroupSize = 8;
 		// One mip's worth of IblConstants. Section 6.7.3 fixes the buffer at

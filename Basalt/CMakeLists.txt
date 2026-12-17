@@ -46,6 +46,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Platform/PlatformUtils.cpp
 	Source/Basalt/Reflection/ComponentRegistry.cpp
 	Source/Basalt/Reflection/FieldDescriptor.cpp
+	Source/Basalt/Renderer/CubeReadback.cpp
 	Source/Basalt/Renderer/FrustumCuller.cpp
 	Source/Basalt/Renderer/FrameResources.cpp
 	Source/Basalt/Renderer/GraphicsDevice.cpp

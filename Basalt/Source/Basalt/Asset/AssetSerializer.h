@@ -48,10 +48,14 @@ namespace Basalt
 	class AssetSerializer
 	{
 	public:
-		// One blob for `asset`, ready for PakWriter. EnvironmentMap needs GPU
-		// pixels this build cannot read back yet, so it reports
-		// UnsupportedFormat until its importer exists (NOTE (M6.6)).
-		[[nodiscard]] static Result<std::vector<uint8_t>> Serialize(const Asset& asset);
+		// One blob for `asset`, ready for PakWriter.
+		//
+		// `device` is only used by EnvironmentMap, whose two cubes exist nowhere on
+		// the CPU (04-AssetSystem.md section 4.2.2 gives it no pixel field): its
+		// codec reads them back through Renderer/CubeReadback.h. Every other type is
+		// pure CPU data and ignores it. Serialising an EnvironmentMap without one is
+		// InvalidState rather than a silent empty blob.
+		[[nodiscard]] static Result<std::vector<uint8_t>> Serialize(const Asset& asset, GraphicsDevice* device = nullptr);
 
 		// Reads one blob into a fresh asset of `type`. The handle comes from
 		// the pak, never from the blob: a blob is content, not identity.

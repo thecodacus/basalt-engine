@@ -38,6 +38,8 @@ namespace Basalt
 
 		// Exactly log2(R) + 1 and log2(P) - 2 (section 4.2.2), so the renderer
 		// can index the mip chain without asking.
+		[[nodiscard]] uint32_t GetRadianceSize() const { return m_RadianceSize; }
+		[[nodiscard]] uint32_t GetPrefilteredSize() const { return m_PrefilteredSize; }
 		[[nodiscard]] uint32_t GetRadianceMipCount() const { return m_RadianceSize > 0 ? Log2(m_RadianceSize) + 1 : 0; }
 		[[nodiscard]] uint32_t GetPrefilteredMipCount() const { return m_PrefilteredSize > 0 ? Log2(m_PrefilteredSize) - 2 : 0; }
 		[[nodiscard]] const std::array<glm::vec3, 9>& GetSH9() const { return m_SH9; }
@@ -46,6 +48,9 @@ namespace Basalt
 
 		// NOTE (M4.6): the sizes are set by the environment-map importer, which
 		// also fills SH9 and the two cube maps through the renderer's IBL pass.
+		// The EENV codec of 04-AssetSystem.md section 4.6.2 reads them back
+		// through GetRadianceSize and GetPrefilteredSize, which is why the two
+		// accessors exist even though section 4.2.2 lists no getter for them.
 		void SetSizes(uint32_t radianceSize, uint32_t prefilteredSize)
 		{
 			m_RadianceSize = radianceSize;

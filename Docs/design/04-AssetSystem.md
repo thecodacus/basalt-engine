@@ -174,13 +174,15 @@ Every class below derives from `Asset`, returns its own `AssetType` from `GetAss
 
 | Field | Type | Getter | Meaning |
 |---|---|---|---|
-| `RadianceSize` (R) | `uint32_t` | no | 512, 1024 or 2048 |
-| `PrefilteredSize` (P) | `uint32_t` | no | 128, 256 or 512 |
+| `RadianceSize` (R) | `uint32_t` | **yes**, see below | 512, 1024 or 2048 |
+| `PrefilteredSize` (P) | `uint32_t` | **yes**, see below | 128, 256 or 512 |
 | `RadianceMipCount` | `uint32_t` | yes | **exactly** `log2(R) + 1` (down to 1×1): 10, 11 or 12 |
 | `PrefilteredMipCount` | `uint32_t` | yes | **exactly** `log2(P) − 2` (smallest mip 8×8): 5, 6 or 7. Mip `i` has roughness `i / (PrefilteredMipCount − 1)` ([06-Renderer.md §6.7](06-Renderer.md)). |
 | `SH9` | 9 × `vec3` | yes | irradiance spherical harmonics, order in §4.6.2 |
 | `RadianceCube` | NVRHI texture handle | `GetRadianceCube() → nvrhi::ITexture*` | `RGBA16_FLOAT` cube, `RadianceMipCount` mips |
 | `PrefilteredCube` | NVRHI texture handle | `GetPrefilteredCube() → nvrhi::ITexture*` | `RGBA16_FLOAT` cube, `PrefilteredMipCount` mips |
+
+`GetRadianceSize()` and `GetPrefilteredSize()` exist even though the mip counts above are derivable from them, because the `EENV` codec (§4.6.2) writes both sizes and needs them, and because a caller that wants the sizes should not have to invert `log2(R) + 1`.
 
 #### `Mesh` (`Mesh.h`)
 
@@ -805,6 +807,11 @@ All blobs are little-endian, with no implicit padding (`BinaryStreamWriter` writ
 | Prefiltered data | same order, prefiltered sizes |
 
 The importer writes these counts exactly, and the renderer relies on them ([06-Renderer.md §6.7](06-Renderer.md)). The loader checks both counts and that the data size matches; any mismatch → `CorruptAsset`.
+
+Two implementation decisions the format forces:
+
+- **The RGBA32 → RGBA16 conversion happens on the CPU, at read-back.** `IblGenerator` emits `RGBA32_FLOAT` cubes because a typed UAV cannot write `RGBA16_FLOAT` ([06-Renderer.md §6.3.9](06-Renderer.md)), while this blob and the asset's cubes are `RGBA16_FLOAT`. Both are normative, so the conversion has to happen somewhere, and a GPU conversion would make the blob's bit patterns depend on the driver — fatal for a blob cached on one machine (§4.5) and loaded on another. `Renderer/CubeReadback.h` therefore converts float32 to binary16 itself, and the load half writes the halves straight into an `RGBA16_FLOAT` cube with no conversion at all.
+- **`AssetSerializer::Serialize` takes an optional trailing `GraphicsDevice*`, defaulting to `nullptr`.** It is the only way for the encoder to read the two cubes back, and every other asset's serialisation stays untouched by the default. Serialising an `EnvironmentMap` without a device is `InvalidState`, not a silently empty blob.
 
 **`EMSH` — Mesh:**
 

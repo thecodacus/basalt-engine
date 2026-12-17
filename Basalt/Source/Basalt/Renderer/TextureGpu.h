@@ -12,11 +12,14 @@
 
 #include "Basalt/Asset/Texture2D.h"
 #include "Basalt/Core/Result.h"
+#include "Basalt/Math/CubeMap.h"
 #include "Basalt/Renderer/UploadContext.h"
 
 #include <nvrhi/nvrhi.h>
 
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace Basalt
 {
@@ -47,5 +50,20 @@ namespace Basalt
 
 		// The same for a font's R8_UNORM signed-distance atlas.
 		static Result<void> Upload(GraphicsDevice& device, Font& font);
+
+		// Creates an RGBA16_FLOAT cube of six faces and writes `bytes` into it, in
+		// the layout of the EENV blob's radiance and prefiltered data
+		// (04-AssetSystem.md section 4.6.2): for each mip from 0 to `mipCount` - 1,
+		// for each face in Math::CubeFace order -- which is the order Vulkan numbers
+		// cube layers -- `side` squared times 8 bytes, where `side` is the mip's face
+		// size, `faceSize >> mip`. Rows are tightly packed.
+		//
+		// This is the load half of Renderer/CubeReadback.h, so a cube that was read
+		// back and a cube that was just generated come back from the two identical.
+		// Fails with ValidationFailed for a size, a mip count or a byte count that
+		// contradicts `faceSize` and `mipCount`, and with DeviceError when the GPU
+		// refuses the image.
+		[[nodiscard]] static Result<nvrhi::TextureHandle> CreateCubeRgba16(
+			GraphicsDevice& device, uint32_t faceSize, uint32_t mipCount, const std::vector<uint8_t>& bytes, const std::string& debugName);
 	};
 } // namespace Basalt

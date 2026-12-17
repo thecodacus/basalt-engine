@@ -1,6 +1,7 @@
 #include "Basalt/Asset/AssetSerializer.h"
 
 #include "Basalt/Asset/AudioClip.h"
+#include "Basalt/Asset/EnvironmentMap.h"
 #include "Basalt/Asset/Font.h"
 #include "Basalt/Asset/Material.h"
 #include "Basalt/Asset/Mesh.h"
@@ -9,7 +10,9 @@
 #include "Basalt/Asset/ScriptAsset.h"
 #include "Basalt/Asset/Texture2D.h"
 #include "Basalt/Core/Log.h"
+#include "Basalt/Math/CubeMap.h"
 #include "Basalt/Reflection/EnumTraits.h"
+#include "Basalt/Renderer/CubeReadback.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Renderer/MeshGpu.h"
 #include "Basalt/Renderer/TextureGpu.h"
@@ -407,7 +410,7 @@ namespace Basalt
 		return MaterialFromJson(document);
 	}
 
-	Result<std::vector<uint8_t>> AssetSerializer::Serialize(const Asset& asset)
+	Result<std::vector<uint8_t>> AssetSerializer::Serialize(const Asset& asset, GraphicsDevice* device)
 	{
 		BinaryStreamWriter writer;
 		switch (asset.GetAssetType())
@@ -568,13 +571,50 @@ namespace Basalt
 				writer.WriteBytes(Uint32Bytes(indices));
 				return writer.GetBuffer();
 			}
+			case AssetType::EnvironmentMap:
+			{
+				const auto& environment = static_cast<const EnvironmentMap&>(asset);
+				// Section 4.6.2's EENV. The two cubes are the only part of an
+				// EnvironmentMap that exists nowhere on the CPU (section 4.2.2 gives
+				// it no pixel field, unlike Texture2D's Mips), so this is the one
+				// codec that needs a device: it reads them back through
+				// Renderer/CubeReadback.h, converting to the RGBA16_FLOAT the blob
+				// stores. Without one there is nothing to write.
+				if (device == nullptr)
+				{
+					return MakeError(
+						ErrorCode::InvalidState, "an environment map can only be cooked with a graphics device, its cubes live on the GPU");
+				}
+				const Result<std::vector<uint8_t>> radiance =
+					ReadCubeRgba16(device, environment.GetRadianceCube(), environment.GetRadianceMipCount());
+				if (radiance.IsError())
+				{
+					return MakeError(ErrorCode::InvalidState, "the radiance cube of {} could not be read back: {}",
+						AssetHandleToString(asset.GetHandle()), radiance.GetError().Message);
+				}
+				const Result<std::vector<uint8_t>> prefiltered =
+					ReadCubeRgba16(device, environment.GetPrefilteredCube(), environment.GetPrefilteredMipCount());
+				if (prefiltered.IsError())
+				{
+					return MakeError(ErrorCode::InvalidState, "the prefiltered cube of {} could not be read back: {}",
+						AssetHandleToString(asset.GetHandle()), prefiltered.GetError().Message);
+				}
+
+				WriteHeader(writer, BlobMagicEnvironment, AssetType::EnvironmentMap);
+				writer.Write<uint32_t>(environment.GetRadianceSize());
+				writer.Write<uint32_t>(environment.GetRadianceMipCount());
+				writer.Write<uint32_t>(environment.GetPrefilteredSize());
+				writer.Write<uint32_t>(environment.GetPrefilteredMipCount());
+				for (const glm::vec3& coefficient : environment.GetSH9())
+				{
+					writer.WriteVec3(coefficient);
+				}
+				writer.WriteBytes(radiance.GetValue());
+				writer.WriteBytes(prefiltered.GetValue());
+				return writer.GetBuffer();
+			}
 			default:
-				// NOTE (M6.6): the EnvironmentMap blob carries GPU pixel data
-				// this build cannot read back yet. Its codec lands with the
-				// environment-map importer that produces it, so nothing can cook
-				// a blob it cannot describe.
-				return MakeError(
-					ErrorCode::UnsupportedFormat, "'{}' blobs arrive with their importer", AssetTypeToString(asset.GetAssetType()));
+				return MakeError(ErrorCode::UnsupportedFormat, "'{}' has no blob codec", AssetTypeToString(asset.GetAssetType()));
 		}
 	}
 
@@ -761,6 +801,108 @@ namespace Basalt
 							ErrorCode::DeviceError, "texture upload for {}: {}", AssetHandleToString(handle), uploaded.GetError().Message);
 				}
 				Ref<Asset> result = texture;
+				return result;
+			}
+			case AssetType::EnvironmentMap:
+			{
+				// Section 4.6.2's EENV. The counts are the contract the renderer
+				// relies on (06-Renderer.md section 6.7.1), so both are checked
+				// against what the sizes imply before a byte of cube data is read,
+				// and each data block is checked against what is left.
+				const Result<void> header = ReadHeader(reader, BlobMagicEnvironment, type);
+				if (header.IsError())
+					return MakeError(
+						ErrorCode::CorruptAsset, "environment blob for {}: {}", AssetHandleToString(handle), header.GetError().Message);
+
+				const uint32_t radianceSize = reader.Read<uint32_t>();
+				const uint32_t radianceMipCount = reader.Read<uint32_t>();
+				const uint32_t prefilteredSize = reader.Read<uint32_t>();
+				const uint32_t prefilteredMipCount = reader.Read<uint32_t>();
+				if (!reader.IsOk())
+					return MakeError(
+						ErrorCode::CorruptAsset, "environment blob for {}: its header is truncated", AssetHandleToString(handle));
+
+				// A count the size does not imply is corrupt even when it is in range:
+				// the renderer walks the chain by the count (06 section 6.7.1).
+				const auto mipCountFor = [](uint32_t size, uint32_t subtract) -> uint32_t
+				{
+					if (size < 8u || (size & (size - 1u)) != 0u)
+					{
+						return 0u;
+					}
+					uint32_t exponent = 0;
+					for (uint32_t value = size; value > 1u; value >>= 1)
+					{
+						++exponent;
+					}
+					return exponent >= subtract ? exponent - subtract : 0u;
+				};
+				if (radianceMipCount != mipCountFor(radianceSize, 0) + 1u || prefilteredMipCount != mipCountFor(prefilteredSize, 2))
+				{
+					return MakeError(ErrorCode::CorruptAsset,
+						"environment blob for {}: radiance {} with {} mips and prefiltered {} with {} mips, which the sizes do not imply",
+						AssetHandleToString(handle), radianceSize, radianceMipCount, prefilteredSize, prefilteredMipCount);
+				}
+
+				std::array<glm::vec3, 9> coefficients{};
+				for (glm::vec3& coefficient : coefficients)
+				{
+					const float x = reader.Read<float>();
+					const float y = reader.Read<float>();
+					const float z = reader.Read<float>();
+					if (!reader.IsOk())
+						return MakeError(ErrorCode::CorruptAsset, "environment blob for {}: SH9 is truncated", AssetHandleToString(handle));
+					coefficient = glm::vec3(x, y, z);
+				}
+
+				const auto cubeBytes = [](uint32_t faceSize, uint32_t mipCount) -> uint64_t
+				{
+					uint64_t total = 0;
+					for (uint32_t level = 0; level < mipCount; ++level)
+					{
+						const uint64_t side = static_cast<uint64_t>(faceSize >> level);
+						total += Math::CubeFaceCount * side * side * 8u;
+					}
+					return total;
+				};
+				const uint64_t radianceBytes = cubeBytes(radianceSize, radianceMipCount);
+				const uint64_t prefilteredBytes = cubeBytes(prefilteredSize, prefilteredMipCount);
+				if (radianceBytes > reader.GetRemaining())
+					return MakeError(ErrorCode::CorruptAsset, "environment blob for {}: its radiance data needs {} bytes and {} are left",
+						AssetHandleToString(handle), radianceBytes, reader.GetRemaining());
+
+				// Both blocks are copied out before anything is created, so a blob
+				// that runs into its own prefiltered data fails here rather than
+				// leaving a half-built asset behind.
+				const std::vector<uint8_t> radianceData = reader.ReadBytes(static_cast<size_t>(radianceBytes));
+				if (prefilteredBytes > reader.GetRemaining())
+					return MakeError(ErrorCode::CorruptAsset,
+						"environment blob for {}: its prefiltered data needs {} bytes and {} are left", AssetHandleToString(handle),
+						prefilteredBytes, reader.GetRemaining());
+				const std::vector<uint8_t> prefilteredData = reader.ReadBytes(static_cast<size_t>(prefilteredBytes));
+				if (!reader.IsAtEnd())
+					return MakeError(ErrorCode::CorruptAsset, "environment blob for {} has trailing bytes", AssetHandleToString(handle));
+
+				auto environment = CreateRef<EnvironmentMap>();
+				environment->SetHandle(handle);
+				environment->SetSizes(radianceSize, prefilteredSize);
+				environment->SetSH9(coefficients);
+				if (device != nullptr)
+				{
+					const std::string name = AssetHandleToString(handle);
+					const Result<nvrhi::TextureHandle> radianceCube =
+						TextureGpu::CreateCubeRgba16(*device, radianceSize, radianceMipCount, radianceData, name + "/Radiance");
+					if (radianceCube.IsError())
+						return MakeError(ErrorCode::DeviceError, "the radiance cube of {} could not be uploaded: {}", name,
+							radianceCube.GetError().Message);
+					const Result<nvrhi::TextureHandle> prefilteredCube =
+						TextureGpu::CreateCubeRgba16(*device, prefilteredSize, prefilteredMipCount, prefilteredData, name + "/Prefiltered");
+					if (prefilteredCube.IsError())
+						return MakeError(ErrorCode::DeviceError, "the prefiltered cube of {} could not be uploaded: {}", name,
+							prefilteredCube.GetError().Message);
+					environment->SetCubes(radianceCube.GetValue().Get(), prefilteredCube.GetValue().Get());
+				}
+				Ref<Asset> result = environment;
 				return result;
 			}
 			case AssetType::Font:
