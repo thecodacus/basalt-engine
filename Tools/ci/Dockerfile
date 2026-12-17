@@ -87,7 +87,10 @@ ENV VK_ADD_LAYER_PATH=/opt/vulkansdk/x86_64/share/vulkan/explicit_layer.d
 # image proves the loader can see it: this is the enumeration the tests perform,
 # and an image whose ICD does not load fails here rather than in a dozen tests
 # with "No Vulkan physical device was found".
-RUN vulkaninfo --summary
+# VK_LOADER_DEBUG=all: when the check fails it says *why* - which ICD the
+# loader could not open, or the error vkCreateInstance returned - instead of
+# only that the process exited 1.
+RUN VK_LOADER_DEBUG=all vulkaninfo --summary
 
 # The Mesa version is part of the golden-image binding. A Dockerfile LABEL
 # cannot run a command, so it goes to a file the jobs read instead of a label

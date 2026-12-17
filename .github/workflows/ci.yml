@@ -72,7 +72,8 @@ jobs:
         # loader's own view of the ICDs and layers, and the libraries the test
         # binary resolves. Never fails the step; the tests report the failure.
         run: |
-          vulkaninfo --summary || true
+          ldd /usr/lib/x86_64-linux-gnu/libvulkan_lvp.so | grep -i "not found" || true
+          VK_LOADER_DEBUG=all vulkaninfo --summary || true
           ls -l /usr/share/vulkan/icd.d/ || true
           ls -l "${VK_ADD_LAYER_PATH}" || true
           ldd build/ci-linux-gcc/bin/BasaltTests | grep -i vulkan || true
