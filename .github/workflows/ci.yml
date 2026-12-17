@@ -13,16 +13,17 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Pinned tool versions for the hosted Windows and macOS runners; the
-  # container carries its own (Tools/ci/versions.env).
+  # Pinned tool versions for the hosted Windows and macOS runners; the container
+  # carries its own (Tools/ci/versions.env). Ninja has no 1.12 release on PyPI:
+  # its versions run 1.11.1.4, 1.13.0, 1.13.2, so 1.13.2 is the pin.
   CMAKE_VERSION: 3.31.6
-  NINJA_VERSION: 1.12.1
+  NINJA_VERSION: 1.13.2
 
 jobs:
   format:
     name: format
     runs-on: ubuntu-24.04
-    container: ghcr.io/${{ github.repository_owner }}/engine-ci:2026.12.1
+    container: ghcr.io/${{ github.repository_owner }}/engine-ci:2026.12.2
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -47,7 +48,7 @@ jobs:
     name: linux-gcc
     needs: format
     runs-on: ubuntu-24.04
-    container: ghcr.io/${{ github.repository_owner }}/engine-ci:2026.12.1
+    container: ghcr.io/${{ github.repository_owner }}/engine-ci:2026.12.2
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -104,7 +105,7 @@ jobs:
     name: linux-clang-asan
     needs: format
     runs-on: ubuntu-24.04
-    container: ghcr.io/${{ github.repository_owner }}/engine-ci:2026.12.1
+    container: ghcr.io/${{ github.repository_owner }}/engine-ci:2026.12.2
     env:
       ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:strict_string_checks=1
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
@@ -153,7 +154,7 @@ jobs:
     needs: format
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    container: ghcr.io/${{ github.repository_owner }}/engine-ci:2026.12.1
+    container: ghcr.io/${{ github.repository_owner }}/engine-ci:2026.12.2
     steps:
       - name: Check out
         uses: actions/checkout@v4
@@ -239,7 +240,9 @@ jobs:
   macos:
     name: macos
     needs: format
-    runs-on: macos-14
+    # macos-14 was retired on 2 November 2026 (actions/runner-images); macOS 26
+    # arm64 is the current pinned label.
+    runs-on: macos-26
     steps:
       - name: Check out
         uses: actions/checkout@v4
