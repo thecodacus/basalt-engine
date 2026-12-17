@@ -13,7 +13,10 @@ set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
 # 3. Apple hosts: macOS 13+, arm64 only in 1.0. Must be cache variables
 # before project().
 if(APPLE)
-	set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum macOS deployment target")
+	# 13.3, not lower: std::format's floating-point formatting goes through
+	# to_chars, which Apple's libc++ only has from 13.3, so anything that
+	# formats a float fails to compile against an older target.
+	set(CMAKE_OSX_DEPLOYMENT_TARGET "13.3" CACHE STRING "Minimum macOS deployment target")
 	set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Architectures to build")
 endif()
 

@@ -165,7 +165,7 @@ The root `CMakeLists.txt` does the following, **in this order**. The order matte
 
 1. Require CMake **3.30**.
 2. Set `CMAKE_POLICY_DEFAULT_CMP0077` to `NEW` (§2.2.2).
-3. On an Apple host only, set two cache variables: `CMAKE_OSX_DEPLOYMENT_TARGET = "13.0"` and `CMAKE_OSX_ARCHITECTURES = "arm64"` (arm64 only in 1.0).
+3. On an Apple host only, set two cache variables: `CMAKE_OSX_DEPLOYMENT_TARGET = "13.3"` and `CMAKE_OSX_ARCHITECTURES = "arm64"` (arm64 only in 1.0).
 4. `project(Basalt)` with version **0.1.0**, description `"Basalt - 3D game engine"`, languages C and CXX — plus **OBJC on Apple hosts**: nfd (`nfd_cocoa.m`) and GLFW (`cocoa_*.m`) ship Objective-C sources and neither enables the language project-wide, so without OBJC in `project()` the generate step fails with `Missing variable is: CMAKE_OBJC_COMPILE_OBJECT` (seen on the first macOS configure).
 5. Check the build type:
    - top-level project with no `CMAKE_BUILD_TYPE` → fatal error `Use a preset: cmake --preset debug | release | dist | asan (see CMakePresets.json)`;
@@ -648,7 +648,7 @@ Every third-party function, type, enum, macro, CMake option and target name used
 ### 2.4.3 macOS 13+ (Apple Silicon, arm64)
 
 - Toolchain: **Xcode 15.0 or newer** (AppleClang 15) with command-line tools.
-- `CMAKE_OSX_DEPLOYMENT_TARGET=13.0` and `CMAKE_OSX_ARCHITECTURES=arm64` are set as cache variables in the top-level `CMakeLists.txt` **before** `project()` (§2.2.3), as CMake requires. `Platform.cmake` then fails configuration if `CMAKE_OSX_ARCHITECTURES` is anything other than `arm64`.
+- `CMAKE_OSX_DEPLOYMENT_TARGET=13.3` and `CMAKE_OSX_ARCHITECTURES=arm64` are set as cache variables in the top-level `CMakeLists.txt` **before** `project()` (§2.2.3), as CMake requires. 13.3 is a floor, not a preference: Apple's libc++ has no floating-point `to_chars` before 13.3, so `std::format` on a float fails to compile below it. `Platform.cmake` then fails configuration if `CMAKE_OSX_ARCHITECTURES` is anything other than `arm64`.
 - **Install commands:**
   ```
   xcode-select --install
