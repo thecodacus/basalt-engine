@@ -64,11 +64,49 @@ if [[ "${PLATFORM}" == macos ]]; then
 	# The executable inside the bundle is named after the SDK, not "VulkanSDK",
 	# so its name comes from the bundle's own Info.plist.
 	EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${APP}/Contents/Info.plist")"
-	"${APP}/Contents/MacOS/${EXECUTABLE}" --accept-licenses --default-answer --confirm-command install
-	SDK_ROOT="${HOME}/VulkanSDK/${VULKAN_SDK_VERSION}"
-	if [[ ! -f "${SDK_ROOT}/include/vulkan/vulkan.hpp" ]]; then
-		echo "error: the SDK is not where the installer's configuration says: ${SDK_ROOT}" >&2
+	# The Qt Installer Framework has no option that overrides the install
+	# directory: its command-line arguments are the ones in its string table
+	# (accept-licenses, default-answer, confirm-command, script, ...) and the
+	# target directory comes from the repository metadata, which says
+	# @HomeDir@/VulkanSDK/<version>. So the install runs first and the SDK is
+	# then looked for rather than assumed, and a miss prints what the installer
+	# left behind instead of only naming the path that was expected.
+	INSTALLER_LOG="${WORKDIR}/installer.log"
+	set +e
+	"${APP}/Contents/MacOS/${EXECUTABLE}" --accept-licenses --default-answer --confirm-command install 2>&1 |
+		tee "${INSTALLER_LOG}"
+	INSTALLER_STATUS="${PIPESTATUS[0]}"
+	set -e
+	if [[ "${INSTALLER_STATUS}" != 0 ]]; then
+		echo "error: the macOS installer exited with ${INSTALLER_STATUS}" >&2
 		exit 1
+	fi
+
+	# The header every SDK ships, so a hit is the SDK root's own marker.
+	HEADER="include/vulkan/vulkan.hpp"
+	SDK_ROOT="${HOME}/VulkanSDK/${VULKAN_SDK_VERSION}"
+	if [[ ! -f "${SDK_ROOT}/${HEADER}" ]]; then
+		SEARCH_ROOTS=("${HOME}" /opt /Applications /Library /usr/local /tmp)
+		SDK_ROOT=""
+		for ROOT in "${SEARCH_ROOTS[@]}"; do
+			[[ -d "${ROOT}" ]] || continue
+			FOUND="$(find "${ROOT}" -maxdepth 6 -path "*/${HEADER}" -type f 2>/dev/null | head -n 1)"
+			if [[ -n "${FOUND}" ]]; then
+				SDK_ROOT="$(dirname "$(dirname "$(dirname "${FOUND}")")")"
+				break
+			fi
+		done
+		if [[ -z "${SDK_ROOT}" ]]; then
+			echo "error: no SDK found; the installer reported exit ${INSTALLER_STATUS} and none of" >&2
+			echo "       ${SEARCH_ROOTS[*]} holds ${HEADER}" >&2
+			for ROOT in "${SEARCH_ROOTS[@]}"; do
+				if [[ -d "${ROOT}" ]]; then
+					ls -la "${ROOT}" 2>/dev/null | head -n 20
+				fi
+			done
+			exit 1
+		fi
+		echo "The installer did not use \${HOME}/VulkanSDK/${VULKAN_SDK_VERSION}; found the SDK at ${SDK_ROOT}."
 	fi
 else
 	mkdir -p /opt/vulkansdk
