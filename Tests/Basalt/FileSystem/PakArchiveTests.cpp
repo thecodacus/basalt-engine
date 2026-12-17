@@ -123,20 +123,25 @@ TEST_SUITE("Unit")
 		const auto pakPath = env.GetTempDirectory() / "corrupt.pak";
 		REQUIRE(PakWriter::Write(pakPath, pakInputs).IsOk());
 
-		const auto opened = PakArchive::Open(pakPath);
-		REQUIRE(opened.IsOk());
-		const auto& archive = opened.GetValue();
+		// Find where the stored entry's data lives, then close the archive:
+		// Windows refuses to open a file for writing while another handle has
+		// it open, and PakArchive holds its own (03 section 3.8.4).
+		std::uint64_t dataOffset = 0;
+		{
+			const auto opened = PakArchive::Open(pakPath);
+			REQUIRE(opened.IsOk());
+			const PakEntryInfo* entry = opened.GetValue()->FindByHandle(1);
+			REQUIRE(entry != nullptr);
+			REQUIRE(entry->Size >= 2);
+			dataOffset = entry->Offset;
+		}
 
 		// Flip one byte of the stored entry's data region; the checksum can
 		// no longer match.
-		const PakEntryInfo* entry = archive->FindByHandle(1);
-		REQUIRE(entry != nullptr);
-		REQUIRE(entry->Size >= 2);
-
 		auto bytes = FileSystem::ReadBytes(pakPath);
 		REQUIRE(bytes.IsOk());
 		std::vector<uint8_t>& file = bytes.GetValue();
-		file.at(static_cast<size_t>(entry->Offset) + 1) ^= 0xFF;
+		file.at(static_cast<size_t>(dataOffset) + 1) ^= 0xFF;
 		REQUIRE(FileSystem::WriteBytes(pakPath, file).IsOk());
 
 		// The open archive still holds its own handle; re-open so the read

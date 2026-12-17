@@ -94,10 +94,12 @@ namespace Basalt
 	{
 		BS_CORE_ASSERT(IsValid(), "RemoveComponent on an invalid entity");
 		// Hoisted out of the assert conditions; see AddComponent.
+#if defined(BS_ENABLE_ASSERTS)
 		const bool present = HasComponent<T>();
 		const bool removable = IsComponentRemovable<T>();
 		BS_CORE_ASSERT(present, "entity does not have the component");
 		BS_CORE_ASSERT(removable, "the component cannot be removed (section 5.1.1)");
+#endif
 		// NOTE (M3.8): run the descriptor's OnRemoved hook (section 5.7.1); gated
 		// on Running or Paused like OnAdded (see AddComponent).
 		m_Scene->m_Registry.remove<T>(m_Handle);
