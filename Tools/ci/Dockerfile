@@ -15,7 +15,9 @@ ARG DEBIAN_FRONTEND=noninteractive
 # libclang-rt-18-dev is the compiler-rt of the clang this image builds the
 # sanitiser jobs with: without it the ci-linux-clang link fails with
 # "cannot find -lclang_rt.asan-x86_64", because clang-18 alone ships no
-# sanitiser runtimes.
+# sanitiser runtimes. llvm-18 is there for llvm-symbolizer, which the
+# sanitiser needs to turn an address into a source line; without it a leak
+# report is a stack of hex offsets (see the symlink below).
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential gcc-13 g++-13 clang-18 clang-format-18 clang-tidy-18 \
         lld-18 ninja-build python3 python3-pip git curl ca-certificates \
@@ -24,7 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libxext-dev libxkbcommon-dev libdbus-1-dev \
         libwayland-dev wayland-protocols extra-cmake-modules \
         libasound2-dev libpulse-dev \
-        libclang-rt-18-dev \
+        libclang-rt-18-dev llvm-18 \
         mesa-vulkan-drivers vulkan-tools xvfb \
     && rm -rf /var/lib/apt/lists/*
 
@@ -61,10 +63,15 @@ ENV CMAKE_PREFIX_PATH=/opt/vulkansdk/x86_64:/opt/vulkansdk/x86_64/lib/VulkanLoad
 ENV LD_LIBRARY_PATH=/opt/vulkansdk/x86_64/lib/VulkanLoader/lib:${LD_LIBRARY_PATH}
 ENV PKG_CONFIG_PATH=/opt/vulkansdk/x86_64/lib/VulkanLoader/lib/pkgconfig:/opt/vulkansdk/x86_64/share/pkgconfig:/opt/vulkansdk/x86_64/lib/pkgconfig
 
+# The sanitiser looks for llvm-symbolizer on PATH, and the package installs
+# it versioned, so it is linked to the unversioned name.
+RUN ln -s /usr/bin/llvm-symbolizer-18 /usr/local/bin/llvm-symbolizer
+
 # Fail the image build rather than every job if the SDK's layout moves again, or
 # if its tools do not run: the same check a developer's first configure makes.
 RUN test -f /opt/vulkansdk/x86_64/lib/VulkanLoader/lib/libvulkan.so \
     && test -f /opt/vulkansdk/x86_64/include/vulkan/vulkan.hpp \
+    && /usr/local/bin/llvm-symbolizer --version > /dev/null \
     && /opt/vulkansdk/x86_64/bin/dxc --version > /dev/null
 
 # Lavapipe is the CI Vulkan device (13 section 13.8.1). VK_ICD_FILENAMES is
