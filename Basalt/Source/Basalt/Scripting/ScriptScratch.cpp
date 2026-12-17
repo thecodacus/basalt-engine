@@ -58,6 +58,11 @@ namespace Basalt::Scripting
 			if (newSize == 0)
 			{
 				guard.Used -= previous < guard.Used ? previous : guard.Used;
+				// A size of zero is Lua's way of asking for the block to be released,
+				// so the block is released. Dropping the pointer without freeing it
+				// leaked every allocation a script ever made, which LeakSanitizer
+				// found in the editor's script import (09-Scripting section 9.3.3).
+				std::free(pointer); // NOLINT(cppcoreguidelines-no-malloc)
 				return nullptr;
 			}
 			const std::size_t used = guard.Used - previous + newSize;
