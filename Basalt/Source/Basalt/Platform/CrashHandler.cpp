@@ -103,7 +103,7 @@ namespace Basalt
 		// The saved Windows handlers and the pre-allocated report buffer the
 		// handlers write into (03 section 3.3.2).
 		LPTOP_LEVEL_EXCEPTION_FILTER s_OldFilter = nullptr;
-		_Purecall_handler s_OldPurecall = nullptr;
+		_purecall_handler s_OldPurecall = nullptr;
 		void (*s_OldAbort)(int) = SIG_DFL;
 		alignas(16) char s_ReportBuffer[65536];
 
