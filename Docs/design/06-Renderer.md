@@ -2025,6 +2025,7 @@ All positions and sizes are logical pixels; colours are linear RGBA.
 | `OutputWidth` | uint32 | 1280 | 16..16384 |
 | `OutputHeight` | uint32 | 720 | 16..16384 |
 | `EnableEntityIdPass` | bool | false | editor viewports pass true |
+| `PresentToBackbuffer` | bool | false | pass 14 (§6.6.1) records a blit of Output to the swapchain. The runtime passes true; an editor viewport leaves it false and shows Output in an ImGui image instead (§6.6.9) |
 | `DebugName` | string | `"SceneRenderer"` | prefix of texture debug names (§6.14.2) |
 
 **`SceneRenderer`** (main thread)

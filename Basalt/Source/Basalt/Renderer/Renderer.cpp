@@ -45,6 +45,7 @@ namespace Basalt
 		nvrhi::BindingLayoutHandle ViewSet;
 		nvrhi::BindingLayoutHandle MaterialSet;
 		nvrhi::BindingLayoutHandle ClusterSet;
+		nvrhi::BindingLayoutHandle PresentSet;
 		nvrhi::InputLayoutHandle PositionOnly;
 		nvrhi::InputLayoutHandle Full;
 
@@ -159,6 +160,19 @@ namespace Basalt
 			clusterDesc.registerSpaceIsDescriptorSet = true;
 			clusterDesc.bindings = std::move(cluster);
 			ClusterSet = device->createBindingLayout(clusterDesc);
+
+			// Pass 14's layout (section 6.6.9): Present.hlsl names one texture and
+			// one sampler in set 0 and reads no constants, so the present pass has
+			// its own layout instead of the view set. Only the pixel stage samples.
+			std::vector<nvrhi::BindingLayoutItem> present;
+			present.push_back(makeItem(0, nvrhi::ResourceType::Texture_SRV)); // t0 Output
+			present.push_back(makeItem(0, nvrhi::ResourceType::Sampler));     // s0 PointClamp
+			nvrhi::BindingLayoutDesc presentDesc;
+			presentDesc.visibility = nvrhi::ShaderType::Pixel;
+			presentDesc.registerSpace = 0;
+			presentDesc.registerSpaceIsDescriptorSet = true;
+			presentDesc.bindings = std::move(present);
+			PresentSet = device->createBindingLayout(presentDesc);
 
 			// Section 6.4.1: stream 0 is the position alone at a 12-byte stride;
 			// stream 1 carries normal, tangent and UV0 over a 36-byte stride.
@@ -747,6 +761,11 @@ namespace Basalt
 	nvrhi::BindingLayoutHandle Renderer::GetClusterLayout()
 	{
 		return s_Impl != nullptr ? s_Impl->ClusterSet : nullptr;
+	}
+
+	nvrhi::BindingLayoutHandle Renderer::GetPresentLayout()
+	{
+		return s_Impl != nullptr ? s_Impl->PresentSet : nullptr;
 	}
 
 	nvrhi::InputLayoutHandle Renderer::GetPositionOnlyLayout()

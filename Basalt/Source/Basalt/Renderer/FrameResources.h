@@ -6,10 +6,10 @@
 // target is allocated for real, because NVRHI already inserts the barriers a
 // frame graph would otherwise be needed for.
 //
-// M5.3 owns Depth and Normals, the two the prepass writes, and M5.5 adds
-// SceneColor. The rest are listed
-// in section 6.14.2 and land with the milestone that first reads them; each has
-// a NOTE where it belongs.
+// M5.3 owns Depth and Normals, the two the prepass writes, M5.5 adds
+// SceneColor and M5.7 adds Ldr and Output, the two the post chain writes. The
+// rest are listed in section 6.14.2 and land with the milestone that first
+// reads them; each has a NOTE where it belongs.
 
 #pragma once
 
@@ -95,9 +95,16 @@ namespace Basalt
 		// transparent passes draw into and every later pass reads (6.6.1).
 		[[nodiscard]] nvrhi::ITexture* GetSceneColor() const { return m_SceneColor; }
 
+		// RGBA8_UNORM, internal size: the tonemap pass output, sRGB-encoded with
+		// the luma in alpha (section 6.6.1 pass 11).
+		[[nodiscard]] nvrhi::ITexture* GetLdr() const { return m_Ldr; }
+
+		// RGBA8_UNORM, output size: the final image, what the runtime blits to the
+		// swapchain and what a screenshot copies (sections 6.6.1 pass 12, 6.10.7).
+		[[nodiscard]] nvrhi::ITexture* GetOutput() const { return m_Output; }
+
 		// NOTE (M8.1): AmbientOcclusion, AODepthMips, AORaw, AOPing.
-		// NOTE (M5.7): BloomChain, Ldr and Output (RGBA8_UNORM at the output
-		// size, the screenshot copy source).
+		// NOTE (M8.2): BloomChain.
 		// NOTE (M9.1): EntityId, R32_UINT at the internal size, when enabled.
 
 	private:
@@ -109,6 +116,8 @@ namespace Basalt
 		nvrhi::TextureHandle m_Depth;
 		nvrhi::TextureHandle m_Normals;
 		nvrhi::TextureHandle m_SceneColor;
+		nvrhi::TextureHandle m_Ldr;
+		nvrhi::TextureHandle m_Output;
 
 		// The refcounted handles, so a resize cannot drop a texture that an
 		// in-flight command list still reads.

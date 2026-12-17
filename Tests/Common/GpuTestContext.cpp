@@ -261,14 +261,14 @@ namespace Basalt::Testing
 			REQUIRE_MESSAGE(commandList != nullptr, "could not create the capture command list");
 			commandList->open();
 			// NVRHI tracks resource states per command list, and this one has no
-			// record of the renderer's SceneColor. The forward pass last used it as
-			// a colour attachment and NVRHI leaves it in that state (it does not
-			// transition at the end of a render pass), so declaring it RenderTarget
-			// here inserts the COLOR_ATTACHMENT-to-TRANSFER_SRC barrier the copy
-			// needs. Declaring Common instead would emit no barrier and read the
-			// image in the wrong layout.
+			// record of the renderer's SceneColor. Pass 11 samples it as a shader
+			// resource and NVRHI leaves the image in that state (it does not
+			// transition back when a render pass ends), so declaring it
+			// ShaderResource here inserts the SHADER_READ-OPTIMAL-to-TRANSFER_SRC
+			// barrier the copy needs. Claiming any other state emits a barrier
+			// whose old layout is wrong and the validation layers reject the frame.
 			commandList->beginTrackingTextureState(
-				renderer.GetSceneColor(), nvrhi::TextureSubresourceSet(), nvrhi::ResourceStates::RenderTarget);
+				renderer.GetSceneColor(), nvrhi::TextureSubresourceSet(), nvrhi::ResourceStates::ShaderResource);
 			commandList->copyTexture(staging, nvrhi::TextureSlice(), renderer.GetSceneColor(), nvrhi::TextureSlice());
 			commandList->close();
 			device->executeCommandList(commandList);

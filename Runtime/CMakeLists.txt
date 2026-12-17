@@ -3,7 +3,9 @@
 # added by later milestones.
 
 add_executable(BasaltRuntime
-	Source/RuntimeApp.cpp)
+	Source/DemoSceneLayer.cpp
+	Source/RuntimeApp.cpp
+	Source/RuntimeApplication.cpp)
 
 bs_set_compiler_options(BasaltRuntime)
 

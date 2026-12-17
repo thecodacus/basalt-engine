@@ -46,6 +46,8 @@ namespace Basalt
 		m_Depth = nullptr;
 		m_Normals = nullptr;
 		m_SceneColor = nullptr;
+		m_Ldr = nullptr;
+		m_Output = nullptr;
 		m_Device = nullptr;
 		m_IsValid = false;
 	}
@@ -96,8 +98,29 @@ namespace Basalt
 			return MakeError(ErrorCode::DeviceError, "the frame scene-colour target could not be created");
 		}
 
-		// NOTE (M8.1): the AO chain. NOTE (M5.7):
-		// BloomChain, Ldr and Output. NOTE (M9.1): EntityId when enabled.
+		// Ldr is the sRGB-encoded target of the tonemap pass (6.6.1 pass 11) at the
+		// internal resolution, and Output the final image at the output
+		// resolution (pass 12). Both are fully overwritten every frame, so neither
+		// is cleared (6.6.2).
+		// Ldr is written by the tonemap pass and sampled by the anti-aliasing pass;
+		// Output is written by the anti-aliasing pass and sampled by nobody in the
+		// engine, the runtime blit reading it from its own command list.
+		m_Ldr = CreateTexture(gpu, "Ldr", nvrhi::Format::RGBA8_UNORM, m_InternalWidth, m_InternalHeight, 1, true);
+		if (m_Ldr == nullptr)
+		{
+			return MakeError(ErrorCode::DeviceError, "the frame LDR target could not be created");
+		}
+
+		// Output is the last thing written in the frame and is read by the runtime
+		// blit, which is a copy out of the command list that owns it.
+		m_Output = CreateTexture(gpu, "Output", nvrhi::Format::RGBA8_UNORM, m_OutputWidth, m_OutputHeight, 1, true);
+		if (m_Output == nullptr)
+		{
+			return MakeError(ErrorCode::DeviceError, "the frame output target could not be created");
+		}
+
+		// NOTE (M8.1): the AO chain. NOTE (M8.2): BloomChain. NOTE (M9.1): EntityId
+		// when enabled.
 
 		m_IsValid = true;
 		return {};

@@ -48,6 +48,10 @@ namespace Basalt
 		uint32_t OutputWidth = 1280;
 		uint32_t OutputHeight = 720;
 		bool EnableEntityIdPass = false;
+		// Pass 14 (06-Renderer.md section 6.6.9): blit Output into the swapchain at
+		// the end of the frame. The runtime's renderer sets it; the editor shows
+		// Output in an ImGui image and renders ImGui to the swapchain instead.
+		bool PresentToBackbuffer = false;
 		// The prefix of every frame texture's debug name.
 		std::string DebugName = "SceneRenderer";
 	};
@@ -103,6 +107,12 @@ namespace Basalt
 		// at the internal resolution. Null until the first successful Render
 		// (section 6.6.1 pass 5).
 		[[nodiscard]] nvrhi::ITexture* GetSceneColor() const;
+
+		// The RGBA8_UNORM Output the post chain writes at the output resolution
+		// (section 6.6.1 pass 12): what the runtime blits to the swapchain
+		// (section 6.6.9) and what a screenshot copies. Null until the first
+		// successful Render.
+		[[nodiscard]] nvrhi::ITexture* GetOutput() const;
 
 		// Pass 0: cull, sort and batch `scene`, and fill GetStats.
 		//
@@ -206,6 +216,48 @@ namespace Basalt
 		// into SceneColor. Returns the drawIndexed count it recorded.
 		[[nodiscard]] uint32_t RenderForwardTransparent(nvrhi::ICommandList* commandList);
 
+		// Pass 11 (section 6.10.4): SceneColor into Ldr, at the internal
+		// resolution. Pass 12 (section 6.10.7): Ldr into Output, at the output
+		// resolution, which is also the RenderScale resample. Pass 14 (section
+		// 6.6.9): Output into the swapchain, which only the runtime's renderer
+		// does.
+		void RenderTonemap(nvrhi::ICommandList* commandList);
+		void RenderAntiAliasing(nvrhi::ICommandList* commandList);
+		void RenderPresent(nvrhi::ICommandList* commandList);
+
+		// The pipeline of one fullscreen post pass: the shared triangle vertex
+		// shader of section 6.3.8, one pixel shader, one permutation, no input
+		// layout, no depth and no blending. The define is named rather than typed
+		// because ShaderDefine lives in ShaderLibrary.h, which this header does not
+		// include.
+		[[nodiscard]] nvrhi::GraphicsPipelineHandle GetPostPipeline(
+			std::string_view file, std::string_view entry, std::string_view defineName, int32_t defineValue);
+
+		// The set-1 binding of one post pass, created every frame.
+		[[nodiscard]] nvrhi::BindingSetHandle RecordPostInput(nvrhi::ITexture* source);
+
+		// Pass 14's pipeline and its single-binding set (section 6.6.9).
+		[[nodiscard]] nvrhi::GraphicsPipelineHandle GetPresentPipeline();
+		[[nodiscard]] nvrhi::BindingSetHandle RecordPresentInput(nvrhi::ITexture* source);
+
+		// The section 6.3.6 fallbacks the post input set needs for the map slots a
+		// post pass does not read.
+		void BindPostFallbacks(nvrhi::BindingSetDesc& description) const;
+
+		// The zeroed MaterialConstants of a post input set, created on first use.
+		[[nodiscard]] nvrhi::IBuffer* GetPostConstants();
+
+		// One fullscreen pass: the triangle of section 6.3.8 into `framebuffer` at
+		// the given size, reading `input`. `bindView` binds this frame's view set
+		// and its push constants, which only a pass whose layouts declare them can
+		// take: the present pass binds the single set of section 6.6.9 instead.
+		bool RecordFullscreenPass(nvrhi::ICommandList* commandList, nvrhi::GraphicsPipelineHandle pipeline,
+			nvrhi::IFramebuffer* framebuffer, float width, float height, nvrhi::IBindingSet* input, bool bindView = true);
+
+		// SceneColor + Ldr, and Ldr + Output, both without depth.
+		[[nodiscard]] nvrhi::IFramebuffer* GetTonemapFramebuffer();
+		[[nodiscard]] nvrhi::IFramebuffer* GetOutputFramebuffer();
+
 		// The volatile view-constant buffers and the instance buffer, created
 		// once (section 6.4.7).
 		void CreatePerFrameBuffers();
@@ -241,56 +293,91 @@ namespace Basalt
 		// True when a Render was asked for without a device.
 		void WarnNoDeviceOnce();
 
+		// Member fields are declared largest-alignment first, which the padding
+		// check of clang-analyzer enforces (14-CodeStyle.md section 14.6.2).
+		struct SortEntry
+		{
+			uint32_t ItemIndex = 0;
+			uint64_t SortKey = 0;
+			uint16_t MaterialId = 0;
+			uint16_t MeshId = 0;
+		};
+		struct TransparentEntry
+		{
+			uint32_t ItemIndex = 0;
+			float Distance = 0.0f;
+		};
+
+		MaterialConstants m_PostConstantData{};
+		// The volatile view-constant buffer's storage, one entry per frame in
+		// flight so that two frames never write the same one (section 6.4.7).
+		std::array<ViewConstants, GraphicsDevice::FramesInFlight> m_ViewConstantData{};
+		ShadowConstants m_ShadowConstantData{};
+
 		GraphicsDevice* m_Device = nullptr;
 		AssetManagerBase* m_Assets = nullptr;
-		SceneRendererSpecification m_Specification;
-		FrameResources m_Resources;
-		bool m_NoDeviceWarned = false;
-
 		// One command list per renderer, reused (section 6.14.3).
 		nvrhi::CommandListHandle m_CommandList;
 		// Section 6.3.1: the handle owns the framebuffer, so the renderer holds a
 		// handle and never a bare IFramebuffer pointer.
 		nvrhi::FramebufferHandle m_Framebuffer;
 		nvrhi::FramebufferHandle m_ForwardFramebuffer;
+		nvrhi::FramebufferHandle m_TonemapFramebuffer;
+		nvrhi::FramebufferHandle m_OutputFramebuffer;
+		nvrhi::BufferHandle m_PostConstants;
 		uint64_t m_InstanceCapacityBytes = 0;
-		// The volatile view-constant buffer, one per frame in flight so that two
-		// frames in flight never write the same one (section 6.4.7).
-		std::vector<nvrhi::BufferHandle> m_ViewConstants;
-		std::array<ViewConstants, GraphicsDevice::FramesInFlight> m_ViewConstantData{};
 		nvrhi::BufferHandle m_InstanceBuffer;
 		nvrhi::BufferHandle m_ShadowConstants;
-		ShadowConstants m_ShadowConstantData{};
 		nvrhi::BindingSetHandle m_ViewBindingSet;
 		// Pass 3's set (section 6.6.4), rebuilt whenever a cluster buffer or the
 		// light list changed -- which is every frame the light count changes.
 		nvrhi::BindingSetHandle m_ClusterBindingSet;
 		// Section 6.6.4: Lights, 1024 entries.
 		nvrhi::BufferHandle m_LightBuffer;
-		std::vector<LightData> m_LightData;
 		// ClusterAABBs is rewritten only when the projection or the size moves.
 		nvrhi::BufferHandle m_ClusterAabbs;
-		bool m_ClusterAabbsDirty = true;
-		glm::mat4 m_ClusterAabbProjection{};
-		glm::vec2 m_ClusterAabbSize{ 0.0f, 0.0f };
 		nvrhi::BufferHandle m_ClusterLightCounts;
 		nvrhi::BufferHandle m_ClusterLightIndices;
 		nvrhi::BufferHandle m_RendererFeedback;
 		nvrhi::ComputePipelineHandle m_ClusterBuildPipeline;
 		nvrhi::ComputePipelineHandle m_LightCullPipeline;
-		// One host-visible staging buffer per frame in flight, so the copy of the
-		// frame being submitted is never the one being read.
-		std::array<nvrhi::BufferHandle, GraphicsDevice::FramesInFlight> m_FeedbackStaging{};
 		// Section 6.6.4: the cluster-overflow warning is rate-limited to once per
 		// five seconds, and the over-capacity warning to once per second. The
 		// instance-overflow warning has its own clock further down.
 		std::chrono::steady_clock::time_point m_LastClusterOverflowWarn{};
 		std::chrono::steady_clock::time_point m_LastLightCapWarn{};
+		// One host-visible staging buffer per frame in flight, so the copy of the
+		// frame being submitted is never the one being read.
+		std::array<nvrhi::BufferHandle, GraphicsDevice::FramesInFlight> m_FeedbackStaging{};
+		// Absent until the first overflow warning, which is why it is optional
+		// rather than a time_point to compare against.
+		std::optional<std::chrono::steady_clock::time_point> m_LastOverflowWarn;
+		// The volatile view-constant buffer, one handle per frame in flight.
+		std::vector<nvrhi::BufferHandle> m_ViewConstants;
+		std::vector<LightData> m_LightData;
+		std::vector<InstanceData> m_InstanceData;
+		// The sort scratch of section 6.4.6, one entry per surviving item. They
+		// are members so that a steady frame count allocates nothing: std::sort
+		// needs a contiguous container and Prepare runs every frame.
+		std::vector<SortEntry> m_SortScratch;
+		std::vector<TransparentEntry> m_TransparentScratch;
+		std::vector<uint32_t> m_CulledByPick;
+		std::vector<uint32_t> m_VisibleByPick;
+		std::vector<DrawBatch> m_OpaqueBatches;
+		std::vector<uint32_t> m_TransparentItems;
+		// One batch per Blend item, in the same back-to-front order as
+		// m_TransparentItems. Each holds a single instance, which is appended to
+		// m_Instances after every opaque one, so the two passes draw out of the
+		// same uploaded instance buffer.
+		std::vector<DrawBatch> m_TransparentBatches;
+		std::vector<glm::mat4> m_Instances;
+
+		SceneRendererSpecification m_Specification;
+		FrameResources m_Resources;
+		RendererStats m_Stats;
 		// Counts frames since the renderer started, so the staging slot to read
 		// is two frames behind the one being written.
 		uint32_t m_FeedbackReadBack = 0;
-
-		std::vector<InstanceData> m_InstanceData;
 		// The last internal size the frame textures were built for, so a resize
 		// is detected without asking FrameResources.
 		uint32_t m_DesiredInternalWidth = 0;
@@ -300,6 +387,15 @@ namespace Basalt
 		// frame along with their counter, so the ids a frame uses are always the
 		// small ones and the 16-bit field never runs out in practice. Id 65535 is
 		// the overflow value, which forces its item out of any batch.
+		uint32_t m_NextMaterialId = 0;
+		uint32_t m_NextMeshId = 0;
+		std::unordered_map<const void*, uint16_t> m_MaterialIds;
+		std::unordered_map<const void*, uint16_t> m_MeshIds;
+		glm::vec2 m_ClusterAabbSize{ 0.0f, 0.0f };
+		glm::mat4 m_ClusterAabbProjection{};
+		bool m_NoDeviceWarned = false;
+		bool m_ClusterAabbsDirty = true;
+
 		template<typename T>
 		uint16_t AssignFrameId(const T* asset, std::unordered_map<const void*, uint16_t>& ids, uint32_t& nextId);
 
@@ -314,43 +410,5 @@ namespace Basalt
 		// The overflow warning is logged at most once a second, so a scene that
 		// genuinely exceeds the id space cannot flood the log.
 		void WarnOverflowIfDue();
-
-		uint32_t m_NextMaterialId = 0;
-		uint32_t m_NextMeshId = 0;
-		std::unordered_map<const void*, uint16_t> m_MaterialIds;
-		std::unordered_map<const void*, uint16_t> m_MeshIds;
-		// Absent until the first overflow warning, which is why it is optional
-		// rather than a time_point to compare against.
-		std::optional<std::chrono::steady_clock::time_point> m_LastOverflowWarn;
-
-		// The sort scratch of section 6.4.6, one entry per surviving item. They
-		// are members so that a steady frame count allocates nothing: std::sort
-		// needs a contiguous container and Prepare runs every frame.
-		struct SortEntry
-		{
-			uint32_t ItemIndex = 0;
-			uint64_t SortKey = 0;
-			uint16_t MaterialId = 0;
-			uint16_t MeshId = 0;
-		};
-		struct TransparentEntry
-		{
-			uint32_t ItemIndex = 0;
-			float Distance = 0.0f;
-		};
-
-		RendererStats m_Stats;
-		std::vector<SortEntry> m_SortScratch;
-		std::vector<TransparentEntry> m_TransparentScratch;
-		std::vector<uint32_t> m_CulledByPick;
-		std::vector<uint32_t> m_VisibleByPick;
-		std::vector<DrawBatch> m_OpaqueBatches;
-		std::vector<uint32_t> m_TransparentItems;
-		// One batch per Blend item, in the same back-to-front order as
-		// m_TransparentItems. Each holds a single instance, which is appended to
-		// m_Instances after every opaque one, so the two passes draw out of the
-		// same uploaded instance buffer.
-		std::vector<DrawBatch> m_TransparentBatches;
-		std::vector<glm::mat4> m_Instances;
 	};
 }

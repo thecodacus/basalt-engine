@@ -3,6 +3,7 @@
 #include "Basalt/Asset/AssetManagerBase.h"
 #include "Basalt/Asset/Material.h"
 #include "Basalt/Asset/Mesh.h"
+#include "Basalt/Asset/Texture2D.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Renderer/FrustumCuller.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
@@ -17,6 +18,12 @@ namespace Basalt
 {
 	namespace
 	{
+		// The five map slots of section 6.3.6 set 1, and the index of LinearClamp
+		// among the four set-0 samplers of GetViewSamplers().
+		constexpr uint32_t MaterialSlotCount = 5;
+		constexpr uint32_t LinearClampSampler = 0;
+		constexpr uint32_t PointClampSampler = 2;
+
 		// Section 6.4.7: the instance buffer starts at 16384 instances and doubles
 		// up to a million.
 		constexpr uint64_t InitialInstanceBytes = 16384ull * sizeof(InstanceData);
@@ -863,8 +870,12 @@ namespace Basalt
 		// Section 6.6.2: pass 2 starts by clearing Depth to 0.0 (the reversed-Z
 		// far value) and Normals to (0, 0). Both attachments are fully overwritten
 		// by the end of the pass, so the command list declares them Common first:
-		// nvrhi tracks resource states per command list, and a fresh frame has no
-		// recorded state for them.
+		// nvrhi tracks resource states per command list, and the previous frame left
+		// both in a render-pass attachment layout, which a barrier outside a render
+		// pass may not transition from (VUID-VkImageMemoryBarrier2-oldLayout-01209).
+		// Declaring Common makes the clears' barriers start from UNDEFINED, which
+		// discards what the previous frame wrote and is what section 6.6.2 wants
+		// anyway.
 		const nvrhi::TextureSubresourceSet entire{};
 		commandList->beginTrackingTextureState(m_Resources.GetDepth(), entire, nvrhi::ResourceStates::Common);
 		commandList->beginTrackingTextureState(m_Resources.GetNormals(), entire, nvrhi::ResourceStates::Common);
@@ -1003,12 +1014,14 @@ namespace Basalt
 		commandList->beginMarker("ForwardOpaque");
 
 		// Section 6.6.2: SceneColor is cleared to the camera's clear colour,
-		// because the skybox pass that would cover it does not exist yet.
+		// because the skybox pass that would cover it does not exist yet. No
+		// beginTracking here: the frame resources are created with the state they
+		// live in between frames (section 6.3.6.1), so NVRHI's tracker already knows
+		// what the clear has to transition from.
 		// NOTE (M8.3): the clear value is the clear colour divided by the current
 		// exposure, so it displays at its nominal value, and it is (0, 0, 0, 1)
 		// once a skybox is shown.
 		const nvrhi::TextureSubresourceSet entire{};
-		commandList->beginTrackingTextureState(m_Resources.GetSceneColor(), entire, nvrhi::ResourceStates::Common);
 		const glm::vec4 clear = scene.Camera.ClearColor;
 		commandList->clearTextureFloat(m_Resources.GetSceneColor(), entire, nvrhi::Color(clear.x, clear.y, clear.z, clear.w));
 
@@ -1097,6 +1110,350 @@ namespace Basalt
 	nvrhi::ITexture* SceneRenderer::GetDepth() const
 	{
 		return m_Resources.GetDepth();
+	}
+
+	nvrhi::ITexture* SceneRenderer::GetOutput() const
+	{
+		return m_Resources.GetOutput();
+	}
+
+	nvrhi::GraphicsPipelineHandle SceneRenderer::GetPostPipeline(
+		std::string_view file, std::string_view entry, std::string_view defineName, int32_t defineValue)
+	{
+		PipelineCache* pipelines = Renderer::GetPipelineCache();
+		ShaderLibrary* shaders = Renderer::GetShaderLibrary();
+		if (pipelines == nullptr || shaders == nullptr)
+		{
+			return nullptr;
+		}
+
+		nvrhi::ShaderHandle vertexShader = shaders->Get("Common/Fullscreen.hlsl", "FullscreenVS", nvrhi::ShaderType::Vertex);
+		const std::vector<ShaderDefine> permutations{
+			{ .Name = std::string(defineName), .Value = defineValue }
+		};
+		nvrhi::ShaderHandle pixelShader = shaders->Get(file, entry, nvrhi::ShaderType::Pixel, permutations);
+		if (vertexShader == nullptr || pixelShader == nullptr)
+		{
+			return nullptr;
+		}
+
+		// Section 6.3.8: the fullscreen triangle reads no vertex buffers, so the
+		// key carries no input layout. Both post targets are RGBA8_UNORM and
+		// neither pass has depth or blending (section 6.6.1 passes 11 and 12).
+		nvrhi::FramebufferInfo framebufferInfo;
+		framebufferInfo.colorFormats.push_back(nvrhi::Format::RGBA8_UNORM);
+
+		GraphicsPipelineKey key;
+		key.VertexShader = vertexShader;
+		key.PixelShader = pixelShader;
+		key.InputLayout = nullptr;
+		key.Topology = nvrhi::PrimitiveType::TriangleList;
+		key.State.blendState.setRenderTarget(0, nvrhi::BlendState::RenderTarget().disableBlend());
+		key.State.depthStencilState.setDepthTestEnable(false);
+		key.State.rasterState.setCullMode(nvrhi::RasterCullMode::None);
+		key.BindingLayouts = { Renderer::GetViewSetLayout(), Renderer::GetMaterialSetLayout() };
+		key.FramebufferInfo = framebufferInfo;
+		return pipelines->GetGraphics(key);
+	}
+
+	nvrhi::IFramebuffer* SceneRenderer::GetTonemapFramebuffer()
+	{
+		if (m_TonemapFramebuffer)
+		{
+			return m_TonemapFramebuffer.Get();
+		}
+		nvrhi::FramebufferDesc description;
+		description.addColorAttachment(m_Resources.GetLdr());
+		m_TonemapFramebuffer = m_Device->GetDevice()->createFramebuffer(description);
+		if (!m_TonemapFramebuffer)
+		{
+			BS_CORE_ERROR_TAG("Renderer", "the tonemap framebuffer of '{}' could not be created", m_Specification.DebugName);
+			return nullptr;
+		}
+		return m_TonemapFramebuffer.Get();
+	}
+
+	nvrhi::IFramebuffer* SceneRenderer::GetOutputFramebuffer()
+	{
+		if (m_OutputFramebuffer)
+		{
+			return m_OutputFramebuffer.Get();
+		}
+		nvrhi::FramebufferDesc description;
+		description.addColorAttachment(m_Resources.GetOutput());
+		m_OutputFramebuffer = m_Device->GetDevice()->createFramebuffer(description);
+		if (!m_OutputFramebuffer)
+		{
+			BS_CORE_ERROR_TAG("Renderer", "the output framebuffer of '{}' could not be created", m_Specification.DebugName);
+			return nullptr;
+		}
+		return m_OutputFramebuffer.Get();
+	}
+
+	// The set-1 binding of a post pass. Section 6.10.4 binds a pass's input in the
+	// BaseColorMap slot, so the set is built against the material layout. A binding
+	// set has to carry every binding its layout declares (NVRHI's validation layer
+	// rejects a partial one), so the four slots a post pass has no use for get the
+	// section 6.3.6 fallbacks: the built-in White and FlatNormal textures with a
+	// linear sampler each, and a zeroed MaterialConstants that no post shader reads.
+	//
+	// The set is created every frame and never cached. NVRHI places a binding set's
+	// SRV barriers only when the set differs from the one currently bound, and a
+	// post pass's input is a frame target that earlier passes in the same frame used
+	// as a colour attachment: a cached set would be recognised as already bound and
+	// sample the image while it is still in its attachment layout.
+	nvrhi::BindingSetHandle SceneRenderer::RecordPostInput(nvrhi::ITexture* source)
+	{
+		if (source == nullptr || GetPostConstants() == nullptr)
+		{
+			return nullptr;
+		}
+
+		nvrhi::BindingSetDesc description;
+		description.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, m_PostConstants.Get()));
+		description.addItem(nvrhi::BindingSetItem::Texture_SRV(0, source));
+		BindPostFallbacks(description);
+
+		nvrhi::BindingSetHandle set = m_Device->GetDevice()->createBindingSet(description, Renderer::GetMaterialSetLayout());
+		if (!set)
+		{
+			BS_CORE_ERROR_TAG("Renderer", "the post input set of '{}' could not be created", m_Specification.DebugName);
+			return nullptr;
+		}
+		// The command list holds a reference to a bound set until it runs
+		// (BindingSetDesc::trackLiveness), so the previous frame's set stays alive
+		// until then even though this overwrites the member.
+		return set;
+	}
+
+	// t1..t4 and s0..s4 of a post input set: the fallbacks of section 6.3.6 for
+	// the four map slots the pass does not read, and the LinearClamp sampler of set
+	// 0 for all five, because a post pass samples only its input, with the sampler
+	// its own shader names.
+	void SceneRenderer::BindPostFallbacks(nvrhi::BindingSetDesc& description) const
+	{
+		static constexpr BuiltInTexture Fallbacks[MaterialSlotCount] = { BuiltInTexture::White, BuiltInTexture::White,
+			BuiltInTexture::FlatNormal, BuiltInTexture::White, BuiltInTexture::White };
+
+		const std::span<const nvrhi::SamplerHandle> samplers = Renderer::GetViewSamplers();
+		for (uint32_t slot = 1; slot < MaterialSlotCount; ++slot)
+		{
+			const Texture2D* texture = Renderer::GetBuiltInTexture(Fallbacks[slot]);
+			if (texture == nullptr || texture->GetTexture() == nullptr)
+			{
+				continue;
+			}
+			description.addItem(nvrhi::BindingSetItem::Texture_SRV(slot, texture->GetTexture()));
+		}
+
+		if (!samplers.empty())
+		{
+			for (uint32_t slot = 0; slot < MaterialSlotCount; ++slot)
+			{
+				description.addItem(nvrhi::BindingSetItem::Sampler(slot, samplers[LinearClampSampler].Get()));
+			}
+		}
+	}
+
+	nvrhi::IBuffer* SceneRenderer::GetPostConstants()
+	{
+		if (m_PostConstants)
+		{
+			return m_PostConstants.Get();
+		}
+
+		nvrhi::BufferDesc description;
+		description.byteSize = sizeof(MaterialConstants);
+		description.isConstantBuffer = true;
+		// Static, like the material constants of section 6.4.7: written once through
+		// the upload command list and then left in the constant-buffer state.
+		description.initialState = nvrhi::ResourceStates::ConstantBuffer;
+		description.keepInitialState = true;
+		description.debugName = std::format("{}/PostConstants", m_Specification.DebugName);
+		m_PostConstants = m_Device->GetDevice()->createBuffer(description);
+		if (!m_PostConstants)
+		{
+			BS_CORE_ERROR_TAG("Renderer", "the post constants of '{}' could not be created", m_Specification.DebugName);
+			return nullptr;
+		}
+		m_PostConstantData = MaterialConstants{};
+		nvrhi::ICommandList* uploads = m_Device->GetUploadCommandList();
+		uploads->writeBuffer(m_PostConstants.Get(), &m_PostConstantData, sizeof(m_PostConstantData));
+		m_Device->SubmitUploadCommandList();
+		return m_PostConstants.Get();
+	}
+
+	// Records one fullscreen pass: the triangle of section 6.3.8 over `framebuffer`
+	// at `width` x `height`, reading `source` through `input`.
+	bool SceneRenderer::RecordFullscreenPass(nvrhi::ICommandList* commandList, nvrhi::GraphicsPipelineHandle pipeline,
+		nvrhi::IFramebuffer* framebuffer, float width, float height, nvrhi::IBindingSet* input, bool bindView)
+	{
+		if (pipeline == nullptr || framebuffer == nullptr || input == nullptr)
+		{
+			return false;
+		}
+
+		nvrhi::ViewportState viewport;
+		viewport.addViewportAndScissorRect(nvrhi::Viewport(width, height));
+
+		nvrhi::GraphicsState state;
+		state.setPipeline(pipeline);
+		state.setFramebuffer(framebuffer);
+		state.setViewport(viewport);
+		// Section 6.6.1: set 0 is still this frame's view, so a post pass reads the
+		// same view constants and samplers as a mesh pass. The present pass is the
+		// exception: its layouts are those of section 6.6.9.
+		if (bindView)
+		{
+			state.addBindingSet(m_ViewBindingSet);
+		}
+		state.addBindingSet(input);
+		commandList->setGraphicsState(state);
+
+		if (bindView)
+		{
+			// The view layout declares the 8-byte push-constant range of section
+			// 6.3.6, so the validation layer wants it set after every
+			// setGraphicsState even though no fullscreen shader reads it.
+			const DrawConstants drawConstants{};
+			commandList->setPushConstants(&drawConstants, sizeof(drawConstants));
+		}
+
+		// The vertex shader emits three vertices from SV_VertexID alone.
+		commandList->draw(nvrhi::DrawArguments().setVertexCount(3));
+		return true;
+	}
+
+	void SceneRenderer::RenderTonemap(nvrhi::ICommandList* commandList)
+	{
+		nvrhi::IFramebuffer* framebuffer = GetTonemapFramebuffer();
+		const nvrhi::BindingSetHandle input = RecordPostInput(m_Resources.GetSceneColor());
+		if (framebuffer == nullptr || !input)
+		{
+			return;
+		}
+
+		commandList->beginMarker("Tonemap");
+
+		// Section 6.10.4 with the M5.7 temporary tonemapper. NOTE (M8.4): the four
+		// tonemappers, TonemapConstants and the exposure.
+		// TONEMAPPER_LINEAR of Common/Permutations.hlsli, which is the value of
+		// TonemapperType::Linear.
+		RecordFullscreenPass(commandList,
+			GetPostPipeline("Tonemap.hlsl", "TonemapPS", "TONEMAPPER", static_cast<int32_t>(TonemapperType::Linear)), framebuffer,
+			static_cast<float>(GetInternalWidth()), static_cast<float>(GetInternalHeight()), input);
+
+		commandList->endMarker();
+	}
+
+	void SceneRenderer::RenderAntiAliasing(nvrhi::ICommandList* commandList)
+	{
+		nvrhi::IFramebuffer* framebuffer = GetOutputFramebuffer();
+		const nvrhi::BindingSetHandle input = RecordPostInput(m_Resources.GetLdr());
+		if (framebuffer == nullptr || !input)
+		{
+			return;
+		}
+
+		commandList->beginMarker("AntiAliasing");
+
+		// Section 6.10.7: FXAA off, so this is a bilinear copy, which is also the
+		// RenderScale resample whenever the two resolutions differ. NOTE (M8.5):
+		// FXAA 3.11.
+		// FXAA_OFF of Common/Permutations.hlsli. AntiAliasingMode numbers its values
+		// the other way round, so the permutation value is written here rather than
+		// cast from the enum.
+		RecordFullscreenPass(commandList, GetPostPipeline("Fxaa.hlsl", "FxaaPS", "FXAA", 0), framebuffer,
+			static_cast<float>(m_Resources.GetOutputWidth()), static_cast<float>(m_Resources.GetOutputHeight()), input);
+
+		commandList->endMarker();
+	}
+
+	// Pass 14 (section 6.6.9): Output into the swapchain image, a 1:1 copy that
+	// also does the RGBA to BGRA swizzle. Only the runtime's renderer runs it; the
+	// editor shows Output in an ImGui image instead.
+	void SceneRenderer::RenderPresent(nvrhi::ICommandList* commandList)
+	{
+		nvrhi::IFramebuffer* framebuffer = m_Device->GetBackbufferFramebuffer();
+		nvrhi::ITexture* backbuffer = m_Device->GetBackbuffer();
+		if (framebuffer == nullptr || backbuffer == nullptr)
+		{
+			return;
+		}
+
+		const nvrhi::BindingSetHandle input = RecordPresentInput(m_Resources.GetOutput());
+		if (input == nullptr)
+		{
+			return;
+		}
+
+		// The swapchain image was just acquired and is in an undefined layout with
+		// no access (section 6.2.7 step 7), and this command list has no record of
+		// it, so it is declared Common: the pass overwrites every pixel and a
+		// barrier from UNDEFINED is the only legal one here.
+		commandList->beginTrackingTextureState(backbuffer, nvrhi::TextureSubresourceSet(), nvrhi::ResourceStates::Common);
+
+		commandList->beginMarker("Present");
+		RecordFullscreenPass(commandList, GetPresentPipeline(), framebuffer, static_cast<float>(m_Device->GetBackbufferWidth()),
+			static_cast<float>(m_Device->GetBackbufferHeight()), input, false);
+		commandList->endMarker();
+	}
+
+	nvrhi::GraphicsPipelineHandle SceneRenderer::GetPresentPipeline()
+	{
+		PipelineCache* pipelines = Renderer::GetPipelineCache();
+		ShaderLibrary* shaders = Renderer::GetShaderLibrary();
+		if (pipelines == nullptr || shaders == nullptr)
+		{
+			return nullptr;
+		}
+
+		nvrhi::ShaderHandle vertexShader = shaders->Get("Common/Fullscreen.hlsl", "FullscreenVS", nvrhi::ShaderType::Vertex);
+		nvrhi::ShaderHandle pixelShader = shaders->Get("Present.hlsl", "PresentPS", nvrhi::ShaderType::Pixel);
+		if (vertexShader == nullptr || pixelShader == nullptr)
+		{
+			return nullptr;
+		}
+
+		// The key carries the swapchain format, which is BGRA8_UNORM windowed and
+		// RGBA8_UNORM headless (section 6.2.4), so the two do not share a pipeline.
+		nvrhi::FramebufferInfo framebufferInfo;
+		framebufferInfo.colorFormats.push_back(m_Device->GetBackbufferFormat());
+
+		GraphicsPipelineKey key;
+		key.VertexShader = vertexShader;
+		key.PixelShader = pixelShader;
+		key.InputLayout = nullptr;
+		key.Topology = nvrhi::PrimitiveType::TriangleList;
+		key.State.blendState.setRenderTarget(0, nvrhi::BlendState::RenderTarget().disableBlend());
+		key.State.depthStencilState.setDepthTestEnable(false);
+		key.State.rasterState.setCullMode(nvrhi::RasterCullMode::None);
+		key.BindingLayouts = { Renderer::GetPresentLayout(), nullptr };
+		key.FramebufferInfo = framebufferInfo;
+		return pipelines->GetGraphics(key);
+	}
+
+	// The single binding of section 6.6.9: Output in t0 and PointClamp in s0. Like
+	// a post input set it is created every frame, because NVRHI places a set's
+	// barriers only when the set differs from the one bound before.
+	nvrhi::BindingSetHandle SceneRenderer::RecordPresentInput(nvrhi::ITexture* source)
+	{
+		const std::span<const nvrhi::SamplerHandle> samplers = Renderer::GetViewSamplers();
+		if (source == nullptr || samplers.empty())
+		{
+			return nullptr;
+		}
+
+		nvrhi::BindingSetDesc description;
+		description.addItem(nvrhi::BindingSetItem::Texture_SRV(0, source));
+		description.addItem(nvrhi::BindingSetItem::Sampler(0, samplers[PointClampSampler].Get()));
+
+		nvrhi::BindingSetHandle set = m_Device->GetDevice()->createBindingSet(description, Renderer::GetPresentLayout());
+		if (!set)
+		{
+			BS_CORE_ERROR_TAG("Renderer", "the present input set of '{}' could not be created", m_Specification.DebugName);
+		}
+		return set;
 	}
 
 	nvrhi::ITexture* SceneRenderer::GetSceneColor() const
@@ -1551,6 +1908,21 @@ namespace Basalt
 		nvrhi::ICommandList* commandList = m_CommandList;
 		commandList->open();
 
+		// NVRHI tracks resource states per command list and forgets them when the
+		// list is submitted, so a target that more than one frame touches needs its
+		// state declared, or the first pass to use it reports an unknown prior state.
+		// The prepass declares Depth and Normals; what is left are the three targets
+		// of the post chain. All three are written over completely every frame, so
+		// declaring them Common is both legal on the frame they are created (a barrier
+		// may always start from UNDEFINED) and right for every frame after it: it
+		// discards the previous frame's contents, which nothing reads.
+		{
+			const nvrhi::TextureSubresourceSet entire{};
+			commandList->beginTrackingTextureState(m_Resources.GetSceneColor(), entire, nvrhi::ResourceStates::Common);
+			commandList->beginTrackingTextureState(m_Resources.GetLdr(), entire, nvrhi::ResourceStates::Common);
+			commandList->beginTrackingTextureState(m_Resources.GetOutput(), entire, nvrhi::ResourceStates::Common);
+		}
+
 		UploadFrameConstants(commandList);
 
 		// Pass 2: the depth/normal prepass (section 6.6.3). Passes 4, 6 and 8 to 11
@@ -1567,6 +1939,18 @@ namespace Basalt
 		// Pass 7: the transparent items (section 6.6.7), blended over what pass 5
 		// drew. The skybox of pass 6 is where they would otherwise sit.
 		const uint32_t transparentDraws = RenderForwardTransparent(commandList);
+
+		// Pass 11 and pass 12: the tonemap and the resolve into Output. Passes 9
+		// and 10 (bloom and exposure) do not exist yet, so the tonemap runs on
+		// SceneColor as it is.
+		RenderTonemap(commandList);
+		RenderAntiAliasing(commandList);
+
+		// Pass 14 exists only in the runtime (section 6.6.1).
+		if (m_Specification.PresentToBackbuffer)
+		{
+			RenderPresent(commandList);
+		}
 
 		commandList->close();
 		m_Device->GetDevice()->executeCommandList(commandList);

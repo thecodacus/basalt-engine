@@ -118,6 +118,10 @@ namespace Basalt
 		// Pass 3's layout, the union of the two cluster dispatches'
 		// declarations (06-Renderer.md section 6.6.4).
 		[[nodiscard]] static nvrhi::BindingLayoutHandle GetClusterLayout();
+		// Pass 14's layout (06-Renderer.md section 6.6.9): Present.hlsl declares one
+		// texture and one sampler in set 0 and no constants, so the blit binds a set
+		// of its own rather than the view set.
+		[[nodiscard]] static nvrhi::BindingLayoutHandle GetPresentLayout();
 		[[nodiscard]] static nvrhi::InputLayoutHandle GetPositionOnlyLayout();
 		[[nodiscard]] static nvrhi::InputLayoutHandle GetFullLayout();
 

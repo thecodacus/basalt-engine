@@ -3,16 +3,19 @@
 //
 // M1.5/M1.6: the command-line subset --size, --headless, --help and
 // --version; the Application runs the window loop of 01 section 1.6.3.
+// M5.7 adds --demo-scene, the manual check of 16-ImplementationPlan.md, which
+// runs the temporary DemoSceneLayer of 01 section 1.9.2.
 // NOTE (M15): game.json, the paks and the remaining options of 01 section
 // 1.9.2 (--smoke-test, --windowed, --fullscreen, --gpu, --log-file,
-// --log-level, --game-dir, --vk-validation, --null-gpu, --renderdoc,
-// --demo-scene) arrive with their milestones.
+// --log-level, --game-dir, --vk-validation, --null-gpu, --renderdoc) arrive
+// with their milestones, and --demo-scene is removed in M15.3.
 
 #include "Basalt/Core/Application.h"
 #include "Basalt/Core/CommandLine.h"
 #include "Basalt/Core/EntryPoint.h"
 #include "Basalt/Core/Version.h"
 #include "Basalt/Platform/PlatformUtils.h"
+#include "RuntimeApplication.h"
 
 #include <cstdio>
 #include <string>
@@ -40,6 +43,8 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 	// The M1.13 manual check: a forced null dereference once the Application
 	// (log and crash handler) exists.
 	parser.AddOption(MakeOption("crash-test", Basalt::OptionKind::Flag, "", "crash on purpose (crash handler check)"));
+	// M5.7's manual check: the temporary lit demo scene instead of game.json.
+	parser.AddOption(MakeOption("demo-scene", Basalt::OptionKind::Flag, "", "show the built-in demo scene (M5.7)"));
 
 	// Not const: the parse result is moved out below (the move-const-arg
 	// check would flag std::move of a const variable).
@@ -85,7 +90,7 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 		specification.Window.Height = 720;
 	}
 
-	Basalt::Scope<Basalt::Application> application = CreateScope<Basalt::Application>(specification);
+	Basalt::Scope<Basalt::Application> application = CreateScope<Basalt::RuntimeApplication>(specification);
 
 	if (specification.CommandLine.Has("crash-test"))
 	{
