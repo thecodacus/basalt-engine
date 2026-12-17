@@ -15,9 +15,8 @@ namespace Basalt
 {
 	namespace
 	{
-		// The intermediate of 06-Renderer.md section 6.7.2 step 2: six layers,
-		// one per cube face, in the face order of
-		// 04-AssetSystem.md section 4.6.2.
+		// The intermediate of 06-Renderer.md section 6.7.2 step 2: six layers, one
+		// per cube face, in the face order of 04-AssetSystem.md section 4.6.2.
 		constexpr uint32_t CubeFaceCount = 6;
 		// EquirectToCubeCS and CubeDownsampleCS both run 8 x 8 x 1.
 		constexpr uint32_t ThreadGroupSize = 8;
@@ -111,9 +110,16 @@ namespace Basalt
 		{
 			return 0u;
 		}
-		// log2 minus the two the copy and the sharpest lobe take: the smallest mip
-		// of a 256 cube is mip 5 at 8 x 8.
-		return MipCountFrom(faceSize) - 2u;
+		// Section 6.7.1: log2(P) - 2, so the smallest mip of a 256 cube is mip 5 at
+		// 8 x 8 and a 256 cube has 6 of them. MipCountFrom counts from the face size
+		// down to 1x1, which is log2 + 1, so the chain gives up three of them here:
+		// the copy that fills mip 0, the sharpest lobe, and the 1x1 a full chain would
+		// reach. EnvironmentMap::GetPrefilteredMipCount states the same number and
+		// SceneRenderer indexes the cube by it, so the two have to agree -- which they
+		// did not while this subtracted two instead of three, leaving the generator one
+		// mip longer than every consumer believed (the EENV blob of
+		// 04-AssetSystem.md section 4.6.2 is what made it visible).
+		return MipCountFrom(faceSize) - 3u;
 	}
 
 	uint32_t IblGenerator::PrefilterBaseMip(uint32_t radianceFaceSize, uint32_t prefilteredFaceSize) noexcept
