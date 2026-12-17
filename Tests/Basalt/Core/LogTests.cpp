@@ -23,8 +23,10 @@ TEST_SUITE("Unit")
 		const std::string errFile = "basalt-verify-death-stderr.txt";
 		const int status = Basalt::Testing::RunChildProcess(BS_TEST_EXECUTABLE, { "--death-test", "verify" }, errFile);
 
-		// The exit code is non-zero (the scenario aborts the process).
-		CHECK(status != 0);
+		// The child ran and terminated abnormally. RunChildProcess returns a
+		// positive exit code, or 128 plus the signal; -1 means it could not be
+		// started at all, which is not the same thing as aborting.
+		CHECK(status > 0);
 
 		// Its stderr contains the verify message.
 		std::FILE* file = std::fopen(errFile.c_str(), "r");

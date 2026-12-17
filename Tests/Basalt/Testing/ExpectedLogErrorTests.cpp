@@ -50,8 +50,9 @@ TEST_SUITE("Unit")
 			{ "--test-suite=SelfTestProbe", "--no-skip", "--no-breaks", "--no-colors", "--no-intro" },
 			outputFile.string()); // check-allow: string()
 
-		// Both probes fail, so the nested run exits non-zero.
-		CHECK(status != 0);
+		// Both probes fail, so the nested run exits non-zero. Positive, so a
+		// child that never started (-1) cannot pass as a failing one.
+		CHECK(status > 0);
 
 		const std::string output = Basalt::Testing::TestUtils::ReadTextFile(outputFile);
 

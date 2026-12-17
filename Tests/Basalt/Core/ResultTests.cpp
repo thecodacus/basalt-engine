@@ -113,7 +113,8 @@ TEST_SUITE("Unit")
 		const std::string errFile = "basalt-result-get-value-death-stderr.txt";
 		const int status = Basalt::Testing::RunChildProcess(BS_TEST_EXECUTABLE, { "--death-test", "result-get-value" }, errFile);
 
-		CHECK(status != 0);
+		// Positive: the child ran and aborted, it did not fail to start (-1).
+		CHECK(status > 0);
 
 		std::FILE* file = std::fopen(errFile.c_str(), "r");
 		REQUIRE(file != nullptr);
@@ -133,7 +134,7 @@ TEST_SUITE("Unit")
 		const int status2 =
 			Basalt::Testing::RunChildProcess(BS_TEST_EXECUTABLE, { "--death-test", "result-get-error-on-success" }, errFile2);
 
-		CHECK(status2 != 0);
+		CHECK(status2 > 0);
 
 		std::FILE* file2 = std::fopen(errFile2.c_str(), "r");
 		REQUIRE(file2 != nullptr);
