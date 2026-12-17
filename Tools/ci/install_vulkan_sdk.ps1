@@ -38,6 +38,21 @@ Start-Process -FilePath $Installer -ArgumentList '--accept-licenses', '--default
 $SdkRoot = Join-Path ${env:ProgramFiles(x86)} "VulkanSDK\$SdkVersion"
 
 # 5. Export for later steps.
+# VULKAN_SDK alone is not enough: since SDK 1.3.28x the Vulkan SDK no longer
+# keeps the loader directly in $VULKAN_SDK\Lib, and CMake's FindVulkan searches
+# $VULKAN_SDK, CMAKE_PREFIX_PATH and the file names it knows, so a configure
+# with only VULKAN_SDK set fails with "Could NOT find Vulkan (missing:
+# Vulkan_LIBRARY)". The directory that holds the import library goes on
+# CMAKE_PREFIX_PATH; it is searched for rather than hard-coded, because that is
+# the layout that moved. (Exporting Vulkan_LIBRARY would do nothing: find_library
+# reads the CMake cache, not the environment.)
+$ImportLib = Get-ChildItem -Path $SdkRoot -Recurse -Filter 'vulkan-1.lib' -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+if (-not $ImportLib) {
+    Write-Error "No vulkan-1.lib found under $SdkRoot"
+}
+
 Add-Content -Path $env:GITHUB_ENV -Value "VULKAN_SDK=$SdkRoot"
+Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_PREFIX_PATH=$SdkRoot;$($ImportLib.DirectoryName)"
 Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $SdkRoot 'bin')
-Write-Host "Vulkan SDK $SdkVersion installed at $SdkRoot."
+Write-Host "Vulkan SDK $SdkVersion installed at $SdkRoot; loader at $($ImportLib.FullName)."

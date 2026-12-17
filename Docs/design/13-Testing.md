@@ -701,7 +701,7 @@ CI always passes `--test-report` explicitly, so it doesn't depend on the default
   |---|---|---|
   | `Format` | string | `"GoldenManifest"` |
   | `Version` | int | `1` |
-  | `CiImage` | string | the CI image the goldens are bound to, for example `"engine-ci:2026.12.1"` |
+  | `CiImage` | string | the CI image the goldens are bound to, for example `"engine-ci:2026.12.2"` |
   | `CapturedOn` | string | what actually produced the images: the `CiImage` tag when `Tools/update_goldens.sh` ran in the container, otherwise a description of the machine. It differs from `CiImage` only until the goldens are regenerated in the CI image |
   | `Renderer` | string | the Vulkan device name reported by lavapipe, for example `"llvmpipe (lavapipe)"` |
   | `Goldens` | array | one object per golden: `Name` (string, the golden name), `Width` and `Height` (int, 640 and 360), `Frame` (int, the captured frame, 60) |
@@ -858,16 +858,18 @@ Linux jobs run in `ghcr.io/<owner>/engine-ci:<tag>`.
 
 The image is `ubuntu:24.04` plus:
 - **Packages:** `build-essential gcc-13 g++-13 clang-18 clang-format-18 clang-tidy-18 lld-18 ninja-build python3 python3-pip git curl xz-utils pkg-config`, plus the X11/Wayland development packages listed in [02-RepoAndBuild.md §2.4](02-RepoAndBuild.md).
-- **Lavapipe:** `mesa-vulkan-drivers vulkan-tools`. The installed Mesa version is recorded in the image label `org.engine.mesa-version`.
+- **Lavapipe:** `mesa-vulkan-drivers vulkan-tools`. The installed Mesa version is written to `/etc/engine-mesa-version`: a Dockerfile `LABEL` cannot run a command, so the label would carry the literal text of `dpkg-query`.
 - **CMake:** installed with `pip install --break-system-packages cmake==3.31.6`.
 - **Vulkan SDK:** the LunarG SDK at the version in `Tools/ci/versions.env` (`VULKAN_SDK_VERSION`, which must equal the version pinned in [02-RepoAndBuild.md §2.3](02-RepoAndBuild.md)), unpacked to `/opt/vulkansdk` with the tarball's version directory stripped, and `VULKAN_SDK` set to the platform-specific directory inside it (`/opt/vulkansdk/x86_64`, whose `bin` holds the tools and whose `share/vulkan/explicit_layer.d` holds the layer manifests).
+- **The SDK on the search paths.** Since SDK 1.3.28x the loader is not in `$VULKAN_SDK/lib` but in `$VULKAN_SDK/lib/VulkanLoader/lib`, and CMake's `FindVulkan` searches `$VULKAN_SDK` and `CMAKE_PREFIX_PATH` for the file names it knows: with only `VULKAN_SDK` set it reports the header version and then fails with `Could NOT find Vulkan (missing: Vulkan_LIBRARY)`. So the image exports what the SDK's own `setup-env.sh` exports: `CMAKE_PREFIX_PATH` with `$VULKAN_SDK` and `$VULKAN_SDK/lib/VulkanLoader`, `LD_LIBRARY_PATH` with the loader's directory (what the test binaries need at run time), and `PKG_CONFIG_PATH` with its `pkgconfig`.
+- **A build-time SDK check:** the image build fails if `$VULKAN_SDK/lib/VulkanLoader/lib/libvulkan.so` or `$VULKAN_SDK/include/vulkan/vulkan.hpp` is missing, or if `dxc --version` does not run, so a future SDK layout change breaks the image build instead of every job.
 - **Environment:** `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`, `VK_ICD_FILENAMES` set to the same value for older loaders, and `VK_ADD_LAYER_PATH` pointing at the SDK's `share/vulkan/explicit_layer.d`: the loader does not search `$VULKAN_SDK` by itself, and `Gpu` tests always run with validation enabled (§13.2).
 
 Goldens are bound to the image tag (the manifest's `CiImage`). A PR that changes the tag must regenerate the goldens in the same PR.
 
 ### 13.8.2 `.github/workflows/ci.yml`
 
-**Triggers:** pushes to `main`, and every pull request. **Concurrency:** group `ci-<git ref>`, with in-progress runs cancelled. **Pinned tool versions** (workflow environment): CMake 3.31.6 and Ninja 1.12.1 on the hosted Windows and macOS runners (the container has its own).
+**Triggers:** pushes to `main`, and every pull request. **Concurrency:** group `ci-<git ref>`, with in-progress runs cancelled. **Pinned tool versions** (workflow environment): CMake 3.31.6 and Ninja 1.13.2 on the hosted Windows and macOS runners (the container has its own, and Ninja has no 1.12 release on PyPI). The workflow copies of the two pins must equal the ones in `Tools/ci/versions.env`.
 
 **Presets.** CI uses only the configure presets of [02-RepoAndBuild.md §2.2.4](02-RepoAndBuild.md): `ci-linux-gcc` (GCC 13, Release), `ci-linux-clang` (Clang 18, Debug + ASan/UBSan), `ci-windows` (MSVC, Release), `ci-macos` (Apple Clang, Release) and `dist`. Every build directory is `build/<preset>`, and binaries are in `build/<preset>/bin`. Warnings are errors (`BS_WARNINGS_AS_ERRORS` defaults to ON) and `compile_commands.json` is always exported. CI runs CTest with `ctest --test-dir build/<preset>`, so it needs no test presets.
 
@@ -880,9 +882,11 @@ Goldens are bound to the image tag (the manifest's `CiImage`). A PR that changes
 | `linux-clang-asan` | `ubuntu-24.04`, in the CI container | `format` | push and PR |
 | `linux-clang-tidy` | `ubuntu-24.04`, in the CI container | `format` | PR only |
 | `windows` | `windows-2022` | `format` | push and PR |
-| `macos` | `macos-14` (Apple Silicon) | `format` | push and PR |
+| `macos` | `macos-26` (Apple Silicon) | `format` | push and PR |
 
-The container is `ghcr.io/<repository owner>/engine-ci:<tag>` (§13.8.1). GitHub Actions does not allow workflow variables in a job's `container` field, so the tag is written literally in each of the four Linux jobs. When `Tools/ci/IMAGE_VERSION` changes, all four and `Tests/Goldens/manifest.json` change in the same PR.
+The container is `ghcr.io/<repository owner>/engine-ci:<tag>` (§13.8.1). The `env` context is not available in a job's `container` field, so the tag is written literally in each of the four Linux jobs. When `Tools/ci/IMAGE_VERSION` changes, all four and `Tests/Goldens/manifest.json` change in the same PR.
+
+**Runner labels are pinned, never `-latest`.** `macos-14` was retired on 2 November 2026 (the `actions/runner-images` release notes) and every container job failed to start until this moved to `macos-26`; a `-latest` label would have moved on its own.
 
 **Steps per job**, in order. Any failing step fails the job.
 
@@ -904,7 +908,7 @@ The container is `ghcr.io/<repository owner>/engine-ci:<tag>` (§13.8.1). GitHub
 2. download the platform's LunarG SDK from `https://sdk.lunarg.com/sdk/download/<version>/<platform>/<file>`;
 3. verify its SHA-256 against `Tools/ci/vulkan-sdk.sha256`, which has one line per platform and is committed together with the version pin;
 4. install silently: on Windows and macOS through the installer's command-line mode `--accept-licenses --default-answer --confirm-command install`, on Linux by extracting the tarball;
-5. export `VULKAN_SDK` and add the SDK's `bin` directory to `PATH` for later steps (through `$GITHUB_ENV` and `$GITHUB_PATH`).
+5. locate the loader under the SDK root (searching for `vulkan-1.lib`, `libvulkan.1.dylib` or `libvulkan.so`, because that is the layout that moved) and export, through `$GITHUB_ENV` and `$GITHUB_PATH`, `VULKAN_SDK`, `CMAKE_PREFIX_PATH` (the SDK root **and** the loader's directory) and the SDK's `bin` directory on `PATH`. `VULKAN_SDK` alone is not enough (§13.8.1); exporting `Vulkan_LIBRARY` would not help either, because `find_library` reads the CMake cache and not the environment.
 
 ### 13.8.3 Dist symbol check (`Tools/check_dist_symbols.py`)
 

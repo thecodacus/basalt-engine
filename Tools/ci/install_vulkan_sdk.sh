@@ -69,6 +69,33 @@ else
 fi
 
 # 5. Export for later steps.
+# VULKAN_SDK alone is not enough. Since SDK 1.3.28x the loader is not in
+# $VULKAN_SDK/lib but in a sub-directory, and CMake's FindVulkan searches
+# $VULKAN_SDK, CMAKE_PREFIX_PATH and the file names it knows, so a configure
+# with only VULKAN_SDK set fails with "Could NOT find Vulkan (missing:
+# Vulkan_LIBRARY)" even though it reads the version from the headers. The
+# loader's own directory goes on CMAKE_PREFIX_PATH; it is searched for rather
+# than hard-coded, because that is the layout that moved. (Exporting
+# Vulkan_LIBRARY would do nothing: find_library reads the CMake cache, not the
+# environment.)
+case "${PLATFORM}" in
+	macos) LOADER_NAMES="libvulkan.1.dylib libvulkan.dylib" ;;
+	*) LOADER_NAMES="libvulkan.so libvulkan.so.1" ;;
+esac
+LOADER=""
+for NAME in ${LOADER_NAMES}; do
+	CANDIDATE="$(find "${SDK_ROOT}" -name "${NAME}" -type f 2>/dev/null | head -n 1)"
+	if [[ -n "${CANDIDATE}" ]]; then
+		LOADER="${CANDIDATE}"
+		break
+	fi
+done
+if [[ -z "${LOADER}" ]]; then
+	echo "error: no Vulkan loader found under ${SDK_ROOT}" >&2
+	exit 1
+fi
+
 echo "VULKAN_SDK=${SDK_ROOT}" >> "${GITHUB_ENV}"
+echo "CMAKE_PREFIX_PATH=${SDK_ROOT}:$(dirname "${LOADER}")" >> "${GITHUB_ENV}"
 echo "${SDK_ROOT}/bin" >> "${GITHUB_PATH}"
-echo "Vulkan SDK ${VULKAN_SDK_VERSION} installed at ${SDK_ROOT}."
+echo "Vulkan SDK ${VULKAN_SDK_VERSION} installed at ${SDK_ROOT}; loader at ${LOADER}."

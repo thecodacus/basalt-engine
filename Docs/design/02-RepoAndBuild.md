@@ -144,7 +144,7 @@ The root `.gitignore` holds exactly these patterns, in this order:
 | Tool | Minimum | CI uses | Why the minimum |
 |---|---|---|---|
 | CMake | **3.30.0** | 3.31.6 (`pip install cmake==3.31.6`) | ShaderMake requires 3.30; FetchContent `SYSTEM` (3.25) and `EXCLUDE_FROM_ALL` (3.28) |
-| Ninja | 1.11.0 | 1.12.1 | Generator for every preset |
+| Ninja | 1.11.0 | 1.13.2 (`pip install ninja==1.13.2`; the PyPI package has no 1.12 release) | Generator for every preset |
 | Python | 3.10 | 3.12 | `Tools/check_includes.py`, `Tools/check_dist_symbols.py`, `Tools/check_shader_permutations.py`, `Tools/update_goldens.sh` helpers (standard library only, no pip packages) |
 | Git | 2.30 | runner default | FetchContent |
 | Vulkan SDK | **1.4.363.1** (exact; see §2.3.1) | 1.4.363.1 | DXC, validation layers, MoltenVK, loader |
@@ -325,7 +325,7 @@ Every first-party library and executable is defined the same way: `add_library`/
 - `runtime.json`: `{ "EngineVersion": "<project version>", "Platform": "<Platform>", "Config": "<Config>", "PakFormatVersion": 1 }`, written with `file(GENERATE)`;
 - the platform libraries:
   - Windows: `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll` from `%VCToolsRedistDir%x64\Microsoft.VC143.CRT\`;
-  - macOS: `libvulkan.1.dylib`, `libMoltenVK.dylib` from `$VULKAN_SDK/lib`, and `MoltenVK_icd.json` from `$VULKAN_SDK/share/vulkan/icd.d`;
+  - macOS: `libvulkan.1.dylib` and `libMoltenVK.dylib` from the SDK's loader directory -- `$VULKAN_SDK/lib` on older SDKs, `$VULKAN_SDK/lib/VulkanLoader/lib` on 1.3.28x and later, which is where the loader moved -- and `MoltenVK_icd.json` from `$VULKAN_SDK/share/vulkan/icd.d`;
   - Linux: none.
 
 `BasaltEditorLib` gets `target_compile_definitions(BasaltEditorLib PRIVATE BS_RUNTIMES_DIR="${CMAKE_SOURCE_DIR}/build/Runtimes")`. That is how a source-built editor finds runtimes to export with ([12-Export.md](12-Export.md)). The developer builds the `dist` preset once before exporting Dist games from a source checkout.
@@ -666,7 +666,7 @@ Every third-party function, type, enum, macro, CMake option and target name used
   - no 64-bit atomics;
   - compute groups ≤ 1024 threads and ≤ 32 KB groupshared;
   - at most 16 sampled images and 8 storage images per shader stage per binding set (MoltenVK argument-buffer-free limits).
-- The exported `.app` bundles `libvulkan.1.dylib` and `libMoltenVK.dylib` (in `Contents/Frameworks/`) and `MoltenVK_icd.json` (in `Contents/Resources/vulkan/icd.d/`), copied from `$VULKAN_SDK/lib` and `$VULKAN_SDK/share/vulkan/icd.d`. Players need no SDK.
+- The exported `.app` bundles `libvulkan.1.dylib` and `libMoltenVK.dylib` (in `Contents/Frameworks/`) and `MoltenVK_icd.json` (in `Contents/Resources/vulkan/icd.d/`), copied from the SDK's loader directory (see §2.2.6) and `$VULKAN_SDK/share/vulkan/icd.d`. Players need no SDK.
 - Khronos has deprecated MoltenVK in favour of **KosmicKrisp** (a Vulkan-on-Metal driver in Mesa) for Apple Silicon. The engine only talks to the Vulkan loader, so the ICD is swappable without code changes. 1.0 ships MoltenVK; nightly CI also runs the GPU suite with `VK_DRIVER_FILES` pointing at KosmicKrisp's ICD JSON when the SDK provides it. See [17-OpenQuestions.md](17-OpenQuestions.md) Q2.
 - Retina: framebuffer size ≠ window size. All render targets use `glfwGetFramebufferSize`. Mouse positions are reported in **framebuffer pixels** (the GLFW cursor position multiplied by the content scale) everywhere in the engine ([03-CoreSystems.md §3.6](03-CoreSystems.md)).
 - Code signing/notarisation: out of scope for 1.0. Exported apps are ad-hoc signed (`codesign --force --deep -s -`).

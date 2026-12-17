@@ -44,6 +44,22 @@ RUN curl -sSL -o /tmp/vulkansdk.tar.xz \
 # in its bin directory.
 ENV VULKAN_SDK=/opt/vulkansdk/x86_64
 ENV PATH=/opt/vulkansdk/x86_64/bin:${PATH}
+# The three paths the SDK's own setup-env.sh exports. CI needs all three:
+# since SDK 1.3.28x the loader is not in $VULKAN_SDK/lib but in
+# $VULKAN_SDK/lib/VulkanLoader/lib, and CMake's FindVulkan searches $VULKAN_SDK
+# and CMAKE_PREFIX_PATH for the file names it knows, so with only VULKAN_SDK set
+# it reads the header version and then fails with "Could NOT find Vulkan
+# (missing: Vulkan_LIBRARY)". LD_LIBRARY_PATH is what the test binaries need at
+# run time, and PKG_CONFIG_PATH what the dependencies use.
+ENV CMAKE_PREFIX_PATH=/opt/vulkansdk/x86_64:/opt/vulkansdk/x86_64/lib/VulkanLoader
+ENV LD_LIBRARY_PATH=/opt/vulkansdk/x86_64/lib/VulkanLoader/lib:${LD_LIBRARY_PATH}
+ENV PKG_CONFIG_PATH=/opt/vulkansdk/x86_64/lib/VulkanLoader/lib/pkgconfig:/opt/vulkansdk/x86_64/share/pkgconfig:/opt/vulkansdk/x86_64/lib/pkgconfig
+
+# Fail the image build rather than every job if the SDK's layout moves again, or
+# if its tools do not run: the same check a developer's first configure makes.
+RUN test -f /opt/vulkansdk/x86_64/lib/VulkanLoader/lib/libvulkan.so \
+    && test -f /opt/vulkansdk/x86_64/include/vulkan/vulkan.hpp \
+    && /opt/vulkansdk/x86_64/bin/dxc --version > /dev/null
 
 # Lavapipe is the CI Vulkan device (13 section 13.8.1). VK_ICD_FILENAMES is
 # the same file for loaders that do not know VK_DRIVER_FILES. VK_ADD_LAYER_PATH
@@ -54,5 +70,7 @@ ENV VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
 ENV VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
 ENV VK_ADD_LAYER_PATH=/opt/vulkansdk/x86_64/share/vulkan/explicit_layer.d
 
-# The Mesa version is part of the golden-image binding.
-LABEL org.engine.mesa-version="$(dpkg-query -f '${Version}' -W mesa-vulkan-drivers)"
+# The Mesa version is part of the golden-image binding. A Dockerfile LABEL
+# cannot run a command, so it goes to a file the jobs read instead of a label
+# that would carry the literal text of the command.
+RUN dpkg-query -W mesa-vulkan-drivers | cut -f2 > /etc/engine-mesa-version
