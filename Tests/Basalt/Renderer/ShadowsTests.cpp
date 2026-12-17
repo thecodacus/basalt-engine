@@ -64,6 +64,8 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -276,6 +278,103 @@ namespace
 			}
 		}
 		return written;
+	}
+
+	// The assets the two shadow goldens share: one unit cube, one sphere and one
+	// opaque grey material, registered under fixed handles so the scenes below only
+	// have to name them.
+	struct ShadowAssets
+	{
+		Basalt::AssetHandle Cube = Basalt::UUID::Invalid();
+		Basalt::AssetHandle Sphere = Basalt::UUID::Invalid();
+		Basalt::AssetHandle Material = Basalt::UUID::Invalid();
+	};
+
+	ShadowAssets RegisterShadowAssets(TestAssetManager& assets)
+	{
+		// The engine's own primitives (04 section 4.9): a shadow test has no reason
+		// to invent meshes of its own.
+		ShadowAssets result;
+		result.Cube = Basalt::AssetHandle(Basalt::BuiltinAssets::MeshCube);
+		result.Sphere = Basalt::AssetHandle(Basalt::BuiltinAssets::MeshSphere);
+
+		const Basalt::Ref<Basalt::Material> material = Basalt::CreateRef<Basalt::Material>();
+		Basalt::MaterialParameters parameters;
+		parameters.BaseColor = glm::vec4(0.75f, 0.75f, 0.75f, 1.0f);
+		parameters.Metallic = 0.0f;
+		parameters.Roughness = 0.8f;
+		material->SetParameters(parameters);
+		assets.Register(material, Basalt::AssetType::Material, "Materials/Grey", result.Material = Basalt::AssetHandle(140));
+		return result;
+	}
+
+	// The camera's basis: the camera looks down its own -Z with +Y as up, which is
+	// what SceneExtraction turns a TransformComponent's rotation into.
+	glm::mat3 CameraRotation(glm::vec3 eye, glm::vec3 target)
+	{
+		const glm::vec3 forward = glm::normalize(target - eye);
+		glm::vec3 right = glm::cross(forward, glm::vec3{ 0.0f, 1.0f, 0.0f });
+		if (glm::length2(right) < 1e-6f)
+		{
+			// Looking straight down or up: any horizontal axis will do, but pick the
+			// same one every time so the test is deterministic.
+			right = glm::vec3{ 1.0f, 0.0f, 0.0f };
+		}
+		right = glm::normalize(right);
+		const glm::vec3 up = glm::cross(right, forward);
+		return glm::mat3{ right, up, -forward };
+	}
+
+	// A sun: a directional light whose +Z is the direction towards the light, which
+	// is how SceneExtraction reads a DirectionalLightComponent's rotation.
+	Basalt::Entity AddSun(
+		Basalt::Scene& scene, const std::string& name, glm::vec3 directionToLight, float sizeDegrees, float shadowDistance)
+	{
+		Basalt::Entity sun = scene.CreateEntity(name);
+		Basalt::DirectionalLightComponent& light = sun.AddComponent<Basalt::DirectionalLightComponent>();
+		light.CastShadows = true;
+		light.LightSize = sizeDegrees;
+		light.ShadowDistance = shadowDistance;
+		light.CascadeCount = 4;
+		sun.GetOrAddComponent<Basalt::TransformComponent>().Rotation =
+			glm::quatLookAtLH(glm::normalize(directionToLight), glm::vec3{ 0.0f, 1.0f, 0.0f });
+		scene.NotifyTransformChanged(sun);
+		return sun;
+	}
+
+	Basalt::Entity AddBox(Basalt::Scene& scene, const std::string& name, const ShadowAssets& assets, glm::vec3 position, glm::vec3 scale,
+		Basalt::AssetHandle mesh = Basalt::UUID::Invalid())
+	{
+		Basalt::Entity entity = scene.CreateEntity(name);
+		Basalt::TransformComponent& transform = entity.GetOrAddComponent<Basalt::TransformComponent>();
+		transform.Translation = position;
+		transform.Scale = scale;
+		scene.NotifyTransformChanged(entity);
+		Basalt::MeshComponent& meshComponent = entity.AddComponent<Basalt::MeshComponent>();
+		meshComponent.Mesh = mesh.IsValid() ? mesh : assets.Cube;
+		meshComponent.Materials = { assets.Material };
+		return entity;
+	}
+
+	// `mesh` defaults to the cube; the sentinel has to be UUID::Invalid(), because a
+	// default-constructed Basalt::UUID is a fresh random one (03 section 3.1.2), so
+	// `AssetHandle{}` never compares equal to another default-constructed handle and
+	// every mesh would silently fall back to the engine's error asset.
+
+	// The linear colour of an sRGB-encoded pixel, and its luminance. The capture is
+	// encoded by the sRGB OETF (13 section 13.2.2), so a test that measures how much
+	// light landed has to decode first.
+	float DecodeChannel(uint8_t encoded)
+	{
+		const float value = static_cast<float>(encoded) / 255.0f;
+		return value <= 0.04045f ? value / 12.92f : std::pow((value + 0.055f) / 1.055f, 2.4f);
+	}
+
+	float Luminance(const Basalt::Testing::Image& image, uint32_t column, uint32_t row)
+	{
+		const size_t offset = (static_cast<size_t>(row) * image.Width + column) * 4u;
+		return 0.2126f * DecodeChannel(image.Pixels[offset]) + 0.7152f * DecodeChannel(image.Pixels[offset + 1u]) +
+			0.0722f * DecodeChannel(image.Pixels[offset + 2u]);
 	}
 } // namespace
 
@@ -777,6 +876,255 @@ TEST_SUITE("Gpu")
 		const float centreTravel = glm::length(moved.SphereCenters[0] - fit.SphereCenters[0]);
 		CHECK_MESSAGE(centreTravel <= moveDistance * 1.5f,
 			"the fitted sphere's centre moved " << centreTravel << " m for a " << moveDistance << " m camera move");
+
+		Basalt::Renderer::Shutdown();
+	}
+
+	TEST_CASE("Renderer: golden shadows")
+	{
+		// 13-Testing.md section 13.3.2: the shadow golden of M7. Casters at three
+		// distances, so that the penumbra of the nearest one is wide and the far one's
+		// is nearly sharp, and a wall behind them so the shadows have something to
+		// land on.
+		GpuTestContext context;
+		REQUIRE(context.GetDevice() != nullptr);
+
+		Basalt::VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+
+		TestAssetManager assets;
+		REQUIRE(Basalt::Renderer::Initialize(context.GetGraphicsDevice(), fileSystem).IsOk());
+		Basalt::BuiltinAssets::Register(assets, &context.GetGraphicsDevice());
+		const ShadowAssets shadowAssets = RegisterShadowAssets(assets);
+
+		Basalt::Scene scene;
+		AddSun(scene, "Sun", glm::normalize(glm::vec3{ -0.62f, 0.52f, 0.3f }), 5.0f, 60.0f);
+		Basalt::Entity camera = scene.CreateEntity("Camera");
+		Basalt::CameraComponent& cameraComponent = camera.AddComponent<Basalt::CameraComponent>();
+		cameraComponent.FieldOfView = 50.0f;
+		cameraComponent.NearClip = 0.1f;
+		cameraComponent.FarClip = 200.0f;
+		cameraComponent.ClearColor = glm::vec4(0.04f, 0.04f, 0.06f, 1.0f);
+		Basalt::TransformComponent& cameraTransform = camera.GetOrAddComponent<Basalt::TransformComponent>();
+		cameraTransform.Translation = glm::vec3{ 0.0f, 6.0f, 12.0f };
+		cameraTransform.Rotation = glm::quat(CameraRotation(cameraTransform.Translation, glm::vec3{ 0.0f, 0.5f, -6.0f }));
+		scene.NotifyTransformChanged(camera);
+
+		// One ground plane and nothing else: the shadows are the subject, and a wall
+		// behind them would face away from the sun and render as a black void.
+		AddBox(scene, "Ground", shadowAssets, glm::vec3{ 0.0f, -0.5f, -6.0f }, glm::vec3{ 20.0f, 1.0f, 20.0f });
+
+		// Three casters, from three metres to thirteen metres from the camera, so the
+		// shadows differ in size and in how far along the cascades they fall.
+		AddBox(scene, "Near", shadowAssets, glm::vec3{ -4.0f, 1.0f, -1.0f }, glm::vec3{ 2.0f, 2.0f, 2.0f });
+		AddBox(scene, "Middle", shadowAssets, glm::vec3{ 0.0f, 1.2f, -5.0f }, glm::vec3{ 2.4f, 2.4f, 2.4f }, shadowAssets.Sphere);
+		AddBox(scene, "Far", shadowAssets, glm::vec3{ 4.0f, 1.5f, -9.0f }, glm::vec3{ 3.0f, 3.0f, 3.0f });
+
+		constexpr uint32_t width = 640;
+		constexpr uint32_t height = 360;
+		Basalt::SceneRendererSpecification specification;
+		specification.DebugName = "ShadowGolden";
+		specification.OutputWidth = width;
+		specification.OutputHeight = height;
+		Basalt::SceneRenderer sceneRenderer(context.GetGraphicsDevice(), assets, specification);
+
+		const Basalt::Testing::Image image = context.CaptureScene(
+			sceneRenderer,
+			[&](uint32_t frameNumber)
+			{
+				Basalt::RenderScene renderScene;
+				Basalt::TransformSystem::Update(scene);
+				scene.BuildRenderScene(renderScene, &assets, width, height);
+				INFO("frame ", frameNumber);
+				return renderScene;
+			},
+			width, height, 60);
+
+		context.CheckGolden(image, "Renderer_Shadows");
+
+		Basalt::Renderer::Shutdown();
+	}
+
+	TEST_CASE("Shadows: contact hardening")
+	{
+		// 13-Testing.md section 13.3.2: a pole on a plane; the penumbra of its shadow
+		// 0.1 m from the contact has to be under a third as wide as the penumbra 2 m
+		// out along the shadow. That is section 6.8.5 step 6's claim: the filter radius
+		// grows with the distance to the occluder, so a shadow is hard where it meets
+		// the caster and soft far from it.
+		GpuTestContext context;
+		REQUIRE(context.GetDevice() != nullptr);
+
+		Basalt::VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+
+		TestAssetManager assets;
+		REQUIRE(Basalt::Renderer::Initialize(context.GetGraphicsDevice(), fileSystem).IsOk());
+		Basalt::BuiltinAssets::Register(assets, &context.GetGraphicsDevice());
+		const ShadowAssets shadowAssets = RegisterShadowAssets(assets);
+
+		constexpr float poleHeight = 6.0f;
+		constexpr float poleHalfWidth = 0.2f;
+		// The sun leans over the pole towards -X and -Z, so the shadow runs away from
+		// a camera parked on the +Z side: the pole never hides its own shadow.
+		const glm::vec3 directionToLight = glm::normalize(glm::vec3{ 0.5f, 1.0f, 0.35f });
+		// The angular diameter of the sun. It sets the whole measurement: the penumbra
+		// of a 0.4 m pole is about 0.065 m per metre of distance, so a wider sun washes
+		// the core out before it reaches two metres and a narrower one leaves nothing
+		// to measure at the contact. Five degrees measures 0.015 m at 0.1 m and 0.110 m
+		// at 2 m, a 7x ratio against the 3x the assertion asks for.
+		constexpr float lightSizeDegrees = 5.0f;
+
+		Basalt::Scene scene;
+		AddSun(scene, "Sun", directionToLight, lightSizeDegrees, 30.0f);
+
+		Basalt::Entity camera = scene.CreateEntity("Camera");
+		Basalt::CameraComponent& cameraComponent = camera.AddComponent<Basalt::CameraComponent>();
+		constexpr float fieldOfView = 35.0f;
+		cameraComponent.FieldOfView = fieldOfView;
+		cameraComponent.NearClip = 0.1f;
+		cameraComponent.FarClip = 200.0f;
+		cameraComponent.ClearColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+		const glm::vec3 eye{ 0.0f, 10.0f, 14.0f };
+		Basalt::TransformComponent& cameraTransform = camera.GetOrAddComponent<Basalt::TransformComponent>();
+		cameraTransform.Translation = eye;
+		cameraTransform.Rotation = glm::quat(CameraRotation(eye, glm::vec3{ 0.0f, 0.0f, 0.0f }));
+		scene.NotifyTransformChanged(camera);
+
+		AddBox(scene, "Ground", shadowAssets, glm::vec3{ 0.0f, -0.5f, 0.0f }, glm::vec3{ 24.0f, 1.0f, 24.0f });
+		AddBox(scene, "Pole", shadowAssets, glm::vec3{ 0.0f, poleHeight * 0.5f, 0.0f },
+			glm::vec3{ poleHalfWidth * 2.0f, poleHeight, poleHalfWidth * 2.0f });
+
+		constexpr uint32_t width = 640;
+		constexpr uint32_t height = 360;
+		Basalt::SceneRendererSpecification specification;
+		specification.DebugName = "ContactHardening";
+		specification.OutputWidth = width;
+		specification.OutputHeight = height;
+		Basalt::SceneRenderer sceneRenderer(context.GetGraphicsDevice(), assets, specification);
+
+		const Basalt::Testing::Image image = context.CaptureScene(
+			sceneRenderer,
+			[&](uint32_t)
+			{
+				Basalt::RenderScene renderScene;
+				Basalt::TransformSystem::Update(scene);
+				scene.BuildRenderScene(renderScene, &assets, width, height);
+				return renderScene;
+			},
+			width, height);
+
+		// The shadow's own direction on the ground: away from the light's horizontal
+		// component. The penumbra is measured across it, so both scanlines cross the
+		// same edge at the same angle and the comparison is fair.
+		const glm::vec3 shadowDirection = glm::normalize(glm::vec3{ -directionToLight.x, 0.0f, -directionToLight.z });
+		const glm::vec3 acrossDirection = glm::vec3{ -shadowDirection.z, 0.0f, shadowDirection.x };
+
+		// Where a world point on the ground lands in the image. The camera is a pinhole
+		// at `eye` looking at the origin, so the projection is the textbook one and
+		// does not depend on the reversed-Z the engine renders with. `rotation` is the
+		// camera's basis with its axes as columns, so the camera-space coordinates are
+		// its transpose applied to the offset.
+		const glm::mat3 rotation = glm::transpose(CameraRotation(eye, glm::vec3{ 0.0f, 0.0f, 0.0f }));
+		const float tanHalfFieldOfView = std::tan(glm::radians(fieldOfView) * 0.5f);
+		auto pixelOf = [&](glm::vec3 worldPoint)
+		{
+			const glm::vec3 local = rotation * (worldPoint - eye);
+			const float depth = -local.z;
+			if (depth <= 0.0f)
+			{
+				return std::optional<glm::uvec2>{};
+			}
+			const float aspect = static_cast<float>(width) / static_cast<float>(height);
+			const float ndcX = local.x / (depth * tanHalfFieldOfView * aspect);
+			const float ndcY = local.y / (depth * tanHalfFieldOfView);
+			const int64_t column = static_cast<int64_t>((ndcX * 0.5f + 0.5f) * static_cast<float>(width));
+			const int64_t row = static_cast<int64_t>((0.5f - ndcY * 0.5f) * static_cast<float>(height));
+			if (column < 0 || row < 0 || column >= static_cast<int64_t>(width) || row >= static_cast<int64_t>(height))
+			{
+				return std::optional<glm::uvec2>{};
+			}
+			return std::optional<glm::uvec2>(glm::uvec2{ static_cast<uint32_t>(column), static_cast<uint32_t>(row) });
+		};
+
+		// The width of the shadow's edge, in metres, on the line across the shadow at
+		// `distanceAlongShadow` metres from the contact: the distance between the 25 %
+		// and 75 % luminance crossings of the fall.
+		auto penumbraWidth = [&](float distanceAlongShadow)
+		{
+			constexpr float halfSpan = 1.0f;
+			constexpr int sampleCount = 1200;
+			std::vector<float> luminances;
+			luminances.reserve(static_cast<size_t>(sampleCount));
+			for (int sample = 0; sample < sampleCount; ++sample)
+			{
+				const float offset = -halfSpan + 2.0f * halfSpan * static_cast<float>(sample) / static_cast<float>(sampleCount - 1);
+				const std::optional<glm::uvec2> pixel = pixelOf(acrossDirection * offset + shadowDirection * distanceAlongShadow);
+				luminances.push_back(pixel.has_value() ? Luminance(image, pixel->x, pixel->y) : 1.0f);
+			}
+
+			// The plateaus on either side of the edge, so the crossings are measured
+			// against the lit and shadowed levels rather than against fixed numbers.
+			float litLevel = 0.0f;
+			float shadowedLevel = 1.0f;
+			for (int sample = 0; sample < 200; ++sample)
+			{
+				litLevel = std::max(litLevel, luminances[static_cast<size_t>(sample)]);
+			}
+			for (float luminance : luminances)
+			{
+				shadowedLevel = std::min(shadowedLevel, luminance);
+			}
+			INFO("levels at ", distanceAlongShadow, " m: lit ", litLevel, " shadowed ", shadowedLevel);
+			const float span = litLevel - shadowedLevel;
+			if (span < 0.05f)
+			{
+				return std::optional<float>{};
+			}
+			const float brightLevel = shadowedLevel + 0.75f * span;
+			const float darkLevel = shadowedLevel + 0.25f * span;
+
+			// The edge runs from dark to bright or from bright to dark depending on
+			// which end of the scanline is lit; both are the same penumbra.
+			const bool brightFirst = luminances.front() > luminances.back();
+			int firstCrossing = -1;
+			int secondCrossing = -1;
+			for (int sample = 1; sample < sampleCount; ++sample)
+			{
+				const float previous = luminances[static_cast<size_t>(sample - 1)];
+				const float current = luminances[static_cast<size_t>(sample)];
+				const bool crossedBright =
+					brightFirst ? (previous < brightLevel && current >= brightLevel) : (previous > brightLevel && current <= brightLevel);
+				const bool crossedDark =
+					brightFirst ? (previous < darkLevel && current >= darkLevel) : (previous > darkLevel && current <= darkLevel);
+				if (crossedBright && firstCrossing < 0)
+				{
+					firstCrossing = sample;
+				}
+				if (crossedDark)
+				{
+					secondCrossing = sample;
+				}
+			}
+			INFO("crossings at ", distanceAlongShadow, " m: ", firstCrossing, " ", secondCrossing);
+			if (firstCrossing < 0 || secondCrossing <= firstCrossing)
+			{
+				return std::optional<float>{};
+			}
+			const float step = 2.0f * halfSpan / static_cast<float>(sampleCount - 1);
+			return std::optional<float>(static_cast<float>(secondCrossing - firstCrossing) * step);
+		};
+
+		const std::optional<float> nearWidth = penumbraWidth(0.1f);
+		const std::optional<float> farWidth = penumbraWidth(2.0f);
+		CHECK_MESSAGE(nearWidth.has_value(), "the scanline 0.1 m from the contact shows no shadow edge");
+		CHECK_MESSAGE(farWidth.has_value(), "the scanline 2 m from the contact shows no shadow edge");
+		if (nearWidth.has_value() && farWidth.has_value())
+		{
+			INFO("penumbra 0.1 m out: ", *nearWidth, " m; 2 m out: ", *farWidth, " m");
+			CHECK_MESSAGE(*nearWidth * 3.0f < *farWidth,
+				"the penumbra does not harden towards the contact: " << *nearWidth << " m at 0.1 m versus " << *farWidth << " m at 2 m");
+		}
 
 		Basalt::Renderer::Shutdown();
 	}

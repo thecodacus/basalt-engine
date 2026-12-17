@@ -13,6 +13,7 @@
 #include "Common/Math.hlsli"
 #include "Common/Permutations.hlsli"
 #include "Common/SH.hlsli"
+#include "Common/ShadowLookup.hlsli"
 
 // The vertex streams of 6.4.1. NVRHI numbers a location by the order of the
 // input layout's attributes, so with the Full layout TEXCOORD0 is location 2 and
@@ -33,6 +34,10 @@ struct ForwardVSOutput
 	float3 Tangent : TEXCOORD2;
 	float TangentSign : TEXCOORD3;
 	float2 UV : TEXCOORD0;
+	// Section 6.5.4: the shadow term applies only to an instance that receives
+	// shadows. The pixel stage cannot read the instance buffer's index, so the
+	// vertex stage hands the one bit it needs over.
+	float ReceiveShadows : TEXCOORD4;
 };
 
 // The output of section 6.5.5's last line. Opaque and Mask write alpha 1; a
@@ -66,6 +71,7 @@ ForwardVSOutput ForwardVS(ForwardVSInput input, uint instanceId : SV_InstanceID)
 		dot(instance.NormalRow2.xyz, input.Tangent.xyz));
 	output.TangentSign = input.Tangent.w;
 	output.UV = input.TexCoord;
+	output.ReceiveShadows = (instance.Flags & InstanceFlagReceiveShadows) != 0u ? 1.0 : 0.0;
 	return output;
 }
 
@@ -190,9 +196,19 @@ float4 ForwardPS(ForwardVSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 	{
 		const DirectionalLightGpu light = View.DirectionalLights[k];
 		const float3 lightDir = light.DirectionToLight;
-		// NOTE (M5.8): the shadow term of 6.5.4. Until the shadow maps exist
-		// ShadowIndex is NoShadowIndex for every light and nothing is sampled.
-		color += EvaluateDirect(normal, view, lightDir, f0, diffuseColor, perceptualRoughness, dfg) * light.Radiance;
+
+		// Section 6.5.4: the shadow of 6.8, for the first shadow-casting light and
+		// only on an instance that receives shadows. ShadowIndex is NoShadowIndex
+		// for every other light, so this samples nothing when there is no sun.
+		float shadow = 1.0;
+		if (light.ShadowIndex == 0u && input.ReceiveShadows != 0.0 && (View.Flags & ViewFlagShadows) != 0u)
+		{
+			// The geometry normal, not the shaded one: 6.8.5's last bullet.
+			shadow = DirectionalShadow(input.WorldPosition, normalize(input.Normal), input.Position.xy,
+				light.TanHalfAngularDiameter);
+		}
+
+		color += EvaluateDirect(normal, view, lightDir, f0, diffuseColor, perceptualRoughness, dfg) * light.Radiance * shadow;
 	}
 
 	// The cluster of this fragment. The binning depth is the view-space distance

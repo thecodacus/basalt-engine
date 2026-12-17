@@ -1,0 +1,128 @@
+// Shadow lookups, docs/design/06-Renderer.md section 6.8.5, on the sampling
+// patterns of 6.8.4. The directional path is what exists today; the spot atlas
+// (6.8.6) and the point cubes (6.8.7) join this file with M7.4 and M7.5.
+//
+// Like every other file in Common this one declares globals-free functions only
+// and includes nothing: the shader that uses it includes Common/Bindings.hlsli,
+// Common/Math.hlsli and Common/Permutations.hlsli first, because none of them
+// carries an include guard and a second inclusion is a redefinition.
+
+// Section 6.3.6: NVRHI's Vulkan backend fixes the comparison operator to LESS,
+// so SampleCmpLevelZero returns 1 when reference < stored, which with reversed-Z
+// means the receiver is farther from the light than the stored depth: shadowed.
+// Inverting it is what makes every caller below read "lit".
+float ShadowTap(Texture2DArray<float> map, float3 uvw, float reference)
+{
+	return 1.0 - map.SampleCmpLevelZero(ShadowCompare, uvw, reference);
+}
+
+// Section 6.8.5, the directional lookup. `worldPosition` is the shaded point,
+// `normalGeometry` the interpolated vertex normal before normal mapping, and
+// `pixel` the fragment coordinate in framebuffer pixels -- the noise of 6.8.4's
+// per-pixel rotation is a function of it and of nothing else.
+//
+// The light's ShadowIndex is the caller's decision (6.5.4): this function does
+// not know which light it is shadowing, it shadows the first one.
+float DirectionalShadow(float3 worldPosition, float3 normalGeometry, float2 pixel, float tanHalfAngularDiameter)
+{
+	// Step 1. Beyond the shadow distance there is nothing to sample and the surface
+	// is lit; the cascade maps do not cover it.
+	const float3 viewPosition = mul(float4(worldPosition, 1.0), View.View).xyz;
+	const float zLinear = -viewPosition.z;
+	if (zLinear >= Shadows.ShadowDistance || Shadows.CascadeCount == 0u)
+	{
+		return 1.0;
+	}
+
+	// Step 2. The first cascade that reaches past this depth. Entries beyond
+	// CascadeCount hold the shadow distance itself (6.8.3 step 1), so the search
+	// stops at the last cascade that was rendered rather than reading one that
+	// does not exist.
+	uint cascade = Shadows.CascadeCount - 1u;
+	[unroll] for (uint index = 0u; index < Shadows.CascadeCount; ++index)
+	{
+		if (zLinear < Shadows.CascadeSplits[index])
+		{
+			cascade = index;
+			break;
+		}
+	}
+
+	// NOTE (M7.3): step 3's blend band, which dithers the last tenth of a cascade
+	// into the next one. Until it lands the transition is a hard edge.
+
+	// Step 4. The normal offset moves the receiver off a surface that is about to
+	// shadow itself, in units of this cascade's texels.
+	const float texelWorld = Shadows.CascadeTexelWorldSize[cascade];
+	const float4 projected = mul(float4(worldPosition + normalGeometry * (Shadows.DirectionalNormalBias * texelWorld), 1.0),
+		Shadows.CascadeViewProjection[cascade]);
+	// Section 6.1.1's NDC-to-UV conversion, which flips Y: NVRHI renders into a
+	// top-left-origin texture, so the map's v grows downwards while NDC y grows
+	// upwards. Skipping the flip samples the mirror image of the cascade.
+	const float2 uv = float2(projected.x * 0.5 + 0.5, 0.5 - projected.y * 0.5);
+	// Toward the light is a larger reversed-Z depth, so adding the bias makes the
+	// receiver claim to be nearer the light than it is and sheds self-shadowing.
+	const float receiverDepth = projected.z + Shadows.DirectionalConstantBias;
+
+	float shadow;
+#if SHADOW_QUALITY == SHADOW_QUALITY_HIGH
+	// Step 6.1: the blocker search. Point samples on a Vogel disk of the largest
+	// penumbra the preset allows, because what is being measured here is how far
+	// away the occluders are, not how bright the surface is.
+	const float searchUv = Shadows.MaxPenumbraTexels / Shadows.CascadeResolution;
+	const float phi = 6.28318530718 * InterleavedGradientNoise(pixel);
+	float blockerSum = 0.0;
+	uint blockerCount = 0u;
+	[loop] for (uint sampleIndex = 0u; sampleIndex < Shadows.BlockerSampleCount; ++sampleIndex)
+	{
+		const float2 offset = VogelDiskSample(sampleIndex, Shadows.BlockerSampleCount, phi);
+		const float stored = CascadeShadowMap.SampleLevel(PointClamp, float3(uv + offset * searchUv, float(cascade)), 0.0).r;
+		// A blocker is a stored depth greater than the receiver's: closer to the
+		// light under reversed-Z.
+		if (stored > receiverDepth)
+		{
+			blockerSum += stored;
+			++blockerCount;
+		}
+	}
+
+	if (blockerCount == 0u)
+	{
+		// Step 6.2: nothing between the receiver and the light.
+		shadow = 1.0;
+	}
+	else
+	{
+		// Step 6.3. The stored depths are reversed-Z fractions of the cascade's own
+		// range, so the difference converts to metres with CascadeDepthRange.
+		const float deltaWorld = (blockerSum / float(blockerCount) - receiverDepth) * Shadows.CascadeDepthRange[cascade];
+		const float widthTexels = deltaWorld * 2.0 * tanHalfAngularDiameter / texelWorld;
+		const float radiusUv = clamp(0.5 * widthTexels, 1.0, Shadows.MaxPenumbraTexels) / Shadows.CascadeResolution;
+		float sum = 0.0;
+		[loop] for (uint sampleIndex = 0u; sampleIndex < Shadows.FilterSampleCount; ++sampleIndex)
+		{
+			const float2 offset = VogelDiskSample(sampleIndex, Shadows.FilterSampleCount, phi);
+			sum += ShadowTap(CascadeShadowMap, float3(uv + offset * radiusUv, float(cascade)), receiverDepth);
+		}
+		shadow = sum / float(Shadows.FilterSampleCount);
+	}
+#else
+	// Step 5, the low path: a 3x3 grid at integer texel offsets, equally weighted.
+	// No penumbra estimate, so the width never grows with the occluder distance.
+	float sum = 0.0;
+	[unroll] for (int offsetY = -1; offsetY <= 1; ++offsetY)
+	{
+		[unroll] for (int offsetX = -1; offsetX <= 1; ++offsetX)
+		{
+			const float2 offset = float2(float(offsetX), float(offsetY)) / Shadows.CascadeResolution;
+			sum += ShadowTap(CascadeShadowMap, float3(uv + offset, float(cascade)), receiverDepth);
+		}
+	}
+	shadow = sum / 9.0;
+#endif
+
+	// Step 7: the fade over the last tenth of the shadow distance, so a caster
+	// leaving the fitted region does not leave a visible edge behind it.
+	const float fade = saturate((zLinear - Shadows.ShadowFadeStart) / max(Shadows.ShadowDistance - Shadows.ShadowFadeStart, 1e-4));
+	return lerp(shadow, 1.0, fade);
+}

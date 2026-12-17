@@ -300,6 +300,9 @@ namespace Basalt
 		// the frame's environment map when there is one, which FillViewConstants
 		// remembers because this runs after it and takes no scene.
 		void BuildViewBindingSet();
+		// The frame's set 0 with the cascade shadow map at t4 as given; the shadow
+		// pass gets one that binds the substitute.
+		[[nodiscard]] nvrhi::BindingSetHandle CreateViewBindingSet(nvrhi::ITexture* cascadeShadowMap);
 
 		// Normals + Depth, at the internal resolution. Cached, because a resize
 		// invalidates it and everything else does too.
@@ -315,7 +318,8 @@ namespace Basalt
 		// section 6.8.2's Opaque shadow casters do not, and nvrhi refuses a binding
 		// set the pipeline does not declare.
 		bool RecordBatchDraw(nvrhi::ICommandList* commandList, nvrhi::GraphicsPipelineHandle pipeline, nvrhi::IFramebuffer* framebuffer,
-			const nvrhi::ViewportState& viewport, const DrawBatch& batch, bool doubleSided, bool bindsMaterialSet = true);
+			const nvrhi::ViewportState& viewport, const DrawBatch& batch, bool doubleSided, bool bindsMaterialSet = true,
+			nvrhi::BindingSetHandle viewBindingSet = nullptr);
 
 		// Pass 2 (section 6.6.3). Returns the drawIndexed count it recorded.
 		[[nodiscard]] uint32_t RenderDepthPrepass(nvrhi::ICommandList* commandList);
@@ -396,6 +400,9 @@ namespace Basalt
 		nvrhi::BufferHandle m_ShadowConstants;
 		nvrhi::BufferHandle m_ShadowViewConstants;
 		nvrhi::BindingSetHandle m_ViewBindingSet;
+		// The same set with the substitute at t4, for the shadow pass (see
+		// CreateViewBindingSet).
+		nvrhi::BindingSetHandle m_ShadowViewBindingSet;
 		// Pass 3's set (section 6.6.4), rebuilt whenever a cluster buffer or the
 		// light list changed -- which is every frame the light count changes.
 		nvrhi::BindingSetHandle m_ClusterBindingSet;

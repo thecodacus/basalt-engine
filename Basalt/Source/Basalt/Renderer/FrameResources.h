@@ -48,6 +48,11 @@ namespace Basalt
 		uint32_t CascadeResolution = 2048;
 		// Section 6.8.3's C is min(CascadeCount, this).
 		uint32_t CascadeCap = 4;
+		// Section 6.10.6's PCSS sample counts, and the SHADOW_QUALITY axis that
+		// selects them: 0 is the 3x3 PCF of 6.8.4, 1 is PCSS.
+		uint32_t ShadowQuality = 1;
+		uint32_t BlockerSampleCount = 16;
+		uint32_t FilterSampleCount = 16;
 	};
 
 	// Section 6.10.6's table, as a function of the quality the frame resources were
@@ -57,14 +62,23 @@ namespace Basalt
 		switch (quality)
 		{
 			case FrameQuality::Low:
-				return { .CascadeResolution = 1024, .CascadeCap = 2 };
+				// Section 6.10.6 gives the low preset no PCSS counts: it runs the
+				// 3x3 PCF instead, and the two counts below are never read.
+				return { .CascadeResolution = 1024, .CascadeCap = 2, .ShadowQuality = 0 };
 			case FrameQuality::Medium:
+				return {
+					.CascadeResolution = 2048, .CascadeCap = 4, .ShadowQuality = 1, .BlockerSampleCount = 16, .FilterSampleCount = 16
+				};
 			case FrameQuality::High:
-				return { .CascadeResolution = 2048, .CascadeCap = 4 };
+				return {
+					.CascadeResolution = 2048, .CascadeCap = 4, .ShadowQuality = 1, .BlockerSampleCount = 16, .FilterSampleCount = 32
+				};
 			case FrameQuality::Ultra:
-				return { .CascadeResolution = 4096, .CascadeCap = 4 };
+				return {
+					.CascadeResolution = 4096, .CascadeCap = 4, .ShadowQuality = 1, .BlockerSampleCount = 32, .FilterSampleCount = 48
+				};
 		}
-		return { .CascadeResolution = 2048, .CascadeCap = 4 };
+		return { .CascadeResolution = 2048, .CascadeCap = 4, .ShadowQuality = 1 };
 	}
 
 	// Section 6.8.1: four layers whatever the cascade count, because the count is a

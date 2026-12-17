@@ -46,7 +46,10 @@ SamplerState PointClamp : register(s2, space0);
 // NVRHI's Vulkan backend fixes the compare op to LESS, so SampleCmp returns 1
 // when reference < stored; with reversed-Z that means shadowed. Every lookup
 // uses ShadowTap = 1 - SampleCmpLevelZero(...) to get "lit" (06 section 6.3.6).
-SamplerState ShadowCompare : register(s3, space0);
+// A comparison *state* type, not a plain SamplerState: SampleCmpLevelZero has no
+// overload for the latter. The comparison itself lives in the sampler object,
+// which Renderer creates with SamplerReductionType::Comparison.
+SamplerComparisonState ShadowCompare : register(s3, space0);
 
 // Set 1, MaterialSet: one per material, visible from the pixel stage (plus
 // the vertex stage for Mask materials).

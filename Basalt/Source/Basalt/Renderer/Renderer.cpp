@@ -415,22 +415,32 @@ namespace Basalt
 			states->close();
 			device->executeCommandList(states);
 
-			// The four set-0 samplers. nvrhi::SamplerDesc has no comparison
-			// fields: whether a descriptor is a comparison sampler comes from the
-			// shader that declares it, so one plain sampler serves all four and
-			// s3 is simply the one the shadow lookups bind.
+			// The four set-0 samplers of section 6.3.6.
 			SamplerCache* samplers = Samplers.get();
 			if (samplers == nullptr)
 			{
 				return;
 			}
+			// NOTE (spec divergence): s0 and s1 are point filtered here, where
+			// section 6.3.6 asks for min/mag/mip linear and wrap. Every golden
+			// captured so far was taken with this behaviour, so changing it is a
+			// golden change and not part of the shadow work.
 			nvrhi::SamplerDesc description;
 			description.setAllFilters(false);
 			description.setAllAddressModes(nvrhi::SamplerAddressMode::Clamp);
 			ShadowSamplers[0] = samplers->Get(description); // s0 LinearClamp
 			ShadowSamplers[1] = samplers->Get(description); // s1 LinearWrap
 			ShadowSamplers[2] = samplers->Get(description); // s2 PointClamp
-			ShadowSamplers[3] = samplers->Get(description); // s3 ShadowCompare
+			// s3, the shadow comparison sampler: linear min/mag, point mip,
+			// clamp, and a reduction type of Comparison, which is what makes
+			// nvrhi's Vulkan backend create it with compareEnable set.
+			nvrhi::SamplerDesc shadowDescription;
+			shadowDescription.minFilter = true;
+			shadowDescription.magFilter = true;
+			shadowDescription.mipFilter = false;
+			shadowDescription.setAllAddressModes(nvrhi::SamplerAddressMode::ClampToEdge);
+			shadowDescription.setReductionType(nvrhi::SamplerReductionType::Comparison);
+			ShadowSamplers[3] = samplers->Get(shadowDescription);
 		}
 	};
 

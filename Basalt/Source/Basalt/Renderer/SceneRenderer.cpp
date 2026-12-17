@@ -317,6 +317,7 @@ namespace Basalt
 		// in-flight command lists that read it have finished.
 		m_Framebuffer = nullptr;
 		m_ViewBindingSet = nullptr;
+		m_ShadowViewBindingSet = nullptr;
 		m_ShadowConstants = nullptr;
 		m_ShadowViewConstants = nullptr;
 		m_InstanceBuffer = nullptr;
@@ -460,12 +461,15 @@ namespace Basalt
 		return m_Resources.GetCascadeShadowMap();
 	}
 
-	void SceneRenderer::BuildViewBindingSet()
+	// The frame's set 0, with the cascade shadow map at t4 as given. Two of these are
+	// built per frame: one for the passes that may read the map and one for the shadow
+	// pass itself, which must not (see the t4 comment below).
+	nvrhi::BindingSetHandle SceneRenderer::CreateViewBindingSet(nvrhi::ITexture* cascadeShadowMap)
 	{
 		const uint32_t slot = m_Device->GetFrameInFlightIndex();
 		if (slot >= m_ViewConstants.size() || m_ViewConstants[slot] == nullptr)
 		{
-			return;
+			return nullptr;
 		}
 
 		nvrhi::BindingSetDesc description;
@@ -522,17 +526,15 @@ namespace Basalt
 		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, dummies.Lights.Get()));
 		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, dummies.ClusterLightCounts.Get()));
 		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, dummies.ClusterLightIndices.Get()));
-		// t4, the cascade shadow map, binds its substitute even once the renderer
-		// owns a real one (section 6.8.1). Binding the real map here would put the
-		// same image in a sampled descriptor and in a depth attachment during the
-		// shadow pass, which is a feedback loop: nvrhi transitions a bound texture to
-		// ShaderResource when it sets the graphics state, so the render pass that
-		// follows would begin with the image in DEPTH_STENCIL_READ_ONLY and the
-		// validation layer reports VUID-vkCmdBeginRendering-...-09588. Nothing reads
-		// it yet either -- section 6.8.5's lookup is M7.2 -- and when that lands the
-		// forward pass binds the real map while the shadow pass keeps this substitute,
-		// because the two are different render passes.
-		description.addItem(nvrhi::BindingSetItem::Texture_SRV(4, dummies.CascadeShadowMap.Get()));
+		// t4, the cascade shadow map: the frame's passes bind the real one, the shadow
+		// pass binds the substitute. Binding the real map in the shadow pass would put
+		// one image in a sampled descriptor and in a depth attachment of the same
+		// render pass, which is a feedback loop: nvrhi transitions a bound texture to
+		// ShaderResource when it sets the graphics state, so the render pass would
+		// begin with the image in DEPTH_STENCIL_READ_ONLY and the validation layer
+		// reports VUID-vkCmdBeginRendering-pRenderingInfo-09588.
+		nvrhi::ITexture* cascade = cascadeShadowMap != nullptr ? cascadeShadowMap : dummies.CascadeShadowMap.Get();
+		description.addItem(nvrhi::BindingSetItem::Texture_SRV(4, cascade));
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(5, dummies.SpotShadowAtlas.Get()));
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(6, dummies.PointShadowCubes.Get()));
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(7, skyPrefiltered));
@@ -550,7 +552,16 @@ namespace Basalt
 			}
 		}
 
-		m_ViewBindingSet = m_Device->GetDevice()->createBindingSet(description, Renderer::GetViewSetLayout());
+		return m_Device->GetDevice()->createBindingSet(description, Renderer::GetViewSetLayout());
+	}
+
+	void SceneRenderer::BuildViewBindingSet()
+	{
+		m_ViewBindingSet = CreateViewBindingSet(m_Resources.GetCascadeShadowMap());
+		// The shadow pass draws into the map, so it binds the substitute: binding the
+		// real image as a sampled descriptor in the same pass that uses it as a depth
+		// attachment is a feedback loop.
+		m_ShadowViewBindingSet = CreateViewBindingSet(nullptr);
 	}
 
 	void SceneRenderer::FillViewConstants(const RenderScene& scene)
@@ -590,7 +601,6 @@ namespace Basalt
 		// one the cluster binning reads, so it is always written. HasSky is the
 		// environment map of section 6.6.6: with one, the ambient term of 6.5.5 is
 		// the split-sum IBL rather than a flat colour.
-		// NOTE (M5.8): Shadows.
 		// NOTE (M8.1): AmbientOcclusion.
 		const RenderEnvironment& environment = scene.Environment;
 		m_FrameEnvironmentMap = environment.Map;
@@ -598,6 +608,12 @@ namespace Basalt
 		if (environment.Map != nullptr)
 		{
 			flags |= ViewFlag::HasSky;
+		}
+		// Section 6.3.7 bit 2: there is something to sample this frame. The fit ran
+		// before this point, so the count is this frame's.
+		if (m_CascadeFit.CascadeCount > 0)
+		{
+			flags |= ViewFlag::Shadows;
 		}
 		constants.Flags = flags;
 
@@ -884,7 +900,7 @@ namespace Basalt
 
 	bool SceneRenderer::RecordBatchDraw(nvrhi::ICommandList* commandList, nvrhi::GraphicsPipelineHandle pipeline,
 		nvrhi::IFramebuffer* framebuffer, const nvrhi::ViewportState& viewport, const DrawBatch& batch, bool doubleSided,
-		bool bindsMaterialSet)
+		bool bindsMaterialSet, nvrhi::BindingSetHandle viewBindingSet)
 	{
 		const Material* material = batch.MaterialAsset;
 		const Mesh* mesh = batch.MeshAsset;
@@ -905,8 +921,9 @@ namespace Basalt
 		state.setPipeline(pipeline);
 		state.setFramebuffer(framebuffer);
 		state.setViewport(viewport);
-		// Section 6.6.1: set 0 is the view of this frame and set 1 the material.
-		state.addBindingSet(m_ViewBindingSet);
+		// Section 6.6.1: set 0 is the view of this frame and set 1 the material. The
+		// shadow pass passes its own set, which binds the substitute at t4.
+		state.addBindingSet(viewBindingSet != nullptr ? viewBindingSet : m_ViewBindingSet);
 		if (bindsMaterialSet)
 		{
 			state.addBindingSet(renderData->BindingSet);
@@ -1025,10 +1042,11 @@ namespace Basalt
 		// Section 6.8.4's two directional biases, in the units of 6.8.5.
 		constants.DirectionalNormalBias = light->NormalBias;
 		constants.DirectionalConstantBias = light->ShadowBias;
+		// Section 6.10.6's PCSS sample counts, and MaxPenumbraTexels.
+		constants.BlockerSampleCount = preset.BlockerSampleCount;
+		constants.FilterSampleCount = preset.FilterSampleCount;
 		constants.MaxPenumbraTexels = 16.0f;
 		constants.CascadeResolution = static_cast<float>(m_Resources.GetCascadeResolution());
-		// NOTE (M7.2): BlockerSampleCount and FilterSampleCount, and section
-		// 6.8.5's lookup itself, which is the first thing that reads any of this.
 	}
 
 	nvrhi::GraphicsPipelineHandle SceneRenderer::GetShadowPipeline(uint32_t alphaMode, bool doubleSided, bool mirrored)
@@ -1227,7 +1245,8 @@ namespace Basalt
 				// Only the Mask row declares the material's layout: the Opaque row
 				// draws with the position-only layout and no pixel shader, and nvrhi
 				// refuses a binding set the pipeline does not declare.
-				if (RecordBatchDraw(commandList, pipeline, framebuffer, viewport, batch, doubleSided, alpha == AlphaMode::Mask))
+				if (RecordBatchDraw(
+						commandList, pipeline, framebuffer, viewport, batch, doubleSided, alpha == AlphaMode::Mask, m_ShadowViewBindingSet))
 				{
 					++draws;
 				}
@@ -1308,15 +1327,14 @@ namespace Basalt
 			return nullptr;
 		}
 
-		// Section 6.3.3: the forward pass has three permutation axes. The shadow
-		// quality is the low variant for every pass until the shadow maps exist
-		// (section 6.5.4), so SHADOW_QUALITY is pinned rather than chosen.
-		// NOTE (M7.2): pick SHADOW_QUALITY_HIGH once PCSS lands.
+		// Section 6.3.3: the forward pass has three permutation axes. SHADOW_QUALITY
+		// comes from the preset of section 6.10.6, so the low quality draws the 3x3
+		// PCF of 6.8.4 and the other three draw PCSS.
 		constexpr std::string_view file = "ForwardLit";
 		const std::vector<ShaderDefine> defines{
-			{ .Name = "ALPHA_MODE",     .Value = static_cast<int32_t>(alphaMode) },
-            { .Name = "UNLIT",          .Value = 0                               },
-			{ .Name = "SHADOW_QUALITY", .Value = 0                               }
+			{ .Name = "ALPHA_MODE",     .Value = static_cast<int32_t>(alphaMode)                                               },
+            { .Name = "UNLIT",          .Value = 0                                                                             },
+			{ .Name = "SHADOW_QUALITY", .Value = static_cast<int32_t>(GetShadowPreset(m_Resources.GetQuality()).ShadowQuality) }
 		};
 		nvrhi::ShaderHandle vertexShader = shaders->Get(file, "ForwardVS", nvrhi::ShaderType::Vertex, defines);
 		nvrhi::ShaderHandle pixelShader = shaders->Get(file, "ForwardPS", nvrhi::ShaderType::Pixel, defines);
@@ -2426,6 +2444,11 @@ namespace Basalt
 		// discards the previous frame's contents, which nothing reads.
 		{
 			const nvrhi::TextureSubresourceSet entire{};
+			// The cascade shadow map is here too: the frame's set 0 binds it at t4 on
+			// every frame, and a frame that fits no cascade never touches it, so its
+			// prior state would otherwise be unknown the first time a pass binds it.
+			commandList->beginTrackingTextureState(m_Resources.GetCascadeShadowMap(),
+				nvrhi::TextureSubresourceSet(0, 1, 0, CascadeShadowLayerCount), nvrhi::ResourceStates::Common);
 			commandList->beginTrackingTextureState(m_Resources.GetSceneColor(), entire, nvrhi::ResourceStates::Common);
 			commandList->beginTrackingTextureState(m_Resources.GetLdr(), entire, nvrhi::ResourceStates::Common);
 			commandList->beginTrackingTextureState(m_Resources.GetOutput(), entire, nvrhi::ResourceStates::Common);

@@ -18,6 +18,12 @@
       "Frame": 60
     },
     {
+      "Name": "Renderer_Shadows",
+      "Width": 640,
+      "Height": 360,
+      "Frame": 60
+    },
+    {
       "Name": "Renderer_Transparency",
       "Width": 640,
       "Height": 360,

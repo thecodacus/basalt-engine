@@ -1598,7 +1598,7 @@ Inputs:
 1. `zLinear = −viewPos.z`. If `zLinear ≥ ShadowDistance`, the result is 1 (lit).
 2. Cascade `i` = the first cascade with `zLinear < CascadeSplits[i]`.
 3. Blend band: the last 10 % of cascade i dithers into cascade i + 1. `bandStart = CascadeSplits[i] − 0.1 · (CascadeSplits[i] − prev)`, where `prev = NearClip` for i = 0 and `CascadeSplits[i−1]` otherwise. If `i + 1 < CascadeCount`, `zLinear > bandStart` and `IGN(pixel) < (zLinear − bandStart) / (CascadeSplits[i] − bandStart)`, use cascade i + 1.
-4. `texelWorld = CascadeTexelWorldSize[i]`; `p = CascadeViewProjection[i] · (worldPos + Ngeom · DirectionalNormalBias · texelWorld, 1)`; `uv = p.xy · 0.5 + 0.5`; receiver depth `dR = p.z + DirectionalConstantBias` (toward the light = larger depth).
+4. `texelWorld = CascadeTexelWorldSize[i]`; `p = CascadeViewProjection[i] · (worldPos + Ngeom · DirectionalNormalBias · texelWorld, 1)`; `uv = float2(p.x · 0.5 + 0.5, 0.5 − p.y · 0.5)` (section 6.1.1's NDC-to-UV conversion, which flips Y); receiver depth `dR = p.z + DirectionalConstantBias` (toward the light = larger depth).
 5. **LOW:** `shadow` = the average of the 9 taps `ShadowTap(CascadeShadowMap, (uv + o / CascadeResolution, i), dR)` over the integer offsets o ∈ {−1, 0, 1}².
 6. **HIGH (PCSS):**
    1. Blocker search: `searchUV = MaxPenumbraTexels / CascadeResolution`. For k < `BlockerSampleCount`, point-sample `z` from `CascadeShadowMap` (`PointClamp`, mip 0) at `(uv + Vogel(k, BlockerSampleCount, φ) · searchUV, i)`. A sample with `z > dR` is a blocker (closer to the light): add `z` to `sum` and increment `count`.

@@ -61,6 +61,9 @@ struct ViewConstants                 // cbuffer b0, space0, 784 bytes
 #define ViewFlagShadows    4u  // bit 2
 #define ViewFlagOrthographic 8u // bit 3
 
+// The bits of InstanceData::Flags (06-Renderer.md section 6.4.7).
+#define InstanceFlagReceiveShadows 1u // bit 0
+
 struct LightData                     // StructuredBuffer element, 64 bytes
 {
 	float3 Position;                  // 0: world
