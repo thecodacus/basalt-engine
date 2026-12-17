@@ -17,6 +17,7 @@ StructuredBuffer<PointShadowGpu> g_PointShadows : register(t5, space0);
 StructuredBuffer<InstanceData> g_Instances : register(t6, space0);
 StructuredBuffer<MaterialConstants> g_Materials : register(t7, space0);
 StructuredBuffer<ClusterAABB> g_Clusters : register(t8, space0);
+StructuredBuffer<IblConstants> g_Ibl : register(t9, space0);
 
 RWStructuredBuffer<float> g_Leaves : register(u0, space0);
 
@@ -198,4 +199,17 @@ void ShaderInteropLayoutCS()
 	const ClusterAABB cluster = g_Clusters[0];
 	LEAF4(cluster.Min)
 	LEAF4(cluster.Max)
+
+	// IblConstants (32 bytes, 8 leaves): the four uint32 fields go through
+	// asfloat(asuint(...)) like every other leaf, so their raw bytes are what the
+	// readback checks.
+	const IblConstants ibl = g_Ibl[0];
+	LEAF(ibl.FaceSize)
+	LEAF(ibl.MipLevel)
+	LEAF(ibl.Roughness)
+	LEAF(ibl.SampleCount)
+	LEAF(ibl.SourceTexelSolidAngle)
+	LEAF(ibl.SourceMaxMip)
+	LEAF(ibl.SourceWidth)
+	LEAF(ibl.SourceHeight)
 }

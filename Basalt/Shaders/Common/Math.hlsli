@@ -67,3 +67,62 @@ float LinearizeDepthOrtho(float d, float nearZ, float farZ)
 {
 	return farZ - d * (farZ - nearZ);
 }
+
+// Cube-map face layout, docs/design/06-Renderer.md section 6.7.2. This is the
+// same table as Math/CubeMap.h in C++, down to the sign of every component:
+// the graphics API's cube-map layout (OpenGL specification table 8.19, which
+// Vulkan's "Cube Map Image Layouts" reproduces), because the radiance cube is
+// a real cube texture the sampler hardware addresses. A disagreement between
+// the two scrambles the skybox instead of failing, so change one only with the
+// other.
+//
+// face: 0 = +X, 1 = -X, 2 = +Y, 3 = -Y, 4 = +Z, 5 = -Z, the EENV blob order of
+// 04-AssetSystem.md section 4.6.2, which is also the order Vulkan numbers the
+// faces of a cube image. uv is in [0, 1], u across the face and v down it.
+static const float3 CubeFaceForward[6] =
+{
+	float3(1.0, 0.0, 0.0),
+	float3(-1.0, 0.0, 0.0),
+	float3(0.0, 1.0, 0.0),
+	float3(0.0, -1.0, 0.0),
+	float3(0.0, 0.0, 1.0),
+	float3(0.0, 0.0, -1.0)
+};
+
+static const float3 CubeFaceRight[6] =
+{
+	float3(0.0, 0.0, -1.0),
+	float3(0.0, 0.0, 1.0),
+	float3(1.0, 0.0, 0.0),
+	float3(1.0, 0.0, 0.0),
+	float3(1.0, 0.0, 0.0),
+	float3(-1.0, 0.0, 0.0)
+};
+
+static const float3 CubeFaceUp[6] =
+{
+	float3(0.0, 1.0, 0.0),
+	float3(0.0, 1.0, 0.0),
+	float3(0.0, 0.0, -1.0),
+	float3(0.0, 0.0, 1.0),
+	float3(0.0, -1.0, 0.0),
+	float3(0.0, -1.0, 0.0)
+};
+
+// The unit direction a face's texel at uv looks along: the centre is the face's
+// forward vector and texel (0, 0) is forward - right + up.
+float3 CubeTexelToDirection(uint face, float2 uv)
+{
+	return normalize(CubeFaceForward[face] + (2.0 * uv.x - 1.0) * CubeFaceRight[face] + (1.0 - 2.0 * uv.y) * CubeFaceUp[face]);
+}
+
+// The inverse of section 6.7.2's equirectangular convention: the centre of the
+// image (0.5, 0.5) is world -Z and v = 0 is straight up, so
+// u = 0.5 + atan2(d.x, -d.z) / (2 pi) and v = acos(clamp(d.y, -1, 1)) / pi.
+// u wraps, so the caller samples with LinearWrapUClampV.
+float2 EquirectDirectionToUv(float3 direction)
+{
+	const float u = 0.5 + atan2(direction.x, -direction.z) / (2.0 * PI);
+	const float v = acos(clamp(direction.y, -1.0, 1.0)) / PI;
+	return float2(u, v);
+}

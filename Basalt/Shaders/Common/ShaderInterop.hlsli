@@ -144,6 +144,18 @@ struct MaterialConstants             // cbuffer b0, space1, 96 bytes
 	float4 UVTransform1;              // 80: v' = dot(xyz, float3(u, v, 1))
 };
 
+struct IblConstants                  // cbuffer b0, space0, 32 bytes
+{
+	uint FaceSize;                    // 0: destination face size in texels at MipLevel
+	uint MipLevel;                    // 4: destination mip
+	float Roughness;                  // 8: perceptual, 06-Renderer.md 6.7.5
+	uint SampleCount;                 // 12: 06-Renderer.md 6.7.5
+	float SourceTexelSolidAngle;      // 16: 06-Renderer.md 6.7.5
+	float SourceMaxMip;               // 20: 06-Renderer.md 6.7.5
+	uint SourceWidth;                 // 24: the equirect input, 06-Renderer.md 6.7.2
+	uint SourceHeight;                // 28
+};
+
 struct ClusterAABB                   // 32 bytes
 {
 	float4 Min;                       // xyz view-space, w = 0

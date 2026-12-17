@@ -560,7 +560,8 @@ namespace Basalt
 		UpdateClusterGrid(scene);
 		// NOTE (M5.5): the sky fields of ViewConstants, which have no meaning
 		// before the sky passes exist.
-		// NOTE (M6.2): SkySH, the sky rotation and PrefilteredMaxMip.
+		// NOTE (M6.3): SkySH. NOTE (M6.4): PrefilteredMaxMip. NOTE (M6.6): the sky
+		// rotation, which needs the `EnvironmentMap` asset to be bound.
 	}
 
 	void SceneRenderer::UploadFrameConstants(nvrhi::ICommandList* commandList)

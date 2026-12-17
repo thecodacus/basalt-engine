@@ -278,6 +278,30 @@ namespace Basalt
 	static_assert(offsetof(ClusterAABB, Min) == 0);
 	static_assert(offsetof(ClusterAABB, Max) == 16);
 
+	// cbuffer b0, space0, 32 bytes. Every IBL dispatch of 06-Renderer.md
+	// section 6.7.3 reads this one struct and uses the fields it needs; the
+	// ones it does not are written as 0.
+	struct alignas(16) IblConstants
+	{
+		uint32_t FaceSize;           // 0: destination face size in texels at MipLevel
+		uint32_t MipLevel;           // 4: destination mip
+		float Roughness;             // 8: perceptual, section 6.7.5
+		uint32_t SampleCount;        // 12: section 6.7.5
+		float SourceTexelSolidAngle; // 16: section 6.7.5
+		float SourceMaxMip;          // 20: section 6.7.5
+		uint32_t SourceWidth;        // 24: the equirect input, section 6.7.2 step 2
+		uint32_t SourceHeight;       // 28
+	};
+	static_assert(sizeof(IblConstants) == 32);
+	static_assert(offsetof(IblConstants, FaceSize) == 0);
+	static_assert(offsetof(IblConstants, MipLevel) == 4);
+	static_assert(offsetof(IblConstants, Roughness) == 8);
+	static_assert(offsetof(IblConstants, SampleCount) == 12);
+	static_assert(offsetof(IblConstants, SourceTexelSolidAngle) == 16);
+	static_assert(offsetof(IblConstants, SourceMaxMip) == 20);
+	static_assert(offsetof(IblConstants, SourceWidth) == 24);
+	static_assert(offsetof(IblConstants, SourceHeight) == 28);
+
 	// Light source types, the 52 field of LightData (06-Renderer.md 6.3.7).
 	// LightData is declared next to ViewConstants, above; these two
 	// constants go with the cluster code that fills the buffer.

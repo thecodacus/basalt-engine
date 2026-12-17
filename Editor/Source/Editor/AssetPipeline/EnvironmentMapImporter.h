@@ -3,9 +3,12 @@
 // IBL passes of 06-Renderer.md section 6.7 process at import time.
 //
 // Only the CPU half of section 4.4.3 is here. The radiance cube, the prefiltered
-// cube and the SH9 come from `ImportResult::GpuStage`, which needs the compute
-// shaders of 06-Renderer.md section 6.7 and lands with M6.2; until then the
-// importer produces no blob and the manager does not register it.
+// cube and the SH9 come from `ImportResult::GpuStage`. `Renderer/IblGenerator.h`
+// now does the equirect-to-cube conversion of 06-Renderer.md section 6.7.2 steps 2
+// and 3, but an `ImportContext` carries no device, so calling it from the importer
+// needs the derived-data plumbing of M6.6 (the `EnvironmentMap` asset and its
+// EENV blob); until then the importer produces no blob and the manager does not
+// register it.
 //
 // `.hdr` is decoded with stb and `.exr` with tinyexr, both editor-only
 // dependencies (02-RepoAndBuild.md section 2.3.2).
@@ -51,7 +54,7 @@ namespace Basalt::Editor
 		// Section 4.5 caches an import's blob, and until the GPU stage lands there
 		// is none: caching an empty blob would cost a file write and read on every
 		// re-import for nothing.
-		// NOTE (M6.2): true again with the GPU stage, whose EENV blob is the
+		// NOTE (M6.6): true again with the GPU stage, whose EENV blob is the
 		// expensive part.
 		[[nodiscard]] bool UsesDerivedDataCache() const override { return false; }
 
@@ -60,7 +63,7 @@ namespace Basalt::Editor
 		// Section 4.4.3's CPU part on its own: read the file, check the aspect
 		// ratio, decode and sanitise. `Import` runs it, and so do the tests of
 		// 13-Testing.md section 13.3, which have no processed pixels to look at
-		// until M6.2.
+		// until M6.6.
 		//
 		// `extension` decides the decoder and is compared lowercased with the dot.
 		[[nodiscard]] static Result<DecodedRadiance> DecodeRadiance(

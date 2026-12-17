@@ -49,6 +49,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Renderer/FrustumCuller.cpp
 	Source/Basalt/Renderer/FrameResources.cpp
 	Source/Basalt/Renderer/GraphicsDevice.cpp
+	Source/Basalt/Renderer/IblGenerator.cpp
 	Source/Basalt/Renderer/MaterialRenderData.cpp
 	Source/Basalt/Renderer/MeshGpu.cpp
 	Source/Basalt/Renderer/PipelineCache.cpp

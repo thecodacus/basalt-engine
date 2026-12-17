@@ -82,9 +82,9 @@ namespace Basalt::Editor
 		}
 
 		// Step 2: the importers. One instance per asset type (section 4.4).
-		// NOTE (M6.2): the environment-map importer is not here yet. Its CPU stage
-		// (section 4.4.3) is written and tested, but an import needs the `EENV` blob
-		// the GPU stage produces, and `AssetSerializer::Deserialize` answers
+		// NOTE (M6.6): the environment-map importer is not registered yet. Its CPU
+		// stage (section 4.4.3) is written and tested, but an import needs the `EENV`
+		// blob the GPU stage produces, and `AssetSerializer::Deserialize` answers
 		// UnsupportedFormat for a blob whose importer has not arrived; registering it
 		// now would fail every `.hdr` import. The scan does not miss it silently: an
 		// asset with no importer is skipped.

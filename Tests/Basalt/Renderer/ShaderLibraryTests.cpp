@@ -228,19 +228,25 @@ namespace
 		return device->createBindingLayout(desc);
 	}
 
-	// One compute layout for every compute entry in the config. Each pass shader
-	// declares a pass-local cbuffer at b0 and a RWStructuredBuffer<float> at u0;
-	// ShaderInteropTest.hlsl instead reads the nine shared interop structs as
-	// structured buffers at t0-t8 and writes u0, with no cbuffer. Declaring the
-	// union (b0, t0-t8, u0) is a superset every compute shader's usage fits.
-	// Pipeline creation never binds resources and no pass dispatches with these.
+	// One compute layout for every compute entry in the config that writes a
+	// buffer. Each pass shader declares a pass-local cbuffer at b0 and a
+	// RWStructuredBuffer<float> at u0; ShaderInteropTest.hlsl instead reads the ten
+	// shared interop structs as structured buffers at t0-t9 and writes u0, with no
+	// cbuffer. Declaring the union (b0, t0-t9, u0) is a superset every one of those
+	// shaders' usage fits. Pipeline creation never binds resources and no pass
+	// dispatches with these.
+	//
+	// The IBL entries need their own layout (CreateIblComputeLayout): ShaderMake
+	// numbers every UAV register from one base, so a Texture_UAV at slot 0 and a
+	// StructuredBuffer_UAV at slot 0 are the same descriptor binding of the set
+	// layout and only one type can be declared there.
 	nvrhi::BindingLayoutHandle CreateStubComputeLayout(nvrhi::IDevice* device)
 	{
 		nvrhi::BindingLayoutDesc desc;
 		desc.setVisibility(nvrhi::ShaderType::Compute);
 		desc.setRegisterSpaceAndDescriptorSet(0);
 		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::ConstantBuffer));
-		for (uint32_t slot = 0; slot <= 8; ++slot)
+		for (uint32_t slot = 0; slot <= 9; ++slot)
 		{
 			desc.addItem(MakeLayoutItem(slot, nvrhi::ResourceType::StructuredBuffer_SRV));
 		}
@@ -253,6 +259,29 @@ namespace
 		{
 			desc.addItem(MakeLayoutItem(slot, nvrhi::ResourceType::StructuredBuffer_UAV));
 		}
+		// t0 and u0 as images, and s0: what the IBL shaders declare. A descriptor
+		// type in the layout that does not match the shader's own is a VUID of its
+		// own (VUID-VkComputePipelineCreateInfo-layout-07990), so the image slots
+		// have to be declared as images and not only as structured buffers.
+		return device->createBindingLayout(desc);
+	}
+
+	// The layout of the two IBL compute shaders of 06-Renderer.md section 6.7.2,
+	// which are the only compute entries that write an image: EquirectToCubeCS and
+	// CubeDownsampleCS read a Texture2D at t0 through a sampler at s0 and write a
+	// RWTexture2DArray at u0, with the shared IblConstants cbuffer at b0. A pipeline
+	// has to describe every descriptor its stage declares
+	// (VUID-VkComputePipelineCreateInfo-layout-07990), and this test never binds or
+	// dispatches, so the types only have to be the ones the shaders declare.
+	nvrhi::BindingLayoutHandle CreateIblComputeLayout(nvrhi::IDevice* device)
+	{
+		nvrhi::BindingLayoutDesc desc;
+		desc.setVisibility(nvrhi::ShaderType::Compute);
+		desc.setRegisterSpaceAndDescriptorSet(0);
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::ConstantBuffer)); // b0 IblConstantsBuffer
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Texture_SRV));    // t0 Equirect / SourceFaces
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Sampler));        // s0
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Texture_UAV));    // u0 Faces
 		return device->createBindingLayout(desc);
 	}
 
@@ -315,6 +344,7 @@ namespace
 		nvrhi::BindingLayoutHandle materialLayout = CreateMaterialLayout(device);
 		nvrhi::BindingLayoutHandle presentLayout = CreatePresentLayout(device);
 		nvrhi::BindingLayoutHandle computeLayout = CreateStubComputeLayout(device);
+		nvrhi::BindingLayoutHandle iblComputeLayout = CreateIblComputeLayout(device);
 		nvrhi::InputLayoutHandle meshInputLayout = CreateMeshInputLayout(device);
 
 		// The shared fullscreen vertex shader, paired with every post-processing
@@ -342,7 +372,12 @@ namespace
 				{
 					nvrhi::ComputePipelineDesc desc;
 					desc.CS = shader;
-					desc.bindingLayouts.push_back(computeLayout);
+					// Only section 6.7.2's two shaders write an image; the rest of the
+					// IBL family (ShProject, PrefilterSpecular, BrdfLut) writes
+					// structured buffers like every other pass, so the file is what
+					// decides, not the folder.
+					const bool writesAnImage = entry.File == "IBL/EquirectToCube.hlsl" || entry.File == "IBL/CubeDownsample.hlsl";
+					desc.bindingLayouts.push_back(writesAnImage ? iblComputeLayout : computeLayout);
 					CHECK(device->createComputePipeline(desc) != nullptr);
 					continue;
 				}

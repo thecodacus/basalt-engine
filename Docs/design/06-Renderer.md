@@ -526,10 +526,10 @@ The cache key is the string `file|entry|NAME=V;NAME=V` with defines sorted by na
 | `t4` | `CascadeShadowMap` | `Texture2DArray<float>`, D32 (read as R32_FLOAT), 4 layers |
 | `t5` | `SpotShadowAtlas` | `Texture2D<float>`, D32 |
 | `t6` | `PointShadowCubes` | `TextureCubeArray<float>`, D32, 4 cubes |
-| `t7` | `SkyPrefiltered` | `TextureCube<float4>`, RGBA16F, `PrefilteredSize²` (default 256), `PrefilteredMipCount` mips (§6.7) |
+| `t7` | `SkyPrefiltered` | `TextureCube<float4>`, RGBA32F, `PrefilteredSize²` (default 256), `PrefilteredMipCount` mips (§6.7) |
 | `t8` | `BrdfLut` | `Texture2D<float4>`, RGBA16_FLOAT, 256² (only `.rg` used; RG16F is not a guaranteed UAV format, §6.3.9) |
 | `t9` | `AmbientOcclusion` | `Texture2D<float4>`, RGBA8_UNORM (rgb = bent normal, a = visibility), full res; 1×1 white when AO is off |
-| `t10` | `SkyRadiance` | `TextureCube<float4>`, RGBA16F, `RadianceSize²` (default 1024), full mip chain; used by the skybox |
+| `t10` | `SkyRadiance` | `TextureCube<float4>`, RGBA32F, `RadianceSize²` (default 1024), full mip chain; used by the skybox |
 | `t11` | `ExposureBuffer` | `StructuredBuffer<float>`, 4 entries (§6.10.3) |
 | `s0` | `LinearClamp` | min/mag/mip linear, address clamp |
 | `s1` | `LinearWrap` | linear, wrap |
@@ -745,6 +745,26 @@ All other per-pass constant structs (`GTAOConstants`, `BloomConstants`, `Exposur
 ### 6.3.9 Permitted UAV formats
 
 Only formats that Vulkan guarantees for storage images without `shaderStorageImageExtendedFormats`: `rgba32f`, `rgba16f`, `r32f`, `rgba8` (UNORM), `rgba8_snorm`, `r32ui`, `r32i`, `rgba32ui`, `rgba16ui`, `rgba8ui`. In particular, **R8, RG16F and R11G11B10 are never UAVs**; such data is written through a render target or stored in one of the formats above.
+
+For a **typed** UAV (`RWTexture2D<float4>` and friends) the format is part of the
+declaration: the SPIR-V carries one image type per declared element type, so
+`RWTexture2D<float4>` is `R32G32B32A32_SFLOAT` and `half4` is `R16G16B16A16_SFLOAT`,
+and a view of any other format makes every load and store read undefined values
+(`VUID-RuntimeSpirv-ImageFormatStorage-06714`, reported per access by the validation
+layers). A typed UAV therefore writes an image of exactly its own format. The engine's
+IBL chain (§6.7.2) writes through a typed UAV, so its images are `RGBA32_FLOAT` — a
+format Vulkan guarantees for storage images, and one whose range a real HDRI's clamped
+fireflies need anyway. `RWStructuredBuffer`, `RWBuffer` and `RWByteAddressBuffer` are
+not images and are unaffected; they may bind an image only as a buffer view, which
+nvrhi does not expose.
+
+`copyTexture` may not change an image's format either, so every image in such a chain
+shares one format from the first writer to the last reader. The cost is stated here
+rather than left to the reader: a `RadianceCube` is RGBA32F, which is 8 B per texel
+instead of 4, so its full chain is `16/3 · R² · 8 B` (22 MB at the default R = 1024)
+rather than 11 MB. It is written once per environment map, read every frame at one
+texel per sky pixel, and the same bytes hold a firefly-clamped 0..64 radiance either
+way.
 
 ## 6.4 Meshes and draw submission
 
@@ -1338,14 +1358,44 @@ The **radiance cube** is both the skybox and the source of the prefilter and SH 
 Input: the sanitised, 2:1, firefly-clamped float RGB image from the CPU stage (04 §4.4.3).
 
 1. Upload it as an `RGBA32_FLOAT` `Texture2D` (alpha = 1), no mips.
-2. **`EquirectToCubeCS`** → `RadianceCube` (RGBA16_FLOAT cube, R², `RadianceMipCount` mips, UAV + SRV), mip 0. Groups **8×8×1**, dispatch `(R/8, R/8, 6)`; `SV_DispatchThreadID.z` = face. Each texel takes 4 sub-samples at offsets `(±0.25, ±0.25)` texels:
+2. **`EquirectToCubeCS`** → `RadianceCube` (RGBA32_FLOAT cube, R², `RadianceMipCount` mips, SRV), mip 0. Groups **8×8×1**, dispatch `(R/8, R/8, 6)`; `SV_DispatchThreadID.z` = face. Each texel takes 4 sub-samples at offsets `(±0.25, ±0.25)` texels:
 
    For each sub-sample: `dir = CubeTexelToDirection(face, (xy + 0.5 + offset) / R)`; `u = 0.5 + atan2(dir.x, −dir.z) / (2π)`; `v = acos(clamp(dir.y, −1, 1)) / π`; add a quarter of `Equirect` sampled with `LinearWrapUClampV` at (u, v), mip 0, `.rgb`.
 
    Convention: the centre of the equirect image (u = 0.5, v = 0.5) maps to world −Z (forward), and v = 0 is straight up (+Y). The inverse used by tests is `φ = (u − 0.5)·2π`, `θ = v·π`, `d = (sin θ sin φ, cos θ, −sin θ cos φ)`.
-3. **`CubeDownsampleCS`** for radiance mips 1..`RadianceMipCount − 1`. Each output texel is the average of the 4 child texels of the same face in the previous mip (a box filter). Groups 8×8×1, dispatch `(ceil(s/8), ceil(s/8), 6)` per mip.
+
+   **The dispatch does not write the cube itself.** A compute shader can only reach a
+   cube face through a `RWTexture2D` view of one layer, and nvrhi's Vulkan backend
+   creates a cube texture with `VK_IMAGE_VIEW_TYPE_CUBE` views only and without
+   `VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT`, so no single face is bindable as a UAV.
+   The shader therefore writes a six-layer `RWTexture2DArray<float4>` — one array per
+   mip, because a bound texture addresses its own mip 0 — whose layer *f* is face *f*
+   in the EENV blob order of 04 §4.6.2, and step 3 copies each (mip, face) pair into
+   the cube. `vkCmdCopyImage` addresses a cube as a 2D image with six layers, so the
+   copy is an ordinary one. Both are **RGBA32_FLOAT**: the UAV is typed `float4`,
+   which declares `R32G32B32A32_SFLOAT` in the SPIR-V, and §6.3.9 makes the image's
+   format part of that contract.
+
+   The face bases are the ones the sampler hardware uses (`Math/CubeMap.h` and
+   `Common/Math.hlsli` carry the same table, and "Math: cube face basis" checks it):
+
+   | Face | Forward | Right | Up | Texel (0, 0) |
+   |---|---|---|---|---|
+   | 0 `+X` | (1, 0, 0) | (0, 0, −1) | (0, 1, 0) | (1, 1, 1)/√3 |
+   | 1 `−X` | (−1, 0, 0) | (0, 0, 1) | (0, 1, 0) | (−1, 1, −1)/√3 |
+   | 2 `+Y` | (0, 1, 0) | (1, 0, 0) | (0, 0, −1) | (−1, 1, −1)/√3 |
+   | 3 `−Y` | (0, −1, 0) | (1, 0, 0) | (0, 0, 1) | (−1, −1, 1)/√3 |
+   | 4 `+Z` | (0, 0, 1) | (1, 0, 0) | (0, −1, 0) | (−1, −1, 1)/√3 |
+   | 5 `−Z` | (0, 0, −1) | (−1, 0, 0) | (0, −1, 0) | (1, −1, −1)/√3 |
+
+   `CubeTexelToDirection(face, u, v) = normalize(Forward + (2u − 1)·Right + (1 − 2v)·Up)`,
+   so texel (0, 0) is the face's top-left corner and v grows downwards. Each face's view
+   matrix maps Forward to (0, 0, −1) and has `|det| = 1`; its determinant is −1 for the
+   four side faces and +Y and +1 for the two Z faces, because ±Z already differ in
+   handedness and no uniform sign is reachable.
+3. **`CubeDownsampleCS`** for radiance mips 1..`RadianceMipCount − 1`. Each output texel is the average of the 4 child texels of the same face in the previous mip (a box filter). Groups 8×8×1, dispatch `(ceil(s/8), ceil(s/8), 6)` per mip, writing the next six-layer array. Then one `copyTexture` per (mip, face) pair from the arrays into `RadianceCube`.
 4. **SH projection** (§6.7.4) on radiance mip `shSourceMip` (64²).
-5. **Specular prefilter** (§6.7.5) → `PrefilteredCube` (RGBA16_FLOAT, P², `PrefilteredMipCount` mips). Mip 0 is a `copyTexture` of radiance mip `prefilterBaseMip`.
+5. **Specular prefilter** (§6.7.5) → `PrefilteredCube` (RGBA32_FLOAT, P², `PrefilteredMipCount` mips). Mip 0 is a `copyTexture` of radiance mip `prefilterBaseMip`, which a copy cannot change the format of (§6.3.9).
 6. **Read back:** copy every mip of both cubes, and the SH buffer, into staging resources; then `device->waitForIdle()` (allowed: import is not per-frame); map them and hand the data to the CPU stage, which writes the `EENV` blob.
 7. Release the temporary resources (the equirect texture and the partial-sum buffers). The `RadianceCube` and `PrefilteredCube` handles are kept by the resulting asset, so the editor doesn't re-upload them.
 
@@ -1363,9 +1413,12 @@ Input: the sanitised, 2:1, firefly-clamped float RGB image from the CPU stage (0
 | 12 | `SampleCount` | uint | §6.7.5 |
 | 16 | `SourceTexelSolidAngle` | float | §6.7.5 |
 | 20 | `SourceMaxMip` | float | §6.7.5 |
-| 24 | `Padding` | float2 | 0 |
+| 24 | `SourceWidth` | uint | width of the equirect source, §6.7.2 step 2 |
+| 28 | `SourceHeight` | uint | height of the equirect source |
 
-Fields a dispatch does not use are written as 0.
+Fields a dispatch does not use are written as 0. `SourceWidth`/`SourceHeight` are
+given rather than queried because a bound `Texture2D` exposes no extent to HLSL, and
+the 2:1 sanitise step of 04 §4.4.3 does not fix the pixel size.
 
 ### 6.7.4 Diffuse irradiance as SH L2
 

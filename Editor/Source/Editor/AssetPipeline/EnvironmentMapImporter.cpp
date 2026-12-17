@@ -277,8 +277,9 @@ namespace Basalt::Editor
 				std::to_string(settings.FireflyClamp) + " and were scaled down");
 		}
 
-		// NOTE (M6.2): the blob is the EENV of 04-AssetSystem.md section 4.6.2,
+		// NOTE (M6.6): the blob is the EENV of 04-AssetSystem.md section 4.6.2,
 		// which the GPU stage of 06-Renderer.md section 6.7 writes from this image.
+		// `Renderer/IblGenerator.h` already performs steps 2 and 3 on it.
 		// Until then there is nothing to store, and the sizes the stage will run at
 		// are settings the `.meta` already carries.
 		ImportResult result;

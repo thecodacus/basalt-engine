@@ -96,6 +96,7 @@ TEST_SUITE("Gpu")
 		static_assert(sizeof(Basalt::InstanceData) == 32 * sizeof(float));
 		static_assert(sizeof(Basalt::MaterialConstants) == 24 * sizeof(float));
 		static_assert(sizeof(Basalt::ClusterAABB) == 8 * sizeof(float));
+		static_assert(sizeof(Basalt::IblConstants) == 8 * sizeof(float));
 
 		Basalt::Testing::TestEnvironment env;
 
@@ -127,7 +128,8 @@ TEST_SUITE("Gpu")
 		const std::vector<float> instanceLeaves = FillLeaves(32, next);
 		const std::vector<float> materialLeaves = FillLeaves(24, next);
 		const std::vector<float> clusterLeaves = FillLeaves(8, next);
-		const uint32_t totalLeaves = 820;
+		const std::vector<float> iblLeaves = FillLeaves(8, next);
+		const uint32_t totalLeaves = 828;
 		CHECK(next == totalLeaves + 1.0f);
 
 		nvrhi::BufferHandle viewBuffer = CreateTestBuffer(nvrhiDevice, "ViewConstants", viewLeaves.data(),
@@ -148,6 +150,8 @@ TEST_SUITE("Gpu")
 			materialLeaves.size() * sizeof(float), sizeof(Basalt::MaterialConstants), false, nvrhi::CpuAccessMode::Write);
 		nvrhi::BufferHandle clusterBuffer = CreateTestBuffer(nvrhiDevice, "ClusterAABB", clusterLeaves.data(),
 			clusterLeaves.size() * sizeof(float), sizeof(Basalt::ClusterAABB), false, nvrhi::CpuAccessMode::Write);
+		nvrhi::BufferHandle iblBuffer = CreateTestBuffer(nvrhiDevice, "IblConstants", iblLeaves.data(), iblLeaves.size() * sizeof(float),
+			sizeof(Basalt::IblConstants), false, nvrhi::CpuAccessMode::Write);
 		nvrhi::BufferHandle leafBuffer =
 			CreateTestBuffer(nvrhiDevice, "Leaves", nullptr, totalLeaves * sizeof(float), sizeof(float), true, nvrhi::CpuAccessMode::Read);
 		REQUIRE(viewBuffer != nullptr);
@@ -159,14 +163,15 @@ TEST_SUITE("Gpu")
 		REQUIRE(instanceBuffer != nullptr);
 		REQUIRE(materialBuffer != nullptr);
 		REQUIRE(clusterBuffer != nullptr);
+		REQUIRE(iblBuffer != nullptr);
 		REQUIRE(leafBuffer != nullptr);
 
-		// The shader reads t0..t8 (one StructuredBuffer per struct) and writes
+		// The shader reads t0..t9 (one StructuredBuffer per struct) and writes
 		// u0 (06-Renderer.md section 6.3.7 test shader).
 		nvrhi::BindingLayoutDesc layoutDesc;
 		layoutDesc.setVisibility(nvrhi::ShaderType::Compute);
 		layoutDesc.setRegisterSpaceAndDescriptorSet(0);
-		for (uint32_t slot = 0; slot < 9; ++slot)
+		for (uint32_t slot = 0; slot < 10; ++slot)
 		{
 			layoutDesc.addItem(MakeLayoutItem(slot, nvrhi::ResourceType::StructuredBuffer_SRV));
 		}
@@ -184,6 +189,7 @@ TEST_SUITE("Gpu")
 		setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(6, instanceBuffer));
 		setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(7, materialBuffer));
 		setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(8, clusterBuffer));
+		setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(9, iblBuffer));
 		setDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(0, leafBuffer));
 		nvrhi::BindingSetHandle bindingSet = nvrhiDevice->createBindingSet(setDesc, layout);
 		REQUIRE(bindingSet != nullptr);

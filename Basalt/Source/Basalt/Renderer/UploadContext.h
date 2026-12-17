@@ -98,8 +98,9 @@ namespace Basalt
 	// NVRHI; GraphicsDevice creates and fills the GPU objects when it drains
 	// the queue (06 sections 6.2.1 and 6.2.11).
 	//
-	// NOTE (M6.2): AddEnvironmentMap and EnvironmentData arrive with the
-	// equirect-to-cube compute pass, which is where EnvironmentMap is defined.
+	// NOTE (M6.6): AddEnvironmentMap and EnvironmentData arrive with the
+	// EnvironmentMap asset, which is what the equirect-to-cube pass of
+	// Renderer/IblGenerator.h produces.
 	class UploadContext
 	{
 	public:
