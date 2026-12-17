@@ -10,6 +10,7 @@
 // The importance sampler and the mip choice are Karis 2013's split-sum, and the
 // solid-angle-to-mip step is Colbert & Křivánek 2007 (GPU Gems 3 ch. 20).
 
+#include "Common/Brdf.hlsli"
 #include "Common/Math.hlsli"
 #include "Common/ShaderInterop.hlsli"
 
@@ -23,16 +24,6 @@ TextureCube<float4> SourceRadiance : register(t0, space0);
 SamplerState LinearClamp : register(s0, space0);
 
 RWTexture2DArray<float4> PrefilteredFaces : register(u0, space0);
-
-// The GGX importance sample of section 6.7.5 step 3.2: a half vector distributed
-// by the normalized GGX NDF around `normal`.
-float3 GgxSample(float3 normal, float3 tangent, float3 bitangent, float alphaRoughnessSquared, float2 xi)
-{
-	const float phi = 6.28318530717958647692 * xi.x;
-	const float cosTheta = sqrt((1.0 - xi.y) / (1.0 + (alphaRoughnessSquared * alphaRoughnessSquared - 1.0) * xi.y));
-	const float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));
-	return normalize(tangent * (sinTheta * cos(phi)) + bitangent * (sinTheta * sin(phi)) + normal * cosTheta);
-}
 
 [numthreads(8, 8, 1)]
 void PrefilterSpecularCS(uint3 dispatchThreadId : SV_DispatchThreadID)
@@ -50,8 +41,9 @@ void PrefilterSpecularCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 	const float3 tangent = normalize(cross(up, normal));
 	const float3 bitangent = cross(normal, tangent);
 
+	// Section 6.7.5 step 1: alpha is the squared perceptual roughness, which is the
+	// form every function in Common/Brdf.hlsli takes and squares again internally.
 	const float alpha = Ibl.Roughness * Ibl.Roughness;
-	const float alphaSquared = alpha * alpha;
 
 	float3 colour = float3(0.0, 0.0, 0.0);
 	float weight = 0.0;
@@ -60,7 +52,7 @@ void PrefilterSpecularCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 		// Common/Math.hlsli's Hammersley, whose radical inverse is the
 		// bit-reversal of section 6.7.5 step 3.1.
 		const float2 xi = Hammersley(sampleIndex, Ibl.SampleCount);
-		const float3 halfVector = GgxSample(normal, tangent, bitangent, alphaSquared, xi);
+		const float3 halfVector = GgxImportanceSample(normal, tangent, bitangent, alpha, xi);
 		// The mirror direction of the view about the half vector.
 		const float3 reflectDirection = 2.0 * dot(normal, halfVector) * halfVector - normal;
 		const float noL = dot(normal, reflectDirection);
@@ -72,7 +64,7 @@ void PrefilterSpecularCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 		// Step 3.4: the NDF at the half vector and the sample's probability. With
 		// N = V the general pdf D * NoH / (4 * VoH) is D / 4, because NoH = VoH.
 		const float noH = saturate(dot(normal, halfVector));
-		const float distribution = (alphaSquared / (3.14159265358979323846 * pow(noH * noH * (alphaSquared - 1.0) + 1.0, 2.0)));
+		const float distribution = D_GGX(noH, alpha);
 		const float pdf = distribution * 0.25;
 
 		// Step 3.5: the solid angle a sample covers decides which source mip it is

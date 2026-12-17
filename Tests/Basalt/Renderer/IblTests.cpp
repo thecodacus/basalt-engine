@@ -474,6 +474,11 @@ TEST_SUITE("Gpu")
 		// radiance cube of the same size makes mip 0 the copy of section 6.7.2
 		// step 5 rather than a downsample.
 		const uint32_t PrefilteredFaceSize = 64u;
+		// The most mips a prefiltered cube can have here, which is what the per-mip
+		// spreads below are stored in.
+		constexpr uint32_t kPrefilterMipLimit = 8u;
+		// How much of mip 0's structure mip 2 may still have. See the check itself.
+		const float RoughnessResponse = 0.9f;
 		// How far a prefiltered texel may sit outside the source's range. The
 		// prefilter averages texels of the cube the radiance step already averaged
 		// over four sub-samples, so this is float rounding and trilinear filtering.
@@ -616,6 +621,10 @@ TEST_SUITE("Gpu")
 			const uint32_t prefilterMipCount = Basalt::IblGenerator::PrefilteredMipCount(PrefilteredFaceSize);
 			CHECK_MESSAGE(prefilterMipCount > 1u, testCase.Name, ": a ", PrefilteredFaceSize,
 				" prefiltered cube should have mips to prefilter, it has ", prefilterMipCount);
+			CHECK_MESSAGE(prefilterMipCount <= kPrefilterMipLimit, testCase.Name, ": a ", prefilterMipCount,
+				"-mip prefiltered cube does not fit the ", kPrefilterMipLimit, " mips this test measures");
+			float mipLowest[kPrefilterMipLimit] = {};
+			float mipHighest[kPrefilterMipLimit] = {};
 			for (uint32_t prefilterMip = 0; prefilterMip < prefilterMipCount; ++prefilterMip)
 			{
 				const uint32_t faceSize = PrefilteredFaceSize >> prefilterMip;
@@ -629,6 +638,8 @@ TEST_SUITE("Gpu")
 						lowest = std::min(lowest, component);
 						highest = std::max(highest, component);
 					}
+					mipLowest[prefilterMip] = mipLowest[prefilterMip] == 0.0f ? lowest : std::min(mipLowest[prefilterMip], lowest);
+					mipHighest[prefilterMip] = std::max(mipHighest[prefilterMip], highest);
 					CHECK_MESSAGE(lowest >= testCase.SourceFloor - SourceTolerance, testCase.Name, ": prefiltered mip ", prefilterMip,
 						" face ", face, " dips to ", lowest, ", below the source's floor of ", testCase.SourceFloor);
 					CHECK_MESSAGE(highest <= testCase.SourceCeiling + SourceTolerance, testCase.Name, ": prefiltered mip ", prefilterMip,
@@ -646,6 +657,36 @@ TEST_SUITE("Gpu")
 							face, " rises to ", highest, ", expected 1 +/- ", IrradianceTolerance);
 					}
 				}
+			}
+
+			// The roughness response, which is a statement about the lobe's width. A
+			// prefilter averages the radiance over a lobe whose width alpha sets, so the
+			// environment's structure washes out as the roughness grows. Monotonicity is
+			// the weak half of that: a lobe cannot sharpen an image, and neither can a
+			// delta lobe, which is what alpha wrong by a power looks like. The strong half
+			// is the rate, and it is measurable: the spread of the cube's texels, cube
+			// wide, has to have fallen to at most 90% of mip 0's by mip 2. Measured for
+			// the gradient environment: 85.8% with alpha = roughness^2 as section 6.7.5
+			// step 1 says, and 96.9% when the squaring is done twice, which is the shape
+			// of mistake this check exists for.
+			float previousSpread = mipHighest[0] - mipLowest[0];
+			for (uint32_t prefilterMip = 1; prefilterMip < prefilterMipCount; ++prefilterMip)
+			{
+				const float spread = mipHighest[prefilterMip] - mipLowest[prefilterMip];
+				CHECK_MESSAGE(spread <= previousSpread + SourceTolerance, testCase.Name, ": mip ", prefilterMip,
+					" of the prefiltered cube is more spread (", spread, ") than the mip before it (", previousSpread,
+					"), so a rougher lobe sharpened the environment");
+				previousSpread = spread;
+			}
+			// An environment with no structure has nothing to wash out, so this only says
+			// something about the lobe when there is a spread to lose.
+			const float thirdMipSpread = mipHighest[2] - mipLowest[2];
+			const float mipZeroSpread = mipHighest[0] - mipLowest[0];
+			if (mipZeroSpread > SourceTolerance)
+			{
+				CHECK_MESSAGE(thirdMipSpread <= RoughnessResponse * mipZeroSpread, testCase.Name, ": mip 2's spread of ", thirdMipSpread,
+					" is ", 100.0f * thirdMipSpread / mipZeroSpread, "% of mip 0's ", mipZeroSpread,
+					", so the lobe is too narrow; it must fall to at most ", 100.0f * RoughnessResponse, "%");
 			}
 
 			// Section 13.3.2's row: SH irradiance / pi is 1 in 32 directions for a

@@ -28,6 +28,22 @@ float V_SmithGGXCorrelated(float NoV, float NoL, float alphaR)
 	return 0.5f / max(geometryTerm, 1e-6f);
 }
 
+// A half vector distributed by D_GGX around `normal`, at the Hammersley point
+// `xi` (06-Renderer.md section 6.7.5 step 3.2). alphaR is the squared perceptual
+// roughness, like every function in this file: the sample's cos(theta) is
+// sqrt((1 - xi.y) / (1 + (alphaR^2 - 1) * xi.y)), which is Karis 2013's with
+// alpha2 = alphaR^2. The tangent frame is the one the caller builds; it does not
+// have to be orthonormal with a particular handedness, only perpendicular to
+// `normal`.
+float3 GgxImportanceSample(float3 normal, float3 tangent, float3 bitangent, float alphaR, float2 xi)
+{
+	const float alphaSq = alphaR * alphaR;
+	const float phi = 6.28318530717958647692f * xi.x;
+	const float cosTheta = sqrt((1.0f - xi.y) / (1.0f + (alphaSq - 1.0f) * xi.y));
+	const float sinTheta = sqrt(max(0.0f, 1.0f - cosTheta * cosTheta));
+	return normalize(tangent * (sinTheta * cos(phi)) + bitangent * (sinTheta * sin(phi)) + normal * cosTheta);
+}
+
 float3 F_Schlick(float VoH, float3 f0)
 {
 	float power = pow(1.0f - VoH, 5.0f);
