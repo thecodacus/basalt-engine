@@ -16,8 +16,12 @@ namespace Basalt::Testing
 	// Runs `executable` with `arguments`, both stdout and stderr redirected to
 	// `outputFile` (truncated, then written by the child), and waits for it.
 	//
-	// Returns the child's exit code; 128 plus the signal number if it was
-	// killed, and -1 if the child could not be started or the output file
-	// could not be opened.
+	// Returns the child's exit code, or 128 plus the signal number if it was
+	// killed. -1 means the child never ran at all: the output file could not be
+	// opened, or the process could not be created. A test that expects an
+	// abnormal termination checks for a positive code, so the two cannot be
+	// confused.
+	//
+	// The output file exists and is empty when this returns -1.
 	int RunChildProcess(const std::string& executable, const std::vector<std::string>& arguments, const std::string& outputFile);
 } // namespace Basalt::Testing

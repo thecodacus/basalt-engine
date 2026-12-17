@@ -46,7 +46,11 @@ namespace Basalt::Testing
 		startup.hStdError = output;
 
 		PROCESS_INFORMATION process{};
-		const BOOL started = ::CreateProcessA(nullptr, commandLine.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &startup, &process);
+		// The executable is named explicitly instead of being left to the first
+		// token of the command line, so the loader resolves its path the way the
+		// parent already did.
+		const BOOL started =
+			::CreateProcessA(executable.c_str(), commandLine.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &startup, &process);
 
 		int exitCode = -1;
 		if (started != FALSE)

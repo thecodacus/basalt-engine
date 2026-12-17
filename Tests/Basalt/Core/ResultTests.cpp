@@ -114,10 +114,10 @@ TEST_SUITE("Unit")
 		const int status = Basalt::Testing::RunChildProcess(BS_TEST_EXECUTABLE, { "--death-test", "result-get-value" }, errFile);
 
 		// Positive: the child ran and aborted, it did not fail to start (-1).
-		CHECK(status > 0);
+		CHECK_MESSAGE(status > 0, "RunChildProcess status: ", status);
 
 		std::FILE* file = std::fopen(errFile.c_str(), "r");
-		REQUIRE(file != nullptr);
+		REQUIRE_MESSAGE(file != nullptr, "cannot open ", errFile);
 		std::string contents;
 		char buffer[512];
 		while (std::fgets(buffer, sizeof(buffer), file) != nullptr)
@@ -125,8 +125,9 @@ TEST_SUITE("Unit")
 		std::fclose(file);
 		std::remove(errFile.c_str());
 
-		CHECK(contents.find("Result::GetValue on error: missing item") != std::string::npos);
-		CHECK(contents.find("Assertion failed") != std::string::npos);
+		CHECK_MESSAGE(contents.find("Result::GetValue on error: missing item") != std::string::npos, "child wrote ", contents.size(),
+			" bytes: [", contents, "]");
+		CHECK_MESSAGE(contents.find("Assertion failed") != std::string::npos, "child wrote ", contents.size(), " bytes: [", contents, "]");
 
 		// GetError() on a successful result is a bug and the verify aborts;
 		// again in a child process.
@@ -134,17 +135,19 @@ TEST_SUITE("Unit")
 		const int status2 =
 			Basalt::Testing::RunChildProcess(BS_TEST_EXECUTABLE, { "--death-test", "result-get-error-on-success" }, errFile2);
 
-		CHECK(status2 > 0);
+		CHECK_MESSAGE(status2 > 0, "RunChildProcess status: ", status2);
 
 		std::FILE* file2 = std::fopen(errFile2.c_str(), "r");
-		REQUIRE(file2 != nullptr);
+		REQUIRE_MESSAGE(file2 != nullptr, "cannot open ", errFile2);
 		std::string contents2;
 		while (std::fgets(buffer, sizeof(buffer), file2) != nullptr)
 			contents2 += buffer;
 		std::fclose(file2);
 		std::remove(errFile2.c_str());
 
-		CHECK(contents2.find("Result::GetError on success") != std::string::npos);
-		CHECK(contents2.find("Assertion failed") != std::string::npos);
+		CHECK_MESSAGE(contents2.find("Result::GetError on success") != std::string::npos, "child wrote ", contents2.size(), " bytes: [",
+			contents2, "]");
+		CHECK_MESSAGE(
+			contents2.find("Assertion failed") != std::string::npos, "child wrote ", contents2.size(), " bytes: [", contents2, "]");
 	}
 }

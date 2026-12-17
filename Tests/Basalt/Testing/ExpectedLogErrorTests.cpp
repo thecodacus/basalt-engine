@@ -52,7 +52,7 @@ TEST_SUITE("Unit")
 
 		// Both probes fail, so the nested run exits non-zero. Positive, so a
 		// child that never started (-1) cannot pass as a failing one.
-		CHECK(status > 0);
+		CHECK_MESSAGE(status > 0, "RunChildProcess status: ", status);
 
 		const std::string output = Basalt::Testing::TestUtils::ReadTextFile(outputFile);
 
@@ -60,12 +60,12 @@ TEST_SUITE("Unit")
 		// 13.2.1, check 1).
 		const std::string unexpected = Basalt::Testing::FormatUnexpectedErrorMessage(
 			Basalt::Testing::SelfTestProbes::Tag, Basalt::Testing::SelfTestProbes::UndeclaredMessage);
-		CHECK(output.find(unexpected) != std::string::npos);
+		CHECK_MESSAGE(output.find(unexpected) != std::string::npos, "child wrote ", output.size(), " bytes: [", output, "]");
 
 		// Probe 2 declared 2 expected errors and logged 1 (check 2).
 		const std::string mismatch = Basalt::Testing::FormatCountMismatchMessage(Basalt::Testing::SelfTestProbes::ExpectedCount,
 			Basalt::Testing::SelfTestProbes::Tag, Basalt::Testing::SelfTestProbes::ExpectedPattern,
 			Basalt::Testing::SelfTestProbes::LoggedCount);
-		CHECK(output.find(mismatch) != std::string::npos);
+		CHECK_MESSAGE(output.find(mismatch) != std::string::npos, "child wrote ", output.size(), " bytes: [", output, "]");
 	}
 }

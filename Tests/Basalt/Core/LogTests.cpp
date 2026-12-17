@@ -26,11 +26,11 @@ TEST_SUITE("Unit")
 		// The child ran and terminated abnormally. RunChildProcess returns a
 		// positive exit code, or 128 plus the signal; -1 means it could not be
 		// started at all, which is not the same thing as aborting.
-		CHECK(status > 0);
+		CHECK_MESSAGE(status > 0, "RunChildProcess status: ", status);
 
 		// Its stderr contains the verify message.
 		std::FILE* file = std::fopen(errFile.c_str(), "r");
-		REQUIRE(file != nullptr);
+		REQUIRE_MESSAGE(file != nullptr, "cannot open ", errFile);
 		std::string contents;
 		char buffer[512];
 		while (std::fgets(buffer, sizeof(buffer), file) != nullptr)
@@ -38,8 +38,9 @@ TEST_SUITE("Unit")
 		std::fclose(file);
 		std::remove(errFile.c_str());
 
-		CHECK(contents.find("Death test 'verify': this verify always fails") != std::string::npos);
-		CHECK(contents.find("Assertion failed") != std::string::npos);
+		CHECK_MESSAGE(contents.find("Death test 'verify': this verify always fails") != std::string::npos, "child wrote ", contents.size(),
+			" bytes: [", contents, "]");
+		CHECK_MESSAGE(contents.find("Assertion failed") != std::string::npos, "child wrote ", contents.size(), " bytes: [", contents, "]");
 	}
 
 	TEST_CASE("Log: ring buffer sequence and cursor")
