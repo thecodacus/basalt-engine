@@ -1,6 +1,8 @@
-// Forward opaque mesh pass, docs/design/06-Renderer.md sections 6.5 and 6.6.5.
-// Draws the Opaque and Mask batches into SceneColor with the depth/normal
-// prepass results as the depth source.
+// Forward mesh pass, docs/design/06-Renderer.md sections 6.5, 6.6.5 and 6.6.7.
+// Draws the Opaque and Mask batches (ALPHA_MODE 0 and 1, pass 5) and the Blend
+// items (ALPHA_MODE 2, pass 7) into SceneColor with the depth/normal prepass
+// results as the depth source. The two passes differ only in the permutation and
+// the blend state; the surface evaluation is identical.
 //
 // Surface evaluation is 6.5.2, the BRDF is 6.5.3, direct light is 6.5.4 and the
 // ambient term is 6.5.5 without the sky half (the sky lands in M6.6).
@@ -31,6 +33,19 @@ struct ForwardVSOutput
 	float2 UV : TEXCOORD0;
 };
 
+// The output of section 6.5.5's last line. Opaque and Mask write alpha 1; a
+// Blend material writes premultiplied colour together with its own alpha,
+// because the blend state is (One, OneMinusSrcAlpha) for colour *and* alpha
+// (section 6.5.1).
+float4 FinishOutput(float3 color, float alpha)
+{
+#if ALPHA_MODE == ALPHA_MODE_BLEND
+	return float4(color * alpha, alpha);
+#else
+	return float4(color, 1.0);
+#endif
+}
+
 ForwardVSOutput ForwardVS(ForwardVSInput input, uint instanceId : SV_InstanceID)
 {
 	InstanceData instance = Instances[g_Draw.InstanceOffset + instanceId];
@@ -58,12 +73,15 @@ float4 ForwardPS(ForwardVSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 	const float2 uv = float2(dot(float3(input.UV, 1.0), Material.UVTransform0.xyz),
 		dot(float3(input.UV, 1.0), Material.UVTransform1.xyz));
 
-	// Step 2 and 3: base colour, and the mask cut for a Mask material. A Blend
-	// material never reaches this permutation (6.5.1), so alpha is 1 here.
+	// Step 2 and 3: the base colour, the mask cut for a Mask material, and the
+	// alpha a Blend material carries into the blend state.
 	const float4 baseColorSample = BaseColorMap.Sample(BaseColorSampler, uv);
 	const float4 baseColor = baseColorSample * Material.BaseColorFactor;
+	float alpha = 1.0;
 #if ALPHA_MODE == ALPHA_MODE_MASK
 	clip(baseColor.a - Material.AlphaCutoff);
+#elif ALPHA_MODE == ALPHA_MODE_BLEND
+	alpha = baseColor.a;
 #endif
 
 	// Step 4: metallic and roughness. The map's green is roughness and its blue
@@ -101,7 +119,7 @@ float4 ForwardPS(ForwardVSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 
 #if UNLIT == UNLIT_ON
 	// Step 9.
-	return float4(baseColor.rgb + emissive, 1.0);
+	return FinishOutput(baseColor.rgb + emissive, alpha);
 #endif
 
 	// Step 8.
@@ -204,5 +222,5 @@ float4 ForwardPS(ForwardVSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 
 	color += emissive;
 
-	return float4(color, 1.0);
+	return FinishOutput(color, alpha);
 }

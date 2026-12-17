@@ -187,9 +187,11 @@ namespace Basalt
 		// seconds (section 6.6.4).
 		void UpdateLightOverflow();
 
-		// The forward-opaque pipeline of one ALPHA_MODE permutation, one cull mode
-		// and one front-face winding (section 6.6.5). SHADOW_QUALITY is always the
-		// low variant until the shadow maps exist (section 6.5.4).
+		// The forward pipeline of one ALPHA_MODE permutation (0 Opaque, 1 Mask,
+		// 2 Blend), one cull mode and one front-face winding (sections 6.6.5 and
+		// 6.6.7). The Blend variant carries the premultiplied blend state of
+		// section 6.5.1. SHADOW_QUALITY is always the low variant until the shadow
+		// maps exist (section 6.5.4).
 		[[nodiscard]] nvrhi::GraphicsPipelineHandle GetForwardPipeline(uint32_t alphaMode, bool doubleSided, bool mirrored);
 
 		// SceneColor + Depth, at the internal resolution. Cached like the prepass
@@ -199,6 +201,10 @@ namespace Basalt
 		// Pass 5 (section 6.6.5): the Opaque and Mask batches into SceneColor.
 		// Returns the drawIndexed count it recorded.
 		[[nodiscard]] uint32_t RenderForwardOpaque(nvrhi::ICommandList* commandList, const RenderScene& scene);
+
+		// Pass 7 (section 6.6.7): the Blend items, one draw each and back to front,
+		// into SceneColor. Returns the drawIndexed count it recorded.
+		[[nodiscard]] uint32_t RenderForwardTransparent(nvrhi::ICommandList* commandList);
 
 		// The volatile view-constant buffers and the instance buffer, created
 		// once (section 6.4.7).
@@ -340,6 +346,11 @@ namespace Basalt
 		std::vector<uint32_t> m_VisibleByPick;
 		std::vector<DrawBatch> m_OpaqueBatches;
 		std::vector<uint32_t> m_TransparentItems;
+		// One batch per Blend item, in the same back-to-front order as
+		// m_TransparentItems. Each holds a single instance, which is appended to
+		// m_Instances after every opaque one, so the two passes draw out of the
+		// same uploaded instance buffer.
+		std::vector<DrawBatch> m_TransparentBatches;
 		std::vector<glm::mat4> m_Instances;
 	};
 }

@@ -144,6 +144,7 @@ namespace Basalt
 		m_NextMeshId = 0;
 		m_OpaqueBatches.clear();
 		m_TransparentItems.clear();
+		m_TransparentBatches.clear();
 		m_Instances.clear();
 		m_InstanceData.clear();
 		m_SortScratch.clear();
@@ -268,21 +269,29 @@ namespace Basalt
 
 		m_Stats.OpaqueDrawCalls = static_cast<uint32_t>(m_OpaqueBatches.size());
 
-		// Back to front: the farthest item first.
+		// Back to front: the farthest item first (section 6.4.6).
 		std::sort(m_TransparentScratch.begin(), m_TransparentScratch.end(),
 			[](const TransparentEntry& left, const TransparentEntry& right) { return left.Distance > right.Distance; });
 		m_TransparentItems.reserve(m_TransparentScratch.size());
+		m_TransparentBatches.reserve(m_TransparentScratch.size());
 		for (const TransparentEntry& entry : m_TransparentScratch)
 		{
+			const RenderMeshItem& item = scene.Meshes[entry.ItemIndex];
 			m_TransparentItems.push_back(entry.ItemIndex);
+			// Section 6.6.7: one draw per item, never batched, so each is a batch of
+			// one instance. Its instance is appended after every opaque one, which is
+			// what lets pass 7 draw out of the same uploaded buffer as pass 5.
+			m_TransparentBatches.push_back(DrawBatch{ static_cast<uint32_t>(m_Instances.size()), 1, item.MeshAsset, item.MaterialAsset,
+				item.SubmeshIndex, (item.Flags & MeshItemFlags::Mirrored) != 0 });
+			m_Instances.push_back(item.World);
+			m_InstanceData.push_back(MakeInstanceData(item));
 		}
 
 		// DrawCalls counts every drawIndexed and draw of the main view: one per
-		// batch plus one per transparent item. This is the count pass 5 and pass 7
-		// will issue (section 6.6.1); when they land, Render fills the field from
-		// the calls it actually records and the number is the same.
-		m_Stats.DrawCalls = m_Stats.OpaqueDrawCalls + static_cast<uint32_t>(m_TransparentItems.size());
-		m_Stats.Instances = static_cast<uint32_t>(m_Instances.size()) + static_cast<uint32_t>(m_TransparentItems.size());
+		// batch plus one per transparent item, which is what passes 5 and 7 issue
+		// (section 6.6.1). Render refills the field from the calls it records.
+		m_Stats.DrawCalls = m_Stats.OpaqueDrawCalls + static_cast<uint32_t>(m_TransparentBatches.size());
+		m_Stats.Instances = static_cast<uint32_t>(m_Instances.size());
 	}
 	// Section 6.14.1, plus the asset registry PrepareMaterial needs.
 	SceneRenderer::SceneRenderer(GraphicsDevice& device, AssetManagerBase& assets, const SceneRendererSpecification& specification)
@@ -927,10 +936,23 @@ namespace Basalt
 
 		nvrhi::RenderState state;
 		// Section 6.5.1: the depth test is GreaterOrEqual against the prepass's
-		// depth and never writes it; the forward pass has no blending.
+		// depth and never writes it.
 		state.depthStencilState.setDepthTestEnable(true);
 		state.depthStencilState.setDepthWriteEnable(false);
 		state.depthStencilState.setDepthFunc(nvrhi::ComparisonFunc::GreaterOrEqual);
+		if (alphaMode == static_cast<uint32_t>(AlphaMode::Blend))
+		{
+			// Section 6.6.7: premultiplied blending. The shader has already
+			// multiplied the colour by the alpha, so the source factor is One on
+			// both colour and alpha and the destination is OneMinusSrcAlpha.
+			state.blendState.setRenderTarget(0,
+				nvrhi::BlendState::RenderTarget()
+					.enableBlend()
+					.setSrcBlend(nvrhi::BlendFactor::One)
+					.setDestBlend(nvrhi::BlendFactor::OneMinusSrcAlpha)
+					.setSrcBlendAlpha(nvrhi::BlendFactor::One)
+					.setDestBlendAlpha(nvrhi::BlendFactor::OneMinusSrcAlpha));
+		}
 		state.rasterState.setCullMode(doubleSided ? nvrhi::RasterCullMode::None : nvrhi::RasterCullMode::Back);
 		// The winding rule of section 6.4.6, the same one the prepass uses, so the
 		// two passes agree on which fragments are inside.
@@ -1019,6 +1041,55 @@ namespace Basalt
 			}
 		}
 
+		commandList->endMarker();
+		return draws;
+	}
+
+	uint32_t SceneRenderer::RenderForwardTransparent(nvrhi::ICommandList* commandList)
+	{
+		nvrhi::IFramebuffer* framebuffer = GetForwardFramebuffer();
+		if (framebuffer == nullptr)
+		{
+			return 0;
+		}
+
+		const float width = static_cast<float>(GetInternalWidth());
+		const float height = static_cast<float>(GetInternalHeight());
+		nvrhi::ViewportState viewport;
+		viewport.addViewportAndScissorRect(nvrhi::Viewport(width, height));
+
+		commandList->beginMarker("ForwardTransparent");
+
+		// Section 6.6.7: the Blend items one at a time, back to front, which is the
+		// order Prepare sorted them into. The framebuffer is SceneColor and Depth,
+		// the same one pass 5 drew into, and neither is cleared here: a transparent
+		// surface blends over whatever the opaque pass left behind.
+		uint32_t draws = 0;
+		for (const DrawBatch& batch : m_TransparentBatches)
+		{
+			const Material* material = batch.Material;
+			if (material == nullptr)
+			{
+				continue;
+			}
+			const bool doubleSided = material->GetParameters().DoubleSided;
+
+			nvrhi::GraphicsPipelineHandle pipeline =
+				GetForwardPipeline(static_cast<uint32_t>(AlphaMode::Blend), doubleSided, batch.Mirrored);
+			if (pipeline == nullptr)
+			{
+				continue;
+			}
+
+			if (RecordBatchDraw(commandList, pipeline, framebuffer, viewport, batch, doubleSided))
+			{
+				++draws;
+			}
+		}
+
+		// NOTE (M14.4): the world texts of section 6.13.5 are drawn here too,
+		// sorted back to front among themselves after every transparent mesh. Text
+		// rendering is M14.4 of 16-ImplementationPlan.md.
 		commandList->endMarker();
 		return draws;
 	}
@@ -1482,8 +1553,8 @@ namespace Basalt
 
 		UploadFrameConstants(commandList);
 
-		// Pass 2: the depth/normal prepass (section 6.6.3). Passes 4 and 6 to 11
-		// arrive with M5.6 to M5.7 and join this one command list.
+		// Pass 2: the depth/normal prepass (section 6.6.3). Passes 4, 6 and 8 to 11
+		// arrive with M5.7 and later and join this one command list.
 		const uint32_t prepassDraws = RenderDepthPrepass(commandList);
 
 		// Pass 3: the cluster AABB build and the light culling (section 6.6.4).
@@ -1493,12 +1564,16 @@ namespace Basalt
 		// the prepass wrote and the clusters pass 3 produced.
 		const uint32_t forwardDraws = RenderForwardOpaque(commandList, scene);
 
+		// Pass 7: the transparent items (section 6.6.7), blended over what pass 5
+		// drew. The skybox of pass 6 is where they would otherwise sit.
+		const uint32_t transparentDraws = RenderForwardTransparent(commandList);
+
 		commandList->close();
 		m_Device->GetDevice()->executeCommandList(commandList);
 
 		// Section 6.15: DrawCalls counts every drawIndexed the frame issued, the
 		// prepass included, and OpaqueDrawCalls is pass 5 alone.
-		m_Stats.DrawCalls = prepassDraws + forwardDraws;
+		m_Stats.DrawCalls = prepassDraws + forwardDraws + transparentDraws;
 		m_Stats.OpaqueDrawCalls = forwardDraws;
 	}
 } // namespace Basalt

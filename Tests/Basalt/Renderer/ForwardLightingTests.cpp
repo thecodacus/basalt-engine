@@ -1,7 +1,7 @@
-// Forward opaque lighting tests (06-Renderer.md sections 6.5, 6.6.5 and
+// Forward lighting tests (06-Renderer.md sections 6.5, 6.6.5, 6.6.7 and
 // 13-Testing.md section 13.3.2).
 //
-// Two things are checked here.
+// Three things are checked here.
 //
 // "Renderer: mirrored mesh" is the geometric one: an entity drawn with a
 // negative X scale must produce the reference image mirrored, with no missing
@@ -11,6 +11,11 @@
 // "Renderer: golden materials" is the shading one: a grid of metal/roughness
 // pairs and a row of spheres, captured per 13 section 13.5.2 and compared with
 // Tests/Goldens/Renderer_Materials.png.
+//
+// "Renderer: golden transparency" is pass 7: overlapping blended cubes over an
+// opaque backdrop, compared with Tests/Goldens/Renderer_Transparency.png. The
+// golden pins the blend and the back-to-front order together, because a pass
+// that drew its items front to front would composite the overlaps differently.
 //
 // NOTE (spec divergence): 13-Testing.md section 13.3.2 names the Khronos
 // models MetalRoughSpheres, TextureTransformTest, NormalTangentMirrorTest and
@@ -206,15 +211,30 @@ namespace
 		scene.NotifyTransformChanged(camera);
 	}
 
-	void AddSun(Scene& scene, const glm::vec3& directionToLight)
+	void AddSun(Scene& scene, const glm::vec3& directionToLight, float intensity = 1.0f)
 	{
 		Entity sun = scene.CreateEntity("Sun");
 		DirectionalLightComponent& component = sun.AddComponent<DirectionalLightComponent>();
 		component.Color = glm::vec3(1.0f, 0.97f, 0.92f);
-		component.Intensity = 1.0f;
+		component.Intensity = intensity;
 		// The sun's direction is +Z of the entity's rotation.
 		sun.GetOrAddComponent<TransformComponent>().Rotation = glm::quatLookAtLH(directionToLight, glm::vec3(0.0f, 1.0f, 0.0f));
 		scene.NotifyTransformChanged(sun);
+	}
+
+	// One Blend material of 06-Renderer.md section 6.5.1: the base colour's alpha
+	// is what the pass-7 blend state uses, so the colour carries it.
+	AssetHandle AddBlendMaterial(TestAssetManager& assets, const glm::vec3& baseColor, float alpha, uint32_t index)
+	{
+		const Ref<Material> material = CreateRef<Material>();
+		MaterialParameters parameters;
+		parameters.Alpha = AlphaMode::Blend;
+		parameters.BaseColor = glm::vec4(baseColor, alpha);
+		parameters.Metallic = 0.0f;
+		parameters.Roughness = 0.4f;
+		material->SetParameters(parameters);
+		const AssetHandle handle = AssetHandle(300 + index);
+		return assets.Register(material, AssetType::Material, "Materials/Blend" + std::to_string(index), handle);
 	}
 
 	// Adds one mesh entity with one material.
@@ -431,5 +451,101 @@ TEST_SUITE("Renderer")
 		Renderer::Shutdown();
 
 		context.CheckGolden(image, "Renderer_Materials");
+	}
+
+	TEST_CASE("Renderer: golden transparency")
+	{
+		// 13-Testing.md section 13.3.2: overlapping blended cubes, captured and
+		// compared with Tests/Goldens/Renderer_Transparency.png.
+		//
+		// Three translucent cubes at three depths overlap in screen space over an
+		// opaque backdrop. Pass 7 draws them one at a time, back to front
+		// (section 6.6.7), so every overlap is a composite of the cubes behind it:
+		// draw the same three front to front and the two nearest overlaps change,
+		// because premultiplied blending is not commutative.
+		GpuTestContext context;
+		REQUIRE(context.GetDevice() != nullptr);
+
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+
+		TestAssetManager assets;
+		const Result<void> initialized = Renderer::Initialize(context.GetGraphicsDevice(), fileSystem);
+		REQUIRE(initialized.IsOk());
+
+		const Fixture fixture = BuildFixture(assets, context);
+
+		// The backdrop is opaque and lit, so the translucent cubes have something
+		// to blend over that is not the clear colour; without it a pass that drew
+		// nothing at all would still produce a plausible frame.
+		// The backdrop's own material, and the three blends below, are registered
+		// here rather than in BuildFixture: the materials golden walks the fixture's
+		// list and must not grow a sphere.
+		constexpr uint32_t backdropIndex = 200;
+		const AssetHandle backdrop = [&]
+		{
+			const Ref<Material> material = CreateRef<Material>();
+			MaterialParameters parameters;
+			parameters.BaseColor = glm::vec4(0.35f, 0.35f, 0.4f, 1.0f);
+			parameters.Roughness = 0.7f;
+			material->SetParameters(parameters);
+			return assets.Register(material, AssetType::Material, "Materials/Backdrop", AssetHandle(backdropIndex));
+		}();
+
+		// Farthest first, so the test writes them in the order the pass has to
+		// undo. The camera sits 9, 6.5 and 3.6 units from them and each cube's
+		// nearest face covers a quarter of the frame's half-width, so the three
+		// silhouettes are the same size on screen and differ only in depth. Their
+		// centres step left by an eighth of the half-width each, which leaves a
+		// blue-over-green overlap, a green-over-red one and a small triple
+		// overlap between them, while still showing every cube on its own.
+		struct Glass
+		{
+			glm::vec3 Position;
+			glm::vec3 Scale;
+			AssetHandle Material;
+		};
+		const Glass glasses[] = {
+			{ { 1.2f, 0.0f, -3.0f }, glm::vec3(3.6f),  AddBlendMaterial(assets, glm::vec3(0.9f,  0.15f, 0.15f), 0.55f, 0) },
+			{ { 0.0f, 0.0f, -0.5f }, glm::vec3(2.08f), AddBlendMaterial(assets, glm::vec3(0.15f, 0.8f,  0.25f), 0.55f, 1) },
+			{ { -1.0f, 0.0f, 2.0f }, glm::vec3(1.6f),  AddBlendMaterial(assets, glm::vec3(0.2f,  0.35f, 0.9f),  0.55f, 2) }
+		};
+
+		constexpr uint32_t width = 640;
+		constexpr uint32_t height = 360;
+
+		Scene scene;
+		// A stronger sun than the materials golden uses, so the translucent surfaces
+		// read clearly against the backdrop in the golden.
+		AddSun(scene, glm::normalize(glm::vec3(0.4f, 0.8f, 0.45f)), 3.0f);
+		AddMeshEntity(scene, "Backdrop", fixture.Cube, backdrop, glm::vec3(0.0f, 0.0f, -8.0f), glm::vec3(30.0f, 18.0f, 1.0f));
+		for (size_t index = 0; index < 3; ++index)
+		{
+			AddMeshEntity(scene, "Glass" + std::to_string(index), fixture.Cube, glasses[index].Material, glasses[index].Position,
+				glasses[index].Scale);
+		}
+		AddCamera(scene, glm::vec3(0.0f, 0.0f, 6.0f), glm::vec4(0.04f, 0.04f, 0.06f, 1.0f));
+
+		SceneRendererSpecification specification;
+		specification.DebugName = "TransparencyGolden";
+		specification.OutputWidth = width;
+		specification.OutputHeight = height;
+		SceneRenderer sceneRenderer(context.GetGraphicsDevice(), assets, specification);
+
+		const Image image = context.CaptureScene(
+			sceneRenderer,
+			[&](uint32_t)
+			{
+				RenderScene renderScene;
+				Basalt::TransformSystem::Update(scene);
+				scene.BuildRenderScene(renderScene, &assets, width, height);
+				return renderScene;
+			},
+			width, height, 60);
+
+		context.GetGraphicsDevice().WaitIdle();
+		Renderer::Shutdown();
+
+		context.CheckGolden(image, "Renderer_Transparency");
 	}
 } // namespace Basalt
