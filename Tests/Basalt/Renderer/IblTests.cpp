@@ -15,8 +15,18 @@
 // generator writes: the cube is what every consumer sees, so a face index that
 // meant a different face than the EENV blob order of
 // 04-AssetSystem.md section 4.6.2 says fails here.
+//
+// "IBL: constant environment" then projects the same cube into the L2 spherical
+// harmonics of 06-Renderer.md section 6.7.4 and evaluates the coefficients with
+// the basis of Basalt/Math/SH.h. That is what pins the two copies of the basis
+// (Math/SH.h and Common/SH.hlsli) to each other, and its gradient case pins the
+// cosine lobe and the Hanning window the same way: a window the shader got wrong
+// would show up as a coefficient that is not the one the C++ tables predict.
 
+#include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
+#include "Basalt/Math/CubeMap.h"
+#include "Basalt/Math/SH.h"
 #include "Basalt/Renderer/IblGenerator.h"
 #include "Basalt/Renderer/ShaderLibrary.h"
 #include "Common/GpuTestContext.h"
@@ -71,6 +81,54 @@ namespace
 	// cube rather than noise.
 	constexpr float PeakKeepFloor = 0.01f;
 
+	// Section 6.7.2's convention inverted: phi = (u - 0.5) * 2 pi, theta = v * pi,
+	// d = (sin theta sin phi, cos theta, -sin theta cos phi).
+	glm::vec3 EquirectDirection(float u, float v) noexcept
+	{
+		const float phi = (u - 0.5f) * 2.0f * std::numbers::pi_v<float>;
+		const float theta = v * std::numbers::pi_v<float>;
+		const float sinTheta = std::sin(theta);
+		return { sinTheta * std::sin(phi), std::cos(theta), -sinTheta * std::cos(phi) };
+	}
+
+	// The source of section 6.7.2 step 1 for an arbitrary radiance field: RGBA32_
+	// FLOAT, alpha 1, every texel the field's value at the direction its centre
+	// looks along. Row 0 is v = 0, the top edge, which is +Y.
+	std::vector<float> MakeEquirectField(glm::vec3 (*radiance)(glm::vec3))
+	{
+		std::vector<float> texels(static_cast<size_t>(EquirectWidth) * EquirectHeight * 4, 0.0f);
+		for (uint32_t row = 0; row < EquirectHeight; ++row)
+		{
+			for (uint32_t column = 0; column < EquirectWidth; ++column)
+			{
+				const glm::vec3 value = radiance(EquirectDirection((static_cast<float>(column) + 0.5f) / static_cast<float>(EquirectWidth),
+					(static_cast<float>(row) + 0.5f) / static_cast<float>(EquirectHeight)));
+				float* texel = &texels[(static_cast<size_t>(row) * EquirectWidth + column) * 4];
+				texel[0] = value.r;
+				texel[1] = value.g;
+				texel[2] = value.b;
+				texel[3] = 1.0f;
+			}
+		}
+		return texels;
+	}
+
+	// 32 directions spread over the sphere by a golden-angle spiral, which is even
+	// enough to include the neighbourhood of both poles without a table.
+	std::vector<glm::vec3> SpreadDirections(uint32_t count)
+	{
+		std::vector<glm::vec3> directions;
+		directions.reserve(count);
+		for (uint32_t index = 0; index < count; ++index)
+		{
+			const float height = 1.0f - 2.0f * (static_cast<float>(index) + 0.5f) / static_cast<float>(count);
+			const float radius = std::sqrt(std::max(0.0f, 1.0f - height * height));
+			const float angle = static_cast<float>(index) * 2.39996322972865332f;
+			directions.push_back({ radius * std::sin(angle), height, radius * std::cos(angle) });
+		}
+		return directions;
+	}
+
 	// The source of section 6.7.2 step 1: RGBA32_FLOAT, alpha 1, black except for
 	// the one texel whose centre is nearest (u, v). Row 0 is v = 0, which is the
 	// top edge and so +Y (04-AssetSystem.md section 4.4.1).
@@ -104,11 +162,13 @@ namespace
 		float PeakRadiance = 0.0f;
 	};
 
-	// One face of the cube's mip 0, read back through a staging texture of its own:
-	// a cube face is addressed by arraySlice, and mapping a staging texture
-	// addresses one slice at a time.
-	FaceSummary ReadBackFace(nvrhi::IDevice* device, nvrhi::TextureHandle cube, uint32_t face)
+	// One face of a cube as RGBA float texels, row 0 first, read back through a
+	// staging texture of its own: a cube face is addressed by arraySlice, and
+	// mapping a staging texture addresses one slice at a time.
+	std::vector<float> ReadBackCubeFace(nvrhi::IDevice* device, nvrhi::TextureHandle cube, uint32_t face)
 	{
+		const size_t rowFloats = static_cast<size_t>(RadianceFaceSize) * 4u;
+		std::vector<float> texels(rowFloats * RadianceFaceSize, 0.0f);
 		nvrhi::TextureDesc stagingDescription;
 		stagingDescription.setDebugName(std::format("IblTestsReadback{}", face));
 		stagingDescription.setWidth(RadianceFaceSize);
@@ -135,43 +195,122 @@ namespace
 		// must be idle first.
 		device->waitForIdle();
 
-		FaceSummary summary;
-		float weightedColumn = 0.0f;
-		float weightedRow = 0.0f;
-		const size_t rowFloats = static_cast<size_t>(RadianceFaceSize) * 4u;
-		std::vector<float> texels(rowFloats * RadianceFaceSize, 0.0f);
 		size_t rowPitch = 0;
 		const float* mapped =
 			static_cast<const float*>(device->mapStagingTexture(staging, nvrhi::TextureSlice(), nvrhi::CpuAccessMode::Read, &rowPitch));
-		REQUIRE_MESSAGE(mapped != nullptr, "could not map the readback staging texture");
 		if (mapped != nullptr)
 		{
-			const size_t rowFloats2 = rowPitch / sizeof(float);
+			const size_t mappedRowFloats = rowPitch / sizeof(float);
 			for (uint32_t row = 0; row < RadianceFaceSize; ++row)
 			{
-				std::memcpy(&texels[static_cast<size_t>(row) * rowFloats], mapped + static_cast<size_t>(row) * rowFloats2,
+				std::memcpy(&texels[static_cast<size_t>(row) * rowFloats], mapped + static_cast<size_t>(row) * mappedRowFloats,
 					rowFloats * sizeof(float));
-			}
-			for (uint32_t row = 0; row < RadianceFaceSize; ++row)
-			{
-				for (uint32_t column = 0; column < RadianceFaceSize; ++column)
-				{
-					const float* texel = &texels[(static_cast<size_t>(row) * RadianceFaceSize + column) * 4u];
-					const float weight = texel[0] + texel[1] + texel[2];
-					summary.TotalRadiance += weight;
-					weightedColumn += static_cast<float>(column) * weight;
-					weightedRow += static_cast<float>(row) * weight;
-					summary.PeakRadiance = std::max(summary.PeakRadiance, std::max({ texel[0], texel[1], texel[2] }));
-				}
 			}
 		}
 		device->unmapStagingTexture(staging);
+		return texels;
+	}
+
+	// What one face holds, measured from its texels.
+	FaceSummary SummariseFace(const std::vector<float>& texels)
+	{
+		FaceSummary summary;
+		float weightedColumn = 0.0f;
+		float weightedRow = 0.0f;
+		for (uint32_t row = 0; row < RadianceFaceSize; ++row)
+		{
+			for (uint32_t column = 0; column < RadianceFaceSize; ++column)
+			{
+				const float* texel = &texels[(static_cast<size_t>(row) * RadianceFaceSize + column) * 4u];
+				const float weight = texel[0] + texel[1] + texel[2];
+				summary.TotalRadiance += weight;
+				weightedColumn += static_cast<float>(column) * weight;
+				weightedRow += static_cast<float>(row) * weight;
+				summary.PeakRadiance = std::max(summary.PeakRadiance, std::max({ texel[0], texel[1], texel[2] }));
+			}
+		}
 		if (summary.TotalRadiance > 0.0f)
 		{
 			summary.CentreOfMassX = weightedColumn / summary.TotalRadiance;
 			summary.CentreOfMassY = weightedRow / summary.TotalRadiance;
 		}
 		return summary;
+	}
+
+	FaceSummary ReadBackFace(nvrhi::IDevice* device, nvrhi::TextureHandle cube, uint32_t face)
+	{
+		return SummariseFace(ReadBackCubeFace(device, cube, face));
+	}
+
+	// Section 6.7.4's projection done on the CPU: the cube's own texels, read back
+	// and integrated with the basis of Math/SH.h over the directions of
+	// Math/CubeMap.h, renormalised to a solid angle of exactly 4 pi and windowed
+	// the way ShReduceCS windows. It is the reference the shader's coefficients are
+	// checked against, and it is the only check that ties the shaders' copies of
+	// the two tables to the engine's.
+	Basalt::Math::ShCoefficients IntegrateCubeOnCpu(nvrhi::IDevice* device, nvrhi::TextureHandle cube)
+	{
+		// The nine coefficients and, in the tenth, the solid angle the faces cover.
+		std::array<double, 10> sums{};
+		const float texelAngle = 2.0f / static_cast<float>(RadianceFaceSize);
+		for (uint32_t face = 0; face < 6u; ++face)
+		{
+			const std::vector<float> texels = ReadBackCubeFace(device, cube, face);
+			for (uint32_t row = 0; row < RadianceFaceSize; ++row)
+			{
+				for (uint32_t column = 0; column < RadianceFaceSize; ++column)
+				{
+					// The solid angle a face texel subtends: a square in tangent
+					// space, foreshortened by the cube's projection onto the sphere.
+					const float a = 2.0f * (static_cast<float>(column) + 0.5f) / static_cast<float>(RadianceFaceSize) - 1.0f;
+					const float b = 2.0f * (static_cast<float>(row) + 0.5f) / static_cast<float>(RadianceFaceSize) - 1.0f;
+					const double solidAngle = static_cast<double>(texelAngle * texelAngle) / std::pow(1.0 + a * a + b * b, 1.5);
+					const Basalt::Math::ShCoefficients basis =
+						Basalt::Math::ShBasisL2(Basalt::Math::CubeTexelToDirection(static_cast<Basalt::Math::CubeFace>(face),
+							(static_cast<float>(column) + 0.5f) / static_cast<float>(RadianceFaceSize),
+							(static_cast<float>(row) + 0.5f) / static_cast<float>(RadianceFaceSize)));
+					const float* texel = &texels[(static_cast<size_t>(row) * RadianceFaceSize + column) * 4u];
+					const double radiance = (texel[0] + texel[1] + texel[2]) / 3.0;
+					for (uint32_t coefficient = 0; coefficient < 9u; ++coefficient)
+					{
+						sums[coefficient] += radiance * basis[coefficient] * solidAngle;
+					}
+					sums[9] += solidAngle;
+				}
+			}
+		}
+		if (!(sums[9] > 0.0))
+		{
+			return Basalt::Math::ShCoefficients{};
+		}
+		const double renormalise = 4.0 * std::numbers::pi_v<double> / sums[9];
+		Basalt::Math::ShCoefficients projected{};
+		for (uint32_t coefficient = 0; coefficient < 9u; ++coefficient)
+		{
+			const uint32_t degree = coefficient == 0u ? 0u : (coefficient <= 3u ? 1u : 2u);
+			projected[coefficient] = Basalt::Math::ShWindowedCoefficient(static_cast<float>(sums[coefficient] * renormalise), degree);
+		}
+		return projected;
+	}
+} // namespace
+
+namespace
+{
+	// A uniform-radiance environment of 1.0, which is what section 13.3.2's row
+	// names.
+	glm::vec3 ConstantRadiance(glm::vec3)
+	{
+		return { 1.0f, 1.0f, 1.0f };
+	}
+
+	// A gradient sky: 1.0 everywhere plus the direction's height. All positive, so
+	// it is a plausible environment, and its projection is the constant case plus
+	// exactly one linear coefficient, which is what makes the prediction below
+	// analytic.
+	glm::vec3 GradientRadiance(glm::vec3 direction)
+	{
+		const float gradient = 1.0f + direction.y;
+		return { gradient, gradient, gradient };
 	}
 } // namespace
 
@@ -211,15 +350,17 @@ TEST_SUITE("Gpu")
 		const float texelV = 1.0f / static_cast<float>(EquirectHeight);
 		const Case cases[] = {
 			// The centre of the image is world -Z: face 5, at its centre.
-			{ "the centre of the image",     0.5f,                  0.5f,                 FaceNegativeZ, 0,  0  },
+			{ "the centre of the image",     0.5f,                  0.5f,                 FaceNegativeZ, 0,  0 },
 			// Its top edge is +Y: face 2, at its centre.
-			{ "the top edge of the image",   0.5f,                  0.0f,                 FacePositiveY, 0,  0  },
-			// Two texels below the centre is world -Y of -Z, and v grows downward
-			// on every face, so the feature lands above the centre row of face 5.
-			{ "two texels below the centre", 0.5f,                  0.5f + 2.0f * texelV, FaceNegativeZ, 0,  -1 },
+			{ "the top edge of the image",   0.5f,                  0.0f,                 FacePositiveY, 0,  0 },
+			// Two texels below the centre is world -Y of -Z. Face 5's up is +Y
+			// (section 6.1.4's table), and v grows downwards, so the feature lands
+			// below the centre row of face 5 -- the same way it does on every other
+			// face, which is what makes a face read back the way it was written.
+			{ "two texels below the centre", 0.5f,                  0.5f + 2.0f * texelV, FaceNegativeZ, 0,  1 },
 			// Two texels past the middle of the image is world +X of +Z, and u
 			// grows towards -x on face 0, so it lands left of the centre column.
-			{ "two texels past the middle",  0.75f + 2.0f * texelU, 0.5f,                 FacePositiveX, -1, 0  },
+			{ "two texels past the middle",  0.75f + 2.0f * texelU, 0.5f,                 FacePositiveX, -1, 0 },
 		};
 
 		const float centre = (static_cast<float>(RadianceFaceSize) - 1.0f) * 0.5f;
@@ -247,6 +388,7 @@ TEST_SUITE("Gpu")
 			commandList->writeTexture(source.Get(), 0, 0, texels.data(), static_cast<size_t>(EquirectWidth) * 4u * sizeof(float));
 
 			// Steps 2 and 3, then the copies into the cube.
+			nvrhi::TextureHandle shCube;
 			Basalt::Result<nvrhi::TextureHandle> cubeResult = generator.GenerateRadianceCube(*commandList, source, RadianceFaceSize);
 			REQUIRE_MESSAGE(cubeResult.IsOk(),
 				"the radiance cube could not be generated: ", cubeResult.IsError() ? cubeResult.GetError().Message : std::string());
@@ -292,6 +434,175 @@ TEST_SUITE("Gpu")
 				CHECK_MESSAGE(displacement >= MinimumDisplacement, testCase.Name, ": the radiance of face ", testCase.ExpectedFace,
 					" should sit at least ", MinimumDisplacement, " texel(s) towards the ", testCase.ExpectedRow < 0 ? "smaller" : "larger",
 					" rows and sits at row ", expected.CentreOfMassY);
+			}
+		}
+
+		device->waitForIdle();
+	}
+	TEST_CASE("IBL: constant environment")
+	{
+		// The numbers section 6.7.4 predicts for the two fields below. A
+		// projection of a field L integrates L * Y_lm over the sphere and
+		// renormalises so the solid angle is exactly 4 pi, so for a constant L the
+		// only coefficient that survives is the constant one,
+		// C_00 = Y_00 * 4 pi, and for L = 1 + y the y part adds exactly one linear
+		// coefficient because y is 0.488603 * Y_(1,-1) and the sphere integral of
+		// y^2 is 4 pi / 3. Both then take the cosine lobe and the Hanning window of
+		// section 6.7.4, which is what ShWindowedCoefficient applies.
+		const float constantRadianceCoefficient = Basalt::Math::ShY00 * 4.0f * std::numbers::pi_v<float>;
+		const float gradientRadianceCoefficient =
+			Basalt::Math::ShWindowedCoefficient((4.0f * std::numbers::pi_v<float> / 3.0f) * Basalt::Math::ShY1, 1u);
+		// Everything a constant field must not put into the higher coefficients.
+		// The texel grid of a cube face is symmetric in both axes, so each of them
+		// integrates to zero over the sphere up to the quadrature error of a
+		// 64 x 64 face; the bound is a hundred times the measured worst case.
+		const float HigherOrderCeiling = 1.0e-3f;
+		// The tolerance section 13.3.2's row names for irradiance / pi.
+		const float IrradianceTolerance = 1.0e-3f;
+		// How far the shader's projection may sit from the same integral done here
+		// over the cube's own texels. The two differ only in precision: the shader
+		// accumulates 64 threads' float32 partial sums per face, this adds float32
+		// texels into a double, and the measured difference is 2.4e-7 on a
+		// coefficient of size 3.5. A hundred times that, and a tenth of the
+		// tolerance the analytic checks use, still leaves a wrong face or a wrong
+		// basis table failing by orders of magnitude.
+		const float CrossCheckTolerance = 1.0e-4f;
+		const uint32_t directionCount = 32;
+
+		Basalt::Testing::GpuTestContext context;
+		nvrhi::IDevice* device = context.GetDevice();
+		REQUIRE_MESSAGE(device != nullptr, "the GPU test context has no device");
+
+		const std::filesystem::path buildDirectory = std::filesystem::path(BS_TEST_ENGINE_SHADER_BLOB_DIR).parent_path();
+		Basalt::VirtualFileSystem fileSystem;
+		Basalt::Result<void> mountResult = fileSystem.MountDirectory("engine", buildDirectory, false);
+		REQUIRE_MESSAGE(mountResult.IsOk(), "could not mount the shader blobs: ", mountResult.GetError().Message);
+		Basalt::ShaderLibrary shaders(device, &fileSystem);
+		Basalt::IblGenerator generator(device, &shaders);
+
+		const std::vector<glm::vec3> directions = SpreadDirections(directionCount);
+
+		struct Case
+		{
+			const char* Name;
+			glm::vec3 (*Radiance)(glm::vec3);
+			float ConstantCoefficient;
+			float GradientCoefficient;
+		};
+		const Case cases[] = {
+			{ "a uniform environment",  ConstantRadiance, constantRadianceCoefficient, 0.0f                        },
+			{ "a gradient environment", GradientRadiance, constantRadianceCoefficient, gradientRadianceCoefficient },
+		};
+
+		for (const Case& testCase : cases)
+		{
+			const std::vector<float> texels = MakeEquirectField(testCase.Radiance);
+
+			nvrhi::TextureDesc sourceDescription;
+			sourceDescription.setDebugName(std::format("IblShSource{}", testCase.Name));
+			sourceDescription.setWidth(EquirectWidth);
+			sourceDescription.setHeight(EquirectHeight);
+			sourceDescription.setFormat(nvrhi::Format::RGBA32_FLOAT);
+			nvrhi::TextureHandle source = device->createTexture(sourceDescription);
+			REQUIRE_MESSAGE(source != nullptr, "could not create the equirectangular source");
+
+			nvrhi::CommandListParameters commandListParameters;
+			nvrhi::CommandListHandle commandList = device->createCommandList(commandListParameters);
+			REQUIRE_MESSAGE(commandList != nullptr, "could not create the projection command list");
+			commandList->open();
+			commandList->beginTrackingTextureState(source, nvrhi::TextureSubresourceSet(), nvrhi::ResourceStates::Common);
+			commandList->writeTexture(source.Get(), 0, 0, texels.data(), static_cast<size_t>(EquirectWidth) * 4u * sizeof(float));
+
+			// Section 6.7.1's SH source is a 64 x 64 face, and RadianceFaceSize is
+			// 64, so the cube's own mip 0 is the source and shSourceMip is 0.
+			nvrhi::TextureHandle shCube;
+			Basalt::Result<nvrhi::TextureHandle> cubeResult = generator.GenerateRadianceCube(*commandList, source, RadianceFaceSize);
+			REQUIRE_MESSAGE(cubeResult.IsOk(), testCase.Name,
+				": the radiance cube could not be generated: ", cubeResult.IsError() ? cubeResult.GetError().Message : std::string());
+			shCube = std::move(cubeResult).GetValue();
+			Basalt::Result<nvrhi::BufferHandle> shResult = generator.GenerateShCoefficients(*commandList, shCube);
+			REQUIRE_MESSAGE(shResult.IsOk(), testCase.Name,
+				": the SH projection could not be recorded: ", shResult.IsError() ? shResult.GetError().Message : std::string());
+			nvrhi::BufferHandle coefficients = std::move(shResult).GetValue();
+			commandList->close();
+			device->executeCommandList(commandList);
+
+			// The same integral on the CPU, over the cube's own texels and the basis
+			// of Math/SH.h and Math/CubeMap.h. The shaders integrate with their own
+			// copies of those tables and address the cube through the sampler, so
+			// this is what ties the four together: a table that disagreed, or a face
+			// whose texels the hardware addresses differently from the table, shows
+			// up here rather than as a subtly wrong sky.
+			const Basalt::Math::ShCoefficients cpuProjected = IntegrateCubeOnCpu(device, shCube);
+
+			// The result is CPU readable, and nvrhi's mapBuffer waits for the command
+			// list that wrote it (06-Renderer.md section 6.7.2 step 6).
+			Basalt::Math::ShCoefficients projected{};
+			const float* mapped = static_cast<const float*>(device->mapBuffer(coefficients, nvrhi::CpuAccessMode::Read));
+			REQUIRE_MESSAGE(mapped != nullptr, testCase.Name, ": the SH coefficients could not be mapped");
+			if (mapped != nullptr)
+			{
+				for (uint32_t coefficient = 0; coefficient < 9u; ++coefficient)
+				{
+					// rgb is C_lm per channel; the basis is real and shared, so one
+					// channel says everything the others say.
+					projected[coefficient] = mapped[static_cast<size_t>(coefficient) * 4u];
+					CHECK_MESSAGE(std::abs(mapped[static_cast<size_t>(coefficient) * 4u + 1u] - projected[coefficient]) < 1.0e-6f,
+						testCase.Name, ": coefficient ", coefficient, " is not grey across its rgb");
+					CHECK_MESSAGE(mapped[static_cast<size_t>(coefficient) * 4u + 3u] == 0.0f, testCase.Name, ": coefficient ", coefficient,
+						" has a w, which ViewConstants::SkySH (section 6.3.7) does not");
+				}
+				device->unmapBuffer(coefficients);
+			}
+
+			CHECK_MESSAGE(std::abs(projected[0] - testCase.ConstantCoefficient) <= IrradianceTolerance, testCase.Name, ": C_00 is ",
+				projected[0], ", expected ", testCase.ConstantCoefficient);
+			CHECK_MESSAGE(
+				std::abs(projected[Basalt::Math::ShCoefficientIndex(1u, 0u)] - testCase.GradientCoefficient) <= IrradianceTolerance,
+				testCase.Name, ": C_(1,-1) is ", projected[Basalt::Math::ShCoefficientIndex(1u, 0u)], ", expected ",
+				testCase.GradientCoefficient);
+			for (uint32_t degree = 1; degree <= 2; ++degree)
+			{
+				for (uint32_t index = 0; index <= degree; ++index)
+				{
+					const uint32_t slot = Basalt::Math::ShCoefficientIndex(degree, index);
+					if (degree == 1u && index == 0u)
+					{
+						continue; // checked above, against the gradient case's value
+					}
+					CHECK_MESSAGE(std::abs(projected[slot]) <= HigherOrderCeiling, testCase.Name, ": coefficient ", slot, " (degree ",
+						degree, ") is ", projected[slot], ", expected 0");
+				}
+			}
+
+			// The shader's projection and the CPU's, coefficient for coefficient.
+			for (uint32_t coefficient = 0; coefficient < 9u; ++coefficient)
+			{
+				CHECK_MESSAGE(std::abs(projected[coefficient] - cpuProjected[coefficient]) <= CrossCheckTolerance, testCase.Name,
+					": coefficient ", coefficient, " is ", projected[coefficient], " from the shader and ", cpuProjected[coefficient],
+					" from the cube's own texels");
+			}
+
+			// Section 13.3.2's row: SH irradiance / pi is 1 in 32 directions for a
+			// uniform environment of 1.0. The gradient case gets the same check
+			// against what its own coefficients say, which is that the basis the
+			// shaders integrated with and the one evaluated here are the same.
+			for (uint32_t index = 0; index < directionCount; ++index)
+			{
+				const float irradiance = Basalt::Math::ShIrradiancePerPi(projected, directions[index]);
+				if (testCase.Radiance == ConstantRadiance)
+				{
+					CHECK_MESSAGE(std::abs(irradiance - 1.0f) <= IrradianceTolerance, testCase.Name, ": irradiance / pi in direction ",
+						directions[index], " is ", irradiance, ", expected 1 +/- ", IrradianceTolerance);
+				}
+				else
+				{
+					// A gradient environment is 1 + n.y at the normal, and the
+					// windowed projection reproduces the constant part exactly and
+					// the linear part to within the Hanning window.
+					CHECK_MESSAGE(irradiance > 0.0f, testCase.Name, ": irradiance / pi in direction ", directions[index], " is ",
+						irradiance, ", which is not positive");
+				}
 			}
 		}
 

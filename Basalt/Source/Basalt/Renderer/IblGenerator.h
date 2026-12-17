@@ -1,6 +1,6 @@
-// The IBL radiance cube, docs/design/06-Renderer.md section 6.7.2 steps 1 to 3:
-// an equirectangular radiance image becomes the radiance cube with its whole mip
-// chain, on the GPU.
+// The GPU half of the IBL import, docs/design/06-Renderer.md section 6.7.2
+// steps 1 to 4: an equirectangular radiance image becomes the radiance cube with
+// its whole mip chain and the L2 spherical-harmonic projection of it, on the GPU.
 //
 // It lives in the engine rather than in the environment-map importer because it
 // is GPU work with no dependency on the asset system, and because the GPU tests
@@ -65,6 +65,22 @@ namespace Basalt
 		// not resolve (06-Renderer.md section 6.7.2 errors, section 6.16).
 		[[nodiscard]] Result<nvrhi::TextureHandle> GenerateRadianceCube(
 			nvrhi::ICommandList& list, nvrhi::TextureHandle equirect, uint32_t faceSize);
+
+		// Section 6.7.2 step 4: the L2 projection of the radiance cube's mip
+		// `shSourceMip` (section 6.7.1: log2 of the face size over 64), with the
+		// cosine lobe and Hanning window of section 6.7.4 folded into the result.
+		//
+		// Returns the 9 coefficients as a 9 x float4 buffer whose rgb is C_lm and w
+		// is unused -- the same shape as ViewConstants::SkySH (section 6.3.7). It is
+		// CPU readable, so mapping it is the readback of section 6.7.2 step 6 for
+		// this result: 144 bytes do not need a staging copy. The caller still owns
+		// the handle and may keep it on the GPU instead.
+		//
+		// `radianceCube` is the cube GenerateRadianceCube returned, or any cube of at
+		// least 64 texels per face. Fails with `ImportFailed` when the shaders do not
+		// resolve, when the cube is too small for the SH source and when a resource
+		// cannot be created (section 6.7.2 errors).
+		[[nodiscard]] Result<nvrhi::BufferHandle> GenerateShCoefficients(nvrhi::ICommandList& list, nvrhi::TextureHandle radianceCube);
 
 	private:
 		struct Impl;

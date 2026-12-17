@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <format>
+#include <initializer_list>
 #include <vector>
 
 namespace Basalt
@@ -42,6 +43,55 @@ namespace Basalt
 			}
 			return count;
 		}
+
+		// Section 6.7.1's derived quantities, the ones the SH projection needs, and
+		// the shape of section 6.7.4's two dispatches. The same numbers are in
+		// Basalt/Shaders/IBL/ShProject.hlsl, which is what the dispatch has to match.
+		constexpr uint32_t ShSourceFaceSize = 64;
+		// An 8 x 8 thread group integrates one 8 x 8 block of texels, so 64 x 64
+		// groups per face.
+		constexpr uint32_t ShGroupsPerFace = 64;
+		constexpr uint32_t ShGroupCount = 6u * ShGroupsPerFace;
+		constexpr uint32_t ShAccumulators = 10;
+		constexpr uint32_t ShCoefficientCount = 9;
+
+		// log2(faceSize / 64): the radiance mip whose faces are 64 x 64. 0 when the
+		// face size is 64.
+		uint32_t ShSourceMip(uint32_t faceSize)
+		{
+			uint32_t mip = 0;
+			for (uint32_t size = faceSize; size > ShSourceFaceSize; size >>= 1u)
+			{
+				++mip;
+			}
+			return mip;
+		}
+
+		nvrhi::BindingLayoutItem MakeLayoutItem(uint32_t slot, nvrhi::ResourceType type)
+		{
+			nvrhi::BindingLayoutItem item{};
+			item.slot = slot;
+			item.type = type;
+			item.size = 1;
+			return item;
+		}
+
+		// A layout declaring exactly `items`, one per pair of shaders that bind the
+		// same descriptors. ShaderMake numbers the registers of a descriptor set by
+		// letter, so a Texture_SRV and a StructuredBuffer_SRV at t0 are the same
+		// binding and only one type can be declared there: no single layout can
+		// serve both an image pass and a buffer pass.
+		nvrhi::BindingLayoutHandle MakeLayout(nvrhi::IDevice* device, std::initializer_list<nvrhi::BindingLayoutItem> items)
+		{
+			nvrhi::BindingLayoutDesc description;
+			description.setVisibility(nvrhi::ShaderType::Compute);
+			description.setRegisterSpaceAndDescriptorSet(0);
+			for (const nvrhi::BindingLayoutItem& item : items)
+			{
+				description.addItem(item);
+			}
+			return device->createBindingLayout(description);
+		}
 	} // namespace
 
 	uint32_t IblGenerator::RadianceMipCount(uint32_t faceSize) noexcept
@@ -56,17 +106,19 @@ namespace Basalt
 		// Linear, wrap U, clamp V: u is an angle and v stops at the poles.
 		nvrhi::SamplerHandle EquirectSampler;
 		nvrhi::SamplerHandle PointSampler;
-		// The binding layout both pipelines share, because both shaders bind the
-		// same four descriptors in the same shape (section 6.7.2 step 3).
-		//
-		// Vulkan needs the layout to declare them even though nothing here binds a
-		// descriptor set the pipeline was not created with: without a layout, the
-		// set layout describes none of Equirect, LinearWrapUClampV, Faces or
-		// IblConstantsBuffer, and vkCreateComputePipelines fails the VUID that
+		nvrhi::SamplerHandle LinearClampSampler;
+		// One layout per pair of shaders that bind the same descriptors (section
+		// 6.7.2 step 3 and 6.7.4). Vulkan needs a layout to declare them: without
+		// one, the set layout describes none of Equirect, LinearWrapUClampV, Faces
+		// or IblConstantsBuffer and vkCreateComputePipelines fails the VUID that
 		// names each one (VUID-VkComputePipelineCreateInfo-layout-07988).
-		nvrhi::BindingLayoutHandle Layout;
+		nvrhi::BindingLayoutHandle ImageLayout;
+		nvrhi::BindingLayoutHandle ShProjectLayout;
+		nvrhi::BindingLayoutHandle ShReduceLayout;
 		nvrhi::ComputePipelineHandle ToCube;
 		nvrhi::ComputePipelineHandle Downsample;
+		nvrhi::ComputePipelineHandle ShProject;
+		nvrhi::ComputePipelineHandle ShReduce;
 		// The mip chain of the last generation. The intermediate arrays are
 		// referenced by the command list the caller records here and executes only
 		// afterwards, and nvrhi frees a texture's memory the moment its last handle
@@ -75,6 +127,9 @@ namespace Basalt
 		// generation, which is the first point the caller has certainly finished
 		// with them.
 		std::vector<nvrhi::TextureHandle> Faces;
+		// Section 6.7.4's PartialSums of the last projection, for the same reason:
+		// ShReduceCS reads it from a command list the caller has not executed yet.
+		nvrhi::BufferHandle PartialSums;
 	};
 
 	IblGenerator::IblGenerator(nvrhi::IDevice* device, ShaderLibrary* shaders) : m_Impl(std::make_unique<Impl>())
@@ -103,41 +158,52 @@ namespace Basalt
 		pointDescription.setAllAddressModes(nvrhi::SamplerAddressMode::Clamp);
 		m_Impl->PointSampler = device->createSampler(pointDescription);
 
-		// Both pipelines are created once and reused: an import is not a
-		// per-frame cost, and a null handle here is what makes
-		// GenerateRadianceCube fail rather than skip.
-		{
-			const auto makeItem = [](uint32_t slot, nvrhi::ResourceType type)
+		m_Impl->ImageLayout = MakeLayout(device,
 			{
-				nvrhi::BindingLayoutItem item;
-				item.slot = slot;
-				item.type = type;
-				item.size = 1;
-				return item;
-			};
-			nvrhi::BindingLayoutDesc layoutDescription;
-			layoutDescription.setVisibility(nvrhi::ShaderType::Compute);
-			layoutDescription.setRegisterSpaceAndDescriptorSet(0);
-			layoutDescription.addItem(makeItem(0, nvrhi::ResourceType::VolatileConstantBuffer)); // b0
-			layoutDescription.addItem(makeItem(0, nvrhi::ResourceType::Texture_SRV));            // t0
-			layoutDescription.addItem(makeItem(0, nvrhi::ResourceType::Sampler));                // s0
-			layoutDescription.addItem(makeItem(0, nvrhi::ResourceType::Texture_UAV));            // u0
-			m_Impl->Layout = device->createBindingLayout(layoutDescription);
-		}
-		if (nvrhi::ShaderHandle shader = shaders->Get("IBL/EquirectToCube", "EquirectToCubeCS", nvrhi::ShaderType::Compute))
+				MakeLayoutItem(0, nvrhi::ResourceType::VolatileConstantBuffer), // b0
+				MakeLayoutItem(0, nvrhi::ResourceType::Texture_SRV),            // t0
+				MakeLayoutItem(0, nvrhi::ResourceType::Sampler),                // s0
+				MakeLayoutItem(0, nvrhi::ResourceType::Texture_UAV),            // u0
+			});
+		m_Impl->ShProjectLayout = MakeLayout(device,
+			{
+				MakeLayoutItem(0, nvrhi::ResourceType::VolatileConstantBuffer), // b0
+				MakeLayoutItem(0, nvrhi::ResourceType::Texture_SRV),            // t0 Radiance
+				MakeLayoutItem(0, nvrhi::ResourceType::Sampler),                // s0
+				MakeLayoutItem(0, nvrhi::ResourceType::StructuredBuffer_UAV),   // u0 PartialSums
+			});
+		m_Impl->ShReduceLayout = MakeLayout(device,
+			{
+				MakeLayoutItem(0, nvrhi::ResourceType::StructuredBuffer_SRV), // t0 PartialSums
+				MakeLayoutItem(0, nvrhi::ResourceType::StructuredBuffer_UAV), // u0 ShResult
+			});
+
+		// All four pipelines are created once and reused: an import is not a
+		// per-frame cost, and a null handle here is what makes GenerateRadianceCube
+		// and GenerateShCoefficients fail rather than skip.
+		const auto makeComputePipeline = [device, this](const char* file, const char* entry, nvrhi::BindingLayoutHandle layout)
 		{
+			const nvrhi::ShaderHandle shader = m_Impl->Shaders->Get(file, entry, nvrhi::ShaderType::Compute);
+			if (!shader)
+			{
+				return nvrhi::ComputePipelineHandle{};
+			}
 			nvrhi::ComputePipelineDesc description;
 			description.CS = shader.Get();
-			description.addBindingLayout(m_Impl->Layout.Get());
-			m_Impl->ToCube = device->createComputePipeline(description);
-		}
-		if (nvrhi::ShaderHandle shader = shaders->Get("IBL/CubeDownsample", "CubeDownsampleCS", nvrhi::ShaderType::Compute))
-		{
-			nvrhi::ComputePipelineDesc description;
-			description.CS = shader.Get();
-			description.addBindingLayout(m_Impl->Layout.Get());
-			m_Impl->Downsample = device->createComputePipeline(description);
-		}
+			description.addBindingLayout(layout.Get());
+			return device->createComputePipeline(description);
+		};
+		m_Impl->ToCube = makeComputePipeline("IBL/EquirectToCube", "EquirectToCubeCS", m_Impl->ImageLayout);
+		m_Impl->Downsample = makeComputePipeline("IBL/CubeDownsample", "CubeDownsampleCS", m_Impl->ImageLayout);
+		m_Impl->ShProject = makeComputePipeline("IBL/ShProject", "ShProjectCS", m_Impl->ShProjectLayout);
+		m_Impl->ShReduce = makeComputePipeline("IBL/ShProject", "ShReduceCS", m_Impl->ShReduceLayout);
+		// The LinearClamp sampler ShProjectCS samples the radiance cube with: a cube
+		// texel at its own centre is an exact texel, and a cube image has no edge for
+		// a direction to wrap across.
+		nvrhi::SamplerDesc clampDescription;
+		clampDescription.setAllFilters(true);
+		clampDescription.setAllAddressModes(nvrhi::SamplerAddressMode::Clamp);
+		m_Impl->LinearClampSampler = device->createSampler(clampDescription);
 	}
 
 	IblGenerator::~IblGenerator() = default;
@@ -250,7 +316,7 @@ namespace Basalt
 			bindings.addItem(nvrhi::BindingSetItem::Texture_SRV(0, equirect.Get()));
 			bindings.addItem(nvrhi::BindingSetItem::Sampler(0, m_Impl->EquirectSampler.Get()));
 			bindings.addItem(nvrhi::BindingSetItem::Texture_UAV(0, faces[0].Get()));
-			const nvrhi::BindingSetHandle bindingSet = device->createBindingSet(bindings, m_Impl->Layout.Get());
+			const nvrhi::BindingSetHandle bindingSet = device->createBindingSet(bindings, m_Impl->ImageLayout.Get());
 
 			nvrhi::ComputeState state;
 			state.setPipeline(m_Impl->ToCube.Get());
@@ -288,7 +354,7 @@ namespace Basalt
 			bindings.addItem(nvrhi::BindingSetItem::Texture_SRV(0, faces[mip - 1].Get()));
 			bindings.addItem(nvrhi::BindingSetItem::Sampler(0, m_Impl->PointSampler.Get()));
 			bindings.addItem(nvrhi::BindingSetItem::Texture_UAV(0, faces[mip].Get()));
-			const nvrhi::BindingSetHandle bindingSet = device->createBindingSet(bindings, m_Impl->Layout.Get());
+			const nvrhi::BindingSetHandle bindingSet = device->createBindingSet(bindings, m_Impl->ImageLayout.Get());
 
 			nvrhi::ComputeState state;
 			state.setPipeline(m_Impl->Downsample.Get());
@@ -315,5 +381,118 @@ namespace Basalt
 		}
 
 		return cube;
+	}
+
+	Result<nvrhi::BufferHandle> IblGenerator::GenerateShCoefficients(nvrhi::ICommandList& list, nvrhi::TextureHandle radianceCube)
+	{
+		nvrhi::IDevice* device = m_Impl->Device;
+		if (device == nullptr || m_Impl->Shaders == nullptr || radianceCube == nullptr)
+		{
+			return MakeError(ErrorCode::InvalidState, "the IBL generator has no device, no shaders or no radiance cube");
+		}
+		if (m_Impl->ShProject == nullptr || m_Impl->ShReduce == nullptr || m_Impl->LinearClampSampler == nullptr)
+		{
+			return MakeError(ErrorCode::ImportFailed, "IBL shaders not found");
+		}
+		const uint32_t faceSize = radianceCube->getDesc().width;
+		if (!IsPowerOfTwoAtLeast(faceSize, ShSourceFaceSize))
+		{
+			return MakeError(ErrorCode::InvalidArgument,
+				"the radiance cube is {} texels per face; the SH source of section 6.7.1 needs at least {}", faceSize, ShSourceFaceSize);
+		}
+
+		// Section 6.7.4's PartialSums: 8 x 8 thread groups per face over six faces,
+		// 10 float4 each. ShProjectCS writes them and ShReduceCS reads them, and the
+		// caller executes the list only after this returns, so the buffer has to
+		// outlive this call exactly like the intermediate faces do.
+		m_Impl->PartialSums = nullptr;
+		nvrhi::BufferDesc partialSumsDescription;
+		partialSumsDescription.byteSize = static_cast<uint64_t>(ShGroupCount) * ShAccumulators * 4u * sizeof(float);
+		partialSumsDescription.structStride = 4u * sizeof(float);
+		partialSumsDescription.canHaveTypedViews = true;
+		partialSumsDescription.canHaveUAVs = true;
+		partialSumsDescription.initialState = nvrhi::ResourceStates::UnorderedAccess;
+		partialSumsDescription.keepInitialState = true;
+		partialSumsDescription.debugName = "IblGenerator/ShPartialSums";
+		nvrhi::BufferHandle partialSums = device->createBuffer(partialSumsDescription);
+		if (partialSums == nullptr)
+		{
+			return MakeError(ErrorCode::OutOfMemory, "out of GPU memory while building the SH partial sums");
+		}
+		m_Impl->PartialSums = partialSums;
+
+		// The 9 coefficients. CPU readable, so mapping it is the readback of
+		// section 6.7.2 step 6 for this result: nvrhi waits for the caller's command
+		// list and inserts the host-read barrier itself, and 144 bytes are not worth
+		// a staging copy.
+		nvrhi::BufferDesc resultDescription;
+		resultDescription.byteSize = static_cast<uint64_t>(ShCoefficientCount) * 4u * sizeof(float);
+		resultDescription.structStride = 4u * sizeof(float);
+		resultDescription.canHaveTypedViews = true;
+		resultDescription.canHaveUAVs = true;
+		resultDescription.cpuAccess = nvrhi::CpuAccessMode::Read;
+		resultDescription.initialState = nvrhi::ResourceStates::UnorderedAccess;
+		resultDescription.keepInitialState = true;
+		resultDescription.debugName = "IblGenerator/ShResult";
+		nvrhi::BufferHandle result = device->createBuffer(resultDescription);
+		if (result == nullptr)
+		{
+			return MakeError(ErrorCode::OutOfMemory, "out of GPU memory while building the SH result");
+		}
+
+		// ShProjectCS: 8 x 8 thread groups per face, one group per 8 x 8 texels.
+		{
+			IblConstants constants{};
+			constants.FaceSize = ShSourceFaceSize;
+			constants.MipLevel = ShSourceMip(faceSize);
+
+			nvrhi::BufferDesc constantsDescription;
+			constantsDescription.byteSize = sizeof(IblConstants);
+			constantsDescription.isConstantBuffer = true;
+			constantsDescription.isVolatile = true;
+			constantsDescription.maxVersions = ConstantBufferVersions;
+			constantsDescription.initialState = nvrhi::ResourceStates::Common;
+			constantsDescription.debugName = "IblGenerator/ShProjectConstants";
+			nvrhi::BufferHandle constantBuffer = device->createBuffer(constantsDescription);
+			if (constantBuffer == nullptr)
+			{
+				return MakeError(ErrorCode::OutOfMemory, "out of GPU memory while building the SH constants");
+			}
+			list.writeBuffer(constantBuffer.Get(), &constants, sizeof(IblConstants));
+
+			nvrhi::BindingSetDesc bindings;
+			bindings.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, constantBuffer.Get()));
+			bindings.addItem(nvrhi::BindingSetItem::Texture_SRV(0, radianceCube.Get()));
+			bindings.addItem(nvrhi::BindingSetItem::Sampler(0, m_Impl->LinearClampSampler.Get()));
+			bindings.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(0, partialSums.Get()));
+			const nvrhi::BindingSetHandle bindingSet = device->createBindingSet(bindings, m_Impl->ShProjectLayout.Get());
+
+			nvrhi::ComputeState state;
+			state.setPipeline(m_Impl->ShProject.Get());
+			state.addBindingSet(bindingSet.Get());
+			list.setComputeState(state);
+			// Groups, not threads: 8 x 8 thread groups per face, because a group is
+			// 8 x 8 threads and one thread integrates one texel of a 64 x 64 face.
+			// ShGroupsPerFace is the 64 of those, which is what ShReduceCS walks.
+			const uint32_t groupsPerAxis = ShSourceFaceSize / ThreadGroupSize;
+			list.dispatch(groupsPerAxis, groupsPerAxis, CubeFaceCount);
+		}
+
+		// ShReduceCS: one group of 64 threads and no constants at all -- section
+		// 6.7.4's cosine lobe and Hanning window are compile-time.
+		{
+			nvrhi::BindingSetDesc bindings;
+			bindings.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, partialSums.Get()));
+			bindings.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(0, result.Get()));
+			const nvrhi::BindingSetHandle bindingSet = device->createBindingSet(bindings, m_Impl->ShReduceLayout.Get());
+
+			nvrhi::ComputeState state;
+			state.setPipeline(m_Impl->ShReduce.Get());
+			state.addBindingSet(bindingSet.Get());
+			list.setComputeState(state);
+			list.dispatch(1, 1, 1);
+		}
+
+		return result;
 	}
 } // namespace Basalt

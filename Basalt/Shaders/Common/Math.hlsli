@@ -79,6 +79,11 @@ float LinearizeDepthOrtho(float d, float nearZ, float farZ)
 // face: 0 = +X, 1 = -X, 2 = +Y, 3 = -Y, 4 = +Z, 5 = -Z, the EENV blob order of
 // 04-AssetSystem.md section 4.6.2, which is also the order Vulkan numbers the
 // faces of a cube image. uv is in [0, 1], u across the face and v down it.
+//
+// The two Z faces have up = +Y. That is what their rows mean to the sampler:
+// its tc = -ry rule puts a direction at 1 - v for up = -Y, so a face written
+// with that table reads back mirrored, and section 6.1.4's table is the one to
+// copy.
 static const float3 CubeFaceForward[6] =
 {
 	float3(1.0, 0.0, 0.0),
@@ -105,8 +110,8 @@ static const float3 CubeFaceUp[6] =
 	float3(0.0, 1.0, 0.0),
 	float3(0.0, 0.0, -1.0),
 	float3(0.0, 0.0, 1.0),
-	float3(0.0, -1.0, 0.0),
-	float3(0.0, -1.0, 0.0)
+	float3(0.0, 1.0, 0.0),
+	float3(0.0, 1.0, 0.0)
 };
 
 // The unit direction a face's texel at uv looks along: the centre is the face's

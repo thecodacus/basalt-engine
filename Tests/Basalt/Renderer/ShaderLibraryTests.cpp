@@ -285,6 +285,26 @@ namespace
 		return device->createBindingLayout(desc);
 	}
 
+	// The layout of IBL/ShProject.hlsl's ShProjectCS, the one compute entry of
+	// 06-Renderer.md section 6.7.4 that samples an image and writes a structured
+	// buffer: it reads the radiance cube at t0 through the sampler at s0 and
+	// accumulates into PartialSums at u0. Its sibling ShReduceCS does not need it --
+	// it reads a StructuredBuffer at t0, which CreateStubComputeLayout already
+	// declares -- but the two cannot share a layout, because a descriptor binding
+	// has exactly one type in a set layout and a pipeline has to declare the type
+	// its own stage declares (VUID-VkComputePipelineCreateInfo-layout-07990).
+	nvrhi::BindingLayoutHandle CreateShProjectLayout(nvrhi::IDevice* device)
+	{
+		nvrhi::BindingLayoutDesc desc;
+		desc.setVisibility(nvrhi::ShaderType::Compute);
+		desc.setRegisterSpaceAndDescriptorSet(0);
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::ConstantBuffer));       // b0 IblConstantsBuffer
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Texture_SRV));          // t0 Radiance
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Sampler));              // s0 LinearClamp
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::StructuredBuffer_UAV)); // u0 PartialSums
+		return device->createBindingLayout(desc);
+	}
+
 	// The four vertex attributes of section 6.4.1's Full layout, in its order:
 	// POSITION, NORMAL, TEXCOORD0, TANGENT at locations 0..3, which is what
 	// NVRHI's numbering by attribute order gives. A graphics pipeline must
@@ -345,6 +365,7 @@ namespace
 		nvrhi::BindingLayoutHandle presentLayout = CreatePresentLayout(device);
 		nvrhi::BindingLayoutHandle computeLayout = CreateStubComputeLayout(device);
 		nvrhi::BindingLayoutHandle iblComputeLayout = CreateIblComputeLayout(device);
+		nvrhi::BindingLayoutHandle shProjectLayout = CreateShProjectLayout(device);
 		nvrhi::InputLayoutHandle meshInputLayout = CreateMeshInputLayout(device);
 
 		// The shared fullscreen vertex shader, paired with every post-processing
@@ -372,12 +393,24 @@ namespace
 				{
 					nvrhi::ComputePipelineDesc desc;
 					desc.CS = shader;
-					// Only section 6.7.2's two shaders write an image; the rest of the
-					// IBL family (ShProject, PrefilterSpecular, BrdfLut) writes
-					// structured buffers like every other pass, so the file is what
-					// decides, not the folder.
-					const bool writesAnImage = entry.File == "IBL/EquirectToCube.hlsl" || entry.File == "IBL/CubeDownsample.hlsl";
-					desc.bindingLayouts.push_back(writesAnImage ? iblComputeLayout : computeLayout);
+					// Section 6.7.2's two shaders write an image and section 6.7.4's
+					// ShProjectCS is the entry that samples an image into a structured
+					// buffer; the rest of the IBL family (ShReduceCS, PrefilterSpecular,
+					// BrdfLut) writes structured buffers like every other pass. What
+					// decides is the entry, not the folder: three of the six IBL entries
+					// are in two files.
+					if (entry.File == "IBL/EquirectToCube.hlsl" || entry.File == "IBL/CubeDownsample.hlsl")
+					{
+						desc.bindingLayouts.push_back(iblComputeLayout);
+					}
+					else if (entry.Entry == "ShProjectCS")
+					{
+						desc.bindingLayouts.push_back(shProjectLayout);
+					}
+					else
+					{
+						desc.bindingLayouts.push_back(computeLayout);
+					}
 					CHECK(device->createComputePipeline(desc) != nullptr);
 					continue;
 				}

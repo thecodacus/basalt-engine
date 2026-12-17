@@ -44,8 +44,8 @@ namespace
 		{ Basalt::Math::CubeFace::NegativeX, "-X", { -1, 0, 0 }, { 0, 0, 1 },  { 0, 1, 0 },  { -1, 1, -1 } },
 		{ Basalt::Math::CubeFace::PositiveY, "+Y", { 0, 1, 0 },  { 1, 0, 0 },  { 0, 0, -1 }, { -1, 1, -1 } },
 		{ Basalt::Math::CubeFace::NegativeY, "-Y", { 0, -1, 0 }, { 1, 0, 0 },  { 0, 0, 1 },  { -1, -1, 1 } },
-		{ Basalt::Math::CubeFace::PositiveZ, "+Z", { 0, 0, 1 },  { 1, 0, 0 },  { 0, -1, 0 }, { -1, -1, 1 } },
-		{ Basalt::Math::CubeFace::NegativeZ, "-Z", { 0, 0, -1 }, { -1, 0, 0 }, { 0, -1, 0 }, { 1, -1, -1 } },
+		{ Basalt::Math::CubeFace::PositiveZ, "+Z", { 0, 0, 1 },  { 1, 0, 0 },  { 0, 1, 0 },  { -1, 1, 1 }  },
+		{ Basalt::Math::CubeFace::NegativeZ, "-Z", { 0, 0, -1 }, { -1, 0, 0 }, { 0, 1, 0 },  { 1, 1, -1 }  },
 	};
 
 	bool Close(glm::vec3 left, glm::vec3 right)
@@ -98,17 +98,66 @@ TEST_SUITE("Unit")
 			CHECK_MESSAGE(glm::dot(bottomLeft, basis.Right) < 0.0f, entry.Name, ": texel (0, 1) is towards -right");
 			CHECK_MESSAGE(glm::dot(bottomLeft, basis.Up) < 0.0f, entry.Name, ": texel (0, 1) is towards -up");
 
-			// The view matrix maps the face's forward vector onto -Z, the
-			// engine's camera forward (06-Renderer.md section 6.1.1), and its
-			// determinant is +/-1: it is built from three perpendicular unit
-			// axes, and which of the two it is follows from the table above.
+			// The view matrix maps the face's forward vector onto -Z, the engine's
+			// camera forward (06-Renderer.md section 6.1.1), and every face's
+			// determinant is -1: the rows are (right, up, -forward) and the table
+			// above makes (forward, right, up) right handed on all six faces, which
+			// is what 06-Renderer.md section 6.1.4 says of the cube's coordinate
+			// system. A face whose up had the other sign would give +1 here.
 			const glm::mat4 view = Basalt::Math::CubeFaceViewMatrix(face);
 			const glm::vec4 forwardInView = view * glm::vec4(entry.Forward, 0.0f);
 			CHECK_MESSAGE(
 				Close(glm::vec3(forwardInView), glm::vec3(0.0f, 0.0f, -1.0f)), entry.Name, ": the face view matrix maps forward onto -Z");
 			const float determinant = glm::determinant(glm::mat3(view));
-			CHECK_MESSAGE(std::abs(std::abs(determinant) - 1.0f) < Epsilon, entry.Name,
-				": the face view matrix is non-degenerate, determinant ", determinant);
+			CHECK_MESSAGE(std::abs(determinant + 1.0f) < Epsilon, entry.Name,
+				": the face view matrix is left handed with determinant -1, got ", determinant);
+
+			// The texel a direction lands on, run backwards. The graphics API's
+			// rule for a face is (sc, tc) divided by the magnitude of the face's
+			// own axis: (-rz, -ry) / rx for +X, (rz, -ry) / -rx for -X, (rx, rz) / ry
+			// for +Y, (rx, -rz) / -ry for -Y, (rx, -ry) / rz for +Z and (-rx, -ry) / -rz
+			// for -Z, and the texture coordinate is (v / ma + 1) / 2. Feeding the
+			// direction of texel (u, v) back through that rule has to return (u, v)
+			// exactly, on every face: it is what makes "the direction a texel looks
+			// along" and "the texel a direction lands on" the same texel, which is
+			// what the whole IBL chain and the skybox rely on. A face whose up had
+			// the wrong sign returns 1 - v and reads back mirrored.
+			const glm::vec3 direction = Basalt::Math::CubeTexelToDirection(face, 0.25f, 0.75f);
+			const float majorAxis = glm::dot(direction, basis.Forward);
+			float sc = 0.0f;
+			float tc = 0.0f;
+			switch (face)
+			{
+				case Basalt::Math::CubeFace::PositiveX:
+					sc = -direction.z;
+					tc = -direction.y;
+					break;
+				case Basalt::Math::CubeFace::NegativeX:
+					sc = direction.z;
+					tc = -direction.y;
+					break;
+				case Basalt::Math::CubeFace::PositiveY:
+					sc = direction.x;
+					tc = direction.z;
+					break;
+				case Basalt::Math::CubeFace::NegativeY:
+					sc = direction.x;
+					tc = -direction.z;
+					break;
+				case Basalt::Math::CubeFace::PositiveZ:
+					sc = direction.x;
+					tc = -direction.y;
+					break;
+				case Basalt::Math::CubeFace::NegativeZ:
+					sc = -direction.x;
+					tc = -direction.y;
+					break;
+			}
+			CHECK_MESSAGE(majorAxis > 0.0f, entry.Name, ": the direction is towards the face");
+			CHECK_MESSAGE(
+				std::abs((sc / majorAxis + 1.0f) * 0.5f - 0.25f) < Epsilon, entry.Name, ": the sampler addresses the texel's column");
+			CHECK_MESSAGE(
+				std::abs((tc / majorAxis + 1.0f) * 0.5f - 0.75f) < Epsilon, entry.Name, ": the sampler addresses the texel's row");
 		}
 
 		// The six forward vectors are the six axis directions, each once: a face

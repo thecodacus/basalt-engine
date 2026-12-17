@@ -58,9 +58,16 @@ namespace Basalt::Math
 		glm::vec3 Up;
 	};
 
-	// Section 6.7.2's face table. `face` is not range checked: the value comes
-	// from the enum, and a caller with a corrupt integer gets whatever the
+	// Sections 6.1.4 and 6.7.2's face table. `face` is not range checked: the value
+	// comes from the enum, and a caller with a corrupt integer gets whatever the
 	// table says for that index rather than a branch on the fast path.
+	//
+	// Every face's axes are the ones the sampler hardware addresses a texel by,
+	// which is what makes "the direction a texel looks along" and "the texel a
+	// direction lands on" the same texel on all six faces. For the two Z faces that
+	// is up = (0, 1, 0) and not (0, -1, 0): with the latter the hardware's
+	// tc = -ry puts a direction at 1 - v, so the two Z faces would come back
+	// mirrored, which is how the SH projection of 6.7.4 found it.
 	[[nodiscard]] constexpr CubeFaceBasis GetCubeFaceBasis(CubeFace face) noexcept
 	{
 		switch (face)
@@ -91,15 +98,15 @@ namespace Basalt::Math
 				};
 			case CubeFace::PositiveZ:
 				return {
-					{ 0.0f, 0.0f,  1.0f },
-                    { 1.0f, 0.0f,  0.0f },
-                    { 0.0f, -1.0f, 0.0f }
+					{ 0.0f, 0.0f, 1.0f },
+                    { 1.0f, 0.0f, 0.0f },
+                    { 0.0f, 1.0f, 0.0f }
 				};
 			case CubeFace::NegativeZ:
 				return {
-					{ 0.0f,  0.0f,  -1.0f },
-                    { -1.0f, 0.0f,  0.0f  },
-                    { 0.0f,  -1.0f, 0.0f  }
+					{ 0.0f,  0.0f, -1.0f },
+                    { -1.0f, 0.0f, 0.0f  },
+                    { 0.0f,  1.0f, 0.0f  }
 				};
 		}
 		return {
@@ -112,7 +119,7 @@ namespace Basalt::Math
 	// The unit direction a face's texel at (u, v) in [0, 1] looks along: u runs
 	// across the face, v down it, so the centre is the face's Forward and
 	// texel (0, 0) is Forward - Right + Up.
-	[[nodiscard]] glm::vec3 CubeTexelToDirection(CubeFace face, float u, float v) noexcept
+	[[nodiscard]] inline glm::vec3 CubeTexelToDirection(CubeFace face, float u, float v) noexcept
 	{
 		const CubeFaceBasis basis = GetCubeFaceBasis(face);
 		return glm::normalize(basis.Forward + (2.0f * u - 1.0f) * basis.Right + (1.0f - 2.0f * v) * basis.Up);
@@ -129,7 +136,7 @@ namespace Basalt::Math
 	// from the layout table above; 13-Testing.md section 13.3's "Math: cube face
 	// basis" checks every face against that table. A basis that lost a sign
 	// changes a determinant, and one with a repeated axis gives 0.
-	[[nodiscard]] glm::mat4 CubeFaceViewMatrix(CubeFace face) noexcept
+	[[nodiscard]] inline glm::mat4 CubeFaceViewMatrix(CubeFace face) noexcept
 	{
 		const CubeFaceBasis basis = GetCubeFaceBasis(face);
 		glm::mat4 view(1.0f);

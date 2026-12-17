@@ -1376,8 +1376,8 @@ Input: the sanitised, 2:1, firefly-clamped float RGB image from the CPU stage (0
    which declares `R32G32B32A32_SFLOAT` in the SPIR-V, and §6.3.9 makes the image's
    format part of that contract.
 
-   The face bases are the ones the sampler hardware uses (`Math/CubeMap.h` and
-   `Common/Math.hlsli` carry the same table, and "Math: cube face basis" checks it):
+   The face bases are §6.1.4's table, which `Math/CubeMap.h` and `Common/Math.hlsli`
+   both carry and which "Math: cube face basis" checks:
 
    | Face | Forward | Right | Up | Texel (0, 0) |
    |---|---|---|---|---|
@@ -1385,14 +1385,20 @@ Input: the sanitised, 2:1, firefly-clamped float RGB image from the CPU stage (0
    | 1 `−X` | (−1, 0, 0) | (0, 0, 1) | (0, 1, 0) | (−1, 1, −1)/√3 |
    | 2 `+Y` | (0, 1, 0) | (1, 0, 0) | (0, 0, −1) | (−1, 1, −1)/√3 |
    | 3 `−Y` | (0, −1, 0) | (1, 0, 0) | (0, 0, 1) | (−1, −1, 1)/√3 |
-   | 4 `+Z` | (0, 0, 1) | (1, 0, 0) | (0, −1, 0) | (−1, −1, 1)/√3 |
-   | 5 `−Z` | (0, 0, −1) | (−1, 0, 0) | (0, −1, 0) | (1, −1, −1)/√3 |
+   | 4 `+Z` | (0, 0, 1) | (1, 0, 0) | (0, 1, 0) | (−1, 1, 1)/√3 |
+   | 5 `−Z` | (0, 0, −1) | (−1, 0, 0) | (0, 1, 0) | (1, 1, −1)/√3 |
 
    `CubeTexelToDirection(face, u, v) = normalize(Forward + (2u − 1)·Right + (1 − 2v)·Up)`,
    so texel (0, 0) is the face's top-left corner and v grows downwards. Each face's view
-   matrix maps Forward to (0, 0, −1) and has `|det| = 1`; its determinant is −1 for the
-   four side faces and +Y and +1 for the two Z faces, because ±Z already differ in
-   handedness and no uniform sign is reachable.
+   matrix maps Forward to (0, 0, −1) and has determinant −1, as §6.1.4 says of all six.
+
+   The two Z faces' `Up` is `+Y`, not `−Y`: the API's addressing rule for a face is
+   `(sc, tc) / major` with `sc, tc` derived from the direction and the texel at `(s, t)`
+   equal to `(1 + sc/major) / 2`, `(1 + tc/major) / 2`, and for ±Z that rule is
+   `tc = −ry`. With `Up = (0, 1, 0)` a texel's direction has `ry = 1 − 2v`, so the
+   hardware lands on `t = v`; with `Up = (0, −1, 0)` it lands on `1 − v` and the face is
+   stored mirrored, which reads back correctly to nothing. §6.1.4 is the normative copy
+   of this table.
 3. **`CubeDownsampleCS`** for radiance mips 1..`RadianceMipCount − 1`. Each output texel is the average of the 4 child texels of the same face in the previous mip (a box filter). Groups 8×8×1, dispatch `(ceil(s/8), ceil(s/8), 6)` per mip, writing the next six-layer array. Then one `copyTexture` per (mip, face) pair from the arrays into `RadianceCube`.
 4. **SH projection** (§6.7.4) on radiance mip `shSourceMip` (64²).
 5. **Specular prefilter** (§6.7.5) → `PrefilteredCube` (RGBA32_FLOAT, P², `PrefilteredMipCount` mips). Mip 0 is a `copyTexture` of radiance mip `prefilterBaseMip`, which a copy cannot change the format of (§6.3.9).
@@ -2211,7 +2217,7 @@ Each test renders headless and asserts on a read-back image or buffer. Golden im
 | `ShaderInterop: layouts` | compile time: every size and offset of §6.3.7 is `static_assert`ed. GPU: the CPU fills one instance of each struct with field i = float(i + 1) (uints = i + 1), uploads it, and a compute shader copies each field by name into a `RWStructuredBuffer<float>` in declaration order; the readback must equal 1, 2, 3, … |
 | `ShaderLibrary: every Shaders.cfg entry resolves` | every entry and permutation in §6.3.3 loads and creates a pipeline |
 | `Renderer: mirrored mesh` | an entity with scale (−1, 1, 1) renders identically (mirrored) to the unmirrored reference, with no missing faces |
-| `IBL: constant environment` | a uniform-radiance HDRI (1.0): the SH gives irradiance/π = 1 ± 1e-3 in 32 directions; prefiltered mips are all 1 ± 1e-3 |
+| `IBL: constant environment` | a uniform-radiance HDRI (1.0): the SH gives irradiance/π = 1 ± 1e-3 in 32 directions; prefiltered mips are all 1 ± 1e-3. The same case is run for a gradient environment of 1 + direction.y, whose projection is the constant case plus one degree-1 coefficient (13-Testing.md §13.3.2), and all nine coefficients are compared against the same integral done on the CPU over the cube's own texels |
 | `IBL: equirect mapping` | an HDRI whose only bright texel is at u = 0.5, v = 0.5: the brightest texel of radiance mip 0 is at the centre of face −Z (index 5); one at u = 0.5, v = 0 → face +Y (index 2) |
 | `IBL: BRDF LUT` | §6.7.6 reference comparison |
 | `Shadows: stabilisation` | translating the camera by 0.3 texel-world-sizes leaves the cascade-0 shadow map byte-identical after re-render (texel snapping) |

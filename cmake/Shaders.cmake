@@ -116,6 +116,7 @@ bs_shadermake_add_target(BasaltShaders
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/Common/Fullscreen.hlsl"
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/Common/Math.hlsli"
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/Common/Permutations.hlsli"
+	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/Common/SH.hlsli"
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/Common/ShaderInterop.hlsli"
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/Bloom.hlsl"
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/ClusterBuild.hlsl"
