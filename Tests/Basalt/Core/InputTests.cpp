@@ -14,11 +14,6 @@
 
 #include <doctest.h>
 
-// The input snapshots hold std::bitset, and doctest stringifies a failed
-// comparison through operator<<. doctest only forward-declares std::ostream
-// unless DOCTEST_CONFIG_USE_STD_HEADERS is set, and MSVC's bitset operator<<
-// needs the complete type, so this TU includes the real header.
-#include <ostream>
 #include <string>
 #include <vector>
 

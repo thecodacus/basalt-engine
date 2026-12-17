@@ -435,3 +435,9 @@ target_compile_definitions(xxhash INTERFACE XXH_INLINE_ALL)
 # DOCTEST_CONFIG_IMPLEMENT and supplies main() (section 2.3.2).
 add_library(doctest INTERFACE)
 target_include_directories(doctest INTERFACE ThirdParty/doctest)
+# doctest stringifies a failed assertion through operator<<, and unless this
+# is defined it only *forward-declares* std::ostream (it does so itself on
+# libc++, which is why only MSVC noticed). A type whose operator<< is defined
+# in a standard header - std::bitset, std::string_view - then needs the
+# complete std::ostream and the translation unit fails to compile.
+target_compile_definitions(doctest INTERFACE DOCTEST_CONFIG_USE_STD_HEADERS=1)
