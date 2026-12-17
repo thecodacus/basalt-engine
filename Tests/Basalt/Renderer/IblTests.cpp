@@ -162,17 +162,17 @@ namespace
 		float PeakRadiance = 0.0f;
 	};
 
-	// One face of a cube as RGBA float texels, row 0 first, read back through a
-	// staging texture of its own: a cube face is addressed by arraySlice, and
-	// mapping a staging texture addresses one slice at a time.
-	std::vector<float> ReadBackCubeFace(nvrhi::IDevice* device, nvrhi::TextureHandle cube, uint32_t face)
+	// One face of one mip of a cube as RGBA float texels, row 0 first, read back
+	// through a staging texture of its own: a cube face is addressed by arraySlice,
+	// and mapping a staging texture addresses one slice at a time.
+	std::vector<float> ReadBackCubeFace(nvrhi::IDevice* device, nvrhi::TextureHandle cube, uint32_t face, uint32_t mip, uint32_t faceSize)
 	{
-		const size_t rowFloats = static_cast<size_t>(RadianceFaceSize) * 4u;
-		std::vector<float> texels(rowFloats * RadianceFaceSize, 0.0f);
+		const size_t rowFloats = static_cast<size_t>(faceSize) * 4u;
+		std::vector<float> texels(rowFloats * faceSize, 0.0f);
 		nvrhi::TextureDesc stagingDescription;
 		stagingDescription.setDebugName(std::format("IblTestsReadback{}", face));
-		stagingDescription.setWidth(RadianceFaceSize);
-		stagingDescription.setHeight(RadianceFaceSize);
+		stagingDescription.setWidth(faceSize);
+		stagingDescription.setHeight(faceSize);
 		// The cube's own format: a copy may not change format.
 		stagingDescription.setFormat(nvrhi::Format::RGBA32_FLOAT);
 		nvrhi::StagingTextureHandle staging = device->createStagingTexture(stagingDescription, nvrhi::CpuAccessMode::Read);
@@ -184,9 +184,10 @@ namespace
 		commandList->open();
 		// nvrhi tracks resource states per command list, so this list has to
 		// declare the cube itself before copying out of it.
-		commandList->beginTrackingTextureState(cube.Get(), nvrhi::TextureSubresourceSet(0, 1, face, 1), nvrhi::ResourceStates::Common);
+		commandList->beginTrackingTextureState(cube.Get(), nvrhi::TextureSubresourceSet(mip, 1, face, 1), nvrhi::ResourceStates::Common);
 		nvrhi::TextureSlice destination;
 		nvrhi::TextureSlice source;
+		source.mipLevel = mip;
 		source.arraySlice = face;
 		commandList->copyTexture(staging, destination, cube.Get(), source);
 		commandList->close();
@@ -201,7 +202,7 @@ namespace
 		if (mapped != nullptr)
 		{
 			const size_t mappedRowFloats = rowPitch / sizeof(float);
-			for (uint32_t row = 0; row < RadianceFaceSize; ++row)
+			for (uint32_t row = 0; row < faceSize; ++row)
 			{
 				std::memcpy(&texels[static_cast<size_t>(row) * rowFloats], mapped + static_cast<size_t>(row) * mappedRowFloats,
 					rowFloats * sizeof(float));
@@ -239,7 +240,7 @@ namespace
 
 	FaceSummary ReadBackFace(nvrhi::IDevice* device, nvrhi::TextureHandle cube, uint32_t face)
 	{
-		return SummariseFace(ReadBackCubeFace(device, cube, face));
+		return SummariseFace(ReadBackCubeFace(device, cube, face, 0u, RadianceFaceSize));
 	}
 
 	// Section 6.7.4's projection done on the CPU: the cube's own texels, read back
@@ -255,7 +256,7 @@ namespace
 		const float texelAngle = 2.0f / static_cast<float>(RadianceFaceSize);
 		for (uint32_t face = 0; face < 6u; ++face)
 		{
-			const std::vector<float> texels = ReadBackCubeFace(device, cube, face);
+			const std::vector<float> texels = ReadBackCubeFace(device, cube, face, 0u, RadianceFaceSize);
 			for (uint32_t row = 0; row < RadianceFaceSize; ++row)
 			{
 				for (uint32_t column = 0; column < RadianceFaceSize; ++column)
@@ -468,6 +469,15 @@ TEST_SUITE("Gpu")
 		// basis table failing by orders of magnitude.
 		const float CrossCheckTolerance = 1.0e-4f;
 		const uint32_t directionCount = 32;
+		// A prefiltered cube small enough to check every texel of every mip in the
+		// test's budget: 64 texels gives 4 mips, the last of them 8 x 8, and the
+		// radiance cube of the same size makes mip 0 the copy of section 6.7.2
+		// step 5 rather than a downsample.
+		const uint32_t PrefilteredFaceSize = 64u;
+		// How far a prefiltered texel may sit outside the source's range. The
+		// prefilter averages texels of the cube the radiance step already averaged
+		// over four sub-samples, so this is float rounding and trilinear filtering.
+		const float SourceTolerance = 1.0e-3f;
 
 		Basalt::Testing::GpuTestContext context;
 		nvrhi::IDevice* device = context.GetDevice();
@@ -488,10 +498,15 @@ TEST_SUITE("Gpu")
 			glm::vec3 (*Radiance)(glm::vec3);
 			float ConstantCoefficient;
 			float GradientCoefficient;
+			// The range the field spans, which is the range a prefilter may not leave:
+			// it forms a weighted average of radiance values with non-negative
+			// weights, so its result is a convex combination of them.
+			float SourceFloor;
+			float SourceCeiling;
 		};
 		const Case cases[] = {
-			{ "a uniform environment",  ConstantRadiance, constantRadianceCoefficient, 0.0f                        },
-			{ "a gradient environment", GradientRadiance, constantRadianceCoefficient, gradientRadianceCoefficient },
+			{ "a uniform environment",  ConstantRadiance, constantRadianceCoefficient, 0.0f,                        1.0f, 1.0f },
+			{ "a gradient environment", GradientRadiance, constantRadianceCoefficient, gradientRadianceCoefficient, 0.0f, 2.0f },
 		};
 
 		for (const Case& testCase : cases)
@@ -524,6 +539,16 @@ TEST_SUITE("Gpu")
 			REQUIRE_MESSAGE(shResult.IsOk(), testCase.Name,
 				": the SH projection could not be recorded: ", shResult.IsError() ? shResult.GetError().Message : std::string());
 			nvrhi::BufferHandle coefficients = std::move(shResult).GetValue();
+
+			// Section 6.7.2 step 5. PrefilteredFaceSize is a power of two the mip
+			// counts accept, and the radiance cube's own size, so mip 0 is a copy of
+			// radiance mip 0 and mips 1 to PrefilteredMipCount - 1 are prefilters.
+			nvrhi::TextureHandle prefiltered;
+			Basalt::Result<nvrhi::TextureHandle> prefilterResult =
+				generator.GeneratePrefilteredCube(*commandList, shCube, PrefilteredFaceSize);
+			REQUIRE_MESSAGE(prefilterResult.IsOk(), testCase.Name, ": the prefiltered cube could not be generated: ",
+				prefilterResult.IsError() ? prefilterResult.GetError().Message : std::string());
+			prefiltered = std::move(prefilterResult).GetValue();
 			commandList->close();
 			device->executeCommandList(commandList);
 
@@ -581,6 +606,46 @@ TEST_SUITE("Gpu")
 				CHECK_MESSAGE(std::abs(projected[coefficient] - cpuProjected[coefficient]) <= CrossCheckTolerance, testCase.Name,
 					": coefficient ", coefficient, " is ", projected[coefficient], " from the shader and ", cpuProjected[coefficient],
 					" from the cube's own texels");
+			}
+
+			// Section 13.3.2's row for the prefiltered cube, and the invariant that
+			// holds for any environment. A prefilter forms a weighted average of radiance
+			// values with non-negative weights, so it cannot leave the source's own
+			// range: a negative weight, a forgotten normalisation or a mirrored face all
+			// show up here as a texel outside it.
+			const uint32_t prefilterMipCount = Basalt::IblGenerator::PrefilteredMipCount(PrefilteredFaceSize);
+			CHECK_MESSAGE(prefilterMipCount > 1u, testCase.Name, ": a ", PrefilteredFaceSize,
+				" prefiltered cube should have mips to prefilter, it has ", prefilterMipCount);
+			for (uint32_t prefilterMip = 0; prefilterMip < prefilterMipCount; ++prefilterMip)
+			{
+				const uint32_t faceSize = PrefilteredFaceSize >> prefilterMip;
+				for (uint32_t face = 0; face < 6u; ++face)
+				{
+					const std::vector<float> mipTexels = ReadBackCubeFace(device, prefiltered, face, prefilterMip, faceSize);
+					float lowest = mipTexels.empty() ? 0.0f : mipTexels[0];
+					float highest = lowest;
+					for (const float component : mipTexels)
+					{
+						lowest = std::min(lowest, component);
+						highest = std::max(highest, component);
+					}
+					CHECK_MESSAGE(lowest >= testCase.SourceFloor - SourceTolerance, testCase.Name, ": prefiltered mip ", prefilterMip,
+						" face ", face, " dips to ", lowest, ", below the source's floor of ", testCase.SourceFloor);
+					CHECK_MESSAGE(highest <= testCase.SourceCeiling + SourceTolerance, testCase.Name, ": prefiltered mip ", prefilterMip,
+						" face ", face, " rises to ", highest, ", above the source's ceiling of ", testCase.SourceCeiling);
+
+					// A constant field averages to itself at every roughness, so for the
+					// uniform case the whole chain -- the tangent basis, the importance
+					// sampler, the weights and the mip selection -- is pinned by an answer
+					// known without doing the integral.
+					if (testCase.Radiance == ConstantRadiance)
+					{
+						CHECK_MESSAGE(lowest >= 1.0f - IrradianceTolerance, testCase.Name, ": prefiltered mip ", prefilterMip, " face ",
+							face, " dips to ", lowest, ", expected 1 +/- ", IrradianceTolerance);
+						CHECK_MESSAGE(highest <= 1.0f + IrradianceTolerance, testCase.Name, ": prefiltered mip ", prefilterMip, " face ",
+							face, " rises to ", highest, ", expected 1 +/- ", IrradianceTolerance);
+					}
+				}
 			}
 
 			// Section 13.3.2's row: SH irradiance / pi is 1 in 32 directions for a

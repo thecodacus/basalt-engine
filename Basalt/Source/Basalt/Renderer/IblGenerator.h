@@ -1,6 +1,7 @@
 // The GPU half of the IBL import, docs/design/06-Renderer.md section 6.7.2
-// steps 1 to 4: an equirectangular radiance image becomes the radiance cube with
-// its whole mip chain and the L2 spherical-harmonic projection of it, on the GPU.
+// steps 1 to 5: an equirectangular radiance image becomes the radiance cube with
+// its whole mip chain, the L2 spherical-harmonic projection of it and the
+// prefiltered specular cube, on the GPU.
 //
 // It lives in the engine rather than in the environment-map importer because it
 // is GPU work with no dependency on the asset system, and because the GPU tests
@@ -42,6 +43,16 @@ namespace Basalt
 		// two of at least 8.
 		[[nodiscard]] static uint32_t RadianceMipCount(uint32_t faceSize) noexcept;
 
+		// The mip count of the prefiltered cube, log2(FaceSize) - 2, so its last
+		// mip is 8 x 8 (06-Renderer.md section 6.7.1). 0 for a size that is not a
+		// power of two of at least 16.
+		[[nodiscard]] static uint32_t PrefilteredMipCount(uint32_t faceSize) noexcept;
+
+		// The radiance mip whose faces are the size of the prefiltered cube's,
+		// log2(RadianceFaceSize / PrefilteredFaceSize): the source of the copy into
+		// mip 0 (06-Renderer.md section 6.7.2 step 5). 0 when the two are equal.
+		[[nodiscard]] static uint32_t PrefilterBaseMip(uint32_t radianceFaceSize, uint32_t prefilteredFaceSize) noexcept;
+
 		IblGenerator(const IblGenerator&) = delete;
 		IblGenerator& operator=(const IblGenerator&) = delete;
 		IblGenerator(IblGenerator&&) = delete;
@@ -81,6 +92,23 @@ namespace Basalt
 		// resolve, when the cube is too small for the SH source and when a resource
 		// cannot be created (section 6.7.2 errors).
 		[[nodiscard]] Result<nvrhi::BufferHandle> GenerateShCoefficients(nvrhi::ICommandList& list, nvrhi::TextureHandle radianceCube);
+
+		// Section 6.7.2 step 5 with section 6.7.5's algorithm: the radiance cube
+		// prefiltered into the roughness lobes the specular IBL reads. Returns the
+		// cube: RGBA32_FLOAT, `prefilteredSize` per face, `PrefilteredMipCount` mips,
+		// a shader resource. Mip 0 is a copy of the radiance mip
+		// `PrefilterBaseMip(radianceSize, prefilteredSize)`, because a copy cannot
+		// change an image's format (section 6.3.9) and mip 0 is the sharpest lobe;
+		// mips 1 and up are PrefilterSpecularCS.
+		//
+		// The per-mip arrays are kept for the same reason as GenerateRadianceCube's.
+		//
+		// Fails with `ImportFailed` when the shader does not resolve, with
+		// `InvalidArgument` when either size is not a power of two the mip counts
+		// accept or the radiance cube is smaller than the prefiltered one, and with
+		// `OutOfMemory` when a resource cannot be created.
+		[[nodiscard]] Result<nvrhi::TextureHandle> GeneratePrefilteredCube(
+			nvrhi::ICommandList& list, nvrhi::TextureHandle radianceCube, uint32_t prefilteredSize);
 
 	private:
 		struct Impl;

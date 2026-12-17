@@ -393,13 +393,14 @@ namespace
 				{
 					nvrhi::ComputePipelineDesc desc;
 					desc.CS = shader;
-					// Section 6.7.2's two shaders write an image and section 6.7.4's
-					// ShProjectCS is the entry that samples an image into a structured
-					// buffer; the rest of the IBL family (ShReduceCS, PrefilterSpecular,
-					// BrdfLut) writes structured buffers like every other pass. What
-					// decides is the entry, not the folder: three of the six IBL entries
-					// are in two files.
-					if (entry.File == "IBL/EquirectToCube.hlsl" || entry.File == "IBL/CubeDownsample.hlsl")
+					// What decides is what the entry declares, not the folder: three of
+					// the six IBL entries write an image (EquirectToCubeCS,
+					// CubeDownsampleCS and PrefilterSpecularCS), one -- section 6.7.4's
+					// ShProjectCS -- samples an image into a structured buffer, and the
+					// other two (ShReduceCS and BrdfLutCS) write structured buffers like
+					// every other pass in the config.
+					if (entry.File == "IBL/EquirectToCube.hlsl" || entry.File == "IBL/CubeDownsample.hlsl" ||
+						entry.File == "IBL/PrefilterSpecular.hlsl")
 					{
 						desc.bindingLayouts.push_back(iblComputeLayout);
 					}

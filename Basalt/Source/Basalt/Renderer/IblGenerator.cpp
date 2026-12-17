@@ -44,6 +44,12 @@ namespace Basalt
 			return count;
 		}
 
+		// The smallest prefiltered cube with a mip to prefilter, log2(16) - 2 = 2 of
+		// them (06-Renderer.md section 6.7.1: PrefilteredMipCount = log2(P) - 2).
+		constexpr uint32_t PrefilterMinimumFaceSize = 16;
+		// Section 6.7.5: 512 importance samples per texel.
+		constexpr uint32_t PrefilterSampleCount = 512;
+
 		// Section 6.7.1's derived quantities, the ones the SH projection needs, and
 		// the shape of section 6.7.4's two dispatches. The same numbers are in
 		// Basalt/Shaders/IBL/ShProject.hlsl, which is what the dispatch has to match.
@@ -99,6 +105,27 @@ namespace Basalt
 		return IsPowerOfTwoAtLeast(faceSize, ThreadGroupSize) ? MipCountFrom(faceSize) : 0u;
 	}
 
+	uint32_t IblGenerator::PrefilteredMipCount(uint32_t faceSize) noexcept
+	{
+		if (!IsPowerOfTwoAtLeast(faceSize, PrefilterMinimumFaceSize))
+		{
+			return 0u;
+		}
+		// log2 minus the two the copy and the sharpest lobe take: the smallest mip
+		// of a 256 cube is mip 5 at 8 x 8.
+		return MipCountFrom(faceSize) - 2u;
+	}
+
+	uint32_t IblGenerator::PrefilterBaseMip(uint32_t radianceFaceSize, uint32_t prefilteredFaceSize) noexcept
+	{
+		uint32_t mip = 0;
+		for (uint32_t size = radianceFaceSize; size > prefilteredFaceSize; size >>= 1u)
+		{
+			++mip;
+		}
+		return mip;
+	}
+
 	struct IblGenerator::Impl
 	{
 		nvrhi::IDevice* Device = nullptr;
@@ -119,6 +146,7 @@ namespace Basalt
 		nvrhi::ComputePipelineHandle Downsample;
 		nvrhi::ComputePipelineHandle ShProject;
 		nvrhi::ComputePipelineHandle ShReduce;
+		nvrhi::ComputePipelineHandle Prefilter;
 		// The mip chain of the last generation. The intermediate arrays are
 		// referenced by the command list the caller records here and executes only
 		// afterwards, and nvrhi frees a texture's memory the moment its last handle
@@ -197,6 +225,7 @@ namespace Basalt
 		m_Impl->Downsample = makeComputePipeline("IBL/CubeDownsample", "CubeDownsampleCS", m_Impl->ImageLayout);
 		m_Impl->ShProject = makeComputePipeline("IBL/ShProject", "ShProjectCS", m_Impl->ShProjectLayout);
 		m_Impl->ShReduce = makeComputePipeline("IBL/ShProject", "ShReduceCS", m_Impl->ShReduceLayout);
+		m_Impl->Prefilter = makeComputePipeline("IBL/PrefilterSpecular", "PrefilterSpecularCS", m_Impl->ImageLayout);
 		// The LinearClamp sampler ShProjectCS samples the radiance cube with: a cube
 		// texel at its own centre is an exact texel, and a cube image has no edge for
 		// a direction to wrap across.
@@ -258,7 +287,9 @@ namespace Basalt
 
 		// One six-layer array per mip: nvrhi has no texture view API, so a bound
 		// texture addresses its own mip 0 and a multi-mip array could not be
-		// written mip by mip. The previous generation's chain goes now, not earlier.
+		// written mip by mip. The previous radiance chain goes now, not earlier; the
+		// prefiltered chain of the last prefilter stays until then, which costs a few
+		// megabytes and keeps alive the arrays a command list may still refer to.
 		m_Impl->Faces.clear();
 		std::vector<nvrhi::TextureHandle>& faces = m_Impl->Faces;
 		faces.reserve(mipCount);
@@ -494,5 +525,164 @@ namespace Basalt
 		}
 
 		return result;
+	}
+
+	Result<nvrhi::TextureHandle> IblGenerator::GeneratePrefilteredCube(
+		nvrhi::ICommandList& list, nvrhi::TextureHandle radianceCube, uint32_t prefilteredSize)
+	{
+		nvrhi::IDevice* device = m_Impl->Device;
+		if (device == nullptr || m_Impl->Shaders == nullptr || radianceCube == nullptr)
+		{
+			return MakeError(ErrorCode::InvalidState, "the IBL generator has no device, no shaders or no radiance cube");
+		}
+		if (m_Impl->Prefilter == nullptr || m_Impl->LinearClampSampler == nullptr)
+		{
+			return MakeError(ErrorCode::ImportFailed, "the specular prefilter shader did not resolve");
+		}
+		const uint32_t radianceFaceSize = radianceCube->getDesc().width;
+		const uint32_t mipCount = PrefilteredMipCount(prefilteredSize);
+		if (mipCount == 0u)
+		{
+			return MakeError(ErrorCode::InvalidArgument, "the prefiltered face size {} is not a power of two of at least {}",
+				prefilteredSize, PrefilterMinimumFaceSize);
+		}
+		if (!IsPowerOfTwoAtLeast(radianceFaceSize, prefilteredSize))
+		{
+			return MakeError(ErrorCode::InvalidArgument,
+				"the radiance cube is {} texels per face, below the prefiltered cube's {}: a copy cannot change an image's format",
+				radianceFaceSize, prefilteredSize);
+		}
+		const uint32_t baseMip = PrefilterBaseMip(radianceFaceSize, prefilteredSize);
+
+		// Section 6.7.2 step 5's destination.
+		nvrhi::TextureDesc cubeDescription;
+		cubeDescription.width = prefilteredSize;
+		cubeDescription.height = prefilteredSize;
+		// RGBA32_FLOAT for the reason section 6.7.2 step 2 gives: the prefilter
+		// writes it through a typed UAV, and mip 0 arrives by copy from a cube of
+		// the same format (section 6.3.9).
+		cubeDescription.format = nvrhi::Format::RGBA32_FLOAT;
+		cubeDescription.dimension = nvrhi::TextureDimension::TextureCube;
+		cubeDescription.arraySize = CubeFaceCount;
+		cubeDescription.mipLevels = mipCount;
+		cubeDescription.isShaderResource = true;
+		cubeDescription.debugName = "IblGenerator/PrefilteredCube";
+		nvrhi::TextureHandle cube = device->createTexture(cubeDescription);
+		if (cube == nullptr)
+		{
+			return MakeError(ErrorCode::OutOfMemory, "out of GPU memory while building the prefiltered cube");
+		}
+		list.beginTrackingTextureState(
+			cube.Get(), nvrhi::TextureSubresourceSet(0, mipCount, 0, CubeFaceCount), nvrhi::ResourceStates::Common);
+
+		// One six-layer array per prefiltered mip, mips 1 and up, for the reason
+		// section 6.7.2 step 2 gives: a face of a cube image is not bindable as a
+		// UAV. They join the generator's retained intermediates rather than forming
+		// a chain of their own, so that a command list which still refers to them
+		// cannot outlive their memory.
+		std::vector<nvrhi::TextureHandle> prefilteredFaces;
+		prefilteredFaces.reserve(mipCount - 1u);
+		for (uint32_t mip = 1; mip < mipCount; ++mip)
+		{
+			const uint32_t size = prefilteredSize >> mip;
+			nvrhi::TextureDesc description;
+			description.width = size;
+			description.height = size;
+			description.format = nvrhi::Format::RGBA32_FLOAT;
+			description.dimension = nvrhi::TextureDimension::Texture2DArray;
+			description.arraySize = CubeFaceCount;
+			description.mipLevels = 1;
+			description.isShaderResource = true;
+			description.isUAV = true;
+			description.debugName = std::format("IblGenerator/PrefilteredFaces{}", mip);
+			nvrhi::TextureHandle texture = device->createTexture(description);
+			if (texture == nullptr)
+			{
+				return MakeError(ErrorCode::OutOfMemory, "out of GPU memory while building the prefiltered faces");
+			}
+			list.beginTrackingTextureState(
+				texture.Get(), nvrhi::TextureSubresourceSet(0, 1, 0, CubeFaceCount), nvrhi::ResourceStates::Common);
+			prefilteredFaces.push_back(texture);
+			m_Impl->Faces.push_back(texture);
+		}
+
+		// Section 6.7.5's constants that are not per texel. The source texel's solid
+		// angle is the whole sphere over the six faces of the radiance cube's mip 0,
+		// and the deepest mip a sample may be read from is the last of that chain.
+		const float sourceTexelSolidAngle = 4.0f * 3.14159265358979323846f /
+			(static_cast<float>(CubeFaceCount) * static_cast<float>(radianceFaceSize) * static_cast<float>(radianceFaceSize));
+		const float sourceMaxMip = static_cast<float>(RadianceMipCount(radianceFaceSize) - 1u);
+
+		for (uint32_t mip = 1; mip < mipCount; ++mip)
+		{
+			const uint32_t size = prefilteredSize >> mip;
+
+			IblConstants constants{};
+			constants.FaceSize = size;
+			constants.MipLevel = mip;
+			// Perceptual roughness of the mip: 0 at the copy's lobe and 1 at the
+			// last, and alpha is its square in the shader.
+			constants.Roughness = static_cast<float>(mip) / static_cast<float>(mipCount - 1u);
+			constants.SampleCount = PrefilterSampleCount;
+			constants.SourceTexelSolidAngle = sourceTexelSolidAngle;
+			constants.SourceMaxMip = sourceMaxMip;
+
+			nvrhi::BufferDesc constantsDescription;
+			constantsDescription.byteSize = sizeof(IblConstants);
+			constantsDescription.isConstantBuffer = true;
+			constantsDescription.isVolatile = true;
+			constantsDescription.maxVersions = ConstantBufferVersions;
+			constantsDescription.initialState = nvrhi::ResourceStates::Common;
+			constantsDescription.debugName = std::format("IblGenerator/PrefilterConstants{}", mip);
+			nvrhi::BufferHandle constantBuffer = device->createBuffer(constantsDescription);
+			if (constantBuffer == nullptr)
+			{
+				return MakeError(ErrorCode::OutOfMemory, "out of GPU memory while building the prefilter constants");
+			}
+			list.writeBuffer(constantBuffer.Get(), &constants, sizeof(IblConstants));
+
+			nvrhi::BindingSetDesc bindings;
+			bindings.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, constantBuffer.Get()));
+			bindings.addItem(nvrhi::BindingSetItem::Texture_SRV(0, radianceCube.Get()));
+			bindings.addItem(nvrhi::BindingSetItem::Sampler(0, m_Impl->LinearClampSampler.Get()));
+			bindings.addItem(nvrhi::BindingSetItem::Texture_UAV(0, prefilteredFaces[mip - 1u].Get()));
+			const nvrhi::BindingSetHandle bindingSet = device->createBindingSet(bindings, m_Impl->ImageLayout.Get());
+
+			nvrhi::ComputeState state;
+			state.setPipeline(m_Impl->Prefilter.Get());
+			state.addBindingSet(bindingSet.Get());
+			list.setComputeState(state);
+			list.dispatch((size + ThreadGroupSize - 1u) / ThreadGroupSize, (size + ThreadGroupSize - 1u) / ThreadGroupSize, CubeFaceCount);
+		}
+
+		for (uint32_t mip = 1; mip < mipCount; ++mip)
+		{
+			for (uint32_t face = 0; face < CubeFaceCount; ++face)
+			{
+				nvrhi::TextureSlice destination;
+				destination.mipLevel = mip;
+				destination.arraySlice = face;
+				nvrhi::TextureSlice source;
+				source.mipLevel = 0;
+				source.arraySlice = face;
+				list.copyTexture(cube.Get(), destination, prefilteredFaces[mip - 1u].Get(), source);
+			}
+		}
+
+		// Mip 0: the sharpest lobe, which is the radiance cube at the size of this
+		// cube's own faces. A copy cannot resample, so it has to be a mip of the
+		// radiance chain and not a dispatch of its own (section 6.3.9).
+		for (uint32_t face = 0; face < CubeFaceCount; ++face)
+		{
+			nvrhi::TextureSlice destination;
+			destination.mipLevel = 0;
+			destination.arraySlice = face;
+			nvrhi::TextureSlice source;
+			source.mipLevel = baseMip;
+			source.arraySlice = face;
+			list.copyTexture(cube.Get(), destination, radianceCube.Get(), source);
+		}
+
+		return cube;
 	}
 } // namespace Basalt
