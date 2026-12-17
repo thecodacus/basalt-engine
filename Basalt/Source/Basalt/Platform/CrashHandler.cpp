@@ -73,7 +73,15 @@ namespace Basalt
 					const int headerLength =
 						std::snprintf(header, sizeof(header), "Basalt crash report\nsignal: %d\nfault address: %p\n\nstack trace:\n",
 							signalNumber, info != nullptr ? info->si_addr : nullptr);
-					if (headerLength > 0) ::write(fd, header, static_cast<size_t>(headerLength));
+					if (headerLength > 0)
+					{
+						// Best-effort: a short or failed write is not worth reporting
+						// from a signal handler, but glibc marks write()
+						// warn_unused_result under _FORTIFY_SOURCE, so the count is
+						// read and dropped rather than discarded.
+						const ssize_t written = ::write(fd, header, static_cast<size_t>(headerLength));
+						(void)written;
+					}
 
 					void* frames[64];
 					const int depth = backtrace(frames, 64);
