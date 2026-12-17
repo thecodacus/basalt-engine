@@ -208,8 +208,12 @@ namespace Basalt
 				{
 					if (baseCount == Segments)
 					{
-						// Out of the top pole.
-						builder.Triangle(base + segment, base + (segment + 1) % Segments, next + segment);
+						// Out of the top pole. The fan takes this segment's pole vertex and the two
+						// ring vertices under it. Two pole vertices would both sit at (0, radius, 0),
+						// so (pole, pole + 1, ring) is a zero-area triangle: it rasterises to nothing
+						// and leaves a hole in the cap, which shows up as a lit spot in the middle of
+						// the sphere's shadow.
+						builder.Triangle(base + segment, next + segment, next + segment + 1);
 					}
 					else if (nextIsPole)
 					{
@@ -334,7 +338,11 @@ namespace Basalt
 				{
 					if (baseCount == Segments)
 					{
-						builder.Triangle(base + segment, base + (segment + 1) % Segments, next + segment);
+						// Out of the top pole, as a fan over this segment's pole vertex and the two
+						// ring vertices under it. Two pole vertices would both sit at the top of the
+						// capsule, so (pole, pole + 1, ring) is a zero-area triangle and leaves the
+						// cap open.
+						builder.Triangle(base + segment, next + segment, next + segment + 1);
 					}
 					else if (nextIsPole)
 					{
@@ -437,9 +445,13 @@ namespace Basalt
 				builder.Vertex({ radial.x * radius, baseY, radial.z * radius }, normal, SideTangent(segment),
 					{ static_cast<float>(segment) / static_cast<float>(Segments), 1.0f });
 			}
+			// The apex row is `Segments` vertices, so the base ring starts at index `Segments`.
+			// Starting it at `Segments + 1` shifts every side triangle one vertex late: the wedge
+			// between segment 0 and segment 1 goes missing and the last triangle reaches past the
+			// ring's seam duplicate into the base cap's centre vertex.
 			for (uint32_t segment = 0; segment < Segments; ++segment)
 			{
-				builder.Triangle(segment, Segments + 1 + segment, Segments + 2 + segment);
+				builder.Triangle(segment, Segments + segment, Segments + 1 + segment);
 			}
 
 			// The base cap: a centre vertex and a ring, facing -Y.

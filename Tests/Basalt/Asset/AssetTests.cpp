@@ -29,9 +29,11 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -257,6 +259,79 @@ TEST_SUITE("Unit")
 
 			const Basalt::AABB& bounds = data.Submeshes[0].LocalBounds;
 			CHECK_MESSAGE(glm::all(glm::greaterThanEqual(bounds.Max, bounds.Min)), (label + " bounds are not inverted"));
+
+			// No zero-area triangle. Three coincident vertices make a triangle that rasterises
+			// to nothing, so the surface has a hole in it that no amount of shading can hide:
+			// it reads as a lit patch in the middle of the sphere's own shadow.
+			uint32_t degenerate = 0;
+			for (size_t index = 0; index + 2 < data.Indices.size(); index += 3)
+			{
+				const glm::vec3& a = data.Positions[data.Indices[index]];
+				const glm::vec3& b = data.Positions[data.Indices[index + 1]];
+				const glm::vec3& c = data.Positions[data.Indices[index + 2]];
+				const float area = 0.5f * glm::length(glm::cross(b - a, c - a));
+				if (area < 1e-9f)
+				{
+					++degenerate;
+				}
+			}
+			CHECK_MESSAGE(degenerate == 0u, (label + " has no zero-area triangle"));
+		}
+	}
+
+	TEST_CASE("Asset: builtin closed primitives are watertight")
+	{
+		// Section 4.9 lists the primitives. Every one of these except the Plane and the Quad is
+		// a closed surface, so every edge belongs to exactly two triangles. Edges are compared
+		// by position, not by index: a UV seam duplicates a vertex and a pole row is one vertex
+		// per segment all sitting at the same point, and neither is a hole.
+		const std::pair<const char*, Basalt::BuiltinMeshData (*)()> closed[] = {
+			{ "Cube",     &Basalt::BuiltinMeshes::BuildCube     },
+			{ "Sphere",   &Basalt::BuiltinMeshes::BuildSphere   },
+			{ "Capsule",  &Basalt::BuiltinMeshes::BuildCapsule  },
+			{ "Cylinder", &Basalt::BuiltinMeshes::BuildCylinder },
+			{ "Cone",     &Basalt::BuiltinMeshes::BuildCone     },
+		};
+
+		for (const auto& [name, build] : closed)
+		{
+			const Basalt::BuiltinMeshData data = build();
+			const std::string label = std::string("closed builtin mesh ") + name;
+
+			auto edgeKey = [&data](uint32_t from, uint32_t to)
+			{
+				const glm::vec3& a = data.Positions[from];
+				const glm::vec3& b = data.Positions[to];
+				std::array<int64_t, 3> keys{ std::llround(a.x * 1.0e5f), std::llround(a.y * 1.0e5f), std::llround(a.z * 1.0e5f) };
+				std::array<int64_t, 3> other{ std::llround(b.x * 1.0e5f), std::llround(b.y * 1.0e5f), std::llround(b.z * 1.0e5f) };
+				return keys < other ? std::make_pair(keys, other) : std::make_pair(other, keys);
+			};
+
+			std::map<decltype(edgeKey(0, 0)), uint32_t> counts;
+			for (size_t index = 0; index + 2 < data.Indices.size(); index += 3)
+			{
+				for (int side = 0; side < 3; ++side)
+				{
+					const uint32_t from = data.Indices[index + static_cast<size_t>(side)];
+					const uint32_t to = data.Indices[index + static_cast<size_t>((side + 1) % 3)];
+					if (glm::length(data.Positions[from] - data.Positions[to]) < 1e-6f)
+					{
+						// A degenerate edge, from two vertices at one point. Not a surface edge.
+						continue;
+					}
+					counts[edgeKey(from, to)]++;
+				}
+			}
+
+			uint32_t boundary = 0;
+			uint32_t nonmanifold = 0;
+			for (const auto& [edge, count] : counts)
+			{
+				boundary += (count == 1u) ? 1u : 0u;
+				nonmanifold += (count > 2u) ? 1u : 0u;
+			}
+			CHECK_MESSAGE(boundary == 0u, (label + " has no boundary edge"));
+			CHECK_MESSAGE(nonmanifold == 0u, (label + " has no non-manifold edge"));
 		}
 	}
 
