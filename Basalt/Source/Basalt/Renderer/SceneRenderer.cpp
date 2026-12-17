@@ -1575,8 +1575,28 @@ namespace Basalt
 		}
 
 		// Points first, then spots (section 6.6.4), so a forward pass can walk
-		// the point range and the spot range without testing the type.
-		std::stable_partition(candidates.begin(), candidates.end(), [](const Candidate& candidate) { return !candidate.IsSpot; });
+		// the point range and the spot range without testing the type. The groups
+		// are rebuilt in order rather than partitioned in place: Candidate holds a
+		// 16-byte-aligned LightData, and std::stable_partition allocates its
+		// temporary buffer through aligned_storage, which MSVC refuses to give an
+		// extended alignment unless the whole build opts into it.
+		std::vector<Candidate> ordered;
+		ordered.reserve(candidates.size());
+		for (const Candidate& candidate : candidates)
+		{
+			if (!candidate.IsSpot)
+			{
+				ordered.push_back(std::move(candidate));
+			}
+		}
+		for (const Candidate& candidate : candidates)
+		{
+			if (candidate.IsSpot)
+			{
+				ordered.push_back(std::move(candidate));
+			}
+		}
+		candidates = std::move(ordered);
 
 		m_LightData.reserve(candidates.size());
 		for (const Candidate& candidate : candidates)
