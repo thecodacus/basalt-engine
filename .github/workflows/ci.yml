@@ -67,6 +67,16 @@ jobs:
       - name: CTest Unit
         run: ctest --test-dir build/ci-linux-gcc -L Unit --output-on-failure
 
+      - name: Vulkan environment
+        # Printed before the Gpu tests so a device problem names itself: the
+        # loader's own view of the ICDs and layers, and the libraries the test
+        # binary resolves. Never fails the step; the tests report the failure.
+        run: |
+          vulkaninfo --summary || true
+          ls -l /usr/share/vulkan/icd.d/ || true
+          ls -l "${VK_ADD_LAYER_PATH}" || true
+          ldd build/ci-linux-gcc/bin/BasaltTests | grep -i vulkan || true
+
       - name: CTest Gpu (lavapipe)
         run: ctest --test-dir build/ci-linux-gcc -L Gpu --output-on-failure
 

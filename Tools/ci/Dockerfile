@@ -83,6 +83,12 @@ ENV VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
 ENV VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
 ENV VK_ADD_LAYER_PATH=/opt/vulkansdk/x86_64/share/vulkan/explicit_layer.d
 
+# The Gpu tests need a Vulkan device and lavapipe is the one they get, so the
+# image proves the loader can see it: this is the enumeration the tests perform,
+# and an image whose ICD does not load fails here rather than in a dozen tests
+# with "No Vulkan physical device was found".
+RUN vulkaninfo --summary
+
 # The Mesa version is part of the golden-image binding. A Dockerfile LABEL
 # cannot run a command, so it goes to a file the jobs read instead of a label
 # that would carry the literal text of the command.
