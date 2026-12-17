@@ -15,11 +15,7 @@ regex below. Exits 0 otherwise.
 import re
 import sys
 
-# `(?<![A-Za-z])ImGui` keeps the engine's own Basalt::Layer::OnImGuiRender hook
-# out of the match: it is a no-op virtual in the core library, not an ImGui
-# symbol. An ImGui library name is always preceded by a digit, `@` or the start
-# of the identifier (`_ZN5ImGui...`, `?render@ImGui@@`, `ImGui::`).
-FORBIDDEN = re.compile(r"(?<![A-Za-z])ImGui|Editor[A-Z]|Importer|RpcServer|httplib|ImGuizmo|nfd_")
+FORBIDDEN = re.compile(r"ImGui|Editor[A-Z]|Importer|RpcServer|httplib|ImGuizmo|nfd_")
 
 
 def main() -> int:

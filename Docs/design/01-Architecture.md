@@ -97,7 +97,7 @@ Code tests these with `#ifdef`, never by value.
 
 Dist exists only for `BasaltRuntime` (the `dist` preset turns off the editor and tests).
 
-**CI stripping check:** the Dist runtime is linked with a linker map, written to `<build>/bin/BasaltRuntime.map` on all three OSes by the `dist` preset ([02-RepoAndBuild.md §2.2.6](02-RepoAndBuild.md)): `/MAP` on MSVC, `-Wl,-Map=<file>` with GNU ld/lld, `-Wl,-map,<file>` with ld64. `Tools/check_dist_symbols.py <mapfile>` fails if any line matches the case-sensitive regex `(?<![A-Za-z])ImGui|Editor[A-Z]|Importer|RpcServer|httplib|ImGuizmo|nfd_`. The lookbehind matters: the core library has a no-op `Basalt::Layer::OnImGuiRender` virtual (§3.1), and a bare `ImGui` would flag it on every platform whose linker keeps the symbol — ld64 under `-flto=thin` does. An ImGui library symbol is always preceded by a digit, `@` or the start of the identifier, so the lookbehind only excludes our own name. The check reads the map, not the stripped binary, because the stripped binary no longer contains the names.
+**CI stripping check:** the Dist runtime is linked with a linker map, written to `<build>/bin/BasaltRuntime.map` on all three OSes by the `dist` preset ([02-RepoAndBuild.md §2.2.6](02-RepoAndBuild.md)): `/MAP` on MSVC, `-Wl,-Map=<file>` with GNU ld/lld, `-Wl,-map,<file>` with ld64. `Tools/check_dist_symbols.py <mapfile>` fails if any line matches the case-sensitive regex `ImGui|Editor[A-Z]|Importer|RpcServer|httplib|ImGuizmo|nfd_`. The check reads the map, not the stripped binary, because the stripped binary no longer contains the names.
 
 ## 1.6 Process model and the main loop
 

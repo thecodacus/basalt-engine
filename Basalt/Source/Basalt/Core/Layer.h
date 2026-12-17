@@ -30,8 +30,13 @@ namespace Basalt
 		// Called every frame, bottom layer first.
 		virtual void OnUpdate(Timestep ts) {}
 
-		// Editor only (when an ImGuiLayer exists), bottom layer first.
+		// Editor only (when an ImGuiLayer exists), bottom layer first. The Dist
+		// runtime has neither ImGui nor an editor, so the hook does not exist
+		// there: the Dist symbol check reads the linker map (01 section 1.5),
+		// and a vtable slot named OnImGuiRender would match it.
+#if !BS_DIST
 		virtual void OnImGuiRender() {}
+#endif
 
 		// Called top (last overlay) first; propagation stops when
 		// event.Handled is true.

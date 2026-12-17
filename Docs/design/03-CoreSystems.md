@@ -405,10 +405,14 @@ The handler:
 | `virtual void OnAttach()` | after insertion into the stack |
 | `virtual void OnDetach()` | before removal; also during `Application` shutdown |
 | `virtual void OnUpdate(Timestep ts)` | every frame, bottom layer first |
-| `virtual void OnImGuiRender()` | editor only (when an `ImGuiLayer` exists), bottom layer first |
+| `virtual void OnImGuiRender()` | editor only (when an `ImGuiLayer` exists), bottom layer first; **does not exist when `BS_DIST`** |
 | `virtual void OnEvent(Event& event)` | top (last overlay) first; propagation stops when `event.Handled` is true |
 
 `const std::string& GetName() const` returns the debug name.
+
+`OnImGuiRender` is compiled out when `BS_DIST`: the Dist runtime contains no ImGui and no editor
+(01 §1.5), and the symbol check reads the linker map, where a vtable slot for that name would
+match the `ImGui` pattern. Overriding it is therefore an editor-only obligation.
 
 **`class LayerStack`** owns the layers as an ordered list of `Scope<Layer>`, bottom to top: the normal layers, then the overlays above them.
 
