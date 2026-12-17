@@ -24,10 +24,15 @@
 // engine compiles it as C with warnings off (02 section 2.3.2), but this
 // test includes it as C++, where clang diagnoses the casts while GCC does
 // not; scope the diagnostic to the include so both compilers stay quiet.
+// MSVC has no such pragma and reports an unknown one as C4068.
+#if defined(__clang__) || defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wold-style-cast"
+#endif
 #include <miniaudio.h>
+#if defined(__clang__) || defined(__GNUC__)
 #pragma GCC diagnostic pop
+#endif
 #include <nlohmann/json.hpp>
 #include <nvrhi/nvrhi.h>
 #include <sol/sol.hpp>

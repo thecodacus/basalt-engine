@@ -8,11 +8,17 @@
 #include "Basalt/FileSystem/FileSystem.h"
 
 // miniaudio.h is a C header whose inline helpers use C-style casts; the
-// diagnostic is scoped to the include, as in the link test of M0.6.
+// diagnostic is scoped to the include, as in the link test of M0.6. MSVC has no
+// such pragma and reports an unknown one as C4068, so the guard keeps it off
+// there, as in RuntimeApp.cpp.
+#if defined(__clang__) || defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wold-style-cast"
+#endif
 #include <miniaudio.h>
+#if defined(__clang__) || defined(__GNUC__)
 #pragma GCC diagnostic pop
+#endif
 
 #include <format>
 #include <vector>
