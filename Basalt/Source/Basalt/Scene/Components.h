@@ -33,8 +33,11 @@ namespace Basalt
 		UUID ID = UUID{};
 
 		// Set by Scene::CreateEntity before the first component is added; never serialized.
-		// Not reflected (05-ECS-Scene.md section 5.2.7).
-		int32_t CreationIndex = 0;
+		// Not reflected (05-ECS-Scene.md section 5.2.7). The same width as the
+		// scene's counter (section 5.2.1): a narrower field makes the aggregate
+		// initialisation in Scene::CreateEntity a narrowing conversion, which
+		// MSVC rejects and EnTT's emplace performs.
+		uint64_t CreationIndex = 0;
 	};
 
 	struct NameComponent
