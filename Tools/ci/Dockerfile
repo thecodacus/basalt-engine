@@ -11,6 +11,11 @@ ARG DEBIAN_FRONTEND=noninteractive
 
 # Toolchains, formatting tools, build tools, and the X11/Wayland development
 # packages GLFW needs (02-RepoAndBuild.md section 2.4.4).
+#
+# libclang-rt-18-dev is the compiler-rt of the clang this image builds the
+# sanitiser jobs with: without it the ci-linux-clang link fails with
+# "cannot find -lclang_rt.asan-x86_64", because clang-18 alone ships no
+# sanitiser runtimes.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential gcc-13 g++-13 clang-18 clang-format-18 clang-tidy-18 \
         lld-18 ninja-build python3 python3-pip git curl ca-certificates \
@@ -19,6 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libxext-dev libxkbcommon-dev libdbus-1-dev \
         libwayland-dev wayland-protocols extra-cmake-modules \
         libasound2-dev libpulse-dev \
+        libclang-rt-18-dev \
         mesa-vulkan-drivers vulkan-tools xvfb \
     && rm -rf /var/lib/apt/lists/*
 

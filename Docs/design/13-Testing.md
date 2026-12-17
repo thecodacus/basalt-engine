@@ -701,7 +701,7 @@ CI always passes `--test-report` explicitly, so it doesn't depend on the default
   |---|---|---|
   | `Format` | string | `"GoldenManifest"` |
   | `Version` | int | `1` |
-  | `CiImage` | string | the CI image the goldens are bound to, for example `"engine-ci:2026.12.2"` |
+  | `CiImage` | string | the CI image the goldens are bound to, for example `"engine-ci:2026.12.3"` |
   | `CapturedOn` | string | what actually produced the images: the `CiImage` tag when `Tools/update_goldens.sh` ran in the container, otherwise a description of the machine. It differs from `CiImage` only until the goldens are regenerated in the CI image |
   | `Renderer` | string | the Vulkan device name reported by lavapipe, for example `"llvmpipe (lavapipe)"` |
   | `Goldens` | array | one object per golden: `Name` (string, the golden name), `Width` and `Height` (int, 640 and 360), `Frame` (int, the captured frame, 60) |
@@ -857,7 +857,7 @@ Linux jobs run in `ghcr.io/<owner>/engine-ci:<tag>`.
 - **Tag:** `YYYY.MM.N`, read from `Tools/ci/IMAGE_VERSION`.
 
 The image is `ubuntu:24.04` plus:
-- **Packages:** `build-essential gcc-13 g++-13 clang-18 clang-format-18 clang-tidy-18 lld-18 ninja-build python3 python3-pip git curl xz-utils pkg-config`, plus the X11/Wayland development packages listed in [02-RepoAndBuild.md §2.4](02-RepoAndBuild.md).
+- **Packages:** `build-essential gcc-13 g++-13 clang-18 clang-format-18 clang-tidy-18 lld-18 ninja-build python3 python3-pip git curl xz-utils pkg-config`, `libclang-rt-18-dev` (the sanitiser runtimes: `clang-18` ships none, so the `ci-linux-clang` link fails without it), plus the X11/Wayland development packages listed in [02-RepoAndBuild.md §2.4](02-RepoAndBuild.md).
 - **Lavapipe:** `mesa-vulkan-drivers vulkan-tools`. The installed Mesa version is written to `/etc/engine-mesa-version`: a Dockerfile `LABEL` cannot run a command, so the label would carry the literal text of `dpkg-query`.
 - **CMake:** installed with `pip install --break-system-packages cmake==3.31.6`.
 - **Vulkan SDK:** the LunarG SDK at the version in `Tools/ci/versions.env` (`VULKAN_SDK_VERSION`, which must equal the version pinned in [02-RepoAndBuild.md §2.3](02-RepoAndBuild.md)), unpacked to `/opt/vulkansdk` with the tarball's version directory stripped, and `VULKAN_SDK` set to the platform-specific directory inside it (`/opt/vulkansdk/x86_64`, whose `bin` holds the tools and whose `share/vulkan/explicit_layer.d` holds the layer manifests).
