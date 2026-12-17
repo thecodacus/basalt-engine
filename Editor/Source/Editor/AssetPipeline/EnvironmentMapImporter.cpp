@@ -277,11 +277,13 @@ namespace Basalt::Editor
 				std::to_string(settings.FireflyClamp) + " and were scaled down");
 		}
 
-		// NOTE (M6.6): the blob is the EENV of 04-AssetSystem.md section 4.6.2,
-		// which the GPU stage of 06-Renderer.md section 6.7 writes from this image.
-		// `Renderer/IblGenerator.h` already performs steps 2 and 3 on it.
-		// Until then there is nothing to store, and the sizes the stage will run at
-		// are settings the `.meta` already carries.
+		// NOTE (M9): the blob this import is missing is the EENV of 04-AssetSystem.md
+		// section 4.6.2, and the whole of section 6.7.2's GPU stage that produces it is
+		// Asset/EnvironmentMapBlob.h's CookEnvironmentMapBlob -- it takes exactly the
+		// image decoded above plus the two sizes the `.meta` already carries. So the
+		// stage is one call, plus a ShaderLibrary, which is what the editor lacks until
+		// 01-Architecture.md section 1.6.1 steps 9 and 12 are implemented for it.
+		// Until then there is nothing to store.
 		ImportResult result;
 		result.Warnings = std::move(warnings);
 		return result;

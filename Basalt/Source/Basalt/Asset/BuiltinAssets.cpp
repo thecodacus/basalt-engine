@@ -217,11 +217,12 @@ namespace Basalt
 					AssetFlags::Builtin | AssetFlags::Error);
 			}
 
-			// The default environment map. NOTE (M6.6): the environment-map
-			// importer decodes Basalt/Resources/HDRIs/DefaultSky.hdr into the
-			// cube maps and SH9 and sets the sizes from its settings; until then
-			// the sizes are the 1K radiance and 256 prefiltered that the mip
-			// counts of section 4.2.2 describe.
+			// The default environment map. NOTE (M9): the cubes and SH9 of
+			// Basalt/Resources/HDRIs/DefaultSky.hdr come from
+			// EnvironmentMapBlob.h's CookEnvironmentMapBlob, which needs a
+			// ShaderLibrary; until the editor has one (01-Architecture.md section
+			// 1.6.1 steps 9 and 12) this carries the sizes section 4.2.2
+			// describes and nothing else.
 			{
 				Ref<EnvironmentMap> sky = CreateRef<EnvironmentMap>();
 				sky->SetSizes(1024, 256);

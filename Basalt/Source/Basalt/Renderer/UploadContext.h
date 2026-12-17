@@ -98,9 +98,13 @@ namespace Basalt
 	// NVRHI; GraphicsDevice creates and fills the GPU objects when it drains
 	// the queue (06 sections 6.2.1 and 6.2.11).
 	//
-	// NOTE (M6.6): AddEnvironmentMap and EnvironmentData arrive with the
-	// EnvironmentMap asset, which is what the equirect-to-cube pass of
-	// Renderer/IblGenerator.h produces.
+	// NOTE (no producer yet): AddEnvironmentMap and EnvironmentData would let a worker
+	// queue an environment map's GPU work (06-Renderer.md section 6.7.2). The work is
+	// Asset/EnvironmentMapBlob.h's CookEnvironmentMapBlob, which blocks and runs on the
+	// main thread, so today nothing has anything to queue it: the importer runs it
+	// directly (04-AssetSystem.md section 4.4 step 4) and the loader uploads an already
+	// cooked blob synchronously, the way Texture2D does. It arrives with the first
+	// caller that needs the queue.
 	class UploadContext
 	{
 	public:

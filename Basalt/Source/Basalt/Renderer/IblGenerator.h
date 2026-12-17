@@ -87,6 +87,12 @@ namespace Basalt
 		// this result: 144 bytes do not need a staging copy. The caller still owns
 		// the handle and may keep it on the GPU instead.
 		//
+		// The caller has to wait for the GPU before it maps. This nvrhi backend's
+		// mapBuffer waits for the command list that last wrote a buffer but records a
+		// TODO that it cannot insert the host-read barrier, so mapping straight after
+		// executeCommandList can read memory the dispatches have not made visible;
+		// section 6.7.2 step 6 says to wait, and waiting is what makes it true.
+		//
 		// `radianceCube` is the cube GenerateRadianceCube returned, or any cube of at
 		// least 64 texels per face. Fails with `ImportFailed` when the shaders do not
 		// resolve, when the cube is too small for the SH source and when a resource

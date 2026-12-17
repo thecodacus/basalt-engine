@@ -472,8 +472,8 @@ namespace Basalt
 		m_Impl->PartialSums = partialSums;
 
 		// The 9 coefficients. CPU readable, so mapping it is the readback of
-		// section 6.7.2 step 6 for this result: nvrhi waits for the caller's command
-		// list and inserts the host-read barrier itself, and 144 bytes are not worth
+		// section 6.7.2 step 6 for this result: the caller waits for the GPU first
+		// (see the header), and 144 bytes are not worth
 		// a staging copy.
 		nvrhi::BufferDesc resultDescription;
 		resultDescription.byteSize = static_cast<uint64_t>(ShCoefficientCount) * 4u * sizeof(float);

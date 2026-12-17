@@ -1357,6 +1357,8 @@ The **radiance cube** is both the skybox and the source of the prefilter and SH 
 
 Input: the sanitised, 2:1, firefly-clamped float RGB image from the CPU stage (04 §4.4.3).
 
+The whole of this section, steps 1 to 6, is `Basalt/Asset/EnvironmentMapBlob.h`, which takes that image and the two §6.7.1 sizes and returns the `EENV` blob; §4.4.3 of [04-AssetSystem.md](04-AssetSystem.md) says why it is an engine function rather than code inside the importer.
+
 1. Upload it as an `RGBA32_FLOAT` `Texture2D` (alpha = 1), no mips.
 2. **`EquirectToCubeCS`** → `RadianceCube` (RGBA32_FLOAT cube, R², `RadianceMipCount` mips, SRV), mip 0. Groups **8×8×1**, dispatch `(R/8, R/8, 6)`; `SV_DispatchThreadID.z` = face. Each texel takes 4 sub-samples at offsets `(±0.25, ±0.25)` texels:
 

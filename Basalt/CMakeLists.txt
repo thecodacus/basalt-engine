@@ -21,6 +21,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Asset/BuiltinAssets.cpp
 	Source/Basalt/Asset/BuiltinMeshes.cpp
 	Source/Basalt/Asset/AssetSerializer.cpp
+	Source/Basalt/Asset/EnvironmentMapBlob.cpp
 	Source/Basalt/Asset/RuntimeAssetManager.cpp
 	Source/Basalt/Audio/AudioProbe.cpp
 	Source/Basalt/Core/Application.cpp

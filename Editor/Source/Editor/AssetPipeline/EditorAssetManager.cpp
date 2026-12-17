@@ -82,11 +82,15 @@ namespace Basalt::Editor
 		}
 
 		// Step 2: the importers. One instance per asset type (section 4.4).
-		// NOTE (M6.6): the environment-map importer is not registered yet. Its CPU
-		// stage (section 4.4.3) is written and tested, but an import needs the `EENV`
-		// blob the GPU stage produces, and `AssetSerializer::Deserialize` answers
-		// UnsupportedFormat for a blob whose importer has not arrived; registering it
-		// now would fail every `.hdr` import. The scan does not miss it silently: an
+		// NOTE (M9): the environment-map importer is not registered yet. Both halves of
+		// its import exist and are tested -- the CPU stage of section 4.4.3 here, and the
+		// GPU stage in Basalt/Asset/EnvironmentMapBlob.h -- but the GPU stage needs a
+		// ShaderLibrary, and the editor has none: 01-Architecture.md section 1.6.1 steps
+		// 9 and 12, which mount `engine://` and run Renderer::Initialize, are not
+		// implemented for the editor yet, and the shader library reads
+		// `engine://Shaders/<file>_<entry>.spirv` through that mount. Registering the
+		// importer before then would fail every `.hdr` import, because an import that
+		// cannot produce a blob produces nothing. The scan does not miss it silently: an
 		// asset with no importer is skipped.
 		RegisterImporter(CreateScope<TextureImporter>());
 		RegisterImporter(CreateScope<GltfImporter>());

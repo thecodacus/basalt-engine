@@ -587,6 +587,10 @@ The decoded chain travels in the blob, so a texture asset owns its mip levels un
   - NaN and Inf values are replaced with 0 and logged as one Warn with the count. Texels whose luminance `dot(rgb, (0.2126, 0.7152, 0.0722))` exceeds `FireflyClamp` are scaled down to exactly that luminance.
 - `GpuStage`: uploads the float image as `RGBA32_FLOAT` and runs the processing steps of [06-Renderer.md §6.7](06-Renderer.md) at `RadianceSize`/`PrefilteredSize`. It reads back the radiance cube (all mips), the prefiltered cube (all mips) and the SH9 buffer, and produces the `EENV` blob (§4.6.2).
 
+**Where the GPU stage's code lives.** The steps themselves are `Renderer/IblGenerator.h` (§6.7.2 steps 2 to 5) plus `Renderer/CubeReadback.h` (step 6) plus the `EENV` codec (§4.6.2), and the sequence that joins them is `Basalt/Asset/EnvironmentMapBlob.h`, which takes the decoded image and the two sizes and returns the blob. It is an engine function rather than code inside the importer for the reason §6.7.2 gives for the generator: `BasaltEditorTests` has no Vulkan device (§13.2.3), so a stage that lived in the editor could not be tested at all, and here the GPU tests of §13.3.2 drive image, cubes, harmonics, blob and decode in one case.
+
+The importer's `GpuStage` is therefore one call to it, plus a `ShaderLibrary`. That is the piece the editor does not have yet: §1.6.1 of [01-Architecture.md](01-Architecture.md) steps 9 and 12 mount `engine://` and run `Renderer::Initialize`, neither is editor-only, and the shader library resolves `engine://Shaders/<file>_<entry>.spirv` through that mount. Until they exist the importer is not registered (§4.3.1 step 2), and an asset with no importer is skipped rather than silently failing.
+
 ### 4.4.4 glTF importer (`GltfImporter`, version 1)
 
 **Parsing:**

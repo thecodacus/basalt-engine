@@ -25,6 +25,7 @@
 
 #include "Basalt/Asset/AssetSerializer.h"
 #include "Basalt/Asset/EnvironmentMap.h"
+#include "Basalt/Asset/EnvironmentMapBlob.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Math/CubeMap.h"
@@ -32,6 +33,7 @@
 #include "Basalt/Math/SH.h"
 #include "Basalt/Renderer/BrdfLutGenerator.h"
 #include "Basalt/Renderer/CubeReadback.h"
+#include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Renderer/IblGenerator.h"
 #include "Basalt/Renderer/ShaderLibrary.h"
 #include "Common/GpuTestContext.h"
@@ -68,6 +70,14 @@ namespace
 	constexpr uint32_t FacePositiveY = 2;
 	constexpr uint32_t FaceNegativeY = 3;
 	constexpr uint32_t FaceNegativeZ = 5;
+	// What the GradientRadiance field below is worth looking straight up and
+	// straight down, which is what pins a readback to the sky rather than to zeroes.
+	constexpr float UpRadiance = 2.0f;
+	constexpr float DownRadiance = 0.0f;
+	// How far a decoded binary16 texel may sit from the field's value. binary16 holds
+	// 2.0 exactly and the field is sampled bilinearly at a face's centre, so this only
+	// covers the sub-sampling of section 6.7.2 step 2.
+	constexpr float FaceCentreTolerance = 0.05f;
 	// Where the centre of mass of a face's radiance may sit from the centre of the
 	// face and still count as "the centre": a quarter of the face, which is far
 	// more than the sub-sampling smears and far less than the distance to a
@@ -154,6 +164,68 @@ namespace
 		texel[2] = BrightRadiance;
 		texel[3] = 1.0f;
 		return texels;
+	}
+
+	// The bytes 04-AssetSystem.md section 4.6.2 gives a cube's block: for each mip
+	// from 0, the six faces in CubeFace order at that mip's size, 8 bytes a texel.
+	// Written out here rather than taken from the encoder, so a codec that changed
+	// its arithmetic changes this number and the check fails.
+	size_t CubeBlobBytes(uint32_t faceSize, uint32_t mipCount)
+	{
+		size_t total = 0;
+		for (uint32_t level = 0; level < mipCount; ++level)
+		{
+			const size_t side = static_cast<size_t>(faceSize >> level);
+			total += 6u * side * side * 8u;
+		}
+		return total;
+	}
+
+	// The green channel of the centre texel of one face of a ReadCubeRgba16 buffer.
+	// Every field here is grey, so the channel says what all of them say; +2 skips the
+	// red.
+	float FaceCentreRadiance(const std::vector<uint8_t>& readback, uint32_t faceSize, uint32_t face)
+	{
+		const size_t faceBytes = static_cast<size_t>(faceSize) * faceSize * 8u;
+		const size_t centre = (faceSize / 2u) * faceSize + faceSize / 2u;
+		uint16_t green = 0;
+		std::memcpy(&green, readback.data() + face * faceBytes + centre * 8u + 2u, sizeof(green));
+		return Basalt::Math::HalfToFloat(green);
+	}
+
+	// Whether every rgb channel of every texel of a ReadCubeRgba16 buffer lies in
+	// [floorValue, ceilingValue]. A prefilter forms a weighted average with
+	// non-negative weights, so it may not leave the range of what it averages.
+	bool CubeTexelsAreWithin(
+		const std::vector<uint8_t>& readback, uint32_t faceSize, uint32_t mipCount, float floorValue, float ceilingValue)
+	{
+		// Mip-major then face-major, which is the order section 4.6.2 stores them in,
+		// so the offset of a mip is the sum of the mips before it.
+		size_t offset = 0;
+		for (uint32_t level = 0; level < mipCount; ++level)
+		{
+			const uint32_t side = faceSize >> level;
+			const size_t mipBytes = 6u * static_cast<size_t>(side) * side * 8u;
+			if (offset + mipBytes > readback.size())
+			{
+				return false;
+			}
+			for (size_t byte = 0; byte < mipBytes; byte += 8u)
+			{
+				for (uint32_t channel = 0; channel < 3u; ++channel)
+				{
+					uint16_t half = 0;
+					std::memcpy(&half, readback.data() + offset + byte + channel * 2u, sizeof(half));
+					const float value = Basalt::Math::HalfToFloat(half);
+					if (value < floorValue || value > ceilingValue)
+					{
+						return false;
+					}
+				}
+			}
+			offset += mipBytes;
+		}
+		return offset == readback.size();
 	}
 
 	// What one face of the converted mip 0 holds. Its position is the centre of
@@ -973,6 +1045,10 @@ TEST_SUITE("Gpu")
 		// Section 6.7.2 step 6: the coefficients buffer is CPU readable, so its
 		// rgb is the SH9 of section 4.2.2 and its w is unused.
 		std::array<glm::vec3, 9> sh9{};
+		// Section 6.7.2 step 6 waits before mapping, and this backend's mapBuffer has a
+		// TODO where the host-read barrier belongs, so without the wait this can read
+		// memory the dispatches have not made visible.
+		graphicsDevice.WaitIdle();
 		const float* mapped = static_cast<const float*>(device->mapBuffer(coefficients, nvrhi::CpuAccessMode::Read));
 		REQUIRE_MESSAGE(mapped != nullptr, "the SH coefficients could not be mapped");
 		if (mapped == nullptr)
@@ -984,6 +1060,13 @@ TEST_SUITE("Gpu")
 			sh9[index] = glm::vec3(mapped[index * 4u], mapped[index * 4u + 1u], mapped[index * 4u + 2u]);
 		}
 		device->unmapBuffer(coefficients);
+
+		// "SH9 survives the blob" below compares the codec's copy against this one, so it
+		// is true of two zeroes as much as of two correct coefficients. This field's C_00
+		// is section 6.7.4's, which is what says the projection ran at all.
+		const float expectedC00 = Basalt::Math::ShY00 * 4.0f * std::numbers::pi_v<float>;
+		const bool projectionRan = std::abs(sh9[0].x - expectedC00) <= 1.0e-3f;
+		CHECK_MESSAGE(projectionRan, "the SH projection ran: C_00 is ", sh9[0].x, ", expected ", expectedC00);
 
 		const uint32_t radianceMips = Basalt::IblGenerator::RadianceMipCount(RadianceFaceSize);
 		const uint32_t prefilteredMips = Basalt::IblGenerator::PrefilteredMipCount(RadianceFaceSize);
@@ -998,21 +1081,8 @@ TEST_SUITE("Gpu")
 		// pak, and every call below passes it in.
 		constexpr Basalt::AssetHandle BlobHandle{ 0x000000000000e317ULL };
 
-		// The byte count section 4.6.2's table implies, arithmetic done here rather
-		// than taken from the encoder: a codec that wrote one byte per texel, or a
-		// header that grew a field, changes this number.
-		const auto cubeBytes = [](uint32_t faceSize, uint32_t mipCount) -> size_t
-		{
-			size_t total = 0;
-			for (uint32_t level = 0; level < mipCount; ++level)
-			{
-				const size_t side = static_cast<size_t>(faceSize >> level);
-				total += 6u * side * side * 8u;
-			}
-			return total;
-		};
 		const size_t expectedBytes =
-			16u + 16u + 9u * 12u + cubeBytes(RadianceFaceSize, radianceMips) + cubeBytes(RadianceFaceSize, prefilteredMips);
+			16u + 16u + 9u * 12u + CubeBlobBytes(RadianceFaceSize, radianceMips) + CubeBlobBytes(RadianceFaceSize, prefilteredMips);
 
 		const Basalt::Result<std::vector<uint8_t>> blob = Basalt::AssetSerializer::Serialize(*environment, &graphicsDevice);
 		REQUIRE_MESSAGE(blob.IsOk(), "the environment map could not be cooked: ", blob.IsError() ? blob.GetError().Message : std::string());
@@ -1059,20 +1129,12 @@ TEST_SUITE("Gpu")
 			// straight down at radiance 0. Reading those two texels is what ties the bytes
 			// to the sky: a readback that returned zeros, or the wrong face, or the wrong
 			// channel order, fails here.
-			const auto faceCentreGreen = [](const std::vector<uint8_t>& readback, size_t face)
-			{
-				const size_t faceBytes = static_cast<size_t>(RadianceFaceSize) * RadianceFaceSize * 8u;
-				const size_t centre = (RadianceFaceSize / 2u) * RadianceFaceSize + RadianceFaceSize / 2u;
-				uint16_t green = 0;
-				std::memcpy(&green, readback.data() + face * faceBytes + centre * 8u + 2u, sizeof(green));
-				return Basalt::Math::HalfToFloat(green);
-			};
 			if (firstReadback.IsOk())
 			{
-				const float upRadiance = faceCentreGreen(firstReadback.GetValue(), FacePositiveY);
-				const float downRadiance = faceCentreGreen(firstReadback.GetValue(), FaceNegativeY);
-				const bool upIsBright = std::abs(upRadiance - 2.0f) < 0.05f;
-				const bool downIsDark = std::abs(downRadiance) < 0.05f;
+				const float upRadiance = FaceCentreRadiance(firstReadback.GetValue(), RadianceFaceSize, FacePositiveY);
+				const float downRadiance = FaceCentreRadiance(firstReadback.GetValue(), RadianceFaceSize, FaceNegativeY);
+				const bool upIsBright = std::abs(upRadiance - UpRadiance) < FaceCentreTolerance;
+				const bool downIsDark = std::abs(downRadiance - DownRadiance) < FaceCentreTolerance;
 				CHECK_MESSAGE(upIsBright, "the readback returns the real radiance looking up, 2.0, got ", upRadiance);
 				CHECK_MESSAGE(downIsDark, "the readback returns the real radiance looking down, 0.0, got ", downRadiance);
 			}
@@ -1086,7 +1148,7 @@ TEST_SUITE("Gpu")
 		{
 			// The prefiltered blob block starts after the header, the counts, SH9
 			// and the whole radiance block.
-			const size_t prefilteredOffset = 16u + 16u + 9u * 12u + cubeBytes(RadianceFaceSize, radianceMips);
+			const size_t prefilteredOffset = 16u + 16u + 9u * 12u + CubeBlobBytes(RadianceFaceSize, radianceMips);
 			const std::vector<uint8_t> expected(prefilteredReadback.GetValue().begin(), prefilteredReadback.GetValue().end());
 			CHECK_MESSAGE(
 				encoded.size() >= prefilteredOffset + expected.size(), "the blob holds a prefiltered block at least as long as the cube");
@@ -1177,6 +1239,156 @@ TEST_SUITE("Gpu")
 				CHECK_MESSAGE(rejected.GetError().Code == Basalt::ErrorCode::CorruptAsset, corruption.Name,
 					" is refused as CorruptAsset, got ", Basalt::ErrorCodeToString(rejected.GetError().Code));
 			}
+		}
+
+		device->waitForIdle();
+	}
+
+	TEST_CASE("IBL: environment map cooks to a blob")
+	{
+		// Asset/EnvironmentMapBlob.h, which is 04-AssetSystem.md section 4.4.3's
+		// GpuStage: an equirectangular image in, an `EENV` blob out. The round trip
+		// above starts from cubes the test built itself; this starts from the image an
+		// HDRI import actually has, so the two together cover the whole import.
+		//
+		// The environment is the gradient again, because every prediction below is then
+		// analytic: the field is 1 + direction.y, so looking straight up is 2.0 and
+		// straight down is 0.0, its spherical harmonics are the two coefficients
+		// section 13.3.2's "IBL: constant environment" row already predicts, and its
+		// range is [0, 2], which a prefilter -- a convex combination of the values it
+		// averages -- may not leave.
+
+		Basalt::Testing::GpuTestContext context;
+		nvrhi::IDevice* device = context.GetDevice();
+		REQUIRE_MESSAGE(device != nullptr, "the GPU test context has no device");
+		Basalt::GraphicsDevice& graphicsDevice = context.GetGraphicsDevice();
+
+		const std::filesystem::path buildDirectory = std::filesystem::path(BS_TEST_ENGINE_SHADER_BLOB_DIR).parent_path();
+		Basalt::VirtualFileSystem fileSystem;
+		Basalt::Result<void> mountResult = fileSystem.MountDirectory("engine", buildDirectory, false);
+		REQUIRE_MESSAGE(mountResult.IsOk(), "could not mount the shader blobs: ", mountResult.GetError().Message);
+		Basalt::ShaderLibrary shaders(device, &fileSystem);
+
+		// The CPU stage hands over three floats per texel (section 4.4.3: ".hdr" decodes
+		// to float RGB, and an ".exr"'s alpha is dropped), while this file's field
+		// helper writes four.
+		const std::vector<float> rgba = MakeEquirectField(GradientRadiance);
+		std::vector<float> rgb;
+		rgb.reserve(rgba.size() / 4u * 3u);
+		for (size_t texel = 0; texel < rgba.size(); texel += 4u)
+		{
+			rgb.push_back(rgba[texel]);
+			rgb.push_back(rgba[texel + 1u]);
+			rgb.push_back(rgba[texel + 2u]);
+		}
+		const Basalt::RadianceImage image{ EquirectWidth, EquirectHeight, rgb };
+
+		const Basalt::Result<std::vector<uint8_t>> cooked =
+			Basalt::CookEnvironmentMapBlob(graphicsDevice, shaders, image, RadianceFaceSize, RadianceFaceSize);
+		REQUIRE_MESSAGE(
+			cooked.IsOk(), "the environment map could not be cooked: ", cooked.IsError() ? cooked.GetError().Message : std::string());
+		if (cooked.IsError())
+		{
+			return;
+		}
+
+		const uint32_t radianceMips = Basalt::IblGenerator::RadianceMipCount(RadianceFaceSize);
+		const uint32_t prefilteredMips = Basalt::IblGenerator::PrefilteredMipCount(RadianceFaceSize);
+		const size_t expectedBytes =
+			16u + 16u + 9u * 12u + CubeBlobBytes(RadianceFaceSize, radianceMips) + CubeBlobBytes(RadianceFaceSize, prefilteredMips);
+		const bool rightSize = cooked.GetValue().size() == expectedBytes;
+		CHECK_MESSAGE(
+			rightSize, "the cooked blob is section 4.6.2's size exactly: expected ", expectedBytes, " got ", cooked.GetValue().size());
+
+		// Section 6.7.4's predictions for 1 + y, the same numbers the
+		// "IBL: constant environment" row checks against.
+		const float constantCoefficient = Basalt::Math::ShY00 * 4.0f * std::numbers::pi_v<float>;
+		const float gradientCoefficient =
+			Basalt::Math::ShWindowedCoefficient((4.0f * std::numbers::pi_v<float> / 3.0f) * Basalt::Math::ShY1, 1u);
+		const float coefficientTolerance = 1.0e-3f;
+
+		constexpr Basalt::AssetHandle BlobHandle{ 0x000000000000e318ULL };
+		const Basalt::Result<Basalt::Ref<Basalt::Asset>> decodedResult =
+			Basalt::AssetSerializer::Deserialize(Basalt::AssetType::EnvironmentMap, BlobHandle, cooked.GetValue(), &graphicsDevice);
+		REQUIRE_MESSAGE(decodedResult.IsOk(),
+			"the cooked blob could not be decoded: ", decodedResult.IsError() ? decodedResult.GetError().Message : std::string());
+		if (decodedResult.IsError())
+		{
+			return;
+		}
+		const Basalt::Ref<Basalt::EnvironmentMap> decoded = std::static_pointer_cast<Basalt::EnvironmentMap>(decodedResult.GetValue());
+		CHECK_MESSAGE(decoded->GetRadianceSize() == RadianceFaceSize, "the cooked blob carries the radiance size it was cooked at");
+		CHECK_MESSAGE(decoded->GetPrefilteredSize() == RadianceFaceSize, "the cooked blob carries the prefiltered size it was cooked at");
+		CHECK_MESSAGE(decoded->GetRadianceMipCount() == radianceMips, "the radiance mip count is the one section 6.7.1 gives");
+		CHECK_MESSAGE(decoded->GetPrefilteredMipCount() == prefilteredMips, "the prefiltered mip count is the one section 6.7.1 gives");
+
+		const std::array<glm::vec3, 9> sh9 = decoded->GetSH9();
+		bool coefficientsAreGrey = true;
+		for (const glm::vec3& coefficient : sh9)
+		{
+			const bool grey = coefficient.x == coefficient.y && coefficient.y == coefficient.z;
+			coefficientsAreGrey = coefficientsAreGrey && grey;
+		}
+		CHECK_MESSAGE(coefficientsAreGrey, "a grey environment gives grey SH coefficients");
+		const float c00 = sh9[0].x;
+		const float c1m1 = sh9[Basalt::Math::ShCoefficientIndex(1u, 0u)].x;
+		const bool c00Matches = std::abs(c00 - constantCoefficient) <= coefficientTolerance;
+		const bool c1m1Matches = std::abs(c1m1 - gradientCoefficient) <= coefficientTolerance;
+		CHECK_MESSAGE(c00Matches, "C_00 is ", c00, ", expected ", constantCoefficient);
+		CHECK_MESSAGE(c1m1Matches, "C_(1,-1) is ", c1m1, ", expected ", gradientCoefficient);
+
+		// The cubes are where the sky actually is, so they are read back and checked
+		// against the field rather than against another readback.
+		const Basalt::Result<std::vector<uint8_t>> radianceBytes =
+			Basalt::ReadCubeRgba16(&graphicsDevice, decoded->GetRadianceCube(), radianceMips);
+		REQUIRE_MESSAGE(radianceBytes.IsOk(), "the cooked radiance cube could not be read back: ",
+			radianceBytes.IsError() ? radianceBytes.GetError().Message : std::string());
+		if (radianceBytes.IsOk())
+		{
+			const float upRadiance = FaceCentreRadiance(radianceBytes.GetValue(), RadianceFaceSize, FacePositiveY);
+			const float downRadiance = FaceCentreRadiance(radianceBytes.GetValue(), RadianceFaceSize, FaceNegativeY);
+			const bool upIsBright = std::abs(upRadiance - UpRadiance) < FaceCentreTolerance;
+			const bool downIsDark = std::abs(downRadiance - DownRadiance) < FaceCentreTolerance;
+			CHECK_MESSAGE(upIsBright, "the cooked radiance cube looks up at the sky's value, got ", upRadiance);
+			CHECK_MESSAGE(downIsDark, "the cooked radiance cube looks down at the sky's value, got ", downRadiance);
+		}
+
+		const Basalt::Result<std::vector<uint8_t>> prefilteredBytes =
+			Basalt::ReadCubeRgba16(&graphicsDevice, decoded->GetPrefilteredCube(), prefilteredMips);
+		REQUIRE_MESSAGE(prefilteredBytes.IsOk(), "the cooked prefiltered cube could not be read back: ",
+			prefilteredBytes.IsError() ? prefilteredBytes.GetError().Message : std::string());
+		if (prefilteredBytes.IsOk())
+		{
+			// Section 6.7.5 averages with non-negative weights, so every prefiltered
+			// texel is a convex combination of radiance values in [0, 2]. mip 0 is a
+			// copy at these sizes (section 6.7.2 step 5), so it is the field itself.
+			const bool withinRange = CubeTexelsAreWithin(prefilteredBytes.GetValue(), RadianceFaceSize, prefilteredMips, 0.0f, 2.0f);
+			CHECK_MESSAGE(withinRange, "every prefiltered texel stays inside the source field's range [0, 2]");
+		}
+
+		// The arguments that cannot produce a blob at all are refused before the GPU
+		// is touched, so a bad setting fails the import with a message rather than
+		// storing something the loader will reject later.
+		// A 4:1 image of the right size for its own dimensions, so what it fails on is
+		// the shape and not the buffer length.
+		const std::vector<float> wideRgb(static_cast<size_t>(EquirectWidth) * 2u * EquirectHeight * 3u, 0.5f);
+		const Basalt::RadianceImage tooWide{ EquirectWidth * 2u, EquirectHeight, wideRgb };
+		const Basalt::Result<std::vector<uint8_t>> notEquirectangular =
+			Basalt::CookEnvironmentMapBlob(graphicsDevice, shaders, tooWide, RadianceFaceSize, RadianceFaceSize);
+		CHECK_MESSAGE(notEquirectangular.IsError(), "an image that is not 2:1 cannot be cooked");
+		if (notEquirectangular.IsError())
+		{
+			CHECK_MESSAGE(notEquirectangular.GetError().Code == Basalt::ErrorCode::ImportFailed,
+				"a non-equirectangular image is refused as ImportFailed, got ",
+				Basalt::ErrorCodeToString(notEquirectangular.GetError().Code));
+		}
+		const Basalt::Result<std::vector<uint8_t>> noChain =
+			Basalt::CookEnvironmentMapBlob(graphicsDevice, shaders, image, 12u, RadianceFaceSize);
+		CHECK_MESSAGE(noChain.IsError(), "a radiance size with no mip chain cannot be cooked");
+		if (noChain.IsError())
+		{
+			CHECK_MESSAGE(noChain.GetError().Code == Basalt::ErrorCode::InvalidArgument, "such a size is refused as InvalidArgument, got ",
+				Basalt::ErrorCodeToString(noChain.GetError().Code));
 		}
 
 		device->waitForIdle();
