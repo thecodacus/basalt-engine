@@ -905,6 +905,8 @@ The container is `ghcr.io/<repository owner>/engine-ci:<tag>` (§13.8.1). The `e
 
 **Artifacts:** when a job fails, it uploads `build/<preset>/test-results/` (JUnit files, logs, kept temp directories, golden actual/diff images) as `test-output-<job>`, kept 14 days.
 
+**Failure reports:** every job that runs tests also runs `Tools/ci/show_test_failures.py build/<preset>/test-results` as a failure-only step, before the upload. CTest's `--output-on-failure` shows nothing for a failing test here, because `doctest_discover_tests` runs each test with `--reporters=junit --out=<xml>`: the report — the assertion, its values and any captured message — goes to that XML and never to the console, so a red test is a name and nothing else. The script prints every report holding a `<failure` or `<error` element. It always exits 0: it reports, it does not judge, and a directory with no reports is not an error.
+
 **Vulkan SDK install scripts** (`Tools/ci/install_vulkan_sdk.sh` and `.ps1`):
 1. read `VULKAN_SDK_VERSION` from `Tools/ci/versions.env`;
 2. download the platform's LunarG SDK from `https://sdk.lunarg.com/sdk/download/<version>/<platform>/<file>`;

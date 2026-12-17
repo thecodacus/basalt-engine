@@ -104,6 +104,14 @@ jobs:
       - name: CTest Slow
         run: ctest --test-dir build/ci-linux-gcc -L Slow --output-on-failure
 
+      - name: Show failing test reports
+        # doctest writes its report to the JUnit XML (doctest_discover_tests
+        # passes --reporters=junit --out=...), so ctest --output-on-failure has
+        # nothing to print and a red test says nothing about why. The reports
+        # are read back here; they carry the assertion and its message.
+        if: failure()
+        run: python3 Tools/ci/show_test_failures.py build/ci-linux-gcc/test-results
+
       - name: Upload test output
         if: failure()
         uses: actions/upload-artifact@v4
@@ -152,6 +160,14 @@ jobs:
           build/ci-linux-clang/bin/BasaltEditor --headless \
             --project Tests/Projects/FeatureTest/FeatureTest.bsproj --run-tests
 
+      - name: Show failing test reports
+        # doctest writes its report to the JUnit XML (doctest_discover_tests
+        # passes --reporters=junit --out=...), so ctest --output-on-failure has
+        # nothing to print and a red test says nothing about why. The reports
+        # are read back here; they carry the assertion and its message.
+        if: failure()
+        run: python3 Tools/ci/show_test_failures.py build/ci-linux-clang/test-results
+
       - name: Upload test output
         if: failure()
         uses: actions/upload-artifact@v4
@@ -188,6 +204,14 @@ jobs:
           git diff --name-only --diff-filter=ACMRT "${{ github.event.pull_request.base.sha }}" HEAD \
             | grep -E '^(Basalt|Editor|Runtime|Tools/basaltctl)/.*\.cpp$' \
             | xargs --no-run-if-empty clang-tidy-18 -p build/ci-linux-clang --warnings-as-errors='*'
+
+      - name: Show failing test reports
+        # doctest writes its report to the JUnit XML (doctest_discover_tests
+        # passes --reporters=junit --out=...), so ctest --output-on-failure has
+        # nothing to print and a red test says nothing about why. The reports
+        # are read back here; they carry the assertion and its message.
+        if: failure()
+        run: python3 Tools/ci/show_test_failures.py build/ci-linux-clang/test-results
 
       - name: Upload test output
         if: failure()
@@ -239,6 +263,14 @@ jobs:
           cmake --preset dist
           cmake --build --preset dist --target BasaltRuntime
           python Tools/check_dist_symbols.py build/dist/bin/BasaltRuntime.map
+
+      - name: Show failing test reports
+        # doctest writes its report to the JUnit XML (doctest_discover_tests
+        # passes --reporters=junit --out=...), so ctest --output-on-failure has
+        # nothing to print and a red test says nothing about why. The reports
+        # are read back here; they carry the assertion and its message.
+        if: failure()
+        run: python Tools/ci/show_test_failures.py build/ci-windows/test-results
 
       - name: Upload test output
         if: failure()
@@ -296,6 +328,14 @@ jobs:
           cmake --preset dist
           cmake --build --preset dist --target BasaltRuntime
           python3 Tools/check_dist_symbols.py build/dist/bin/BasaltRuntime.map
+
+      - name: Show failing test reports
+        # doctest writes its report to the JUnit XML (doctest_discover_tests
+        # passes --reporters=junit --out=...), so ctest --output-on-failure has
+        # nothing to print and a red test says nothing about why. The reports
+        # are read back here; they carry the assertion and its message.
+        if: failure()
+        run: python3 Tools/ci/show_test_failures.py build/ci-macos/test-results
 
       - name: Upload test output
         if: failure()
