@@ -6,6 +6,7 @@
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Renderer/SceneRenderer.h"
 #include "Common/EngineTestArgs.h"
+#include "Common/TestUtils.h"
 
 #include <doctest.h>
 #include <stb_image.h>
@@ -20,6 +21,8 @@
 
 namespace Basalt::Testing
 {
+	using TestUtils::DecodeHalfFloat;
+
 	Image ReadImageFile(const std::filesystem::path& path)
 	{
 		int width = 0;
@@ -171,48 +174,6 @@ namespace Basalt::Testing
 		}
 		device->unmapStagingTexture(staging);
 		return image;
-	}
-
-	// A staging texture holds the format's own representation, so an
-	// RGBA16_FLOAT readback is four IEEE 754 half floats per texel. This decodes
-	// one, including subnormals and the infinities.
-	float DecodeHalfFloat(uint16_t half)
-	{
-		const uint32_t sign = static_cast<uint32_t>(half & 0x8000u) << 16;
-		const uint32_t exponent = (half >> 10) & 0x1Fu;
-		const uint32_t mantissa = half & 0x3FFu;
-		uint32_t bits = 0;
-		if (exponent == 0u)
-		{
-			if (mantissa == 0u)
-			{
-				bits = sign;
-			}
-			else
-			{
-				// A subnormal half: shift the mantissa until its implicit one is
-				// set, and take the lost shifts out of the exponent.
-				uint32_t shifted = mantissa;
-				uint32_t shift = 1u;
-				while ((shifted & 0x400u) == 0u)
-				{
-					shifted <<= 1;
-					shift += 1;
-				}
-				shifted &= 0x3FFu;
-				const uint32_t biased = 127u - 15u + 1u - shift;
-				bits = sign | (biased << 23) | (shifted << 13);
-			}
-		}
-		else if (exponent == 31u)
-		{
-			bits = sign | 0x7F800000u | (mantissa << 13);
-		}
-		else
-		{
-			bits = sign | ((exponent + 127u - 15u) << 23) | (mantissa << 13);
-		}
-		return std::bit_cast<float>(bits);
 	}
 
 	// The sRGB OETF, the inverse of the decode the hardware does for an sRGB

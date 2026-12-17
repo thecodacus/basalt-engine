@@ -27,9 +27,11 @@
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Math/CubeMap.h"
 #include "Basalt/Math/SH.h"
+#include "Basalt/Renderer/BrdfLutGenerator.h"
 #include "Basalt/Renderer/IblGenerator.h"
 #include "Basalt/Renderer/ShaderLibrary.h"
 #include "Common/GpuTestContext.h"
+#include "Common/TestUtils.h"
 
 #include <doctest.h>
 
@@ -711,6 +713,186 @@ TEST_SUITE("Gpu")
 				}
 			}
 		}
+
+		device->waitForIdle();
+	}
+
+	TEST_CASE("IBL: BRDF LUT")
+	{
+		Basalt::Testing::GpuTestContext context;
+		nvrhi::IDevice* device = context.GetDevice();
+		REQUIRE_MESSAGE(device != nullptr, "the GPU test context has no device");
+
+		const std::filesystem::path buildDirectory = std::filesystem::path(BS_TEST_ENGINE_SHADER_BLOB_DIR).parent_path();
+		Basalt::VirtualFileSystem fileSystem;
+		Basalt::Result<void> mountResult = fileSystem.MountDirectory("engine", buildDirectory, false);
+		REQUIRE_MESSAGE(mountResult.IsOk(), "could not mount the shader blobs: ", mountResult.GetError().Message);
+		Basalt::ShaderLibrary shaders(device, &fileSystem);
+		Basalt::BrdfLutGenerator generator(device, &shaders);
+
+		nvrhi::CommandListHandle list = device->createCommandList();
+		REQUIRE_MESSAGE(list != nullptr, "could not create the command list");
+		list->open();
+		const Basalt::Result<nvrhi::TextureHandle> table = generator.Generate(*list);
+		list->close();
+		REQUIRE_MESSAGE(table.IsOk(), "the BRDF LUT could not be generated: ", table.GetError().Message);
+		device->executeCommandList(list);
+
+		// The table stores half floats and the shader integrates with 1024 samples,
+		// so the two numbers below are not the same kind of error: HalfTolerance is
+		// the table's own quantisation and LutTolerance the sampling difference
+		// between 1024 samples in float and 65,536 in double. Both are measured
+		// rather than guessed, and the test prints the second one.
+		const float HalfTolerance = 1.0e-3f;
+		const float LutTolerance = 1.0e-2f;
+
+		// Section 6.7.6: 256 x 256 RGBA16_FLOAT. A copy may not change format, so
+		// the readback is the table's own and the test decodes the halves.
+		const uint32_t size = Basalt::BrdfLutGenerator::Size;
+		std::vector<float> texels(static_cast<size_t>(size) * size * 2u, 0.0f);
+		{
+			nvrhi::TextureDesc stagingDescription;
+			stagingDescription.setDebugName("IblTests/BrdfLutReadback");
+			stagingDescription.setWidth(size);
+			stagingDescription.setHeight(size);
+			stagingDescription.setFormat(nvrhi::Format::RGBA16_FLOAT);
+			nvrhi::StagingTextureHandle staging = device->createStagingTexture(stagingDescription, nvrhi::CpuAccessMode::Read);
+			REQUIRE_MESSAGE(staging != nullptr, "could not create the readback staging texture");
+
+			nvrhi::CommandListHandle readback = device->createCommandList();
+			REQUIRE_MESSAGE(readback != nullptr, "could not create the readback command list");
+			readback->open();
+			readback->beginTrackingTextureState(
+				table.GetValue().Get(), nvrhi::TextureSubresourceSet(0, 1, 0, 1), nvrhi::ResourceStates::ShaderResource);
+			readback->copyTexture(staging, nvrhi::TextureSlice(), table.GetValue().Get(), nvrhi::TextureSlice());
+			readback->close();
+			device->executeCommandList(readback);
+			device->waitForIdle();
+
+			size_t rowPitch = 0;
+			const void* mapped = device->mapStagingTexture(staging, nvrhi::TextureSlice(), nvrhi::CpuAccessMode::Read, &rowPitch);
+			REQUIRE_MESSAGE(mapped != nullptr, "the readback staging texture could not be mapped");
+			const uint16_t* source = static_cast<const uint16_t*>(mapped);
+			for (uint32_t row = 0; row < size; ++row)
+			{
+				for (uint32_t column = 0; column < size; ++column)
+				{
+					const uint16_t* sourceTexel = source + (row * rowPitch / 2u) + static_cast<size_t>(column) * 4u;
+					float* destination = &texels[(static_cast<size_t>(row) * size + column) * 2u];
+					destination[0] = Basalt::Testing::TestUtils::DecodeHalfFloat(sourceTexel[0]);
+					destination[1] = Basalt::Testing::TestUtils::DecodeHalfFloat(sourceTexel[1]);
+				}
+			}
+			device->unmapStagingTexture(staging);
+		}
+
+		// Section 6.7.6's Test: a CPU reference in double precision with 65,536
+		// samples. It is the same estimator as the shader's -- the same Hammersley,
+		// the same GGX sample, the same skipped samples -- so a difference is either
+		// the shader's float arithmetic and its 1024 samples, or a formula the two
+		// disagree on. The second is what the test is for; the first is the noise
+		// floor the tolerance below is set from.
+		const auto reference = [](double NoV, double roughness, uint32_t sampleCount)
+		{
+			const double alpha = roughness * roughness;
+			const double viewX = std::sqrt(std::max(0.0, 1.0 - NoV * NoV));
+			const double viewZ = NoV;
+			double a = 0.0;
+			double b = 0.0;
+			for (uint32_t sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex)
+			{
+				const double u = static_cast<double>(sampleIndex) / static_cast<double>(sampleCount);
+				uint32_t bits = sampleIndex;
+				uint32_t reversed = 0;
+				for (uint32_t bit = 0; bit < 32u; ++bit)
+				{
+					reversed |= ((bits >> bit) & 1u) << (31u - bit);
+				}
+				const double v = static_cast<double>(reversed) * 2.3283064365386963e-10; // 1 / 2^32
+
+				const double phi = 6.2831853071795864769 * u;
+				const double cosTheta = std::sqrt((1.0 - v) / (1.0 + (alpha * alpha - 1.0) * v));
+				const double sinTheta = std::sqrt(std::max(0.0, 1.0 - cosTheta * cosTheta));
+				const double hX = sinTheta * std::cos(phi);
+				const double hY = sinTheta * std::sin(phi);
+				const double hZ = cosTheta;
+				(void)hY;
+
+				const double dotVH = viewX * hX + viewZ * hZ;
+				const double NoL = std::min(1.0, std::max(0.0, 2.0 * dotVH * hZ - viewZ));
+				if (NoL <= 0.0)
+				{
+					continue;
+				}
+				const double NoH = std::min(1.0, std::max(0.0, hZ));
+				const double VoH = std::min(1.0, std::max(0.0, dotVH));
+				const double alphaSq = alpha * alpha;
+				const double geometryTerm =
+					NoL * std::sqrt(NoV * NoV * (1.0 - alphaSq) + alphaSq) + NoV * std::sqrt(NoL * NoL * (1.0 - alphaSq) + alphaSq);
+				const double visibility = 0.5 / std::max(geometryTerm, 1e-6);
+				const double geometry = visibility * 4.0 * NoL * VoH / std::max(NoH, 1e-6);
+				const double fresnel = std::pow(1.0 - VoH, 5.0);
+				a += (1.0 - fresnel) * geometry;
+				b += fresnel * geometry;
+			}
+			return std::pair<double, double>(a / sampleCount, b / sampleCount);
+		};
+
+		// The one texel whose answer needs no integral at all. At NoV = 1 with no
+		// roughness the view is the normal, every sample reflects onto itself and the
+		// Smith term of a direction meeting itself is exactly 1, so the scale is 1 and
+		// the bias 0. The grazing corner has no such texel: the first column's centre
+		// is at NoV = 1/512, not 0, so a handful of samples survive above the horizon
+		// and the integral there is not zero.
+		{
+			// x is NoV and y is the roughness, so this is the last column of the
+			// table's bottom row.
+			const float* measured = &texels[static_cast<size_t>(size - 1u) * 2u];
+			CHECK_MESSAGE(std::abs(measured[0] - 1.0f) <= HalfTolerance, "the BRDF LUT at NoV 1, roughness 0 has scale ", measured[0],
+				", expected 1 exactly");
+			CHECK_MESSAGE(std::abs(measured[1]) <= HalfTolerance, "the BRDF LUT at NoV 1, roughness 0 has bias ", measured[1],
+				", expected 0 exactly");
+			// Both halves are the same geometry integral weighted by (1 - F) and F, so
+			// their sum is the mean geometry term and does not depend on the material.
+			CHECK_MESSAGE(measured[0] + measured[1] > 0.999f, "the BRDF LUT at NoV 1, roughness 0 sums to ", measured[0] + measured[1],
+				", expected 1");
+		}
+
+		// Section 13.3.2's row: 16 fixed (NoV, roughness) points against the
+		// reference. They are the centres of a 4 x 4 subdivision of the table, which
+		// is the grid that covers both axes evenly without sitting on an edge, where
+		// half the samples fall below the horizon and 1024 of them cannot resolve the
+		// integral to the tolerance at all.
+		float worstDifference = 0.0f;
+		for (uint32_t row = 0; row < 4u; ++row)
+		{
+			for (uint32_t column = 0; column < 4u; ++column)
+			{
+				const uint32_t x = (column * 2u + 1u) * (size / 8u);
+				const uint32_t y = (row * 2u + 1u) * (size / 8u);
+				const double NoV = (static_cast<double>(x) + 0.5) / size;
+				const double roughness = (static_cast<double>(y) + 0.5) / size;
+				const std::pair<double, double> expected = reference(NoV, roughness, 65536u);
+				const float* measured = &texels[(static_cast<size_t>(y) * size + x) * 2u];
+				const float differenceA = std::abs(measured[0] - static_cast<float>(expected.first));
+				const float differenceB = std::abs(measured[1] - static_cast<float>(expected.second));
+				worstDifference = std::max(worstDifference, std::max(differenceA, differenceB));
+				CHECK_MESSAGE(differenceA <= LutTolerance, "the BRDF LUT at NoV ", NoV, ", roughness ", roughness, " has scale ",
+					measured[0], ", the reference says ", expected.first);
+				CHECK_MESSAGE(differenceB <= LutTolerance, "the BRDF LUT at NoV ", NoV, ", roughness ", roughness, " has bias ",
+					measured[1], ", the reference says ", expected.second);
+				// The table is a pair of averages of a quantity in [0, 1], so a value
+				// outside it means a weight or a sample that the reference does not
+				// have -- whatever the two of them agree on.
+				CHECK_MESSAGE(measured[0] >= 0.0f, "the BRDF LUT at NoV ", NoV, ", roughness ", roughness, " has scale ", measured[0],
+					", which is not a weighted average");
+				CHECK_MESSAGE(measured[0] <= 1.0f, "the BRDF LUT at NoV ", NoV, ", roughness ", roughness, " has scale ", measured[0],
+					", which is not a weighted average");
+			}
+		}
+		// The measured sampling difference, printed with the run's output so it can be
+		// checked against the tolerance rather than trusted.
+		std::printf("IBL: BRDF LUT worst difference from the 65536-sample reference: %.6f\n", worstDifference);
 
 		device->waitForIdle();
 	}

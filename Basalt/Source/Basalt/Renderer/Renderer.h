@@ -75,9 +75,8 @@ namespace Basalt
 		// Section 6.1.7 step 2, in order: the sampler cache, the shader library,
 		// the pipeline cache and the built-in GPU textures.
 		//
-		// NOTE (M6.5): the BRDF/DFG LUT of step 5 is generated with the IBL
-		// passes. NOTE (M5.5): the ErrorMaterial pipeline of step 6 is created
-		// by the first pass that draws with the error material.
+		// NOTE (M5.5): the ErrorMaterial pipeline of step 6 is created by the
+		// first pass that draws with the error material.
 		//
 		// Fails when a core shader blob is missing: section 6.16 makes that
 		// fatal, so there is no point rendering a frame.
@@ -101,6 +100,13 @@ namespace Basalt
 
 		// Non-owning, and all null when there is no device.
 		[[nodiscard]] static const DummyResources& GetDummyResources();
+
+		// The BRDF / DFG lookup table of section 6.7.6, generated once in
+		// Initialize: Size x Size RGBA16_FLOAT, `.rg` used, a permanent shader
+		// resource. Null before Initialize and after Shutdown; section 6.3.6's
+		// substitute (GetDummyResources().BrdfLut) is what a frame binds until it
+		// exists, which is never in a running engine.
+		[[nodiscard]] static nvrhi::TextureHandle GetBrdfLut();
 
 		// The four set-0 samplers s0..s3 of section 6.3.6, in register order:
 		// LinearClamp, LinearWrap, PointClamp and ShadowCompare. Null before

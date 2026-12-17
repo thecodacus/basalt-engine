@@ -293,6 +293,22 @@ namespace
 	// declares -- but the two cannot share a layout, because a descriptor binding
 	// has exactly one type in a set layout and a pipeline has to declare the type
 	// its own stage declares (VUID-VkComputePipelineCreateInfo-layout-07990).
+	// The layout of IBL/BrdfLut.hlsl's BrdfLutCS (06-Renderer.md section 6.7.6),
+	// the one IBL entry that neither samples an image nor writes a buffer: a
+	// constant buffer and a texture UAV, and nothing else. CreateIblComputeLayout
+	// would serve it too -- a pipeline layout may declare more than its stage uses
+	// -- but declaring a sampled image and a sampler this entry does not have is
+	// how a reader comes to believe it does.
+	nvrhi::BindingLayoutHandle CreateBrdfLutLayout(nvrhi::IDevice* device)
+	{
+		nvrhi::BindingLayoutDesc desc;
+		desc.setVisibility(nvrhi::ShaderType::Compute);
+		desc.setRegisterSpaceAndDescriptorSet(0);
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::ConstantBuffer)); // b0 IblConstantsBuffer
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Texture_UAV));    // u0 BrdfLut
+		return device->createBindingLayout(desc);
+	}
+
 	nvrhi::BindingLayoutHandle CreateShProjectLayout(nvrhi::IDevice* device)
 	{
 		nvrhi::BindingLayoutDesc desc;
@@ -366,6 +382,7 @@ namespace
 		nvrhi::BindingLayoutHandle computeLayout = CreateStubComputeLayout(device);
 		nvrhi::BindingLayoutHandle iblComputeLayout = CreateIblComputeLayout(device);
 		nvrhi::BindingLayoutHandle shProjectLayout = CreateShProjectLayout(device);
+		nvrhi::BindingLayoutHandle brdfLutLayout = CreateBrdfLutLayout(device);
 		nvrhi::InputLayoutHandle meshInputLayout = CreateMeshInputLayout(device);
 
 		// The shared fullscreen vertex shader, paired with every post-processing
@@ -393,13 +410,17 @@ namespace
 				{
 					nvrhi::ComputePipelineDesc desc;
 					desc.CS = shader;
-					// What decides is what the entry declares, not the folder: three of
-					// the six IBL entries write an image (EquirectToCubeCS,
-					// CubeDownsampleCS and PrefilterSpecularCS), one -- section 6.7.4's
-					// ShProjectCS -- samples an image into a structured buffer, and the
-					// other two (ShReduceCS and BrdfLutCS) write structured buffers like
-					// every other pass in the config.
-					if (entry.File == "IBL/EquirectToCube.hlsl" || entry.File == "IBL/CubeDownsample.hlsl" ||
+					// What decides is what the entry declares, not the folder. Of the
+					// six IBL entries, four write an image through a typed UAV (three
+					// through a Texture2DArray and BrdfLutCS through a Texture2D), one --
+					// section 6.7.4's ShProjectCS -- samples an image into a structured
+					// buffer, and one (ShReduceCS) reads a structured buffer and writes
+					// a structured buffer like every other pass in the config.
+					if (entry.File == "IBL/BrdfLut.hlsl")
+					{
+						desc.bindingLayouts.push_back(brdfLutLayout);
+					}
+					else if (entry.File == "IBL/EquirectToCube.hlsl" || entry.File == "IBL/CubeDownsample.hlsl" ||
 						entry.File == "IBL/PrefilterSpecular.hlsl")
 					{
 						desc.bindingLayouts.push_back(iblComputeLayout);

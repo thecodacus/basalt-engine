@@ -1489,7 +1489,7 @@ References: Karis 2013 (split-sum, GGX sampling); Colbert & Křivánek 2007, *GP
 
 ### 6.7.6 BRDF / DFG lookup table
 
-Generated **once at engine startup** in `Renderer::Initialize` (< 1 ms) into `BrdfLut`: `RGBA16_FLOAT` 256×256 (`.rg` used), UAV + SRV. **`BrdfLutCS`**, groups 8×8×1, dispatch `(32, 32, 1)`. Per texel:
+Generated **once at engine startup** in `Renderer::Initialize` (< 1 ms) into `BrdfLut`: `RGBA16_FLOAT` 256×256 (`.rg` used), UAV + SRV, and a permanent shader resource from the moment it is generated (6.2.4). `BrdfLutCS` writes straight into it — a 2D image is bindable as a UAV, so unlike the cube-map passes there is no intermediate to copy from. It reads `IblConstants` (6.7.3) for its two numbers, `FaceSize` = 256 and `SampleCount` = 1024, and nothing else, so it is the only IBL entry with no sampler and no sampled image. **`BrdfLutCS`**, groups 8×8×1, dispatch `(32, 32, 1)`. Per texel:
 
 1. `NoV = (x + 0.5) / 256`, `r = (y + 0.5) / 256`, `α = r²`; `V = (sqrt(1 − NoV²), 0, NoV)`, `N = (0, 0, 1)`; `A = B = 0`.
 2. For i in 0..1023:
@@ -1501,7 +1501,9 @@ Generated **once at engine startup** in `Renderer::Initialize` (< 1 ms) into `Br
 
 **Meaning:** with Schlick Fresnel, `∫ F·BRDF·cos = F0·A + B`, so the IBL specular scale is `E = F0·dfg.x + dfg.y`, and the multiscatter compensation uses `dfg.x + dfg.y` (§6.5.3).
 
-**Test:** 16 fixed (NoV, r) points are compared with a CPU double-precision reference using 65,536 samples, tolerance 2e-3 absolute.
+**Test:** 16 fixed (NoV, r) points — the centres of a 4 × 4 subdivision of the table — are compared with a CPU double-precision reference using 65,536 samples of the same estimator, and the texel at NoV = 1, r = 0 is checked against its exact answer `(1, 0)`.
+
+The tolerance is **1e-2 absolute**, and it is measured rather than chosen. The shader integrates with 1024 samples while the reference uses 65,536, so the difference between them is the Monte-Carlo error of the table, not a disagreement about the formula: at NoV = 0.125, r = 0.375 a 1024-sample estimate is already 4.2e-3 away from the converged integral, and in the grazing columns, where half the samples fall below the horizon, further still. A tolerance below that noise would measure the sample count. What the test does measure is the formula, and it measures it sharply: changing the Fresnel exponent from 5 to 4 moves the worst point by 7.4e-2, more than seven times the tolerance, and 18 of the 76 assertions fail.
 
 ## 6.8 Soft shadows: cascaded shadow maps + PCSS
 

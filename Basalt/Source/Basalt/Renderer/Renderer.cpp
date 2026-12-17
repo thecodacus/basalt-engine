@@ -5,6 +5,7 @@
 #include "Basalt/Asset/Texture2D.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
+#include "Basalt/Renderer/BrdfLutGenerator.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Renderer/ShaderLibrary.h"
 #include "Basalt/Renderer/TextureGpu.h"
@@ -37,6 +38,10 @@ namespace Basalt
 		// The section 6.3.6 substitutes, refcounted so Shutdown cannot free one
 		// while a SceneRenderer still holds a set that binds it.
 		DummyResources Dummies;
+		// The section 6.7.6 BRDF / DFG lookup table. Owned here and never
+		// registered with an asset manager: it is derived from nothing, so it is
+		// regenerated on every startup rather than stored.
+		nvrhi::TextureHandle BrdfLut;
 		// s0..s3 of set 0 (06 section 6.3.6).
 		std::array<nvrhi::SamplerHandle, 4> ShadowSamplers;
 
@@ -321,7 +326,10 @@ namespace Basalt
 			Dummies.SpotShadowAtlas = MakeDummyTexture(device, "SpotShadowAtlas", nvrhi::Format::R32_FLOAT, false);
 			Dummies.PointShadowCubes = MakeDummyTexture(device, "PointShadowCubes", nvrhi::Format::R32_FLOAT, true);
 			Dummies.SkyPrefiltered = MakeDummyTexture(device, "SkyPrefiltered", nvrhi::Format::RGBA16_FLOAT, true);
-			Dummies.BrdfLut = MakeDummyTexture(device, "BrdfLut", nvrhi::Format::RG16_FLOAT, false);
+			// RGBA, not RG: Bindings.hlsli declares the table as a Texture2D<float4>,
+			// and section 6.7.6 makes the real one RGBA16_FLOAT, so a substitute of
+			// any other format would not form the view the shader asks for.
+			Dummies.BrdfLut = MakeDummyTexture(device, "BrdfLut", nvrhi::Format::RGBA16_FLOAT, false);
 			Dummies.AmbientOcclusion = MakeDummyTexture(device, "AmbientOcclusion", nvrhi::Format::RGBA8_UNORM, false);
 			Dummies.SkyRadiance = MakeDummyTexture(device, "SkyRadiance", nvrhi::Format::RGBA16_FLOAT, true);
 
@@ -340,7 +348,7 @@ namespace Basalt
 			// compensation into f0 * 10000 and blow out every highlight.
 			const float depthZero = 0.0f;
 			const uint16_t black[4] = { HalfZero, HalfZero, HalfZero, HalfZero };
-			const uint16_t neutralLut[2] = { HalfOne, HalfZero };
+			const uint16_t neutralLut[4] = { HalfOne, HalfZero, HalfZero, HalfOne };
 			const uint8_t opaqueWhite[4] = { 255, 255, 255, 255 };
 
 			struct DummyFill
@@ -522,6 +530,43 @@ namespace Basalt
 			device.GetDevice()->executeCommandList(states);
 		}
 
+		// Step 5 of section 6.1.7: the BRDF / DFG lookup table of section 6.7.6,
+		// before any frame can sample it. A table that could not be generated is
+		// not fatal -- section 6.3.6's substitute is a constant, so the engine
+		// renders with a wrong specular scale rather than not at all -- but it is
+		// loud, because it means a shader blob is missing from the install.
+		{
+			BrdfLutGenerator lutGenerator(nvrhiDevice, impl->Shaders.get());
+			nvrhi::CommandListHandle lutList = nvrhiDevice->createCommandList();
+			lutList->open();
+			const Result<nvrhi::TextureHandle> lut = lutGenerator.Generate(*lutList);
+			lutList->close();
+			nvrhiDevice->executeCommandList(lutList);
+			if (lut.IsError())
+			{
+				BS_CORE_ERROR_TAG("Renderer", "the BRDF LUT could not be generated: {}", lut.GetError().Message);
+			}
+			else
+			{
+				impl->BrdfLut = lut.GetValue();
+			}
+		}
+
+		// The table is sampled and never written again, so its state is fixed for
+		// the lifetime of the device, exactly like the built-in textures above
+		// (section 6.2.4). Declaring it permanent is what lets every later command
+		// list bind it without declaring a prior state.
+		if (impl->BrdfLut != nullptr)
+		{
+			nvrhi::CommandListHandle states = nvrhiDevice->createCommandList();
+			states->open();
+			states->beginTrackingTextureState(
+				impl->BrdfLut.Get(), nvrhi::TextureSubresourceSet(0, 1, 0, 1), nvrhi::ResourceStates::ShaderResource);
+			states->setPermanentTextureState(impl->BrdfLut.Get(), nvrhi::ResourceStates::ShaderResource);
+			states->close();
+			nvrhiDevice->executeCommandList(states);
+		}
+
 		s_Impl = std::move(impl);
 		return {};
 	}
@@ -552,6 +597,11 @@ namespace Basalt
 	bool Renderer::IsInitialized()
 	{
 		return s_Impl != nullptr;
+	}
+
+	nvrhi::TextureHandle Renderer::GetBrdfLut()
+	{
+		return s_Impl != nullptr ? s_Impl->BrdfLut : nvrhi::TextureHandle{};
 	}
 
 	ShaderLibrary* Renderer::GetShaderLibrary()
