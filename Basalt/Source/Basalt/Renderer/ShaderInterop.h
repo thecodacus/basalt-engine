@@ -176,6 +176,27 @@ namespace Basalt
 	static_assert(offsetof(PointShadowGpu, CubeIndex) == 24);
 	static_assert(offsetof(PointShadowGpu, TexelAngle) == 28);
 
+	// cbuffer b3, space0, 80 bytes.
+	//
+	// The transform of the shadow view being recorded *right now*, which is why it is
+	// a buffer of its own rather than a field of ShadowConstants: one frame writes up
+	// to 44 of these (06-Renderer.md section 6.4.7), one per cascade, spot tile and
+	// cube face, and each is written on the command list position immediately before
+	// the draws that use it. A vertex shader cannot index a constant array by a value
+	// only the CPU knows without being told which one, and telling it a fourth way
+	// would mean a push constant per view.
+	//
+	// Slot 3 rather than 2: section 6.3.6 puts the 8 bytes of push constants at slot
+	// 2, so the register after ShadowConstants' b1 is free and 3 follows it.
+	struct alignas(16) ShadowViewConstants
+	{
+		glm::mat4 ViewProjection; // 0..64: world to this shadow view's clip space
+		glm::vec4 Params;         // 64: x is 1 for a reflected cube face, else 0
+	};
+	static_assert(sizeof(ShadowViewConstants) == 80);
+	static_assert(offsetof(ShadowViewConstants, ViewProjection) == 0);
+	static_assert(offsetof(ShadowViewConstants, Params) == 64);
+
 	// cbuffer b1, space0, 2016 bytes.
 	struct alignas(16) ShadowConstants
 	{

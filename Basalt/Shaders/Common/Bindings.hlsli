@@ -19,6 +19,14 @@ cbuffer ShadowConstantsBuffer : register(b1, space0)
 	ShadowConstants Shadows;
 };
 
+// The shadow view being recorded right now, rewritten before each cascade, spot
+// tile and cube face (06-Renderer.md section 6.4.7). Slot 2 is the push-constant
+// range, so this is b3.
+cbuffer ShadowViewConstantsBuffer : register(b3, space0)
+{
+	ShadowViewConstants ShadowView;
+};
+
 StructuredBuffer<LightData> Lights : register(t0, space0);
 StructuredBuffer<uint> ClusterLightCounts : register(t1, space0);
 StructuredBuffer<uint> ClusterLightIndices : register(t2, space0);

@@ -6,6 +6,7 @@
 #include "Basalt/Asset/Mesh.h"
 #include "Basalt/Asset/Texture2D.h"
 #include "Basalt/Core/Log.h"
+#include "Basalt/Renderer/Cascades.h"
 #include "Basalt/Renderer/FrustumCuller.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Renderer/Renderer.h"
@@ -259,7 +260,7 @@ namespace Basalt
 			else
 			{
 				m_OpaqueBatches.push_back(DrawBatch{ static_cast<uint32_t>(m_Instances.size()), 1, item.MeshAsset, item.MaterialAsset,
-					item.SubmeshIndex, (item.Flags & MeshItemFlags::Mirrored) != 0 });
+					item.SubmeshIndex, (item.Flags & MeshItemFlags::Mirrored) != 0, (item.Flags & MeshItemFlags::CastShadows) != 0 });
 			}
 			m_Instances.push_back(item.World);
 			m_InstanceData.push_back(MakeInstanceData(item));
@@ -290,7 +291,7 @@ namespace Basalt
 			// one instance. Its instance is appended after every opaque one, which is
 			// what lets pass 7 draw out of the same uploaded buffer as pass 5.
 			m_TransparentBatches.push_back(DrawBatch{ static_cast<uint32_t>(m_Instances.size()), 1, item.MeshAsset, item.MaterialAsset,
-				item.SubmeshIndex, (item.Flags & MeshItemFlags::Mirrored) != 0 });
+				item.SubmeshIndex, (item.Flags & MeshItemFlags::Mirrored) != 0, (item.Flags & MeshItemFlags::CastShadows) != 0 });
 			m_Instances.push_back(item.World);
 			m_InstanceData.push_back(MakeInstanceData(item));
 		}
@@ -317,6 +318,7 @@ namespace Basalt
 		m_Framebuffer = nullptr;
 		m_ViewBindingSet = nullptr;
 		m_ShadowConstants = nullptr;
+		m_ShadowViewConstants = nullptr;
 		m_InstanceBuffer = nullptr;
 		m_ViewConstants.clear();
 		m_CommandList = nullptr;
@@ -404,13 +406,27 @@ namespace Basalt
 			m_ViewConstants.push_back(m_Device->GetDevice()->createBuffer(description));
 		}
 
+		// Section 6.4.7: b3 ShadowViewConstants is a volatile constant buffer written
+		// before every shadow view -- up to 4 cascades, 16 spot tiles and 24 cube
+		// faces, times 2 frames in flight, which is where maxVersions 128 comes from.
+		nvrhi::BufferDesc shadowViewConstants;
+		shadowViewConstants.byteSize = sizeof(ShadowViewConstants);
+		shadowViewConstants.isConstantBuffer = true;
+		shadowViewConstants.isVolatile = true;
+		shadowViewConstants.maxVersions = 128;
+		shadowViewConstants.debugName = std::format("{}/ShadowViewConstants", m_Specification.DebugName);
+		m_ShadowViewConstants = m_Device->GetDevice()->createBuffer(shadowViewConstants);
+		if (m_ShadowViewConstants == nullptr)
+		{
+			BS_CORE_ERROR_TAG("Renderer", "the shadow-view constant buffer of '{}' could not be created", m_Specification.DebugName);
+		}
+
 		// Section 6.4.7: b1 ShadowConstants is a volatile constant buffer written
-		// once per frame. Until the shadow passes land it holds zeroes, which means
-		// "no shadows" to every shader that reads it; UploadFrameConstants writes it
-		// on the frame's command list, because NVRHI tracks volatile writes per
-		// command list and a volatile buffer may not be bound before it has been
-		// written on the list that binds it.
-		// NOTE (M5.4): the shadow passes fill this every frame.
+		// once per frame. FitShadowCascades fills its directional rows; the spot and
+		// point rows stay zero until M7.4 and M7.5. UploadFrameConstants writes it on
+		// the frame's command list, because NVRHI tracks volatile writes per command
+		// list and a volatile buffer may not be bound before it has been written on
+		// the list that binds it.
 		nvrhi::BufferDesc shadowConstants;
 		shadowConstants.byteSize = sizeof(ShadowConstants);
 		shadowConstants.isConstantBuffer = true;
@@ -439,6 +455,11 @@ namespace Basalt
 		}
 	}
 
+	nvrhi::ITexture* SceneRenderer::GetCascadeShadowMap() const
+	{
+		return m_Resources.GetCascadeShadowMap();
+	}
+
 	void SceneRenderer::BuildViewBindingSet()
 	{
 		const uint32_t slot = m_Device->GetFrameInFlightIndex();
@@ -457,6 +478,13 @@ namespace Basalt
 		if (m_ShadowConstants != nullptr)
 		{
 			description.addItem(nvrhi::BindingSetItem::ConstantBuffer(1, m_ShadowConstants.Get()));
+		}
+		// b3 ShadowViewConstants is bound unconditionally: RenderShadowMaps writes a
+		// placeholder into it on a frame that fits no cascade, because a binding the
+		// layout declares has to be present in the set.
+		if (m_ShadowViewConstants != nullptr)
+		{
+			description.addItem(nvrhi::BindingSetItem::ConstantBuffer(3, m_ShadowViewConstants.Get()));
 		}
 		// The push-constant range the layout declares at slot 2: 8 bytes, no
 		// resource. Every draw overwrites it with setPushConstants first.
@@ -494,6 +522,16 @@ namespace Basalt
 		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, dummies.Lights.Get()));
 		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, dummies.ClusterLightCounts.Get()));
 		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, dummies.ClusterLightIndices.Get()));
+		// t4, the cascade shadow map, binds its substitute even once the renderer
+		// owns a real one (section 6.8.1). Binding the real map here would put the
+		// same image in a sampled descriptor and in a depth attachment during the
+		// shadow pass, which is a feedback loop: nvrhi transitions a bound texture to
+		// ShaderResource when it sets the graphics state, so the render pass that
+		// follows would begin with the image in DEPTH_STENCIL_READ_ONLY and the
+		// validation layer reports VUID-vkCmdBeginRendering-...-09588. Nothing reads
+		// it yet either -- section 6.8.5's lookup is M7.2 -- and when that lands the
+		// forward pass binds the real map while the shadow pass keeps this substitute,
+		// because the two are different render passes.
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(4, dummies.CascadeShadowMap.Get()));
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(5, dummies.SpotShadowAtlas.Get()));
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(6, dummies.PointShadowCubes.Get()));
@@ -578,9 +616,14 @@ namespace Basalt
 			target.Radiance = light.Color * light.Intensity;
 			target.TanHalfAngularDiameter = std::tan(std::max(light.AngularDiameter, 0.0f) * 0.5f);
 			// Section 6.5.4: ShadowIndex 0 means the cascades and
-			// NoShadowIndex means no shadow at all. There are no shadow maps
-			// until M5.8, so every light says "none".
-			target.ShadowIndex = NoShadowIndex;
+			// NoShadowIndex means no shadow at all. Only the first
+			// shadow-casting directional light owns them, and only when this
+			// frame's fit produced at least one cascade; FitShadowCascades has
+			// already run for this frame. Nothing samples the map yet -- section
+			// 6.8.5's lookup is M7.2 -- so what a shader does with a 0 today is
+			// nothing at all.
+			const bool firstLightCasts = index == 0 && light.CastShadows;
+			target.ShadowIndex = (firstLightCasts && m_CascadeFit.CascadeCount > 0) ? 0u : NoShadowIndex;
 		}
 
 		// Section 6.6.4: the cluster grid, and the light count of the list
@@ -840,7 +883,8 @@ namespace Basalt
 	}
 
 	bool SceneRenderer::RecordBatchDraw(nvrhi::ICommandList* commandList, nvrhi::GraphicsPipelineHandle pipeline,
-		nvrhi::IFramebuffer* framebuffer, const nvrhi::ViewportState& viewport, const DrawBatch& batch, bool doubleSided)
+		nvrhi::IFramebuffer* framebuffer, const nvrhi::ViewportState& viewport, const DrawBatch& batch, bool doubleSided,
+		bool bindsMaterialSet)
 	{
 		const Material* material = batch.MaterialAsset;
 		const Mesh* mesh = batch.MeshAsset;
@@ -863,7 +907,10 @@ namespace Basalt
 		state.setViewport(viewport);
 		// Section 6.6.1: set 0 is the view of this frame and set 1 the material.
 		state.addBindingSet(m_ViewBindingSet);
-		state.addBindingSet(renderData->BindingSet);
+		if (bindsMaterialSet)
+		{
+			state.addBindingSet(renderData->BindingSet);
+		}
 
 		// The two streams of section 6.4.1. The stride is in the input layout, not
 		// here.
@@ -902,6 +949,293 @@ namespace Basalt
 									 .setInstanceCount(batch.InstanceCount)
 									 .setStartIndexLocation(submesh.IndexOffset));
 		return true;
+	}
+
+	namespace
+	{
+		// The light the cascades are fitted to: the first directional light that
+		// casts. Section 6.8.3's fit is per directional light and one shadow map is
+		// fitted to one light, so a scene with two suns uses the first and leaves the
+		// other unshadowed; section 6.8.3 does not describe more than one, and a
+		// second map is the point of M7.5's spot and point work, not of this one.
+		const RenderDirectionalLight* FindShadowCastingDirectionalLight(const RenderScene& scene)
+		{
+			for (const RenderDirectionalLight& candidate : scene.DirectionalLights)
+			{
+				if (candidate.CastShadows)
+				{
+					return &candidate;
+				}
+			}
+			return nullptr;
+		}
+	} // namespace
+
+	void SceneRenderer::FitShadowCascades(const RenderScene& scene)
+	{
+		const RenderDirectionalLight* light = FindShadowCastingDirectionalLight(scene);
+		if (light == nullptr || m_Resources.GetCascadeResolution() == 0)
+		{
+			m_CascadeFit = {};
+			m_ShadowLightDirection = glm::vec3{ 0.0f, 0.0f, 1.0f };
+			m_ShadowConstantData.CascadeCount = 0;
+			m_ShadowConstantData.ShadowDistance = 0.0f;
+			return;
+		}
+
+		const ShadowPreset preset = GetShadowPreset(m_Resources.GetQuality());
+		const RenderCamera& camera = scene.Camera;
+		CascadeFitInput input;
+		input.View = camera.View;
+		input.IsOrthographic = camera.IsOrthographic;
+		input.VerticalFov = camera.VerticalFov;
+		input.OrthographicHeight = camera.OrthographicHeight;
+		input.AspectRatio = camera.AspectRatio;
+		input.NearClip = camera.NearClip;
+		input.FarClip = camera.FarClip;
+		// Section 6.8.3 step 4 negates this to get the direction light travels.
+		input.DirectionToLight = light->DirectionToLight;
+		// Section 6.11's ShadowDistance, which the directional light carries so that
+		// a scene can shadow a small area tightly and a large one loosely.
+		input.ShadowDistance = light->ShadowDistance;
+		// The light asks for 1..4 and the preset of section 6.10.6 may cap it.
+		input.CascadeCount = std::min(light->CascadeCount, preset.CascadeCap);
+		input.CascadeResolution = m_Resources.GetCascadeResolution();
+
+		CascadeFitOutput fit{};
+		FitCascades(input, fit);
+		m_CascadeFit = fit;
+		m_ShadowLightDirection = glm::normalize(light->DirectionToLight);
+
+		ShadowConstants& constants = m_ShadowConstantData;
+		// The counter is an int because that is what glm's element access takes; a
+		// uint32_t index would narrow on every CascadeSplits and friends use.
+		for (int index = 0; index < static_cast<int>(MaxCascadeCount); ++index)
+		{
+			constants.CascadeViewProjection[index] = fit.ViewProjection[index];
+			constants.CascadeSplits[index] = fit.Splits[index];
+			constants.CascadeTexelWorldSize[index] = fit.TexelWorldSize[index];
+			constants.CascadeDepthRange[index] = fit.DepthRange[index];
+		}
+		constants.CascadeCount = fit.CascadeCount;
+		constants.ShadowDistance = fit.ShadowDistance;
+		// Section 6.8.4's fade: the last tenth of the shadow distance, so a caster
+		// leaving the fitted region does so without a visible edge.
+		constants.ShadowFadeStart = fit.ShadowDistance * 0.9f;
+		// Section 6.8.4's two directional biases, in the units of 6.8.5.
+		constants.DirectionalNormalBias = light->NormalBias;
+		constants.DirectionalConstantBias = light->ShadowBias;
+		constants.MaxPenumbraTexels = 16.0f;
+		constants.CascadeResolution = static_cast<float>(m_Resources.GetCascadeResolution());
+		// NOTE (M7.2): BlockerSampleCount and FilterSampleCount, and section
+		// 6.8.5's lookup itself, which is the first thing that reads any of this.
+	}
+
+	nvrhi::GraphicsPipelineHandle SceneRenderer::GetShadowPipeline(uint32_t alphaMode, bool doubleSided, bool mirrored)
+	{
+		PipelineCache* pipelines = Renderer::GetPipelineCache();
+		ShaderLibrary* shaders = Renderer::GetShaderLibrary();
+		if (pipelines == nullptr || shaders == nullptr)
+		{
+			return nullptr;
+		}
+
+		// The file name carries no extension: ShaderLibrary::Get looks up
+		// engine://Shaders/<file>_<entry>.spirv.
+		constexpr std::string_view file = "Shadow";
+		const ShaderDefine alphaModeDefine{ .Name = "ALPHA_MODE", .Value = static_cast<int32_t>(alphaMode) };
+		const std::vector<ShaderDefine> defines{ alphaModeDefine };
+		nvrhi::ShaderHandle vertexShader = shaders->Get(file, "ShadowVS", nvrhi::ShaderType::Vertex, defines);
+		// Section 6.8.2's second row: an alpha-clipped material runs ShadowMaskPS and
+		// discards below the material's cutoff, so its pipeline carries the full
+		// attribute layout and the material set, while an opaque caster draws with
+		// position only and binds no material at all.
+		const bool needsPixelShader = alphaMode != 0;
+		nvrhi::ShaderHandle pixelShader =
+			needsPixelShader ? shaders->Get(file, "ShadowMaskPS", nvrhi::ShaderType::Pixel, defines) : nvrhi::ShaderHandle();
+		// Section 6.16 asks for the error rather than a degraded frame; here that
+		// means skipping the caster, because Renderer::Initialize treats a missing
+		// shadow blob as fatal only for the prepass.
+		if (vertexShader == nullptr || (needsPixelShader && pixelShader == nullptr))
+		{
+			return nullptr;
+		}
+
+		nvrhi::FramebufferInfo framebufferInfo;
+		framebufferInfo.depthFormat = nvrhi::Format::D32;
+
+		nvrhi::RenderState state;
+		// Section 6.8.2: reversed-Z like the prepass, so a fragment nearer the light
+		// writes a larger depth and passes a Greater test.
+		state.depthStencilState.setDepthTestEnable(true);
+		state.depthStencilState.setDepthWriteEnable(true);
+		state.depthStencilState.setDepthFunc(nvrhi::ComparisonFunc::Greater);
+		// Section 6.8.2's -2.0 with no clamp. Under Greater the bias has to move the
+		// fragment's depth towards the light for a caster to win against itself, which
+		// is what keeps a grazing surface from shadowing itself in acne; a negative
+		// slope-scaled bias does that.
+		state.rasterState.setSlopeScaleDepthBias(-2.0f);
+		state.rasterState.setDepthBiasClamp(0.0f);
+		// Section 6.8.2: cull back faces unless the material is double-sided.
+		state.rasterState.setCullMode(doubleSided ? nvrhi::RasterCullMode::None : nvrhi::RasterCullMode::Back);
+		// CCW front faces (section 6.1.3). A mirrored item's world matrix has a
+		// negative determinant, which flips the winding of every triangle, so it
+		// draws with the winding inverted; the flag is part of the pipeline key, so
+		// the two variants are separate cache entries.
+		state.rasterState.setFrontCounterClockwise(!mirrored);
+
+		GraphicsPipelineKey key;
+		key.VertexShader = vertexShader;
+		key.PixelShader = pixelShader;
+		key.InputLayout = needsPixelShader ? Renderer::GetFullLayout() : Renderer::GetPositionOnlyLayout();
+		key.Topology = nvrhi::PrimitiveType::TriangleList;
+		key.State = state;
+		// The material set is in the key only when it is bound, so the two rows of
+		// section 6.8.2 are separate cache entries.
+		key.BindingLayouts = { Renderer::GetViewSetLayout(),
+			needsPixelShader ? Renderer::GetMaterialSetLayout() : nvrhi::BindingLayoutHandle() };
+		key.FramebufferInfo = framebufferInfo;
+		return pipelines->GetGraphics(key);
+	}
+
+	nvrhi::IFramebuffer* SceneRenderer::GetCascadeFramebuffer(uint32_t layer)
+	{
+		if (layer >= MaxCascadeCount)
+		{
+			return nullptr;
+		}
+		if (m_CascadeFramebuffers[layer])
+		{
+			return m_CascadeFramebuffers[layer].Get();
+		}
+
+		nvrhi::ITexture* map = m_Resources.GetCascadeShadowMap();
+		if (map == nullptr)
+		{
+			return nullptr;
+		}
+
+		// One layer of the four-layer array, selected through the attachment's
+		// subresource set.
+		nvrhi::FramebufferDesc description;
+		const nvrhi::TextureSubresourceSet slice(0, 1, layer, 1);
+		description.setDepthAttachment(map, slice);
+
+		m_CascadeFramebuffers[layer] = m_Device->GetDevice()->createFramebuffer(description);
+		if (!m_CascadeFramebuffers[layer])
+		{
+			BS_CORE_ERROR_TAG("Renderer", "the cascade-{} framebuffer of '{}' could not be created", layer, m_Specification.DebugName);
+			return nullptr;
+		}
+		return m_CascadeFramebuffers[layer].Get();
+	}
+
+	uint32_t SceneRenderer::RenderShadowMaps(nvrhi::ICommandList* commandList)
+	{
+		const uint32_t count = m_CascadeFit.CascadeCount;
+		if (m_ShadowViewConstants == nullptr)
+		{
+			return 0;
+		}
+
+		// Section 6.3.6 requires every binding the layout declares to be present in
+		// the frame's set, so b3 is bound on every frame -- and nvrhi requires a
+		// volatile constant buffer to be written before it is bound. A frame with no
+		// shadow-casting light therefore writes a placeholder here rather than
+		// skipping the binding: nothing samples it, because the shadow pass draws
+		// nothing either.
+		{
+			const ShadowViewConstants placeholder{};
+			commandList->writeBuffer(m_ShadowViewConstants.Get(), &placeholder, sizeof(placeholder));
+		}
+
+		if (count == 0 || m_Resources.GetCascadeShadowMap() == nullptr)
+		{
+			return 0;
+		}
+
+		const uint32_t resolution = m_Resources.GetCascadeResolution();
+		const float edge = static_cast<float>(resolution);
+
+		// The same treatment the prepass gives its attachments: nvrhi tracks resource
+		// states per command list, so a layer that more than one frame touches needs
+		// its prior state declared or the first pass to use it reports an unknown
+		// one. The clear below then records a real transition instead of suppressing
+		// one, and starting from Common discards last frame's map, which is what
+		// section 6.6.2 wants.
+		const nvrhi::TextureSubresourceSet entire(0, 1, 0, CascadeShadowLayerCount);
+		commandList->beginTrackingTextureState(m_Resources.GetCascadeShadowMap(), entire, nvrhi::ResourceStates::Common);
+		// Clearing the whole array in one call, before any render pass opens, is the
+		// same work as clearing a layer per cascade and keeps the four layers in one
+		// barrier.
+		commandList->clearDepthStencilTexture(m_Resources.GetCascadeShadowMap(), entire, true, 0.0f, false, 0);
+
+		uint32_t draws = 0;
+		for (uint32_t cascade = 0; cascade < count; ++cascade)
+		{
+			nvrhi::IFramebuffer* framebuffer = GetCascadeFramebuffer(cascade);
+			if (framebuffer == nullptr)
+			{
+				break;
+			}
+
+			// Section 6.6.2: clear to 0.0, the far plane under reversed-Z, so a texel
+			// nothing wrote is "infinitely far" and every surface is shadowed by
+			// nothing there.
+			nvrhi::ViewportState viewport;
+			viewport.addViewportAndScissorRect(nvrhi::Viewport(edge, edge));
+
+			// Section 6.4.7: b3 is written before every shadow view, so each cascade
+			// gets its own write of the volatile buffer with its own matrices.
+			ShadowViewConstants view{};
+			view.ViewProjection = m_CascadeFit.ViewProjection[cascade];
+			// Section 6.8.2's Params: the light direction the cascade was fitted to,
+			// and the cascade index, which section 6.8.5's lookup needs to pick a
+			// layer.
+			view.Params = glm::vec4(m_ShadowLightDirection, static_cast<float>(cascade));
+			commandList->writeBuffer(m_ShadowViewConstants.Get(), &view, sizeof(view));
+
+			// NOTE (spec divergence): per-cascade culling. Section 6.8.2's Casters row
+			// and section 6.4.6 both ask for a shadow caster list per cascade, culled
+			// against that cascade's frustum. Nothing schedules one -- 16's M7 rows are
+			// the fit, PCSS, transitions, spot, point and presets -- and no named test
+			// needs it, so every cascade draws every shadow-casting item. That is
+			// correct and only slower: the map holds what the cascade's volume contains
+			// either way, because anything outside it lands outside the clip volume and
+			// is discarded by the rasteriser.
+			for (const DrawBatch& batch : m_OpaqueBatches)
+			{
+				const Material* material = batch.MaterialAsset;
+				if (material == nullptr || !batch.CastShadows)
+				{
+					continue;
+				}
+				// Section 6.8.2's two rows. A blended material casts nothing: there is
+				// no alpha cutoff to discard at and a translucent surface that shadowed
+				// everything behind it would be wrong far more often than right.
+				const AlphaMode alpha = material->GetParameters().Alpha;
+				if (alpha == AlphaMode::Blend)
+				{
+					continue;
+				}
+				const bool doubleSided = material->GetParameters().DoubleSided;
+				nvrhi::GraphicsPipelineHandle pipeline = GetShadowPipeline(alpha == AlphaMode::Mask ? 1u : 0u, doubleSided, batch.Mirrored);
+				if (pipeline == nullptr)
+				{
+					continue;
+				}
+				// Only the Mask row declares the material's layout: the Opaque row
+				// draws with the position-only layout and no pixel shader, and nvrhi
+				// refuses a binding set the pipeline does not declare.
+				if (RecordBatchDraw(commandList, pipeline, framebuffer, viewport, batch, doubleSided, alpha == AlphaMode::Mask))
+				{
+					++draws;
+				}
+			}
+		}
+
+		m_Stats.ShadowViews = count;
+		return draws;
 	}
 
 	uint32_t SceneRenderer::RenderDepthPrepass(nvrhi::ICommandList* commandList)
@@ -2055,6 +2389,10 @@ namespace Basalt
 		// and never in the frame that caused it.
 		Prepare(scene);
 		BuildLightList(scene);
+		// Section 6.8.3's fit first: FillViewConstants decides which light's
+		// ShadowIndex means "the cascades", and that depends on the fit having
+		// produced at least one cascade.
+		FitShadowCascades(scene);
 		FillViewConstants(scene);
 		WriteInstances();
 		WriteLights();
@@ -2095,6 +2433,12 @@ namespace Basalt
 
 		UploadFrameConstants(commandList);
 
+		// Pass 1: the shadow maps (section 6.8). Before the prepass, because the
+		// prepass writes the depth the shadowed forward pass reads and the shadow map
+		// has to be complete before anything samples it -- which in this frame is
+		// nothing yet, M7.2's lookup being the first reader.
+		const uint32_t shadowDraws = RenderShadowMaps(commandList);
+
 		// Pass 2: the depth/normal prepass (section 6.6.3). Passes 4, 6 and 8 to 11
 		// arrive with M5.7 and later and join this one command list.
 		const uint32_t prepassDraws = RenderDepthPrepass(commandList);
@@ -2130,9 +2474,11 @@ namespace Basalt
 		commandList->close();
 		m_Device->GetDevice()->executeCommandList(commandList);
 
-		// Section 6.15: DrawCalls counts every draw the frame issued, the prepass and
-		// the skybox included, and OpaqueDrawCalls is pass 5 alone.
-		m_Stats.DrawCalls = prepassDraws + forwardDraws + (drewSkybox ? 1u : 0u) + transparentDraws;
+		// Section 6.15: DrawCalls counts every draw the frame issued -- the shadow
+		// cascades, the prepass and the skybox included, because a cascade map is a
+		// real render-target pass and 6.15 excludes none of them. OpaqueDrawCalls is
+		// pass 5 alone.
+		m_Stats.DrawCalls = shadowDraws + prepassDraws + forwardDraws + (drewSkybox ? 1u : 0u) + transparentDraws;
 		m_Stats.OpaqueDrawCalls = forwardDraws;
 	}
 } // namespace Basalt

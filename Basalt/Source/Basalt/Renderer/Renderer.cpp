@@ -86,6 +86,10 @@ namespace Basalt
 			view.push_back(makeItem(0, nvrhi::ResourceType::VolatileConstantBuffer));
 			view.push_back(makeItem(1, nvrhi::ResourceType::VolatileConstantBuffer));
 			view.push_back(nvrhi::BindingLayoutItem::PushConstants(2, 8));
+			// b3 ShadowViewConstants is volatile too (section 6.4.7, maxVersions
+			// 128: one write per shadow view per frame). It takes the slot after the
+			// push-constant range rather than 2, because 2 is the range's.
+			view.push_back(makeItem(3, nvrhi::ResourceType::VolatileConstantBuffer));
 			// t0..t11 in register order. The four structured buffers and the eight
 			// textures are different nvrhi resource types, so the table spells each
 			// slot out rather than assuming they match.

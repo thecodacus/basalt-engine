@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include "Basalt/Renderer/Cascades.h"
 #include "Basalt/Renderer/FrameResources.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Renderer/RenderScene.h"
@@ -71,6 +72,13 @@ namespace Basalt
 		// with the front-face winding inverted and never shares a batch with a
 		// normal one.
 		bool Mirrored = false;
+		// Section 6.8.2: an item with the CastShadows flag is drawn into the cascade
+		// map. Batched rather than per item, because the batcher's key already
+		// partitions the items by material and mesh, and every instance of a batch
+		// shares the flag's value only when the item did -- which the caster loop
+		// re-reads per batch, so a batch that mixes them draws none of them.
+		// NOTE (M7.1): a shadow-caster flag in the batch key.
+		bool CastShadows = false;
 	};
 
 	class SceneRenderer
@@ -113,6 +121,16 @@ namespace Basalt
 		// (section 6.6.9) and what a screenshot copies. Null until the first
 		// successful Render.
 		[[nodiscard]] nvrhi::ITexture* GetOutput() const;
+
+		// The four-layer D32 cascade shadow map of section 6.8.1, at the preset's
+		// resolution rather than the internal one. Null until the first successful
+		// Render, and never resized by one: it does not depend on the window.
+		[[nodiscard]] nvrhi::ITexture* GetCascadeShadowMap() const;
+
+		// Section 6.8.3's fit of the frame just rendered. The splits, the four
+		// matrices and the fitted spheres, which a test needs to reason about the map
+		// without repeating the fit.
+		[[nodiscard]] const CascadeFitOutput& GetCascadeFit() const { return m_CascadeFit; }
 
 		// Pass 0: cull, sort and batch `scene`, and fill GetStats.
 		//
@@ -292,11 +310,33 @@ namespace Basalt
 		// and the forward pass draw the same batches differently, so everything
 		// they share lives here. Returns false when the batch has no mesh, no
 		// material or no render data.
+		//
+		// bindsMaterialSet says whether the pipeline declares the material's layout:
+		// section 6.8.2's Opaque shadow casters do not, and nvrhi refuses a binding
+		// set the pipeline does not declare.
 		bool RecordBatchDraw(nvrhi::ICommandList* commandList, nvrhi::GraphicsPipelineHandle pipeline, nvrhi::IFramebuffer* framebuffer,
-			const nvrhi::ViewportState& viewport, const DrawBatch& batch, bool doubleSided);
+			const nvrhi::ViewportState& viewport, const DrawBatch& batch, bool doubleSided, bool bindsMaterialSet = true);
 
 		// Pass 2 (section 6.6.3). Returns the drawIndexed count it recorded.
 		[[nodiscard]] uint32_t RenderDepthPrepass(nvrhi::ICommandList* commandList);
+
+		// Section 6.8.3: fits the directional light's cascades and writes them into
+		// m_ShadowConstantData and m_CascadeFit. Runs once per frame, before the frame
+		// constants are uploaded, and needs no device.
+		void FitShadowCascades(const RenderScene& scene);
+
+		// Pass 1 (section 6.8). Records every cascade's depth into its layer of the
+		// frame's cascade map. Returns the drawIndexed count it recorded.
+		[[nodiscard]] uint32_t RenderShadowMaps(nvrhi::ICommandList* commandList);
+
+		// Section 6.8.2's caster pipeline. alphaMode 0 is the position-only variant
+		// with no pixel shader; 1 adds ShadowMaskPS for the alpha-clipped materials.
+		[[nodiscard]] nvrhi::GraphicsPipelineHandle GetShadowPipeline(uint32_t alphaMode, bool doubleSided, bool mirrored);
+
+		// The framebuffer that renders into one layer of the cascade map. Created on
+		// demand and kept, because a framebuffer per frame would be 4 allocations a
+		// frame for something that never changes.
+		[[nodiscard]] nvrhi::IFramebuffer* GetCascadeFramebuffer(uint32_t layer);
 
 		// Pass 3 (section 6.6.4): the AABB build, when it is due, and the culling
 		// dispatch. One marker covers both.
@@ -325,6 +365,12 @@ namespace Basalt
 		// flight so that two frames never write the same one (section 6.4.7).
 		std::array<ViewConstants, GraphicsDevice::FramesInFlight> m_ViewConstantData{};
 		ShadowConstants m_ShadowConstantData{};
+		// Section 6.8.3's fit, kept for the shadow pass and for the tests: the four
+		// matrices it produced and the sphere each cascade was fitted around.
+		CascadeFitOutput m_CascadeFit{};
+		// The direction the cascades were fitted to, for the w of ShadowViewConstants'
+		// Params. Zero when nothing casts.
+		glm::vec3 m_ShadowLightDirection{ 0.0f, 0.0f, 1.0f };
 
 		GraphicsDevice* m_Device = nullptr;
 		AssetManagerBase* m_Assets = nullptr;
@@ -340,10 +386,15 @@ namespace Basalt
 		nvrhi::FramebufferHandle m_ForwardFramebuffer;
 		nvrhi::FramebufferHandle m_TonemapFramebuffer;
 		nvrhi::FramebufferHandle m_OutputFramebuffer;
+		// One per cascade layer, created on demand by GetCascadeFramebuffer: section
+		// 6.8.2 renders into a single layer of a four-layer array, and a framebuffer
+		// binds the layer through its attachment's subresource set.
+		std::array<nvrhi::FramebufferHandle, MaxCascadeCount> m_CascadeFramebuffers;
 		nvrhi::BufferHandle m_PostConstants;
 		uint64_t m_InstanceCapacityBytes = 0;
 		nvrhi::BufferHandle m_InstanceBuffer;
 		nvrhi::BufferHandle m_ShadowConstants;
+		nvrhi::BufferHandle m_ShadowViewConstants;
 		nvrhi::BindingSetHandle m_ViewBindingSet;
 		// Pass 3's set (section 6.6.4), rebuilt whenever a cluster buffer or the
 		// light list changed -- which is every frame the light count changes.

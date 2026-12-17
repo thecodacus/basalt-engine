@@ -230,13 +230,21 @@ namespace Basalt
 		}
 
 		GraphicsEntry entry;
-		if (key.VertexShader && key.PixelShader)
+		// A vertex shader alone is a whole pipeline: the shadow pass of section
+		// 6.8.2 draws its Opaque casters with ShadowVS and no pixel shader, into a
+		// depth-only framebuffer. A pipeline cache that only built VS+PS pairs would
+		// silently refuse it, so the pixel shader is optional here and the framebuffer
+		// description in the key is what says whether one is needed.
+		if (key.VertexShader)
 		{
 			nvrhi::GraphicsPipelineDesc description;
 			description.primType = key.Topology;
 			description.inputLayout = key.InputLayout;
 			description.VS = key.VertexShader;
-			description.PS = key.PixelShader;
+			if (key.PixelShader)
+			{
+				description.PS = key.PixelShader;
+			}
 			description.renderState = key.State;
 			for (const nvrhi::BindingLayoutHandle& layout : key.BindingLayouts)
 				if (layout) description.addBindingLayout(layout.Get());

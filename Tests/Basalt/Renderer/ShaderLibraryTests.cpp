@@ -166,9 +166,11 @@ namespace
 		nvrhi::BindingLayoutDesc desc;
 		desc.setVisibility(nvrhi::ShaderType::Vertex | nvrhi::ShaderType::Pixel);
 		desc.setRegisterSpaceAndDescriptorSet(0);
-		// ViewConstants (b0) and ShadowConstants (b1).
+		// ViewConstants (b0), ShadowConstants (b1) and ShadowViewConstants (b3).
+		// Slot 2 is the push-constant range below, not a constant buffer.
 		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::VolatileConstantBuffer));
 		desc.addItem(MakeLayoutItem(1, nvrhi::ResourceType::VolatileConstantBuffer));
+		desc.addItem(MakeLayoutItem(3, nvrhi::ResourceType::VolatileConstantBuffer));
 		// Structured buffers: Lights, ClusterLightCounts, ClusterLightIndices,
 		// Instances (t0-t3) and ExposureBuffer (t11).
 		const uint32_t structuredSlots[] = { 0, 1, 2, 3, 11 };

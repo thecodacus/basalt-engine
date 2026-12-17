@@ -38,6 +38,39 @@ namespace Basalt
 		Ultra
 	};
 
+	// The two rows of section 6.10.6's preset table the cascade fitting reads. The
+	// rest of that table -- the spot atlas and its cap, the point cube faces and
+	// their cap, and the PCSS sample counts -- arrives with the shadow presets of
+	// M7.6, which also brings the golden that shows the differences.
+	// NOTE (M7.6): the remaining rows.
+	struct ShadowPreset
+	{
+		uint32_t CascadeResolution = 2048;
+		// Section 6.8.3's C is min(CascadeCount, this).
+		uint32_t CascadeCap = 4;
+	};
+
+	// Section 6.10.6's table, as a function of the quality the frame resources were
+	// built at.
+	[[nodiscard]] constexpr ShadowPreset GetShadowPreset(FrameQuality quality)
+	{
+		switch (quality)
+		{
+			case FrameQuality::Low:
+				return { .CascadeResolution = 1024, .CascadeCap = 2 };
+			case FrameQuality::Medium:
+			case FrameQuality::High:
+				return { .CascadeResolution = 2048, .CascadeCap = 4 };
+			case FrameQuality::Ultra:
+				return { .CascadeResolution = 4096, .CascadeCap = 4 };
+		}
+		return { .CascadeResolution = 2048, .CascadeCap = 4 };
+	}
+
+	// Section 6.8.1: four layers whatever the cascade count, because the count is a
+	// per-frame property of the light and the resource is a per-renderer one.
+	constexpr uint32_t CascadeShadowLayerCount = 4;
+
 	struct FrameResourcesSpecification
 	{
 		// The prefix of every debug name: "<SceneRenderer name>/<texture name>".
@@ -103,6 +136,19 @@ namespace Basalt
 		// swapchain and what a screenshot copies (sections 6.6.1 pass 12, 6.10.7).
 		[[nodiscard]] nvrhi::ITexture* GetOutput() const { return m_Output; }
 
+		// D32_FLOAT, CascadeResolution square, four layers (section 6.8.1): the
+		// directional light's cascades, one per layer. Layer i holds cascade i's
+		// depth from the light, written by the shadow pass of 6.6.1 pass 1 and read
+		// by section 6.8.5's lookup. The edge length is the preset's, not the internal
+		// resolution's: a shadow map is sized by how much detail the light needs, and
+		// it does not resize when the window does.
+		[[nodiscard]] nvrhi::ITexture* GetCascadeShadowMap() const { return m_CascadeShadowMap; }
+
+		// The edge length GetCascadeShadowMap was created with, which is section
+		// 6.10.6's CascadeResolution for this frame's quality.
+		[[nodiscard]] uint32_t GetCascadeResolution() const { return m_CascadeResolution; }
+
+		// NOTE (M7.4): SpotShadowAtlas. NOTE (M7.5): PointShadowCubes.
 		// NOTE (M8.1): AmbientOcclusion, AODepthMips, AORaw, AOPing.
 		// NOTE (M8.2): BloomChain.
 		// NOTE (M9.1): EntityId, R32_UINT at the internal size, when enabled.
@@ -118,6 +164,7 @@ namespace Basalt
 		nvrhi::TextureHandle m_SceneColor;
 		nvrhi::TextureHandle m_Ldr;
 		nvrhi::TextureHandle m_Output;
+		nvrhi::TextureHandle m_CascadeShadowMap;
 
 		// The refcounted handles, so a resize cannot drop a texture that an
 		// in-flight command list still reads.
@@ -130,6 +177,7 @@ namespace Basalt
 		uint32_t m_InternalHeight = 0;
 		uint32_t m_OutputWidth = 0;
 		uint32_t m_OutputHeight = 0;
+		uint32_t m_CascadeResolution = 0;
 		FrameQuality m_Quality = FrameQuality::Medium;
 		bool m_EnableEntityIdPass = false;
 	};

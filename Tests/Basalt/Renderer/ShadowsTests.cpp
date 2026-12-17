@@ -8,16 +8,64 @@
 // CPU-only arithmetic, so this lives in the Unit suite even though the test name
 // is documented under the Renderer rows of 13-Testing.md, as "Math: cube face
 // basis" does. The rendered half of the same claim is "Shadows: stabilisation",
-// which compares two shadow maps rather than two matrices.
+// which compares two shadow maps rather than two matrices and so lives in the Gpu
+// suite further down this file.
+//
+// "Shadows: stabilisation" is 13-Testing.md section 13.3.2's row: a scene with a
+// directional light, the camera moved by 0.3 texel-world-sizes, the frame
+// re-rendered, and the cascade-0 map byte-identical. Two things about that row
+// are worth stating before the code, because both decide how the test is built.
+//
+// First, which direction the camera moves. A translation moves the slice's eight
+// corners rigidly, so the bounding sphere's radius -- the corner spread about
+// their mean -- does not change at all, in any direction; that is why the test
+// does not have to worry about the 1/16 m quantisation of section 6.8.3 step 3.
+// What does depend on the direction is the light's *depth* axis: the eye sits a
+// fixed distance beyond the sphere along the light, so moving the camera along
+// the light moves every stored depth by a constant. Section 6.8.3 step 6 snaps
+// only the two axes shimmer shows in, so the test moves the camera across the
+// light instead, which is the case a first-person camera spends its time in.
+//
+// Second, how much the move may change the snap. Step 6 rounds the world
+// origin's texel position, so a move changes the map only when that rounding
+// flips -- and then it shifts the whole map by one texel, which is the world
+// grid sliding, not the shadow moving. The test therefore picks the sign of the
+// move so that the origin moves towards the texel boundary it is nearest to,
+// which cannot flip the rounding. Without that the test would pass or fail
+// depending on where the camera happened to start.
 
+#include "Basalt/Asset/BuiltinAssets.h"
+#include "Basalt/Asset/BuiltinMeshes.h"
+#include "Basalt/Asset/Material.h"
+#include "Basalt/Asset/RuntimeAssetManager.h"
+#include "Basalt/Core/Base.h"
+#include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Math/Projection.h"
 #include "Basalt/Renderer/Cascades.h"
+#include "Basalt/Renderer/GraphicsDevice.h"
+#include "Basalt/Renderer/MeshGpu.h"
+#include "Basalt/Renderer/RenderScene.h"
+#include "Basalt/Renderer/Renderer.h"
+#include "Basalt/Renderer/SceneRenderer.h"
+#include "Basalt/Scene/Components.h"
+#include "Basalt/Scene/Scene.h"
+#include "Basalt/Scene/TransformSystem.h"
+#include "Common/EngineTestArgs.h"
+#include "Common/GpuTestContext.h"
 
 #include <doctest.h>
+#include <glm/glm.hpp>
 #include <glm/gtc/matrix_inverse.hpp>
+#include <glm/gtx/quaternion.hpp>
+#include <nvrhi/nvrhi.h>
 
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <string>
+#include <vector>
 
 namespace
 {
@@ -26,11 +74,12 @@ namespace
 	// A camera looking down -Z from 10 m back, at a light that comes from above
 	// and to one side. Nothing about it is special; it is just a configuration
 	// where no slice is degenerate and no cascade is empty.
-	glm::vec3 const kEye{ 0.0f, 2.0f, 10.0f };
-	glm::vec3 const kTarget{ 0.0f, 2.0f, 0.0f };
-	glm::vec3 const kDirectionToLight = glm::normalize(glm::vec3{ 0.4f, 0.8f, 0.45f });
+	glm::vec3 const DefaultEye{ 0.0f, 2.0f, 10.0f };
+	glm::vec3 const DefaultTarget{ 0.0f, 2.0f, 0.0f };
+	glm::vec3 const DefaultDirectionToLight = glm::normalize(glm::vec3{ 0.4f, 0.8f, 0.45f });
 
-	Basalt::CascadeFitInput MakeInput(glm::vec3 eye = kEye, glm::vec3 target = kTarget, glm::vec3 direction = kDirectionToLight)
+	Basalt::CascadeFitInput MakeInput(
+		glm::vec3 eye = DefaultEye, glm::vec3 target = DefaultTarget, glm::vec3 direction = DefaultDirectionToLight)
 	{
 		Basalt::CascadeFitInput input;
 		input.View = Basalt::Math::LookAt(eye, target, glm::vec3{ 0.0f, 1.0f, 0.0f });
@@ -54,7 +103,7 @@ namespace
 	{
 		const glm::mat4 inverseView = glm::inverse(input.View);
 		const float halfFov = std::tan(input.VerticalFov * 0.5f);
-		static constexpr glm::vec2 kQuadrants[4] = {
+		static constexpr glm::vec2 Quadrants[4] = {
 			{ -1.0f, -1.0f },
             { 1.0f,  -1.0f },
             { -1.0f, 1.0f  },
@@ -62,14 +111,15 @@ namespace
 		};
 		std::array<glm::vec3, 8u> corners{};
 		uint32_t index = 0u;
-		for (uint32_t end = 0u; end < 2u; ++end)
+		// The near slice first, then the far one, in that order: the array's order
+		// is what the sphere-fitting argument below reads.
+		for (const float depth : { nearDepth, farDepth })
 		{
-			const float depth = end == 0u ? nearDepth : farDepth;
 			const float halfHeight = halfFov * depth;
 			const float halfWidth = halfHeight * input.AspectRatio;
 			for (uint32_t quadrant = 0u; quadrant < 4u; ++quadrant)
 			{
-				const glm::vec4 view{ kQuadrants[quadrant].x * halfWidth, kQuadrants[quadrant].y * halfHeight, -depth, 1.0f };
+				const glm::vec4 view{ Quadrants[quadrant].x * halfWidth, Quadrants[quadrant].y * halfHeight, -depth, 1.0f };
 				corners[index++] = glm::vec3(inverseView * view);
 			}
 		}
@@ -115,6 +165,117 @@ namespace
 			return lightRight;
 		}
 		return lightUp;
+	}
+} // namespace
+
+namespace
+{
+	using Basalt::Testing::GpuTestContext;
+
+	// One opaque cube: the shadow pass of 06-Renderer.md section 6.8.2 draws the
+	// Opaque row with the position-only layout and no pixel shader, so the material
+	// only has to be opaque.
+	constexpr Basalt::AssetHandle StabilisationCube(1);
+	constexpr Basalt::AssetHandle StabilisationMaterial(2);
+
+	bool MountEngineDirectory(Basalt::VirtualFileSystem& fileSystem)
+	{
+		const std::filesystem::path exeDir = std::filesystem::path(BS_TEST_EXECUTABLE).parent_path();
+		return fileSystem.MountDirectory("engine", exeDir, false).IsOk();
+	}
+
+	// AssetManagerBase::RegisterAsset is protected, because a real manager fills
+	// its cache by loading (the same trick the prepass and forward-lighting tests
+	// use).
+	class TestAssetManager final : public Basalt::RuntimeAssetManager
+	{
+	public:
+		using Basalt::RuntimeAssetManager::RuntimeAssetManager;
+
+		template<typename T>
+		Basalt::AssetHandle Register(
+			const Basalt::Ref<T>& asset, Basalt::AssetType type, const std::string& path, Basalt::AssetHandle handle)
+		{
+			Basalt::AssetMetadata metadata;
+			metadata.Handle = handle;
+			metadata.Type = type;
+			metadata.Path = path;
+			RegisterAsset(asset, metadata);
+			return handle;
+		}
+	};
+
+	// One layer of the cascade map, as the bytes the GPU wrote. Copied out through a
+	// staging texture rather than a staging buffer, because a copy out of a texture
+	// into a buffer has to name a row pitch and a format the two agree on, and
+	// nvrhi's staging texture does that (the read-back of Tests' IBL tests works the
+	// same way).
+	//
+	// The result is the raw 4 bytes of every texel, in the texture's own row order
+	// and pitch: the test compares bytes, so nothing about the depth encoding may
+	// be applied here.
+	std::vector<uint8_t> ReadBackCascadeLayer(nvrhi::IDevice* device, nvrhi::ITexture* map, uint32_t layer, uint32_t resolution)
+	{
+		std::vector<uint8_t> bytes;
+		nvrhi::TextureDesc stagingDescription;
+		stagingDescription.setDebugName("ShadowsTestsCascadeReadback");
+		stagingDescription.setWidth(resolution);
+		stagingDescription.setHeight(resolution);
+		// The map's own format: a copy may not change format.
+		stagingDescription.setFormat(nvrhi::Format::D32);
+		nvrhi::StagingTextureHandle staging = device->createStagingTexture(stagingDescription, nvrhi::CpuAccessMode::Read);
+		REQUIRE_MESSAGE(staging != nullptr, "could not create the cascade readback staging texture");
+
+		nvrhi::CommandListHandle commandList = device->createCommandList(nvrhi::CommandListParameters());
+		REQUIRE_MESSAGE(commandList != nullptr, "could not create the readback command list");
+		commandList->open();
+		// nvrhi tracks resource states per command list, so this list has to declare
+		// the layer before copying out of it.
+		commandList->beginTrackingTextureState(map, nvrhi::TextureSubresourceSet(0, 1, layer, 1), nvrhi::ResourceStates::Common);
+		nvrhi::TextureSlice source;
+		source.arraySlice = layer;
+		commandList->copyTexture(staging, nvrhi::TextureSlice(), map, source);
+		commandList->close();
+		device->executeCommandList(commandList);
+		// The staging texture is released when its handle dies below, so the device
+		// must be idle first.
+		device->waitForIdle();
+
+		size_t rowPitch = 0;
+		const float* mapped =
+			static_cast<const float*>(device->mapStagingTexture(staging, nvrhi::TextureSlice(), nvrhi::CpuAccessMode::Read, &rowPitch));
+		if (mapped != nullptr)
+		{
+			const size_t rowBytes = static_cast<size_t>(resolution) * sizeof(float);
+			const size_t mappedRowBytes = rowPitch < rowBytes ? rowPitch : rowBytes;
+			bytes.resize(rowBytes * resolution, 0);
+			for (uint32_t row = 0; row < resolution; ++row)
+			{
+				std::memcpy(&bytes[static_cast<size_t>(row) * rowBytes], mapped + static_cast<size_t>(row) * (rowPitch / sizeof(float)),
+					mappedRowBytes);
+			}
+		}
+		device->unmapStagingTexture(staging);
+		return bytes;
+	}
+
+	// How many texels of a cascade layer are not the clear value. Section 6.6.2
+	// clears the map to 0.0, which under reversed-Z is the far plane, so a texel
+	// still holding 0.0 is one nothing cast on: the check that keeps the
+	// byte-identity assertion from passing on two empty maps.
+	uint32_t CountDepthTexels(std::span<const uint8_t> layer)
+	{
+		uint32_t written = 0;
+		for (size_t offset = 0; offset + sizeof(float) <= layer.size(); offset += sizeof(float))
+		{
+			float value = 0.0f;
+			std::memcpy(&value, layer.data() + offset, sizeof(value));
+			if (value != 0.0f)
+			{
+				++written;
+			}
+		}
+		return written;
 	}
 } // namespace
 
@@ -238,11 +399,11 @@ TEST_SUITE("Unit")
 			for (int32_t degrees = 37; degrees < 360; degrees += 37)
 			{
 				const float angle = glm::radians(static_cast<float>(degrees));
-				const glm::vec3 forward = glm::normalize(kTarget - kEye);
+				const glm::vec3 forward = glm::normalize(DefaultTarget - DefaultEye);
 				const glm::vec3 rotated{ forward.x * std::cos(angle) + forward.z * std::sin(angle), forward.y,
 					-forward.x * std::sin(angle) + forward.z * std::cos(angle) };
 				Basalt::CascadeFitOutput output;
-				Basalt::FitCascades(MakeInput(kEye, kEye + rotated), output);
+				Basalt::FitCascades(MakeInput(DefaultEye, DefaultEye + rotated), output);
 				for (uint32_t index = 0u; index < output.CascadeCount; ++index)
 				{
 					CHECK_MESSAGE(output.SphereRadii[index] == doctest::Approx(reference.SphereRadii[index]).epsilon(1e-3f), "at ", degrees,
@@ -310,11 +471,11 @@ TEST_SUITE("Unit")
 			// position gives it.
 			const glm::vec3 lights[4] = {
 				glm::vec3{ 0.0f,  1.0f,  0.0f },
-                kDirectionToLight, glm::vec3{ -0.7f, 0.2f,  0.7f },
+                DefaultDirectionToLight, glm::vec3{ -0.7f, 0.2f,  0.7f },
                 glm::vec3{ 0.1f,  -0.9f, 0.4f }
 			};
 			const glm::vec3 eyes[4] = {
-				kEye, glm::vec3{ 12.5f,   0.25f, -7.75f },
+				DefaultEye, glm::vec3{ 12.5f,   0.25f, -7.75f },
                  glm::vec3{ -3.125f, 44.0f, 2.5f   },
                  glm::vec3{ 100.0f,  1.0f,  100.0f }
 			};
@@ -363,7 +524,7 @@ TEST_SUITE("Unit")
 					const glm::vec3 direction = LightAxis(input, axis);
 					const glm::vec3 delta = direction * reference.TexelWorldSize[0] * texels;
 					Basalt::CascadeFitOutput output;
-					Basalt::FitCascades(MakeInput(kEye + delta, kTarget + delta), output);
+					Basalt::FitCascades(MakeInput(DefaultEye + delta, DefaultTarget + delta), output);
 
 					// The premise of the comparison: the camera moved by less than a
 					// quantum of the sphere, so the sphere kept its quantised size
@@ -459,5 +620,164 @@ TEST_SUITE("Unit")
 				CHECK(InsideCascade(output.ViewProjection[index], output.SphereCenters[index]));
 			}
 		}
+	}
+}
+
+TEST_SUITE("Gpu")
+{
+	TEST_CASE("Shadows: stabilisation")
+	{
+		// 13-Testing.md section 13.3.2: a scene with a directional light, the camera
+		// moved by 0.3 texel-world-sizes, the frame re-rendered, and cascade 0's map
+		// byte-identical.
+		GpuTestContext context;
+		REQUIRE(context.GetDevice() != nullptr);
+
+		Basalt::VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+
+		TestAssetManager assets;
+		REQUIRE(Basalt::Renderer::Initialize(context.GetGraphicsDevice(), fileSystem).IsOk());
+
+		Basalt::BuiltinAssets::Register(assets, &context.GetGraphicsDevice());
+		const Basalt::BuiltinMeshData cube = Basalt::BuiltinMeshes::BuildCube();
+		const Basalt::Ref<Basalt::Mesh> cubeMesh = Basalt::CreateRef<Basalt::Mesh>();
+		cubeMesh->SetData(cube.Positions, cube.Attributes, cube.Indices, cube.Submeshes, {});
+		REQUIRE(Basalt::MeshGpu::Upload(context.GetGraphicsDevice(), *cubeMesh).IsOk());
+		assets.Register(cubeMesh, Basalt::AssetType::Mesh, "Meshes/Cube", StabilisationCube);
+
+		const Basalt::Ref<Basalt::Material> material = Basalt::CreateRef<Basalt::Material>();
+		Basalt::MaterialParameters parameters;
+		parameters.BaseColor = glm::vec4(0.8f, 0.8f, 0.8f, 1.0f);
+		parameters.Metallic = 0.0f;
+		parameters.Roughness = 0.6f;
+		material->SetParameters(parameters);
+		assets.Register(material, Basalt::AssetType::Material, "Materials/Opaque", StabilisationMaterial);
+
+		// A camera and a sun over a few cubes. The light comes from above and to one
+		// side, so no cascade of the fit is degenerate and the casters' shadows fall
+		// across the map rather than straight under them.
+		const glm::vec3 directionToLight = glm::normalize(glm::vec3{ 0.4f, 0.8f, 0.45f });
+		const glm::vec3 cameraPosition{ 0.0f, 0.0f, 6.0f };
+
+		Basalt::Scene scene;
+		Basalt::Entity sun = scene.CreateEntity("Sun");
+		Basalt::DirectionalLightComponent& sunlight = sun.AddComponent<Basalt::DirectionalLightComponent>();
+		sunlight.CastShadows = true;
+		sunlight.ShadowDistance = 50.0f;
+		sunlight.CascadeCount = 4;
+		// The sun's direction is +Z of the entity's rotation.
+		sun.GetOrAddComponent<Basalt::TransformComponent>().Rotation = glm::quatLookAtLH(directionToLight, glm::vec3{ 0.0f, 1.0f, 0.0f });
+		scene.NotifyTransformChanged(sun);
+
+		Basalt::Entity camera = scene.CreateEntity("Camera");
+		Basalt::CameraComponent& cameraComponent = camera.AddComponent<Basalt::CameraComponent>();
+		cameraComponent.FieldOfView = 50.0f;
+		cameraComponent.ClearColor = glm::vec4(0.05f, 0.05f, 0.08f, 1.0f);
+		camera.GetOrAddComponent<Basalt::TransformComponent>().Translation = cameraPosition;
+		scene.NotifyTransformChanged(camera);
+
+		const std::array<glm::vec3, 3u> cubePositions{
+			glm::vec3{ 0.0f,  0.0f, 0.0f  },
+			glm::vec3{ 2.0f,  0.0f, -1.0f },
+			glm::vec3{ -2.0f, 1.0f, 1.0f  },
+		};
+		for (uint32_t index = 0; index < cubePositions.size(); ++index)
+		{
+			Basalt::Entity entity = scene.CreateEntity("Cube" + std::to_string(index));
+			Basalt::TransformComponent& transform = entity.GetOrAddComponent<Basalt::TransformComponent>();
+			transform.Translation = cubePositions[index];
+			scene.NotifyTransformChanged(entity);
+			Basalt::MeshComponent& meshComponent = entity.AddComponent<Basalt::MeshComponent>();
+			meshComponent.Mesh = StabilisationCube;
+			meshComponent.Materials = { StabilisationMaterial };
+		}
+
+		constexpr uint32_t width = 320;
+		constexpr uint32_t height = 180;
+		Basalt::SceneRendererSpecification specification;
+		specification.DebugName = "ShadowStabilisation";
+		specification.OutputWidth = width;
+		specification.OutputHeight = height;
+		Basalt::SceneRenderer sceneRenderer(context.GetGraphicsDevice(), assets, specification);
+
+		auto render = [&]()
+		{
+			Basalt::RenderScene renderScene;
+			Basalt::TransformSystem::Update(scene);
+			scene.BuildRenderScene(renderScene, &assets, width, height);
+			sceneRenderer.Render(renderScene);
+			return renderScene;
+		};
+
+		render();
+		const Basalt::CascadeFitOutput& fit = sceneRenderer.GetCascadeFit();
+		REQUIRE(fit.CascadeCount > 0u);
+
+		nvrhi::ITexture* map = sceneRenderer.GetCascadeShadowMap();
+		REQUIRE(map != nullptr);
+		const uint32_t resolution = map->getDesc().width;
+		REQUIRE(resolution == map->getDesc().height);
+		// 1024, 2048 or 4096: section 6.10.6's table, and the readback of 4096 would
+		// be 64 MB, so the test says which of them it ran at.
+		INFO("cascade resolution: ", resolution);
+
+		const std::vector<uint8_t> first = ReadBackCascadeLayer(context.GetDevice(), map, 0u, resolution);
+		REQUIRE(first.size() == static_cast<size_t>(resolution) * resolution * sizeof(float));
+
+		// Not two empty maps: something cast.
+		const uint32_t writtenTexels = CountDepthTexels(first);
+		CHECK_MESSAGE(writtenTexels > 0u, "the cascade-0 map is entirely the clear value");
+		INFO("texels written: ", writtenTexels);
+
+		// The move: 0.3 of a cascade-0 texel, across the light.
+		const float texelWorldSize = fit.TexelWorldSize[0];
+		REQUIRE(texelWorldSize > 0.0f);
+		const float moveDistance = 0.3f * texelWorldSize;
+
+		// The light view's right axis, which is the shadow map's own horizontal axis.
+		const glm::vec3 lightForward = -directionToLight;
+		const glm::vec3 lightRight = glm::normalize(glm::cross(lightForward, glm::vec3{ 0.0f, 1.0f, 0.0f }));
+
+		// Which way along it: towards the texel boundary the world origin's texel
+		// position is nearest to, so that step 6's rounding cannot flip. Moving the
+		// camera along +lightRight moves the origin's texel position by -0.3 texels
+		// exactly, and by +0.3 the other way.
+		const glm::vec2 originTexels = TexelPosition(fit.ViewProjection[0], static_cast<float>(resolution), glm::vec3{ 0.0f });
+		const float fractional = originTexels.x - std::round(originTexels.x);
+		const bool moveUp = fractional > 0.0f;
+		const glm::vec3 offset = lightRight * (moveUp ? -moveDistance : moveDistance);
+		INFO("world origin at texel ", originTexels.x, ", moving ", moveUp ? "down" : "up");
+
+		camera.GetOrAddComponent<Basalt::TransformComponent>().Translation = cameraPosition + offset;
+		scene.NotifyTransformChanged(camera);
+		render();
+
+		const std::vector<uint8_t> second = ReadBackCascadeLayer(context.GetDevice(), map, 0u, resolution);
+		REQUIRE(second.size() == first.size());
+
+		// The claim of the row, byte for byte.
+		bool identical = first == second;
+		uint32_t differingBytes = 0;
+		for (size_t index = 0; index < first.size() && differingBytes < 64u; ++index)
+		{
+			if (first[index] != second[index])
+			{
+				++differingBytes;
+			}
+		}
+		CHECK_MESSAGE(identical, "the cascade-0 map changed under a 0.3-texel camera move; first differing byte at " << differingBytes);
+
+		// And the fit really did not move: the same radius and the same sphere centre
+		// to within the move itself. If either had changed the byte comparison above
+		// would have been comparing two different shadow maps.
+		const Basalt::CascadeFitOutput& moved = sceneRenderer.GetCascadeFit();
+		CHECK(moved.CascadeCount == fit.CascadeCount);
+		CHECK(std::abs(moved.SphereRadii[0] - fit.SphereRadii[0]) <= 1e-6f);
+		const float centreTravel = glm::length(moved.SphereCenters[0] - fit.SphereCenters[0]);
+		CHECK_MESSAGE(centreTravel <= moveDistance * 1.5f,
+			"the fitted sphere's centre moved " << centreTravel << " m for a " << moveDistance << " m camera move");
+
+		Basalt::Renderer::Shutdown();
 	}
 }

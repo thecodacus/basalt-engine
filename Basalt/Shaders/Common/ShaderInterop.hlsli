@@ -95,6 +95,12 @@ struct PointShadowGpu                // 32 bytes
 	float TexelAngle;                 // 28: 2 / faceResolution
 };
 
+struct ShadowViewConstants           // cbuffer b3, space0, 80 bytes
+{
+	float4x4 ViewProjection;          // 0..64: world to this shadow view's clip space
+	float4 Params;                    // 64: x is 1 for a reflected cube face, else 0
+};
+
 struct ShadowConstants               // cbuffer b1, space0, 2016 bytes
 {
 	float4x4 CascadeViewProjection[4]; // 0..256

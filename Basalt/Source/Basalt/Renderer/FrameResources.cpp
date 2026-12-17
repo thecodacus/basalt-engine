@@ -23,6 +23,13 @@ namespace Basalt
 			description.height = height;
 			description.format = format;
 			description.arraySize = layers;
+			// More than one layer is a Texture2DArray, and the dimension has to say so:
+			// a Texture2D whose arraySize is 4 is a validation error rather than an
+			// array (nvrhi's own check).
+			if (layers > 1)
+			{
+				description.dimension = nvrhi::TextureDimension::Texture2DArray;
+			}
 			description.isShaderResource = true;
 			description.isRenderTarget = isRenderTarget;
 			// No keepInitialState: these are written and cleared by the passes
@@ -48,6 +55,8 @@ namespace Basalt
 		m_SceneColor = nullptr;
 		m_Ldr = nullptr;
 		m_Output = nullptr;
+		m_CascadeShadowMap = nullptr;
+		m_CascadeResolution = 0;
 		m_Device = nullptr;
 		m_IsValid = false;
 	}
@@ -119,6 +128,22 @@ namespace Basalt
 			return MakeError(ErrorCode::DeviceError, "the frame output target could not be created");
 		}
 
+		// Section 6.8.1's cascade map. Sized by the preset rather than by the window,
+		// so it survives a resize untouched: EnsureFrameResources only rebuilds when
+		// the internal resolution changed, and a shadow map's edge length has nothing
+		// to do with either of those. Four layers whether or not the light asks for
+		// four cascades, because the count is the light's and the resource is the
+		// renderer's.
+		const ShadowPreset shadow = GetShadowPreset(m_Quality);
+		m_CascadeResolution = shadow.CascadeResolution;
+		m_CascadeShadowMap = CreateTexture(
+			gpu, "CascadeShadowMap", nvrhi::Format::D32, m_CascadeResolution, m_CascadeResolution, CascadeShadowLayerCount, true);
+		if (m_CascadeShadowMap == nullptr)
+		{
+			return MakeError(ErrorCode::DeviceError, "the cascade shadow map could not be created");
+		}
+
+		// NOTE (M7.4): SpotShadowAtlas. NOTE (M7.5): PointShadowCubes.
 		// NOTE (M8.1): the AO chain. NOTE (M8.2): BloomChain. NOTE (M9.1): EntityId
 		// when enabled.
 

@@ -1575,6 +1575,15 @@ Inputs:
    `origin = (Projection · View · (0, 0, 0, 1)).xy · (res / 2)`; `offset = (round(origin) − origin) · (2 / res)`; then `Projection[3][0] += offset.x` and `Projection[3][1] += offset.y`.
 
    `CascadeViewProjection[i] = Projection × View`.
+
+   What snapping guarantees is narrower than "the map never changes": a camera
+   translation moves a fixed world point by a whole number of texels, so the depth
+   *pattern* is stable. Two things still move the bytes. Motion along the light
+   direction is invisible to `origin` and shifts every stored depth by a constant
+   (the near plane moved, not the map). And `round` flips when the origin crosses a
+   half texel, which shifts the whole map by exactly one texel; that is the same
+   stable pattern seen from the next texel over, not shimmer.
+
 7. Biases: `DirectionalConstantBias = ShadowBias`, a depth offset in the cascade's normalised [0, 1] depth, added toward the light. `DirectionalNormalBias = NormalBias`, in shadow texels, converted to metres with `CascadeTexelWorldSize`. Both come straight from the component (05 §5.2).
 
 ### 6.8.4 Sampling patterns
