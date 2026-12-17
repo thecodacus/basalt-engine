@@ -1118,6 +1118,19 @@ TEST_SUITE("Gpu")
 		};
 		std::vector<Corruption> corruptions;
 
+		// Patches one header field, little-endian as section 4.6.2 stores it. The bytes
+		// are written one at a time rather than copied from a host uint32_t so the
+		// corruption does not depend on the host's byte order: a big-endian host would
+		// otherwise corrupt a field the decoder never reads and the test would pass for
+		// the wrong reason.
+		const auto patchHeader = [](std::vector<uint8_t>& target, size_t offset, uint32_t value)
+		{
+			for (uint32_t byte = 0; byte < 4u; ++byte)
+			{
+				target.at(offset + byte) = static_cast<uint8_t>((value >> (8u * byte)) & 0xFFu);
+			}
+		};
+
 		{
 			std::vector<uint8_t> broken = encoded;
 			broken[0] = static_cast<uint8_t>('X');
@@ -1132,14 +1145,12 @@ TEST_SUITE("Gpu")
 			std::vector<uint8_t> broken = encoded;
 			// The radiance mip count, one too many: the sizes still imply the
 			// original count, so only the count check can catch this.
-			const uint32_t wrongCount = radianceMips + 1u;
-			std::memcpy(&broken[20u], &wrongCount, sizeof(uint32_t));
+			patchHeader(broken, 20u, radianceMips + 1u);
 			corruptions.push_back({ "a radiance mip count the size does not imply", std::move(broken) });
 		}
 		{
 			std::vector<uint8_t> broken = encoded;
-			const uint32_t notAPowerOfTwo = 999u;
-			std::memcpy(&broken[24u], &notAPowerOfTwo, sizeof(uint32_t));
+			patchHeader(broken, 24u, 999u);
 			corruptions.push_back({ "a prefiltered size that is not a power of two", std::move(broken) });
 		}
 		{
