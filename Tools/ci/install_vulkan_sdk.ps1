@@ -32,10 +32,16 @@ if ($Expected -ne $Actual) {
 Write-Host 'SHA-256 OK.'
 
 # 4. Install silently through the installer's command-line mode.
+# The installer is a Qt Installer Framework package whose own configuration
+# names the target directory (C:/VulkanSDK/<version> on Windows,
+# @HomeDir@/VulkanSDK/<version> on macOS); it is not Program Files.
 $Installer = Join-Path $Workdir $File
 Start-Process -FilePath $Installer -ArgumentList '--accept-licenses', '--default-answer', '--confirm-command', 'install' -Wait -NoNewWindow
 
-$SdkRoot = Join-Path ${env:ProgramFiles(x86)} "VulkanSDK\$SdkVersion"
+$SdkRoot = Join-Path 'C:\' "VulkanSDK\$SdkVersion"
+if (-not (Test-Path (Join-Path $SdkRoot 'Include'))) {
+    Write-Error "Vulkan SDK not found at $SdkRoot after the installer ran"
+}
 
 # 5. Export for later steps.
 # VULKAN_SDK alone is not enough: since SDK 1.3.28x the Vulkan SDK no longer

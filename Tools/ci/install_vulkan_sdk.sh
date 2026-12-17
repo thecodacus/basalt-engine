@@ -56,9 +56,20 @@ echo "SHA-256 OK."
 # 4. Install. macOS runs the installer's command-line mode; Linux unpacks.
 if [[ "${PLATFORM}" == macos ]]; then
 	ditto -x -k "${WORKDIR}/${FILE}" "${WORKDIR}/unpacked"
-	INSTALLER="$(find "${WORKDIR}/unpacked" -name '*.app' -maxdepth 3 | head -n 1)"
-	"${INSTALLER}/Contents/MacOS/VulkanSDK" --accept-licenses --default-answer --confirm-command install
+	APP="$(find "${WORKDIR}/unpacked" -name '*.app' -maxdepth 3 | head -n 1)"
+	if [[ -z "${APP}" ]]; then
+		echo "error: no .app bundle in ${FILE}" >&2
+		exit 1
+	fi
+	# The executable inside the bundle is named after the SDK, not "VulkanSDK",
+	# so its name comes from the bundle's own Info.plist.
+	EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${APP}/Contents/Info.plist")"
+	"${APP}/Contents/MacOS/${EXECUTABLE}" --accept-licenses --default-answer --confirm-command install
 	SDK_ROOT="${HOME}/VulkanSDK/${VULKAN_SDK_VERSION}"
+	if [[ ! -f "${SDK_ROOT}/include/vulkan/vulkan.hpp" ]]; then
+		echo "error: the SDK is not where the installer's configuration says: ${SDK_ROOT}" >&2
+		exit 1
+	fi
 else
 	mkdir -p /opt/vulkansdk
 	tar -xf "${WORKDIR}/${FILE}" -C /opt/vulkansdk --strip-components=1
