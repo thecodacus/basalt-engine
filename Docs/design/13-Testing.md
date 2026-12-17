@@ -104,7 +104,7 @@ Vulkan validation messages are logged under tag `Vulkan` at `Error` level ([03-C
 | destruction | Waits for the GPU to go idle, destroys the renderer, then the device. |
 | device, renderer | Access to the device and to a `SceneRenderer`, created on first use. |
 | render and capture (render scene, width = 640, height = 360, frame = 60) | Renders frames 1 to `frame` of the given `RenderScene` at the given size and returns the final presented image: RGBA8, rows top to bottom, sRGB-encoded. |
-| check golden (image, golden name) | Compares the image with `Tests/Goldens/<GoldenName>.png` using the current golden mode (§13.5.3). On mismatch it writes `<build>/test-results/Goldens/<GoldenName>.actual.png` and `<GoldenName>.diff.png` and fails with the comparison statistics. With `--update-goldens <dir>` it writes `<dir>/<GoldenName>.png` and passes. |
+| check golden (image, golden name) | Compares the image with `Tests/Goldens/<GoldenName>.png` using the current golden mode (§13.5.3). On mismatch it writes `<build>/test-results/Goldens/<GoldenName>.actual.png` and `<GoldenName>.diff.png` and fails with the comparison statistics, plus the number of saturated tiles and the position of the densest one (§13.5.3 step 4) — a saturated tile is a defect in one place, which the whole-image fraction cannot say. With `--update-goldens <dir>` it writes `<dir>/<GoldenName>.png` and passes. |
 | read back texture (texture, mip = 0, array slice = 0) | Copies one subresource of a GPU texture to CPU memory, blocking until done. Test-only. |
 
 ### 13.2.3 `HeadlessEditorFixture`
@@ -223,6 +223,7 @@ Each row is one doctest test case. The suite is in brackets after the name. Colu
 | Test name | Given | When | Then |
 |---|---|---|---|
 | `Testing: expected log errors are enforced` [Unit] | two internal probe tests in the skipped doctest suite `SelfTestProbe` (`Tests/Basalt/Testing/SelfTestProbes.cpp`, compiled when `BS_TEST_SELF_TEST_PROBES` is ON, [02-RepoAndBuild.md §2.2](02-RepoAndBuild.md)): one logs an error it didn't declare; one declares 2 expected errors and logs 1 | the probes are run in a nested doctest run | both probes fail, with exactly the messages of §13.2.1 |
+| `Testing: image compare rejects a clustered difference` [Unit] | a 640×360 reference image | it is compared in strict mode with: one whole tile different; eight tiles each holding one differing pixel; a quarter of a tile, and 18 of its 64 pixels; a whole tile under the loose mode; a 12×12 image whose partial tiles are fully different; a tile size of 0 | the whole tile fails with the fraction and the mean error inside their limits, and is reported at its own position; the eight scattered pixels pass; a quarter of a tile passes and 18 of 64 fails; the whole tile fails under the loose mode too; both partial tiles of the 12×12 image saturate; a tile size of 0 is one pixel per tile |
 | `Testing: image compare thresholds` [Unit] | a 640×360 reference image | it is compared in strict mode with: itself; a copy with 0.4% of pixels off by 9; with 0.6% off by 9; with every channel +1; with every channel +2; an image of another size | itself and the 0.4% copy pass; the 0.6% copy fails; +1 passes; +2 fails on mean error; the size mismatch fails; the diff image marks exactly the differing pixels red |
 
 **Core** (`Tests/Basalt/Core/`)
@@ -727,15 +728,20 @@ CI always passes `--test-report` explicitly, so it doesn't depend on the default
 
 ### 13.5.3 Comparison algorithm (`Tests/Common/ImageCompare`)
 
-**Inputs:** the expected and actual images (RGBA8, rows top to bottom) and three settings: pixel threshold (0–255), maximum differing fraction, and maximum mean absolute error (in 0–255 units). The settings per mode are in the table below.
+**Inputs:** the expected and actual images (RGBA8, rows top to bottom) and five settings: pixel threshold (0–255), maximum differing fraction, maximum mean absolute error (in 0–255 units), tile size, and maximum fraction of one tile that may differ. The settings per mode are in the table below.
 
-**Outputs:** pass or fail, the number and fraction of differing pixels, the mean absolute error, and the largest channel difference.
+**Outputs:** pass or fail, the number and fraction of differing pixels, the mean absolute error, the largest channel difference, the number of tiles over the local limit, and the densest tile with its top-left corner.
 
 **Comparison steps:**
 1. If the sizes differ, fail with `size mismatch <W>x<H> vs <W>x<H>`.
 2. For each pixel, `d = max(|dR|, |dG|, |dB|)`; alpha is ignored. A pixel differs if `d > threshold`. Accumulate `S = Σ(|dR| + |dG| + |dB|)` over all pixels, and the maximum `d`.
 3. `DifferingFraction = differing pixels / (W·H)` and `MeanAbsError = S / (3·W·H)`.
-4. Pass if and only if `DifferingFraction ≤ maximum differing fraction` **and** `MeanAbsError < maximum mean absolute error`.
+4. **The local limit.** The image is divided into tiles of `tile size` on a side; the tiles on the right and bottom edges are partial and are measured over the pixels they actually hold. A tile's density is its differing pixels over its own pixels. The densest tile is recorded whatever its density. A tile is **saturated** when its density is strictly greater than `maximum fraction of one tile`.
+5. Pass if and only if `DifferingFraction ≤ maximum differing fraction`, `MeanAbsError < maximum mean absolute error` **and** no tile is saturated.
+
+The local limit is what makes the differing-pixel budget a budget spread over the image instead of an average over it. A frame whose differences all sit inside one tile has a rendering defect — a hole in a mesh, a shadow that stopped being cast, a material slot that resolved to the wrong asset — and no whole-image fraction can see it when the frame is large enough: an 8×8 block of a 640×360 frame is 0.028 % of the pixels, against the 0.5 % the strict mode allows. The sphere of `Renderer: golden shadows` had exactly such a hole, 81 pixels of it, and passed the whole-image check.
+
+A tile size of 0 means one pixel per tile.
 
 **Diff image** (written on failure):
 - a differing pixel becomes opaque red `(min(255, d·8), 0, 0, 255)`;
@@ -743,10 +749,12 @@ CI always passes `--test-report` explicitly, so it doesn't depend on the default
 
 **Modes:**
 
-| Mode | Used for | `PixelThreshold` | `MaxDifferingFraction` | `MaxMeanAbsError` |
-|---|---|---|---|---|
-| `--golden-mode strict` (default) | CI with lavapipe | 8 | 0.005 | 1.0 |
-| `--golden-mode loose` | real GPUs: developer machines and the nightly self-hosted runners | 16 | 0.02 | 3.0 |
+| Mode | Used for | `PixelThreshold` | `MaxDifferingFraction` | `MaxMeanAbsError` | `TileSize` | `MaxTileDifferingFraction` |
+|---|---|---|---|---|---|---|
+| `--golden-mode strict` (default) | CI with lavapipe | 8 | 0.005 | 1.0 | 8 | 0.25 |
+| `--golden-mode loose` | real GPUs: developer machines and the nightly self-hosted runners | 16 | 0.02 | 3.0 | 8 | 0.5 |
+
+The loose mode's local limit is twice the strict one because a different device also moves pixels along every high-contrast edge, and a tile straddling one can be a third different with nothing wrong. Both local limits are calibrated on lavapipe, where the same build reproduces a golden pixel for pixel; the loose one has no measurement behind it because no real GPU is available here, and it should be revisited with data the first time a real-GPU run saturates a tile.
 
 ### 13.5.4 Updating goldens
 

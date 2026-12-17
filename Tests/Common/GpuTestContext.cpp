@@ -324,6 +324,15 @@ namespace Basalt::Testing
 					<< "), mean abs error " << result.MeanAbsError << " (limit " << compareSettings.MaxMeanAbsError
 					<< "), max channel diff " << result.MaxChannelDifference << " (threshold " << compareSettings.PixelThreshold
 					<< "); wrote " << resultsDirectory / (name + ".actual.png") << " and " << resultsDirectory / (name + ".diff.png");
+			// 13 section 13.5.3 step 4: where the differences are concentrated. A
+			// saturated tile is a defect in one place, which is what the whole-image
+			// fraction cannot see, so it is reported even when the fraction passed.
+			if (result.SaturatedTileCount > 0)
+			{
+				message << "; " << result.SaturatedTileCount << " of the " << compareSettings.TileSize << "x" << compareSettings.TileSize
+						<< " tiles are over the local limit " << compareSettings.MaxTileDifferingFraction << " (densest "
+						<< result.WorstTileDifferingFraction << " at " << result.WorstTileX << "," << result.WorstTileY << ")";
+			}
 		}
 		FAIL_CHECK(message.str());
 	}

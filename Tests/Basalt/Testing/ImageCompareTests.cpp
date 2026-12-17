@@ -4,8 +4,8 @@
 // The reference image spans the full 0..255 range like a real render: the
 // every-channel +1 and +2 perturbations saturate at 255, and that saturation
 // is what puts +1 strictly below the strict-mode mean-error limit of 1.0 and
-// +2 above it - the pass condition of section 13.5.3 step 4 is "fraction <=
-// limit AND mean error < limit".
+// +2 above it - the pass condition of section 13.5.3 step 5 is "fraction <=
+// limit AND mean error < limit AND no tile over the local limit".
 
 #include "Common/ImageCompare.h"
 
@@ -183,5 +183,136 @@ TEST_SUITE("Unit")
 			}
 		}
 		CHECK(redCount == 1380);
+	}
+
+	TEST_CASE("Testing: image compare rejects a clustered difference")
+	{
+		// 13 section 13.5.3 step 4. The differing-pixel budget is a budget spread
+		// over the image, not an average: the same number of differing pixels has
+		// to pass when they are scattered and fail when they sit in one place. A
+		// hole in one mesh, a shadow that stopped being cast or a material slot
+		// that resolved to the wrong asset differs from its golden in a small
+		// localised patch, and a whole-image fraction lets all three through.
+		const Basalt::Testing::ImageCompareSettings strict = Basalt::Testing::GetStrictImageCompareSettings();
+		CHECK(strict.TileSize == 8);
+		CHECK(strict.MaxTileDifferingFraction == 0.25);
+		const Basalt::Testing::ImageCompareSettings loose = Basalt::Testing::GetLooseImageCompareSettings();
+		CHECK(loose.TileSize == 8);
+		CHECK(loose.MaxTileDifferingFraction == 0.5);
+
+		const Basalt::Testing::Image reference = MakeReferenceImage();
+		// The constant blue of 128 never saturates, so a blue of 137 differs by 9:
+		// over the strict pixel threshold of 8, under the loose one of 16.
+		auto blueAt = [&reference](uint32_t x, uint32_t y) -> size_t { return (static_cast<size_t>(y) * reference.Width + x) * 4 + 2; };
+
+		// 1. One tile entirely different: 64 pixels of 230400, a whole-image
+		// fraction of 0.028% against a 0.5% limit, and a mean error far below its
+		// own. It fails on the local limit alone, at the tile that was perturbed.
+		// The block is aligned to the tile grid; a block that straddles two tiles
+		// is a different measurement and would not isolate the case.
+		Basalt::Testing::Image block = reference;
+		for (uint32_t y = 96; y < 104; ++y)
+		{
+			for (uint32_t x = 200; x < 208; ++x)
+			{
+				block.Pixels[blueAt(x, y)] = 137;
+			}
+		}
+		const Basalt::Testing::ImageCompareResult blockResult = Basalt::Testing::CompareImages(reference, block, strict);
+		CHECK_FALSE(blockResult.Passed);
+		CHECK(blockResult.DifferingPixelCount == 64);
+		CHECK(blockResult.DifferingFraction <= strict.MaxDifferingFraction);
+		CHECK(blockResult.MeanAbsError < strict.MaxMeanAbsError);
+		CHECK(blockResult.SaturatedTileCount == 1);
+		CHECK(blockResult.WorstTileDifferingFraction == doctest::Approx(1.0));
+		CHECK(blockResult.WorstTileX == 200);
+		CHECK(blockResult.WorstTileY == 96);
+
+		// 2. Eight tiles each holding one differing pixel: eight times fewer
+		// differing pixels than case 1 and a sixth of the density, and it passes.
+		// This is the distribution the whole-image fraction always meant.
+		Basalt::Testing::Image scattered = reference;
+		for (uint32_t tile = 0; tile < 8u; ++tile)
+		{
+			scattered.Pixels[blueAt(100u + tile * 8u + 3u, 103u)] = 137;
+		}
+		const Basalt::Testing::ImageCompareResult scatteredResult = Basalt::Testing::CompareImages(reference, scattered, strict);
+		CHECK(scatteredResult.Passed);
+		CHECK(scatteredResult.DifferingPixelCount == 8);
+		CHECK(scatteredResult.SaturatedTileCount == 0);
+		CHECK(scatteredResult.WorstTileDifferingFraction == doctest::Approx(1.0 / 64.0));
+
+		// 3. Exactly a quarter of one tile passes and 18 of its 64 pixels fail:
+		// the limit is on the density, not on whether anything differs.
+		Basalt::Testing::Image quarter = reference;
+		for (uint32_t y = 40; y < 42; ++y)
+		{
+			for (uint32_t x = 40; x < 48; ++x)
+			{
+				quarter.Pixels[blueAt(x, y)] = 137;
+			}
+		}
+		CHECK(Basalt::Testing::CompareImages(reference, quarter, strict).Passed);
+
+		Basalt::Testing::Image over = reference;
+		for (uint32_t y = 40; y < 43; ++y)
+		{
+			for (uint32_t x = 40; x < 46; ++x)
+			{
+				over.Pixels[blueAt(x, y)] = 137;
+			}
+		}
+		const Basalt::Testing::ImageCompareResult overResult = Basalt::Testing::CompareImages(reference, over, strict);
+		CHECK_FALSE(overResult.Passed);
+		CHECK(overResult.DifferingPixelCount == 18);
+		CHECK(overResult.WorstTileDifferingFraction == doctest::Approx(18.0 / 64.0));
+
+		// 4. A whole tile is over the loose local limit too, so the mode does not
+		// hide a defect that is this local. A blue of 200 differs by 72, which is
+		// over the loose pixel threshold of 16 as well as the strict one of 8.
+		Basalt::Testing::Image blockLoud = reference;
+		for (uint32_t y = 96; y < 104; ++y)
+		{
+			for (uint32_t x = 200; x < 208; ++x)
+			{
+				blockLoud.Pixels[blueAt(x, y)] = 200;
+			}
+		}
+		const Basalt::Testing::ImageCompareResult loudResult = Basalt::Testing::CompareImages(reference, blockLoud, loose);
+		CHECK_FALSE(loudResult.Passed);
+		CHECK(loudResult.DifferingPixelCount == 64);
+		CHECK(loudResult.SaturatedTileCount == 1);
+
+		// 5. The tiles on the right and bottom edges are partial, and each is
+		// measured over the pixels it actually holds. A 12x12 image has a grid of
+		// 2x2 tiles, the second column of which holds four columns of pixels and
+		// the second row four rows. A fully different second column is 32 of 32
+		// pixels in the top-right tile and 16 of 16 in the bottom-right one, so
+		// both saturate. Assuming every tile were 8x8 would report the bottom
+		// right at 16/64, inside the limit, and lose half of the difference.
+		Basalt::Testing::Image narrow;
+		narrow.Width = 12;
+		narrow.Height = 12;
+		narrow.Pixels.assign(12u * 12u * 4u, 64);
+		Basalt::Testing::Image narrowActual = narrow;
+		for (uint32_t y = 0; y < 12u; ++y)
+		{
+			for (uint32_t x = 8; x < 12u; ++x)
+			{
+				narrowActual.Pixels[(static_cast<size_t>(y) * 12u + x) * 4 + 2] = 137;
+			}
+		}
+		const Basalt::Testing::ImageCompareResult narrowResult = Basalt::Testing::CompareImages(narrow, narrowActual, strict);
+		CHECK(narrowResult.DifferingPixelCount == 48);
+		CHECK(narrowResult.SaturatedTileCount == 2);
+		CHECK(narrowResult.WorstTileX == 8);
+		CHECK(narrowResult.WorstTileY == 0);
+
+		// 6. A tile size of zero is one pixel per tile rather than a division by
+		// zero, which with the limit raised makes every cluster pass.
+		Basalt::Testing::ImageCompareSettings perPixel = strict;
+		perPixel.TileSize = 0;
+		perPixel.MaxTileDifferingFraction = 1.0;
+		CHECK(Basalt::Testing::CompareImages(reference, block, perPixel).Passed);
 	}
 }
