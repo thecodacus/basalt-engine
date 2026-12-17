@@ -28,7 +28,7 @@ namespace
 		std::vector<Basalt::Scene::RuntimeStage> stages;
 		for (const Basalt::Scene::RuntimeStageRecord& record : scene.GetRuntimeStageTrace())
 		{
-			if (!record.Entity.IsValid())
+			if (!record.Visited.IsValid())
 			{
 				stages.push_back(record.Stage);
 			}
@@ -42,9 +42,9 @@ namespace
 		std::vector<Basalt::Entity> entities;
 		for (const Basalt::Scene::RuntimeStageRecord& record : scene.GetRuntimeStageTrace())
 		{
-			if (record.Stage == stage && record.Entity.IsValid())
+			if (record.Stage == stage && record.Visited.IsValid())
 			{
-				entities.push_back(record.Entity);
+				entities.push_back(record.Visited);
 			}
 		}
 		return entities;

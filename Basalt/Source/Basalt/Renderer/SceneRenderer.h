@@ -64,8 +64,8 @@ namespace Basalt
 	{
 		uint32_t FirstInstance = 0;
 		uint32_t InstanceCount = 0;
-		const Mesh* Mesh = nullptr;
-		const Material* Material = nullptr;
+		const Mesh* MeshAsset = nullptr;
+		const Material* MaterialAsset = nullptr;
 		uint32_t SubmeshIndex = 0;
 		// Section 6.4.6: a mirrored item flips its triangle winding, so it draws
 		// with the front-face winding inverted and never shares a batch with a

@@ -104,11 +104,11 @@ namespace Basalt::Detail
 
 		FieldDescriptor descriptor = MakeFieldWithMeta<T, Member, MemberPtr>(defaults, name, flags, helpers...);
 		if constexpr (std::is_same_v<MemberType, UUID>)
-			descriptor.Type = FieldType::AssetHandle;
+			descriptor.Type = FieldType::AssetRef;
 		else
 		{
 			static_assert(std::is_same_v<MemberType, std::vector<UUID>>, "BS_ASSET_FIELD needs a UUID or std::vector<UUID> member");
-			descriptor.Type = FieldType::AssetHandleList;
+			descriptor.Type = FieldType::AssetRefList;
 		}
 		descriptor.Meta.AssetKind = assetKind;
 		return descriptor;

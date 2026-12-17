@@ -722,7 +722,9 @@ namespace Basalt
 		}
 
 		built.MaterialVersion = material.GetVersion();
-		built.PipelineFlags.AlphaMode = static_cast<uint32_t>(parameters.Alpha);
+		// The field is two bits wide (ShaderInterop.h), so the mask says what the
+		// assignment keeps.
+		built.PipelineFlags.AlphaMode = static_cast<uint32_t>(parameters.Alpha) & 0x3u;
 		built.PipelineFlags.Unlit = parameters.Shading == ShadingModel::Unlit ? 1u : 0u;
 		built.PipelineFlags.DoubleSided = parameters.DoubleSided ? 1u : 0u;
 

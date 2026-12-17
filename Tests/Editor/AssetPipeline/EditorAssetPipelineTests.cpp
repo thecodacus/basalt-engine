@@ -1668,10 +1668,10 @@ namespace Basalt::Testing
 					CHECK_MESSAGE(shadingMatches, materialPrefix << "its shading model is wrong");
 
 					// Which slots hold a texture, and their scales.
-					const auto slotIsSet = [&](std::string_view field, const AssetHandle& handle)
+					const auto slotIsSet = [&](std::string_view field, const AssetHandle& slot)
 					{
 						const bool expectSet = !item.at(field.data()).is_null();
-						const bool isSet = handle.IsValid();
+						const bool isSet = slot.IsValid();
 						CHECK_MESSAGE(isSet == expectSet, materialPrefix << "its " << field << " slot is wrong");
 					};
 					slotIsSet("BaseColorMap", parameters.BaseColorMap);

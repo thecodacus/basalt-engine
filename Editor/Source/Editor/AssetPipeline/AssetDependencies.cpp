@@ -37,12 +37,12 @@ namespace Basalt::Editor
 				// Section 4.4.9 names the reflected AssetHandle fields and nothing
 				// else, so the walk asks reflection which fields those are rather
 				// than knowing the component layouts here.
-				if (field.Type == FieldType::AssetHandle)
+				if (field.Type == FieldType::AssetRef)
 				{
 					const Result<UUID> handle = Json::ToUUID(*found, field.Name);
 					if (handle.IsOk() && handle.GetValue() != UUID::Invalid()) out.emplace_back(handle.GetValue());
 				}
-				else if (field.Type == FieldType::AssetHandleList)
+				else if (field.Type == FieldType::AssetRefList)
 				{
 					const Result<std::vector<UUID>> handles = Json::ToUUIDList(*found, field.Name);
 					if (!handles.IsOk()) continue;

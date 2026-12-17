@@ -1165,7 +1165,7 @@ namespace Basalt::Editor
 			// Step 5: an asset nobody holds is simply not loaded, so the next
 			// UpdateImports imports the new source. The hash follows the file so the
 			// next scan does not report the same change again.
-			UpdateAssetMetadata(handle, [hash](AssetMetadata& metadata) { metadata.SourceHash = hash; });
+			UpdateAssetMetadata(handle, [hash](AssetMetadata& updated) { updated.SourceHash = hash; });
 		};
 
 		const auto handleOf = [this](const std::filesystem::path& relative)

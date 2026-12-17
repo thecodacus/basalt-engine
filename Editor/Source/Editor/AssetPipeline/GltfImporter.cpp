@@ -679,14 +679,6 @@ namespace Basalt::Editor
 			return sampler;
 		}
 
-		// One imported mesh, its primitives and the handles their materials and
-		// textures got.
-		struct MeshBuildResult
-		{
-			Mesh Mesh;
-			std::vector<uint8_t> Blob;
-		};
-
 		// The glTF default of a texture view's scale is 1, and the parser only
 		// fills it in when the extension data is there.
 		float ScaleOf(const cgltf_texture_view& view)

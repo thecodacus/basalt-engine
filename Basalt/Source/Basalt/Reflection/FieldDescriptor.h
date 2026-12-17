@@ -45,8 +45,13 @@ namespace Basalt
 		Enum,
 		EntityRef,
 		UUIDList,
-		AssetHandle,
-		AssetHandleList,
+		// The asset-handle kinds are `AssetRef`, not `AssetHandle`: GCC's -Wshadow reads
+		// a scoped enumerator as shadowing the namespace-scope `AssetHandle` alias of
+		// AssetTypes.h, which every component header includes. The name a field's type
+		// is reported under stays "AssetHandle" (FieldTypeName), because that is the
+		// type members are declared with (03-CoreSystems.md section 3.10.1).
+		AssetRef,
+		AssetRefList,
 		Custom,
 	};
 

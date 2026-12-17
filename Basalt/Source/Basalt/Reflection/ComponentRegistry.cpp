@@ -83,10 +83,10 @@ namespace Basalt
 					return fail("unknown enum name '" + name + "'");
 				}
 				case FieldType::EntityRef:
-				case FieldType::AssetHandle:
+				case FieldType::AssetRef:
 					return decoded(Json::ToUUID(value, context));
 				case FieldType::UUIDList:
-				case FieldType::AssetHandleList:
+				case FieldType::AssetRefList:
 					return decoded(Json::ToUUIDList(value, context));
 				case FieldType::Custom:
 					// Custom fields are applied from their JSON directly, never
@@ -235,10 +235,10 @@ namespace Basalt
 					return static_cast<int32_t>(static_cast<uint32_t>(raw));
 				}
 				case FieldType::EntityRef:
-				case FieldType::AssetHandle:
+				case FieldType::AssetRef:
 					return *static_cast<const UUID*>(member);
 				case FieldType::UUIDList:
-				case FieldType::AssetHandleList:
+				case FieldType::AssetRefList:
 					return *static_cast<const std::vector<UUID>*>(member);
 				case FieldType::Custom:
 					return std::string();
@@ -319,8 +319,8 @@ namespace Basalt
 							}
 							break;
 						}
-						case FieldType::AssetHandle:
-						case FieldType::AssetHandleList:
+						case FieldType::AssetRef:
+						case FieldType::AssetRefList:
 							// Every asset field names its kind (AssetType::None is not one).
 							BS_CORE_ASSERT(field.Meta.AssetKind != 0, "asset field '{}' has no AssetKind", where);
 							break;
@@ -585,12 +585,12 @@ namespace Basalt
 				object[field.Name] = Json::Document::array({ "00000000000a0001", "00000000000a0002" });
 				continue;
 			}
-			if (field.Type == FieldType::AssetHandle)
+			if (field.Type == FieldType::AssetRef)
 			{
 				object[field.Name] = "00000000000b0001";
 				continue;
 			}
-			if (field.Type == FieldType::AssetHandleList)
+			if (field.Type == FieldType::AssetRefList)
 			{
 				object[field.Name] = Json::Document::array({ "00000000000b0001", "00000000000b0002" });
 				continue;

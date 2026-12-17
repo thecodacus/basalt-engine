@@ -111,7 +111,7 @@ namespace Basalt::Editor
 			return failCorrupt("bad magic");
 		}
 
-		BinaryStreamReader reader(std::span(bytes).subspan(4));
+		BinaryStreamReader reader(std::span<const uint8_t>(bytes).subspan(4));
 		const uint32_t version = reader.Read<uint32_t>();
 		const uint64_t storedKey = reader.Read<uint64_t>();
 		const uint32_t entryCount = reader.Read<uint32_t>();

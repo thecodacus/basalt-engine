@@ -268,8 +268,8 @@ namespace Basalt
 
 		for (const DrawBatch& batch : m_OpaqueBatches)
 		{
-			const uint32_t indexCount = batch.Mesh != nullptr && batch.SubmeshIndex < batch.Mesh->GetSubmeshes().size()
-				? batch.Mesh->GetSubmeshes()[batch.SubmeshIndex].IndexCount
+			const uint32_t indexCount = batch.MeshAsset != nullptr && batch.MeshAsset->GetSubmeshes().size() > batch.SubmeshIndex
+				? batch.MeshAsset->GetSubmeshes()[batch.SubmeshIndex].IndexCount
 				: 0u;
 			m_Stats.Triangles += static_cast<uint64_t>(batch.InstanceCount) * (static_cast<uint64_t>(indexCount) / 3u);
 		}
@@ -792,8 +792,8 @@ namespace Basalt
 	bool SceneRenderer::RecordBatchDraw(nvrhi::ICommandList* commandList, nvrhi::GraphicsPipelineHandle pipeline,
 		nvrhi::IFramebuffer* framebuffer, const nvrhi::ViewportState& viewport, const DrawBatch& batch, bool doubleSided)
 	{
-		const Material* material = batch.Material;
-		const Mesh* mesh = batch.Mesh;
+		const Material* material = batch.MaterialAsset;
+		const Mesh* mesh = batch.MeshAsset;
 		if (material == nullptr || mesh == nullptr || batch.SubmeshIndex >= mesh->GetSubmeshes().size())
 		{
 			return false;
@@ -885,7 +885,7 @@ namespace Basalt
 		uint32_t draws = 0;
 		for (const DrawBatch& batch : m_OpaqueBatches)
 		{
-			const Material* material = batch.Material;
+			const Material* material = batch.MaterialAsset;
 			if (material == nullptr)
 			{
 				continue;
@@ -1028,7 +1028,7 @@ namespace Basalt
 		uint32_t draws = 0;
 		for (const DrawBatch& batch : m_OpaqueBatches)
 		{
-			const Material* material = batch.Material;
+			const Material* material = batch.MaterialAsset;
 			if (material == nullptr)
 			{
 				continue;
@@ -1080,7 +1080,7 @@ namespace Basalt
 		uint32_t draws = 0;
 		for (const DrawBatch& batch : m_TransparentBatches)
 		{
-			const Material* material = batch.Material;
+			const Material* material = batch.MaterialAsset;
 			if (material == nullptr)
 			{
 				continue;

@@ -46,9 +46,9 @@ namespace Basalt
 				return "EntityRef";
 			case FieldType::UUIDList:
 				return "UUIDList";
-			case FieldType::AssetHandle:
+			case FieldType::AssetRef:
 				return "AssetHandle";
-			case FieldType::AssetHandleList:
+			case FieldType::AssetRefList:
 				return "AssetHandleList";
 			case FieldType::Custom:
 				return "Custom";
@@ -146,11 +146,11 @@ namespace Basalt
 					if (!std::holds_alternative<int32_t>(value)) return wrong();
 					break;
 				case FieldType::EntityRef:
-				case FieldType::AssetHandle:
+				case FieldType::AssetRef:
 					if (!std::holds_alternative<UUID>(value)) return wrong();
 					break;
 				case FieldType::UUIDList:
-				case FieldType::AssetHandleList:
+				case FieldType::AssetRefList:
 					if (!std::holds_alternative<std::vector<UUID>>(value)) return wrong();
 					break;
 				case FieldType::Custom:
@@ -197,10 +197,10 @@ namespace Basalt
 				return static_cast<int32_t>(static_cast<uint32_t>(raw));
 			}
 			case FieldType::EntityRef:
-			case FieldType::AssetHandle:
+			case FieldType::AssetRef:
 				return *static_cast<UUID*>(member);
 			case FieldType::UUIDList:
-			case FieldType::AssetHandleList:
+			case FieldType::AssetRefList:
 				return *static_cast<std::vector<UUID>*>(member);
 			case FieldType::Custom:
 				BS_CORE_ASSERT(false, "Get is not available on Custom field '{}'", Name);
@@ -302,11 +302,11 @@ namespace Basalt
 				break;
 			}
 			case FieldType::EntityRef:
-			case FieldType::AssetHandle:
+			case FieldType::AssetRef:
 				*static_cast<UUID*>(member) = std::get<UUID>(value);
 				break;
 			case FieldType::UUIDList:
-			case FieldType::AssetHandleList:
+			case FieldType::AssetRefList:
 				*static_cast<std::vector<UUID>*>(member) = std::get<std::vector<UUID>>(value);
 				break;
 			case FieldType::Custom:

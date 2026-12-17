@@ -219,7 +219,9 @@ namespace Basalt
 		struct RuntimeStageRecord
 		{
 			RuntimeStage Stage = RuntimeStage::Time;
-			Entity Entity;
+			// Not `Entity`: a member of that name would change the meaning of the
+			// type name inside the struct.
+			Entity Visited;
 		};
 
 		// Recording is off by default, so a frame that nobody watches stores
