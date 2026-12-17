@@ -121,6 +121,11 @@ IncludeCategories:
   # Any other quoted header.
   - Regex: '^"'
     Priority: 2
+  # windows.h sorts ahead of the Win32 headers that need it: dbghelp.h
+  # declares functions using HANDLE and friends without including windows.h
+  # itself, and MSVC reports C3646 on the first of them otherwise.
+  - Regex: '^<windows\\.h>$'
+    Priority: 2
   # Listed third-party libraries.
   - Regex: '^<(glm|nvrhi|entt|Jolt|sol|spdlog|fmt|nlohmann|GLFW|imgui|ImGuizmo|httplib|miniaudio|cgltf|stb_|tinyexr|zstd|meshoptimizer|mikktspace|doctest|vulkan|tracy|nfd|lua)'
     Priority: 3

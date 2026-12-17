@@ -16,8 +16,11 @@
 
 #ifdef _WIN32
 #include <crtdbg.h>
-#include <dbghelp.h>
 #include <windows.h>
+// dbghelp.h declares functions that use HANDLE and the other Win32 types
+// without including windows.h itself, so windows.h has to come first or
+// MSVC reports C3646 on the first of them. .clang-format pins that order.
+#include <dbghelp.h>
 #else
 #include <execinfo.h>
 #include <fcntl.h>
