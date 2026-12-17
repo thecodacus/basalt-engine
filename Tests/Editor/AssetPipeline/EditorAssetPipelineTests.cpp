@@ -3,8 +3,8 @@
 // a `.meta` for a new source file, keeping a handle across a rename and
 // reporting an orphaned `.meta`; M4.4 the derived-data cache and M4.5 the texture
 // importer and its mip chain, M4.7 the material document and the in-place reload,
-// M4.8 the script importer, M4.9 the font importer and M4.10 the audio clip
-// importer. The environment-map row arrives with its importer.
+// M4.8 the script importer, M4.9 the font importer, M4.10 the audio clip
+// importer and M6.1 the CPU half of the environment-map importer.
 
 #include "Basalt/Asset/AudioClip.h"
 #include "Basalt/Asset/Font.h"
@@ -18,14 +18,17 @@
 #include "Basalt/Serialization/JsonUtils.h"
 #include "Common/FakeClock.h"
 #include "Editor/AssetPipeline/AssetMetaFile.h"
+#include "Editor/AssetPipeline/EnvironmentMapImporter.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
 
 #include <doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <map>
 #include <regex>
 #include <span>
@@ -163,6 +166,32 @@ namespace Basalt::Testing
 		void WriteTextFile(const std::filesystem::path& path, std::string_view text)
 		{
 			const Result<void> written = FileSystem::WriteText(path, text);
+			CHECK_MESSAGE(written.IsOk(), "could not write " << path);
+		}
+
+		// The HDRI fixtures of 13-Testing.md section 13.3.1, read the way the
+		// importer reads them.
+		std::vector<uint8_t> ReadHdriFixture(std::string_view relativePath)
+		{
+			const Result<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(TestDataFile(relativePath));
+			CHECK_MESSAGE(bytes.IsOk(), "the fixture '" << relativePath << "' could not be read");
+			return bytes.IsOk() ? bytes.GetValue() : std::vector<uint8_t>{};
+		}
+
+		// A Radiance file the tests write themselves: the plain (non RLE) form stb
+		// reads for any width, one texel per pixel. The texel of a grey 0.5 is
+		// { 0, 0, 0, 136 }, because stb decodes a texel as
+		// (mantissa + 0.5) * 2^(exponent - 136).
+		void WriteGreyRadiance(const std::filesystem::path& path, uint32_t width, uint32_t height)
+		{
+			std::string file = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y " + std::to_string(height) + " +X " + std::to_string(width) + "\n";
+			std::vector<uint8_t> bytes(file.begin(), file.end());
+			bytes.reserve(bytes.size() + static_cast<size_t>(width) * height * 4);
+			for (uint32_t index = 0; index < width * height; ++index)
+			{
+				bytes.insert(bytes.end(), { 0, 0, 0, 136 });
+			}
+			const Result<void> written = FileSystem::WriteBytes(path, bytes);
 			CHECK_MESSAGE(written.IsOk(), "could not write " << path);
 		}
 	} // namespace
@@ -1674,6 +1703,177 @@ namespace Basalt::Testing
 			}
 
 			fixture.Stop();
+		}
+
+		TEST_CASE("Asset: hdr and exr import as environment maps")
+		{
+			// 13-Testing.md section 13.3.1's two downloaded HDRIs, one per decoder
+			// of 04-AssetSystem.md section 4.4.3.
+			struct HdriFixture
+			{
+				std::string_view Path;
+				std::string_view Extension;
+			};
+			const std::vector<HdriFixture> fixtures = {
+				{ "HDRI/TestStudio_1k.hdr",  ".hdr" },
+				{ "HDRI/TestOutdoor_1k.exr", ".exr" },
+			};
+
+			for (const HdriFixture& fixture : fixtures)
+			{
+				const std::string prefix = std::string(fixture.Path) + ": ";
+				const std::vector<uint8_t> source = ReadHdriFixture(fixture.Path);
+				if (source.empty()) continue;
+
+				Editor::EnvironmentMapImporter importer;
+				CHECK_MESSAGE(importer.GetAssetType() == AssetType::EnvironmentMap, prefix << "the importer is not an environment-map one");
+				const auto extension = importer.GetExtensions();
+				const bool claimed = std::find(extension.begin(), extension.end(), fixture.Extension) != extension.end();
+				CHECK_MESSAGE(claimed, prefix << "the importer does not claim " << fixture.Extension);
+
+				Editor::SanitiseReport report;
+				const Result<Editor::DecodedRadiance> decoded =
+					Editor::EnvironmentMapImporter::DecodeRadiance(source, fixture.Extension, 64.0f, report);
+				CHECK_MESSAGE(decoded.IsOk(), prefix << "the import failed: " << (decoded.IsOk() ? "" : decoded.GetError().Message));
+				if (!decoded.IsOk()) continue;
+
+				CHECK_MESSAGE(decoded.GetValue().Width == 1024, prefix << "width is " << decoded.GetValue().Width);
+				CHECK_MESSAGE(decoded.GetValue().Height == 512, prefix << "height is " << decoded.GetValue().Height);
+				CHECK_MESSAGE(decoded.GetValue().Rgb.size() == 1024ull * 512ull * 3ull,
+					prefix << "the decoded image holds " << decoded.GetValue().Rgb.size() << " floats");
+				CHECK_MESSAGE(report.NonFinite == 0, prefix << report.NonFinite << " texels were non-finite");
+
+				// Every texel is finite and none is above the clamp any more.
+				bool allFinite = true;
+				bool aboveClamp = false;
+				for (size_t index = 0; index + 2 < decoded.GetValue().Rgb.size(); index += 3)
+				{
+					const float red = decoded.GetValue().Rgb[index];
+					const float green = decoded.GetValue().Rgb[index + 1];
+					const float blue = decoded.GetValue().Rgb[index + 2];
+					if (!std::isfinite(red) || !std::isfinite(green) || !std::isfinite(blue)) allFinite = false;
+					const float luminance = red * 0.2126f + green * 0.7152f + blue * 0.0722f;
+					if (luminance > 64.0f + 1e-3f) aboveClamp = true;
+				}
+				CHECK_MESSAGE(allFinite, prefix << "a texel is still non-finite");
+				CHECK_MESSAGE(!aboveClamp, prefix << "a texel is above the firefly clamp");
+
+				// The whole import runs, not just the decode: the context is the
+				// one the manager builds, minus the handles.
+				Editor::ImportContext context;
+				context.SourcePath = TestDataFile(fixture.Path);
+				context.AssetsRelativePath = std::string(fixture.Path);
+				context.Type = AssetType::EnvironmentMap;
+				context.Settings = importer.GetDefaultSettings();
+				const Result<Editor::ImportResult> result = importer.Import(context);
+				CHECK_MESSAGE(result.IsOk(), prefix << "Import failed: " << (result.IsOk() ? "" : result.GetError().Message));
+			}
+
+			// The generated fixture of section 13.3.1: every texel exactly 0.5,
+			// which the Radiance encoding of Tools/generate_test_data.py can hold.
+			const std::vector<uint8_t> grey = ReadHdriFixture("HDRI/Constant_Grey_64.hdr");
+			if (!grey.empty())
+			{
+				Editor::SanitiseReport report;
+				const Result<Editor::DecodedRadiance> decoded = Editor::EnvironmentMapImporter::DecodeRadiance(grey, ".hdr", 64.0f, report);
+				CHECK_MESSAGE(decoded.IsOk(), "Constant_Grey_64.hdr did not decode");
+				if (decoded.IsOk())
+				{
+					CHECK_MESSAGE(decoded.GetValue().Width == 128, "Constant_Grey_64.hdr is not 128 wide");
+					CHECK_MESSAGE(decoded.GetValue().Height == 64, "Constant_Grey_64.hdr is not 64 tall");
+					bool allHalf = true;
+					for (const float value : decoded.GetValue().Rgb)
+					{
+						if (std::fabs(value - 0.5f) > 1e-6f) allHalf = false;
+					}
+					CHECK_MESSAGE(allHalf, "Constant_Grey_64.hdr is not a uniform 0.5");
+					CHECK_MESSAGE(report.Clamped == 0, "0.5 was clamped");
+				}
+			}
+
+			// Section 4.4.1's EnvironmentMap row.
+			Editor::EnvironmentMapImporter importer;
+			const Json::Document defaults = importer.GetDefaultSettings();
+			CHECK_MESSAGE(defaults.at("RadianceSize") == 1024, "the default RadianceSize is not 1024");
+			CHECK_MESSAGE(defaults.at("PrefilteredSize") == 256, "the default PrefilteredSize is not 256");
+			CHECK_MESSAGE(defaults.at("FireflyClamp") == 64.0, "the default FireflyClamp is not 64");
+			CHECK_MESSAGE(importer.ValidateSettings(defaults).IsOk(), "the defaults do not validate");
+
+			// An unknown key warns and is ignored; nothing here fails a validation.
+			Json::Document withUnknown = defaults;
+			withUnknown["Nonsense"] = 1;
+			CHECK_MESSAGE(importer.ValidateSettings(withUnknown).IsOk(), "an unknown setting failed validation");
+
+			// A size outside the allowed set takes the default, and a clamp outside
+			// its range is clamped into it (section 4.4).
+			Json::Document badSizes = defaults;
+			badSizes["RadianceSize"] = 777;
+			badSizes["PrefilteredSize"] = 0;
+			badSizes["FireflyClamp"] = 1.0e9;
+			CHECK_MESSAGE(importer.ValidateSettings(badSizes).IsOk(), "out-of-range settings failed validation");
+		}
+
+		TEST_CASE("Asset: environment map rejects a non-equirect source")
+		{
+			// Section 4.4.3: an environment map is equirectangular within one
+			// pixel, and 3x3 is not.
+			HeadlessEditorFixture fixture;
+			fixture.Start(AssetTestOptions());
+			const std::filesystem::path source = fixture.GetAssets().GetAssetsDirectory() / "HDRIs" / "Square_3.hdr";
+			WriteGreyRadiance(source, 3, 3);
+
+			Editor::EnvironmentMapImporter importer;
+			Editor::ImportContext context;
+			context.SourcePath = source;
+			context.AssetsRelativePath = "HDRIs/Square_3.hdr";
+			context.Type = AssetType::EnvironmentMap;
+			context.Settings = importer.GetDefaultSettings();
+
+			const Result<Editor::ImportResult> result = importer.Import(context);
+			CHECK_MESSAGE(result.IsError(), "a 3x3 source imported as an environment map");
+			if (result.IsError())
+			{
+				CHECK_MESSAGE(result.GetError().Code == ErrorCode::ImportFailed, "the error code is not ImportFailed");
+				CHECK(std::string(result.GetError().Message) == "Environment map must be equirectangular (2:1), got 3x3");
+			}
+
+			// One pixel off 2:1 is allowed, which is what a 2049x1024 file needs.
+			const std::filesystem::path wide = fixture.GetAssets().GetAssetsDirectory() / "HDRIs" / "Wide_5.hdr";
+			WriteGreyRadiance(wide, 5, 2);
+			context.SourcePath = wide;
+			context.AssetsRelativePath = "HDRIs/Wide_5.hdr";
+			CHECK_MESSAGE(importer.Import(context).IsOk(), "a 5x2 source was rejected");
+
+			fixture.Stop();
+		}
+
+		TEST_CASE("Asset: environment map clamps fireflies and sanitises non-finite radiance")
+		{
+			// Section 4.4.3: NaN and Inf become 0, and a texel above the clamp is
+			// scaled down to exactly that luminance so it keeps its hue.
+			std::vector<float> rgb = {
+				1.0e6f, 0.0f, 0.0f, // a firefly, scaled down to the clamp
+				std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f, 0.0f, std::numeric_limits<float>::infinity(), 0.0f, 0.0f, 0.0f,
+				-std::numeric_limits<float>::infinity(), 0.25f, 0.25f, 0.25f, // under the clamp, untouched
+			};
+			const Editor::SanitiseReport report = Editor::EnvironmentMapImporter::SanitiseRadiance(rgb, 64.0f);
+			CHECK_MESSAGE(report.NonFinite == 3, "three texels are non-finite: " << report.NonFinite);
+			CHECK_MESSAGE(report.Clamped == 1, "one texel is above the clamp: " << report.Clamped);
+			for (uint32_t index : { 3u, 6u, 9u })
+			{
+				const bool cleared = rgb[index] == 0.0f && rgb[index + 1] == 0.0f && rgb[index + 2] == 0.0f;
+				CHECK_MESSAGE(cleared, "a non-finite texel was not set to 0");
+			}
+			const float luma = rgb[0] * 0.2126f + rgb[1] * 0.7152f + rgb[2] * 0.0722f;
+			CHECK_MESSAGE(std::fabs(luma - 64.0f) <= 1e-3f, "the firefly is at luminance " << luma);
+			CHECK_MESSAGE(rgb[12] == 0.25f, "a texel under the clamp was touched");
+
+			// A clamp of 1 leaves every texel of this buffer alone except the firefly.
+			std::vector<float> mild = { 2.0f, 2.0f, 2.0f, 0.1f, 0.1f, 0.1f };
+			const Editor::SanitiseReport mildReport = Editor::EnvironmentMapImporter::SanitiseRadiance(mild, 1.0f);
+			CHECK_MESSAGE(mildReport.Clamped == 1, "the clamp of 1 clamped " << mildReport.Clamped << " texels");
+			const float mildLuma = mild[0] * 0.2126f + mild[1] * 0.7152f + mild[2] * 0.0722f;
+			CHECK_MESSAGE(std::fabs(mildLuma - 1.0f) <= 1e-4f, "the clamped texel is at luminance " << mildLuma);
 		}
 	}
 } // namespace Basalt::Testing

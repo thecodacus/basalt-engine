@@ -428,7 +428,7 @@ Targets clang-tidy 18. In clang-tidy terms, `CamelCase` means PascalCase and `ca
 
 `readability-identifier-naming` can't tell a public field of a plain struct (PascalCase) from a public field of a class. We use `PublicMemberCase: CamelCase` for both, which fits, because classes have no public data members (§14.2).
 
-**Inline suppressions.** The tree carries exactly one, in the Lua `lua_Alloc` function: `// NOLINT(cppcoreguidelines-no-malloc)` on the `realloc` of §14.3.2. `lua_Alloc` has to hand a real `realloc` to the VM ([09-Scripting.md §9.3.3](09-Scripting.md)), and no container offers those semantics, so the check cannot be satisfied there without changing the contract. Nothing else may add a suppression without amending this paragraph.
+**Inline suppressions.** The tree carries two. One is in the Lua `lua_Alloc` function: `// NOLINT(cppcoreguidelines-no-malloc)` on the `realloc` of §14.3.2. `lua_Alloc` has to hand a real `realloc` to the VM ([09-Scripting.md §9.3.3](09-Scripting.md)), and no container offers those semantics, so the check cannot be satisfied there without changing the contract. The other is the deleter of the EXR pixel buffer in the environment-map importer: tinyexr `LoadEXRFromMemory` allocates with `malloc` and the caller must release it with `free` ([04-AssetSystem.md §2.3.2 and §4.4.3](04-AssetSystem.md)), so the buffer is owned by a `std::unique_ptr` and only the release inside it is a raw `free`. Nothing else may add a suppression without amending this paragraph.
 
 ### 14.6.3 `.editorconfig`
 
