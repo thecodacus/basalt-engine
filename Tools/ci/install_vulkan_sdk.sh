@@ -133,14 +133,25 @@ case "${PLATFORM}" in
 esac
 LOADER=""
 for NAME in ${LOADER_NAMES}; do
-	CANDIDATE="$(find "${SDK_ROOT}" -name "${NAME}" -type f 2>/dev/null | head -n 1)"
+	# No -type filter: the macOS SDK ships the loader as a symlink to the
+	# versioned file, and a symlink links as well as a regular file does.
+	CANDIDATE="$(find "${SDK_ROOT}" -name "${NAME}" 2>/dev/null | head -n 1)"
 	if [[ -n "${CANDIDATE}" ]]; then
 		LOADER="${CANDIDATE}"
 		break
 	fi
 done
 if [[ -z "${LOADER}" ]]; then
-	echo "error: no Vulkan loader found under ${SDK_ROOT}" >&2
+	echo "error: no Vulkan loader (${LOADER_NAMES}) found under ${SDK_ROOT}" >&2
+	# Name what is there instead: the loader's location is the thing that has
+	# moved before, so the next failure should say where it went.
+	for DIR in "${SDK_ROOT}/lib" "${SDK_ROOT}"; do
+		if [[ -d "${DIR}" ]]; then
+			echo "contents of ${DIR}:" >&2
+			ls -la "${DIR}" 2>&1 | head -n 40 >&2
+			break
+		fi
+	done
 	exit 1
 fi
 
