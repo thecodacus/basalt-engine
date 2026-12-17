@@ -158,9 +158,12 @@ namespace Basalt
 						// SymGetLineFromAddr64 takes its displacement as a DWORD,
 						// unlike SymFromAddr, which takes a DWORD64.
 						DWORD lineDisplacement = 0;
-						const BOOLEAN hasSymbol =
+						// BOOL, not BOOLEAN: both functions return BOOL, and
+						// assigning it to an unsigned char is a narrowing conversion
+						// MSVC reports (C4244) and the build treats as an error.
+						const BOOL hasSymbol =
 							SymFromAddr(GetCurrentProcess(), reinterpret_cast<DWORD64>(frames[index]), &displacement, symbol);
-						const BOOLEAN hasLine =
+						const BOOL hasLine =
 							SymGetLineFromAddr64(GetCurrentProcess(), reinterpret_cast<DWORD64>(frames[index]), &lineDisplacement, &line);
 
 						written = std::snprintf(cursor, static_cast<size_t>(end - cursor), "  [%02u] %p", index, frames[index]);
