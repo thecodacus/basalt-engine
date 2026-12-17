@@ -17,6 +17,7 @@
 #ifdef _WIN32
 #include <crtdbg.h>
 #include <windows.h>
+
 // dbghelp.h declares functions that use HANDLE and the other Win32 types
 // without including windows.h itself, so windows.h has to come first or
 // MSVC reports C3646 on the first of them. .clang-format pins that order.
@@ -24,13 +25,13 @@
 #else
 #include <execinfo.h>
 #include <fcntl.h>
-#include <time.h>
 #include <unistd.h>
 #endif
 
-#include <signal.h>
-
+#include <csignal>
 #include <cstdio>
+#include <cstdlib> // MSVC declares _purecall_handler here.
+#include <ctime>
 
 namespace Basalt
 {
@@ -154,7 +155,9 @@ namespace Basalt
 						DWORD64 displacement = 0;
 						IMAGEHLP_LINE64 line;
 						line.SizeOfStruct = sizeof(line);
-						DWORD64 lineDisplacement = 0;
+						// SymGetLineFromAddr64 takes its displacement as a DWORD,
+						// unlike SymFromAddr, which takes a DWORD64.
+						DWORD lineDisplacement = 0;
 						const BOOLEAN hasSymbol =
 							SymFromAddr(GetCurrentProcess(), reinterpret_cast<DWORD64>(frames[index]), &displacement, symbol);
 						const BOOLEAN hasLine =
@@ -190,9 +193,16 @@ namespace Basalt
 					CreateFileW(dumpPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 				if (dumpFile != INVALID_HANDLE_VALUE)
 				{
+					// The dump takes an exception *information* record: the thread
+					// the exception happened on and the pointers to it. Passing the
+					// EXCEPTION_POINTERS themselves is not a smaller version of the
+					// same thing; MSVC rejects it and the dump would be wrong.
+					MINIDUMP_EXCEPTION_INFORMATION exceptionInformation{};
+					exceptionInformation.ThreadId = GetCurrentThreadId();
+					exceptionInformation.ExceptionPointers = exceptionPointers;
+					exceptionInformation.ClientPointers = FALSE;
 					MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), dumpFile,
-						static_cast<MINIDUMP_TYPE>(MiniDumpWithIndirectlyReferencedMemory), exceptionPointers->ExceptionRecord,
-						exceptionPointers->ContextRecord, nullptr);
+						static_cast<MINIDUMP_TYPE>(MiniDumpWithIndirectlyReferencedMemory), &exceptionInformation, nullptr, nullptr);
 					CloseHandle(dumpFile);
 				}
 			}
