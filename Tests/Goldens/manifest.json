@@ -1,7 +1,7 @@
 {
   "Format": "GoldenManifest",
   "Version": 1,
-  "CiImage": "engine-ci:2026.12.3",
+  "CiImage": "engine-ci:2026.12.4",
   "CapturedOn": "Debian 12 bookworm, Mesa 22.3.6 (lavapipe, LLVM 15.0.6); NOT the CI image",
   "Renderer": "llvmpipe (LLVM 15.0.6, 256 bits)",
   "Goldens": [
