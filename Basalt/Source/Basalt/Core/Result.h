@@ -106,9 +106,13 @@ namespace Basalt
 			case ErrorCode::CorruptAsset:
 				return "CorruptAsset";
 		}
-		// Unreachable for any value of the enumeration; the return keeps the
-		// compiler happy in configurations where the verify compiles out.
-		BS_CORE_ASSERT_NOT_REACHED();
+		// Only a value outside the enumeration falls out of the switch. The
+		// check does not end the function: MSVC reports the statements after a
+		// [[noreturn]] call as unreachable (C4702), which /WX turns into an
+		// error, and the fallback keeps the function total in Dist, where the
+		// assert compiles away.
+		BS_CORE_ASSERT(
+			static_cast<uint16_t>(code) <= static_cast<uint16_t>(ErrorCode::CorruptAsset), "ErrorCode is outside the enumeration");
 		return "Unknown";
 	}
 
