@@ -919,7 +919,7 @@ The rule is defined in [01-Architecture.md §1.5](01-Architecture.md).
   - `/MAP` with MSVC;
   - `-Wl,-Map=<file>` with GNU ld or lld;
   - `-Wl,-map,<file>` with ld64.
-- The script takes the map path. It exits 1, printing each matching line, if any line matches the case-sensitive regex `ImGui|Editor[A-Z]|Importer|RpcServer|httplib|ImGuizmo|nfd_`. Otherwise it exits 0.
+- The script takes the map path. It exits 1, printing each matching line, if any line matches the case-sensitive regex `(?<![A-Za-z])ImGui|Editor[A-Z]|Importer|RpcServer|httplib|ImGuizmo|nfd_` (01 §1.5 for the lookbehind). Otherwise it exits 0.
 - It reads the map rather than the binary, because a stripped binary no longer contains the names.
 
 ### 13.8.4 `.github/workflows/nightly.yml`

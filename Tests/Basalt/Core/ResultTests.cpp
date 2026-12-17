@@ -2,10 +2,11 @@
 
 #include "Basalt/Core/Result.h"
 
+#include "Common/ChildProcess.h"
+
 #include <doctest.h>
 
 #include <cstdio>
-#include <cstdlib>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -110,10 +111,7 @@ TEST_SUITE("Unit")
 		// in a child process because it terminates this one (the same pattern
 		// as 'Log: verify aborts in subprocess').
 		const std::string errFile = "basalt-result-get-value-death-stderr.txt";
-		std::remove(errFile.c_str());
-
-		const std::string command = "\"" + std::string(BS_TEST_EXECUTABLE) + "\" --death-test result-get-value 2> \"" + errFile + "\"";
-		const int status = std::system(command.c_str());
+		const int status = Basalt::Testing::RunChildProcess(BS_TEST_EXECUTABLE, { "--death-test", "result-get-value" }, errFile);
 
 		CHECK(status != 0);
 
@@ -132,11 +130,8 @@ TEST_SUITE("Unit")
 		// GetError() on a successful result is a bug and the verify aborts;
 		// again in a child process.
 		const std::string errFile2 = "basalt-result-get-error-death-stderr.txt";
-		std::remove(errFile2.c_str());
-
-		const std::string command2 =
-			"\"" + std::string(BS_TEST_EXECUTABLE) + "\" --death-test result-get-error-on-success 2> \"" + errFile2 + "\"";
-		const int status2 = std::system(command2.c_str());
+		const int status2 =
+			Basalt::Testing::RunChildProcess(BS_TEST_EXECUTABLE, { "--death-test", "result-get-error-on-success" }, errFile2);
 
 		CHECK(status2 != 0);
 

@@ -12,6 +12,7 @@
 // own process.
 
 #include "Basalt/Testing/SelfTestProbeMessages.h"
+#include "Common/ChildProcess.h"
 #include "Common/TestEnvironment.h"
 #include "Common/TestUtils.h"
 
@@ -45,10 +46,9 @@ TEST_SUITE("Unit")
 		// are exact, --no-intro drops the banner.
 		// NOTE (M1.10): the native narrow path conversion is banned until
 		// FileSystem::ToUtf8 lands (14-CodeStyle.md 14.3.2); marker is below.
-		const std::string outputFilePath = outputFile.string(); // check-allow: string()
-		const std::string command = "\"" + std::string(BS_TEST_EXECUTABLE) + "\"" +
-			" --test-suite=SelfTestProbe --no-skip --no-breaks --no-colors --no-intro" + " > \"" + outputFilePath + "\" 2>&1";
-		const int status = std::system(command.c_str());
+		const int status = Basalt::Testing::RunChildProcess(BS_TEST_EXECUTABLE,
+			{ "--test-suite=SelfTestProbe", "--no-skip", "--no-breaks", "--no-colors", "--no-intro" },
+			outputFile.string()); // check-allow: string()
 
 		// Both probes fail, so the nested run exits non-zero.
 		CHECK(status != 0);

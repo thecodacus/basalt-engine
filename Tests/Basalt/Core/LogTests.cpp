@@ -2,11 +2,13 @@
 
 #include "Basalt/Core/Log.h"
 
+#include "Common/ChildProcess.h"
+
 #include <doctest.h>
 
 #include <cstdio>
-#include <cstdlib>
 #include <string>
+#include <vector>
 
 #ifndef BS_TEST_EXECUTABLE
 #error "BasaltTests must be compiled with BS_TEST_EXECUTABLE"
@@ -19,10 +21,7 @@ TEST_SUITE("Unit")
 		// Run `BasaltTests --death-test verify` as a child process; its
 		// stderr is redirected into a file because the scenario aborts.
 		const std::string errFile = "basalt-verify-death-stderr.txt";
-		std::remove(errFile.c_str());
-
-		const std::string command = "\"" + std::string(BS_TEST_EXECUTABLE) + "\" --death-test verify 2> \"" + errFile + "\"";
-		const int status = std::system(command.c_str());
+		const int status = Basalt::Testing::RunChildProcess(BS_TEST_EXECUTABLE, { "--death-test", "verify" }, errFile);
 
 		// The exit code is non-zero (the scenario aborts the process).
 		CHECK(status != 0);

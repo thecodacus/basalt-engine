@@ -40,6 +40,7 @@ add_executable(BasaltTests
 	Basalt/Testing/DeathTests.cpp
 	Basalt/Testing/ImageCompareTests.cpp
 	Basalt/Testing/ListGpusTests.cpp
+	Common/ChildProcess.cpp
 	Common/EngineTestArgs.cpp
 	Common/FakeClock.cpp
 	Common/GpuListing.cpp
