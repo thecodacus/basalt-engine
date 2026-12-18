@@ -1,6 +1,7 @@
 #include "EditorContext.h"
 
 #include "Basalt/Renderer/GraphicsDevice.h"
+#include "Basalt/Scene/Scene.h"
 
 #include <chrono>
 
@@ -25,7 +26,30 @@ namespace Basalt::Editor
 	{
 		StopFileWatcher();
 		m_Assets.reset();
+		// Section 10.1.1 step 5 closes the scenes with the project, and the undo
+		// stack of section 10.4.1 rule 6 is cleared with them: its entries name
+		// entities that no longer exist.
+		m_Undo.Clear();
+		m_EditScene.reset();
 		m_Project.reset();
+	}
+
+	void EditorContext::SetEditScene(Ref<Scene> scene)
+	{
+		m_EditScene = std::move(scene);
+		// A new scene has no history: the entries of the old one undo into a scene
+		// that is gone.
+		m_Undo.Clear();
+	}
+
+	Scene* EditorContext::GetEditScene()
+	{
+		return m_EditScene.get();
+	}
+
+	const Scene* EditorContext::GetEditScene() const
+	{
+		return m_EditScene.get();
 	}
 
 	void EditorContext::StartFileWatcher(const IClock* clock)

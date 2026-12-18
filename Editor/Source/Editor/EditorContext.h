@@ -3,9 +3,10 @@
 // `EditorContext&` and never own editor state.
 //
 // M4.3 delivers the two fields the asset work needs, `ActiveProject` and
-// `AssetManager`, plus `IsProjectOpen`. The scenes, the selection, the undo
-// stack, the play state and the command registry arrive with the editor
-// milestones; see the NOTE comments.
+// `AssetManager`, plus `IsProjectOpen`. M9.2 adds `EditScene` and the undo
+// stack the commands run on. The play state, the selection, the camera, the
+// gizmo, the settings, the command registry, the jobs and the RPC dispatcher
+// arrive with the editor milestones that first use them; see the NOTE comments.
 
 #pragma once
 
@@ -14,6 +15,7 @@
 #include "Basalt/Core/Clock.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Platform/FileWatcher.h"
+#include "Commands/UndoStack.h"
 
 #include <filesystem>
 #include <memory>
@@ -21,6 +23,7 @@
 namespace Basalt
 {
 	class GraphicsDevice;
+	class Scene;
 	class ThreadPool;
 } // namespace Basalt
 
@@ -58,6 +61,20 @@ namespace Basalt::Editor
 
 		bool IsProjectOpen() const { return m_Project != nullptr; }
 
+		// Section 10.1.2's `EditScene`: the scene the commands edit. OpenProject
+		// creates it and CloseProject drops it (10-Editor.md section 10.2); a null
+		// scene means no scene is open and every command fails with InvalidState.
+		// NOTE (M9.8): `EditSceneHandle` and `EditScenePath` join it when projects
+		// and scene files arrive.
+		void SetEditScene(Ref<Scene> scene);
+
+		Scene* GetEditScene();
+		const Scene* GetEditScene() const;
+
+		// Section 10.4: the undo stack of this editor. Main thread only, like the
+		// rest of the context.
+		UndoStack& GetUndoStack() { return m_Undo; }
+
 		// Null when no project is open.
 		const Project* GetActiveProject() const { return m_Project.get(); }
 
@@ -70,11 +87,13 @@ namespace Basalt::Editor
 	private:
 		ThreadPool& m_Pool;
 		GraphicsDevice* m_Device;
-		// NOTE (M9): EditScene, EditSceneHandle, EditScenePath, RuntimeScene,
-		// State, PlayOptions, PendingStepFrames, EditorSelection, Undo, Camera,
-		// Gizmo, Settings, Commands, Jobs and Dispatcher.
+		// NOTE (M9): EditSceneHandle, EditScenePath, RuntimeScene, State,
+		// PlayOptions, PendingStepFrames, EditorSelection, Camera, Gizmo,
+		// Settings, Commands, Jobs and Dispatcher.
 		Ref<Project> m_Project;
 		Scope<EditorAssetManager> m_Assets;
+		Ref<Scene> m_EditScene;
+		UndoStack m_Undo;
 		// Section 4.7: the watcher of the open project, owned here because its
 		// life is the project's. StopFileWatcher joins its thread.
 		Scope<FileWatcher> m_FileWatcher;
