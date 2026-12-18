@@ -25,6 +25,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cfloat>
 #include <cstdio>
 #include <filesystem>
 #include <map>
@@ -69,6 +70,34 @@ namespace Basalt::Editor
 		{
 			if (!result.IsOk()) BS_CORE_WARN_TAG("Editor", "{}: {}", action, result.GetError().Message);
 		}
+
+		// Where a new project lands before anyone types anything (section 10.3.11): the
+		// folder of the most recent project, because the next one belongs beside the last
+		// one, and the working directory when there is no last one. A field that already
+		// holds a plausible path is a field a person can just press Create on.
+		std::filesystem::path DefaultProjectDirectory()
+		{
+			for (const std::filesystem::path& recent : LoadRecentProjects())
+			{
+				const std::filesystem::path parent = recent.parent_path();
+				if (!parent.empty() && std::filesystem::is_directory(parent)) return parent;
+			}
+			return std::filesystem::current_path();
+		}
+
+		// The most recent project, or an empty path.
+		std::filesystem::path MostRecentProject()
+		{
+			const std::vector<std::filesystem::path> recent = LoadRecentProjects();
+			return recent.empty() ? std::filesystem::path{} : recent.front();
+		}
+
+		void CopyToField(const std::filesystem::path& path, char* field, size_t capacity)
+		{
+			const std::string text = FileSystem::ToUtf8(path);
+			std::snprintf(field, capacity, "%s", text.c_str());
+		}
+
 	} // namespace
 
 	void EditorChrome::DrawLauncher(EditorLayer& layer)
@@ -78,8 +107,12 @@ namespace Basalt::Editor
 		// while no project is open.
 		if (context.IsProjectOpen()) return;
 
-		ImGui::SetNextWindowSize(ImVec2(460.0F, 0.0F), ImGuiCond_FirstUseEver);
-		if (!ImGui::Begin(LauncherWindow, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+		// A fixed size rather than AlwaysAutoResize: the recent-project rows size
+		// themselves from the window's width, so letting the content drive the width made
+		// the window grow past the edge of the screen and clip the Remove buttons.
+		ImGui::SetNextWindowSize(ImVec2(560.0F, 400.0F), ImGuiCond_FirstUseEver);
+		ImGui::SetNextWindowSizeConstraints(ImVec2(440.0F, 260.0F), ImVec2(FLT_MAX, FLT_MAX));
+		if (!ImGui::Begin(LauncherWindow, nullptr))
 		{
 			ImGui::End();
 			return;
@@ -123,26 +156,31 @@ namespace Basalt::Editor
 
 		ImGui::Separator();
 
-		// --- the two operations ---
-		// NOTE (M9.8): both are text fields rather than file pickers, because the
-		// platform dialogs of 03-CoreSystems.md section 3.14 do not exist yet; the
-		// File menu offers the same two operations through its dialogs.
-		ImGui::SetNextItemWidth(360.0F);
-		ImGui::InputText("Name##Launcher", m_NewProjectName, sizeof(m_NewProjectName));
-		ImGui::SetNextItemWidth(360.0F);
-		ImGui::InputText("Directory##Launcher", m_NewProjectPath, sizeof(m_NewProjectPath));
+		// --- the two operations (section 10.3.11: a name field and a folder picker;
+		// a .bsproj picker) ---
+		// The fields are seeded the first frame the launcher is drawn, so a person who
+		// only wants "the next project, here" presses one button.
+		if (!m_LauncherSeeded)
+		{
+			m_LauncherSeeded = true;
+			CopyToField(DefaultProjectDirectory(), m_NewProjectPath, sizeof(m_NewProjectPath));
+			const std::filesystem::path newest = MostRecentProject();
+			if (!newest.empty()) CopyToField(newest, m_OpenProjectPath, sizeof(m_OpenProjectPath));
+		}
+
+		DrawPathField("NewProject", "Name", m_NewProjectName, sizeof(m_NewProjectName), layer, true, false);
+		DrawPathField("NewDirectory", "Directory", m_NewProjectPath, sizeof(m_NewProjectPath), layer, true, true);
 		if (ImGui::Button("New Project", ImVec2(120.0F, 0.0F)))
 		{
 			const std::filesystem::path directory = FileSystem::FromUtf8(m_NewProjectPath);
-			const Result<void> created = layer.NewProject(directory, m_NewProjectName);
+			const Result<void> created = layer.NewProject(directory.empty() ? DefaultProjectDirectory() : directory, m_NewProjectName);
 			if (created.IsOk()) return; // the project is open now; the launcher goes away
 			WarnFailed("New Project failed", created);
 		}
 
 		ImGui::SameLine();
 
-		ImGui::SetNextItemWidth(360.0F);
-		ImGui::InputText("Project file##Launcher", m_OpenProjectPath, sizeof(m_OpenProjectPath));
+		DrawPathField("OpenProject", "Project", m_OpenProjectPath, sizeof(m_OpenProjectPath), layer, false, true);
 		ImGui::TextDisabled("A .bsproj file, or the folder that holds one.");
 		if (ImGui::Button("Open Project", ImVec2(120.0F, 0.0F)))
 		{
@@ -150,6 +188,8 @@ namespace Basalt::Editor
 			if (opened.IsOk()) return;
 			WarnFailed("Open Project failed", opened);
 		}
+
+		DrawFolderPicker(layer);
 
 		ImGui::End();
 	}
@@ -511,14 +551,86 @@ namespace Basalt::Editor
 		ImGui::EndMenu();
 	}
 
+	// One path field with its picker beside it (section 10.3.11): the label's own field
+	// and a button that opens the folder dialog over it. Drawn on the line under the
+	// field so a modal dialog keeps its width.
+	// One labelled row: the label, the field taking whatever is left, and the button.
+	// A table rather than SameLine, because the label column has to line up between the
+	// rows of a dialog and a field's own width does not do that.
+	void EditorChrome::DrawPathField(
+		const char* id, const char* label, char* field, size_t capacity, EditorLayer& layer, bool forNewProject, bool withBrowse)
+	{
+		if (!ImGui::BeginTable(id, 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX | ImGuiTableFlags_NoPadInnerX))
+		{
+			return;
+		}
+		ImGui::TableSetupColumn(nullptr, ImGuiTableColumnFlags_WidthFixed, 84.0F);
+		ImGui::TableSetupColumn(nullptr, ImGuiTableColumnFlags_WidthStretch);
+		ImGui::TableSetupColumn(nullptr, ImGuiTableColumnFlags_WidthFixed, 86.0F);
+		ImGui::TableSetupScrollFreeze(0, 1);
+		ImGui::TableHeadersRow();
+		ImGui::TableNextRow();
+
+		ImGui::TableSetColumnIndex(0);
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextUnformatted(label);
+		ImGui::TableSetColumnIndex(1);
+		ImGui::SetNextItemWidth(-1.0F);
+		ImGui::InputText(("##" + std::string(id)).c_str(), field, capacity);
+		ImGui::TableSetColumnIndex(2);
+		if (withBrowse)
+		{
+			if (ImGui::Button("Browse…", ImVec2(-1.0F, 0.0F))) PickFolder(layer, forNewProject);
+		}
+		else
+		{
+			// An empty cell keeps the field and the button of the row above it in line.
+			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetColumnWidth());
+		}
+		ImGui::EndTable();
+	}
+
+	// Section 10.3.11's folder picker, both halves of it. The platform's dialog when the
+	// platform has one -- it blocks, and it is the dialog a person on a desktop expects
+	// -- and the editor's own browser when it does not.
+	void EditorChrome::PickFolder(EditorLayer& layer, bool forNewProject)
+	{
+		m_PickingForNewProject = forNewProject;
+		const std::filesystem::path start =
+			forNewProject ? FileSystem::FromUtf8(m_NewProjectPath) : FileSystem::FromUtf8(m_OpenProjectPath);
+		ImGuiLayer* ui = layer.GetImGuiLayer();
+		std::filesystem::path picked;
+		if (ui != nullptr && ui->TryPickNativeFolder("Choose a folder", start, picked))
+		{
+			if (forNewProject)
+				CopyToField(picked, m_NewProjectPath, sizeof(m_NewProjectPath));
+			else
+				CopyToField(picked, m_OpenProjectPath, sizeof(m_OpenProjectPath));
+			return;
+		}
+		m_FolderBrowser.Open(start);
+	}
+
+	// Draws the picker while it is open and copies its answer into the field it was
+	// opened for. Every dialog and the launcher call this once a frame.
+	void EditorChrome::DrawFolderPicker(EditorLayer& layer)
+	{
+		if (!m_FolderBrowser.IsOpen()) return;
+		m_FolderBrowser.Draw(layer.GetContext().GetIcons());
+		std::filesystem::path picked;
+		if (!m_FolderBrowser.TakeResult(picked)) return;
+		if (m_PickingForNewProject)
+			CopyToField(picked, m_NewProjectPath, sizeof(m_NewProjectPath));
+		else
+			CopyToField(picked, m_OpenProjectPath, sizeof(m_OpenProjectPath));
+	}
+
 	void EditorChrome::DrawNewProjectDialog(EditorLayer& layer)
 	{
 		if (!ImGui::BeginPopupModal(NewProjectDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
 
-		ImGui::SetNextItemWidth(280.0F);
-		ImGui::InputText("Name", m_NewProjectName, sizeof(m_NewProjectName));
-		ImGui::SetNextItemWidth(280.0F);
-		ImGui::InputText("Directory", m_OpenProjectPath, sizeof(m_OpenProjectPath));
+		DrawPathField("DlgNewName", "Name", m_NewProjectName, sizeof(m_NewProjectName), layer, true, false);
+		DrawPathField("DlgNewDirectory", "Directory", m_NewProjectPath, sizeof(m_NewProjectPath), layer, true, true);
 		ImGui::TextDisabled("The project is created under that directory.");
 
 		if (ImGui::Button("Create", ImVec2(120.0F, 0.0F)))
@@ -526,13 +638,15 @@ namespace Basalt::Editor
 			std::filesystem::path directory = FileSystem::FromUtf8(m_NewProjectPath);
 			// An empty field means "here", which is what a user who only typed a name
 			// expects.
-			if (directory.empty()) directory = std::filesystem::current_path();
+			if (directory.empty()) directory = DefaultProjectDirectory();
 			const Result<void> created = layer.NewProject(directory, m_NewProjectName);
 			if (created.IsOk()) ImGui::CloseCurrentPopup();
 			WarnFailed("New Project failed", created);
 		}
 		ImGui::SameLine();
 		if (ImGui::Button("Cancel", ImVec2(120.0F, 0.0F))) ImGui::CloseCurrentPopup();
+
+		DrawFolderPicker(layer);
 
 		ImGui::EndPopup();
 	}
@@ -541,9 +655,11 @@ namespace Basalt::Editor
 	{
 		if (!ImGui::BeginPopupModal(OpenProjectDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
 
-		ImGui::SetNextItemWidth(280.0F);
-		ImGui::InputText("Project file", m_OpenProjectPath, sizeof(m_OpenProjectPath));
+		DrawPathField("DlgOpenProject", "Project", m_OpenProjectPath, sizeof(m_OpenProjectPath), layer, false, true);
 		ImGui::TextDisabled("A .bsproj file, or the folder that holds one.");
+		// Section 10.3.11 asks for a .bsproj file dialog. A folder answers the same
+		// question -- OpenProject takes the folder that holds one -- and it is the half
+		// that works with no desktop, so the button opens the folder picker.
 
 		if (ImGui::Button("Open", ImVec2(120.0F, 0.0F)))
 		{
@@ -553,6 +669,8 @@ namespace Basalt::Editor
 		}
 		ImGui::SameLine();
 		if (ImGui::Button("Cancel", ImVec2(120.0F, 0.0F))) ImGui::CloseCurrentPopup();
+
+		DrawFolderPicker(layer);
 
 		ImGui::EndPopup();
 	}

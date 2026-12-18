@@ -11,7 +11,10 @@
 #pragma once
 
 #include "Basalt/Core/Base.h"
+#include "ImGui/FolderBrowser.h"
 #include "UnsavedChangesPrompt.h"
+
+#include <filesystem>
 
 namespace Basalt::Editor
 {
@@ -56,6 +59,17 @@ namespace Basalt::Editor
 	private:
 		// --- the File menu and its dialogs ---
 		void DrawFileMenu(EditorLayer& layer);
+		// Section 10.3.11's folder picker as a row: a field and the button that opens
+		// the picker over it. `forNewProject` says which of the two fields the answer
+		// goes into.
+		// One row of a project dialog or of the launcher: a label, a path or name field
+		// and the folder picker's button. `withBrowse` is false for a field that has
+		// nothing to browse to, but the column still has to line up.
+		void DrawPathField(
+			const char* id, const char* label, char* field, size_t capacity, EditorLayer& layer, bool forNewProject, bool withBrowse);
+		void PickFolder(EditorLayer& layer, bool forNewProject);
+		void DrawFolderPicker(EditorLayer& layer);
+
 		void DrawNewProjectDialog(EditorLayer& layer);
 		void DrawOpenProjectDialog(EditorLayer& layer);
 		void DrawNewSceneDialog(EditorLayer& layer);
@@ -73,10 +87,18 @@ namespace Basalt::Editor
 		// The text fields of the four dialogs, seeded when the dialog opens. ImGui's
 		// text widgets want a buffer, so the dialogs keep theirs here rather than in a
 		// widget-local static, which would outlive the editor.
+		// Set on the first frame the launcher is drawn, so its two fields are seeded
+		// once rather than on every frame.
+		bool m_LauncherSeeded = false;
 		char m_NewProjectName[128] = {};
 		char m_NewProjectPath[512] = {};
 		char m_OpenProjectPath[512] = {};
 		char m_NewSceneName[128] = {};
+		// Section 10.3.11's folder picker, and where it leaves its answer.
+		FolderBrowser m_FolderBrowser;
+		std::filesystem::path m_FolderPicked;
+		// Which field the picker fills: the new project's directory or the file to open.
+		bool m_PickingForNewProject = true;
 		// The Combo's index into "Empty\0Default 3D".
 		int m_NewSceneTemplate = 0;
 		char m_SaveScenePath[512] = {};
