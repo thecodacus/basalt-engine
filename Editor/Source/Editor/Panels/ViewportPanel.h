@@ -43,6 +43,7 @@ namespace Basalt
 
 namespace Basalt::Editor
 {
+	class IconPass;
 	class SelectionOutlinePass;
 } // namespace Basalt::Editor
 
@@ -134,6 +135,10 @@ namespace Basalt::Editor
 		// selection's mask every frame from RenderView, which is where the frame's pick
 		// table is in hand.
 		SelectionOutlinePass* m_Outline = nullptr;
+		// Section 6.12.4's icons, drawn twice: once into the entity ID buffer, which is
+		// what makes a light pickable, and once over the frame, where it is seen.
+		IconPass* m_IconsId = nullptr;
+		IconPass* m_IconsVisible = nullptr;
 
 		// A shared_ptr, not a unique_ptr: the panel is created in EditorLayer.cpp,
 		// which does not know the renderer's type, and shared_ptr destroys an

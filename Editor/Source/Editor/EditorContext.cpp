@@ -7,10 +7,11 @@
 
 namespace Basalt::Editor
 {
-	EditorContext::EditorContext(ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer)
+	EditorContext::EditorContext(ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer, VirtualFileSystem* fileSystem)
 		: m_Pool(pool),
 		  m_Device(device),
-		  m_ImGuiLayer(imguiLayer)
+		  m_ImGuiLayer(imguiLayer),
+		  m_FileSystem(fileSystem)
 	{
 		m_Thumbnails = std::make_unique<ThumbnailCache>(device);
 	}

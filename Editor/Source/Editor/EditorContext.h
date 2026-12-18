@@ -16,6 +16,7 @@
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Clock.h"
 #include "Basalt/Core/Result.h"
+#include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Platform/FileWatcher.h"
 #include "Commands/UndoStack.h"
 #include "EditorCamera.h"
@@ -44,7 +45,7 @@ namespace Basalt::Editor
 		// `imguiLayer` is what section 10.3.5's thumbnails are drawn through: the
 		// backend turns an engine texture into an ImTextureID and nothing else can.
 		// Null under --null-gpu, where no panel shows an image.
-		EditorContext(ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer = nullptr);
+		EditorContext(ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer = nullptr, VirtualFileSystem* fileSystem = nullptr);
 		~EditorContext();
 
 		EditorContext(const EditorContext&) = delete;
@@ -103,6 +104,11 @@ namespace Basalt::Editor
 		GraphicsDevice* GetDevice() const { return m_Device; }
 		// Null under --null-gpu.
 		ImGuiLayer* GetImGuiLayer() const { return m_ImGuiLayer; }
+		// The engine scheme (`engine://`), which the editor's own resources are read
+		// through: the icon textures of 06-Renderer.md section 6.12.4, and the fonts
+		// through the ImGui layer. Set once by EditorLayer, which does not outlive the
+		// application that owns it; null in a fixture that has no file system.
+		VirtualFileSystem* GetFileSystem() const { return m_FileSystem; }
 		ThreadPool& GetThreadPool() { return m_Pool; }
 
 		// Section 10.3.5's thumbnail cache, owned here because its life is the
@@ -114,6 +120,7 @@ namespace Basalt::Editor
 		ThreadPool& m_Pool;
 		GraphicsDevice* m_Device;
 		ImGuiLayer* m_ImGuiLayer = nullptr;
+		VirtualFileSystem* m_FileSystem = nullptr;
 		// NOTE (M9): EditSceneHandle, EditScenePath, RuntimeScene, State,
 		// PlayOptions, PendingStepFrames, Gizmo, Settings, Commands, Jobs and
 		// Dispatcher.

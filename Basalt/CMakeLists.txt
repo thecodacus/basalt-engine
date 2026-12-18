@@ -187,13 +187,20 @@ function(bs_copy_editor_files TARGET)
 	endif()
 	add_dependencies(${TARGET} EditorShaders)
 	if(NOT TARGET BasaltEditorFiles)
+		# The editor's own resources -- the icon textures of 06-Renderer.md section
+		# 6.12.4 -- go under Resources/Editor, beside the engine's Resources/. As with
+		# Basalt/Resources the glob is re-run at build time, so a file added there is a
+		# dependency of the copy.
+		file(GLOB_RECURSE BS_EDITOR_RESOURCE_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/Editor/Resources/*")
 		set(STAMP "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/.editor-files-stamp")
 		add_custom_command(OUTPUT "${STAMP}"
 			COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Shaders/Editor"
 			COMMAND "${CMAKE_COMMAND}" -E copy_directory
 				"${CMAKE_BINARY_DIR}/EditorShaders" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Shaders/Editor"
+			COMMAND "${CMAKE_COMMAND}" -E copy_directory
+				"${CMAKE_SOURCE_DIR}/Editor/Resources" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Resources/Editor"
 			COMMAND "${CMAKE_COMMAND}" -E touch "${STAMP}"
-			DEPENDS EditorShaders BasaltRuntimeFiles "${BS_SHADER_STAMP_EditorShaders}"
+			DEPENDS EditorShaders BasaltRuntimeFiles "${BS_SHADER_STAMP_EditorShaders}" ${BS_EDITOR_RESOURCE_FILES}
 			WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 			VERBATIM)
 		add_custom_target(BasaltEditorFiles DEPENDS "${STAMP}")

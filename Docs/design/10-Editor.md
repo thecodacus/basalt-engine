@@ -115,6 +115,7 @@ All of these live in `Editor/Source/Editor/`, in namespace `Basalt`. They are us
 | `Commands` | `CommandRegistry` | all commands registered at start-up | §11.4 |
 | `Jobs` | `JobSystem` | empty | §11.6 |
 | `Dispatcher` | non-owning pointer to `RpcDispatcher` | null | owned by `EditorLayer`; null with `--no-rpc` |
+| `FileSystem` | non-owning pointer to `VirtualFileSystem` | null | the application's, set at construction. Editor content the viewport reads at run time -- the icons of §6.12.4 -- goes through the `engine://` scheme rather than the asset pipeline, so it is engine content that has to be readable before any import has run |
 | `Headless` | bool | false | copy of `EditorSpecification::Headless` |
 
 | Operation | Returns | Behaviour |

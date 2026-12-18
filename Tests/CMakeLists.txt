@@ -154,6 +154,7 @@ add_executable(BasaltEditorTests
 	Editor/GizmoTransformTests.cpp
 	Editor/EditorCameraTests.cpp
 	Editor/PickingTests.cpp
+	Editor/IconTests.cpp
 	Editor/SelectionOutlineTests.cpp
 	Editor/ViewportGridTests.cpp
 	Editor/Panels/InspectorPanelTests.cpp

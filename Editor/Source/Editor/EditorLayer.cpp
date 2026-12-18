@@ -20,11 +20,12 @@
 
 namespace Basalt::Editor
 {
-	EditorLayer::EditorLayer(ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer)
+	EditorLayer::EditorLayer(ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer, VirtualFileSystem* fileSystem)
 		: Layer("Editor"),
 		  m_Pool(pool),
 		  m_Device(device),
-		  m_ImGuiLayer(imguiLayer)
+		  m_ImGuiLayer(imguiLayer),
+		  m_FileSystem(fileSystem)
 	{
 	}
 
@@ -104,7 +105,7 @@ namespace Basalt::Editor
 	{
 		// Section 10.1.1 steps 1-2.
 		BS_CORE_ASSERT(m_Context == nullptr, "The editor context was created twice");
-		m_Context = std::make_unique<EditorContext>(m_Pool, m_Device, m_ImGuiLayer);
+		m_Context = std::make_unique<EditorContext>(m_Pool, m_Device, m_ImGuiLayer, m_FileSystem);
 
 		// Section 10.3's panels, in creation order. The Scene Hierarchy is the first
 		// one; the Inspector, the Content Browser, the Console and the rest follow

@@ -65,7 +65,7 @@ namespace Basalt::Editor
 			m_ImGuiLayer = imguiLayer;
 		}
 
-		Scope<EditorLayer> layer = CreateScope<EditorLayer>(*m_Pool, m_Device.get(), imguiLayer);
+		Scope<EditorLayer> layer = CreateScope<EditorLayer>(*m_Pool, m_Device.get(), imguiLayer, &m_FileSystem);
 		// The layer stack keeps the only owner afterwards; m_EditorLayer only
 		// observes it so the destructor can pop the layer.
 		m_EditorLayer = layer.get();

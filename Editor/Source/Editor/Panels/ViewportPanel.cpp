@@ -8,6 +8,7 @@
 #include "../EditorContext.h"
 #include "../GizmoTransform.h"
 #include "../Gizmos/EntityIdPass.h"
+#include "../Gizmos/IconPass.h"
 #include "../Gizmos/SelectionOutline.h"
 #include "../Gizmos/ViewportGridPass.h"
 #include "../ImGui/ImGuiLayer.h"
@@ -127,11 +128,25 @@ namespace Basalt::Editor
 		// so the panel keeps a pointer for the clicks.
 		m_Picker =
 			static_cast<EntityPicker*>(m_Renderer->AddPassHook(Basalt::PassHookPoint::AfterPrepass, std::make_unique<EntityPicker>()));
+		// Section 6.12.4's icons are pickable the same way the scene is: they are drawn
+		// into the entity ID buffer, after it and the scene, so the pass they are drawn
+		// over has already cleared it.
+		VirtualFileSystem* fileSystem = context.GetFileSystem();
+		if (fileSystem != nullptr)
+		{
+			m_IconsId = static_cast<IconPass*>(m_Renderer->AddPassHook(
+				Basalt::PassHookPoint::AfterPrepass, std::make_unique<IconPass>(IconPass::Target::EntityId, *fileSystem)));
+		}
 		// Section 6.12.4's grid runs after the frame's post chain too, over the image
 		// the user sees. Section 6.6.1 names the three editor hooks at this point in
 		// this order -- grid, icons, outline -- and hooks at one point run in insertion
 		// order, so the grid is registered before the outline.
 		static_cast<void>(m_Renderer->AddPassHook(Basalt::PassHookPoint::AfterTonemap, std::make_unique<ViewportGridPass>()));
+		if (fileSystem != nullptr)
+		{
+			m_IconsVisible = static_cast<IconPass*>(m_Renderer->AddPassHook(
+				Basalt::PassHookPoint::AfterTonemap, std::make_unique<IconPass>(IconPass::Target::Frame, *fileSystem)));
+		}
 		m_Outline = static_cast<SelectionOutlinePass*>(
 			m_Renderer->AddPassHook(Basalt::PassHookPoint::AfterTonemap, std::make_unique<SelectionOutlinePass>()));
 		return true;
@@ -181,6 +196,18 @@ namespace Basalt::Editor
 		renderScene.Camera.FarClip = camera.GetSettings().FarClip;
 		renderScene.DebugView = m_DebugView;
 		renderScene.Camera.AspectRatio = height == 0 ? 1.0f : static_cast<float>(width) / static_cast<float>(height);
+
+		// Section 6.12.4: the icons are collected before the frame that draws them, both
+		// because their size follows the camera just set above and because the pick ids
+		// they append are the ones this frame's readback resolves against.
+		if (m_IconsId != nullptr)
+		{
+			m_IconsId->Update(*scene, renderScene);
+		}
+		if (m_IconsVisible != nullptr)
+		{
+			m_IconsVisible->Update(*scene, renderScene);
+		}
 
 		// Section 6.12.3: the outline's mask is built from the selection and the scene's
 		// hierarchy before the frame that will draw it.
