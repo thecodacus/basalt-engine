@@ -10,6 +10,8 @@
 #include <ImGuizmo.h>
 #include <backends/imgui_impl_glfw.h>
 #include <imgui.h>
+
+#include <algorithm>
 // The dock builder of 10 section 10.3's default layout lives in ImGui's internal
 // header: ImGui exposes no public way to ask for a dock node id.
 #include <imgui_internal.h>
@@ -136,14 +138,20 @@ namespace Basalt::Editor
 		}
 	}
 
+	void ImGuiLayer::SetFontSize(int fontSize)
+	{
+		const int clamped = std::clamp(fontSize, 10, 24);
+		if (clamped == m_FontSize) return;
+		m_FontSize = clamped;
+		if (ImGui::GetCurrentContext() != nullptr) ApplyTheme();
+	}
+
 	void ImGuiLayer::ApplyTheme()
 	{
 		ImGui::StyleColorsDark();
 		ImGuiStyle& style = ImGui::GetStyle();
 		const ImVec4 accent(AccentR, AccentG, AccentB, 1.0f);
-		// NOTE (M9.6): FontSizeBase is EditorSettings.FontSize (default 15, range
-		// 10-24); the setting does not exist yet.
-		style.FontSizeBase = 15.0f;
+		style.FontSizeBase = static_cast<float>(m_FontSize);
 		style.Colors[ImGuiCol_TabSelected] = accent;
 		style.Colors[ImGuiCol_CheckMark] = accent;
 		style.Colors[ImGuiCol_SliderGrab] = accent;

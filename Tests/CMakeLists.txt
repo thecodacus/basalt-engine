@@ -143,6 +143,7 @@ add_executable(BasaltEditorTests
 	Editor/TestMain.cpp
 	Editor/AssetPipeline/EditorAssetPipelineTests.cpp
 	Editor/ImGui/ImGuiRendererTests.cpp
+	Editor/ImGui/ImGuiThemeTests.cpp
 	Common/EngineTestArgs.cpp
 	Common/GpuListing.cpp
 	Common/GpuTestContext.cpp

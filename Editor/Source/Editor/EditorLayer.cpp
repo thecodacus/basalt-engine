@@ -21,6 +21,7 @@
 #include "ImGui/ImGuiLayer.h"
 #include "Panels/ConsolePanel.h"
 #include "Panels/ContentBrowserPanel.h"
+#include "Panels/EditorPreferencesPanel.h"
 #include "Panels/HierarchyPanel.h"
 #include "Panels/InspectorPanel.h"
 #include "Panels/ProjectSettingsPanel.h"
@@ -83,6 +84,9 @@ namespace Basalt::Editor
 		// Section 10.7.1: the editor's own preferences live in the project, so they
 		// are read when it opens and written when it closes.
 		m_Context->GetSettings() = LoadEditorSettingsOrDefaults(projectDirectory);
+		// Section 10.7.1's FontSize drives the theme, and the project's file is the
+		// one that decides it.
+		if (ImGuiLayer* imguiLayer = GetImGuiLayer()) imguiLayer->SetFontSize(m_Context->GetSettings().FontSize);
 
 		// A first scan imports whatever is already on disk.
 		m_Context->GetAssetManager()->Refresh();
@@ -469,6 +473,7 @@ namespace Basalt::Editor
 		m_Panels.push_back(std::make_unique<ConsolePanel>());
 		m_Panels.push_back(std::make_unique<RenderStatsPanel>());
 		m_Panels.push_back(std::make_unique<ProjectSettingsPanel>());
+		m_Panels.push_back(std::make_unique<EditorPreferencesPanel>());
 		// The pointer is kept, not taken from the list later: the list is the order the
 		// panels draw in, and a panel added after the viewport must not change which one
 		// renders.

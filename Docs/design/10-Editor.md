@@ -935,6 +935,13 @@ Also a Quality preset combo that edits `Settings.Rendering.Quality`.
 
 Edits `EditorSettings` (§10.7.1) with the field widgets of §10.3.4. Changes apply immediately and are written to `EditorSettings.json`.
 
+**Implementation notes (M9.8):** `Editor/Source/Editor/Panels/EditorPreferencesPanel.cpp`, closed by default. It edits
+`EditorContext::GetSettings()` in place — the copy the panels and the viewport read every frame, so `ShowGrid`, `ShowIcons`, the gizmo mode
+and the camera sensitivities need no notification — and after every widget calls `Clamp` and `SaveEditorSettings`, so no field can leave the
+struct outside its range and a preference is on disk before the project closes. The font size is the one field the theme owns:
+`ImGuiLayer::SetFontSize` clamps to 10–24 and restyles only when it changed, and `EditorLayer::OpenProject` pushes the project's value in
+after reading the file. `ShowColliders` is drawn disabled until §6.6.8's debug renderer exists.
+
 ### 10.3.11 Project launcher
 
 Shown in windowed mode when no project is open:
@@ -1308,6 +1315,7 @@ Location: `<Project>/.basalt/EditorSettings.json` ([§3.11](03-CoreSystems.md) f
 **Implementation notes (M9.8):**
 - `EditorSettings.h` holds the struct, `GizmoState` and `GizmoMode` (which §10.1.2 puts in the context, so §10.7.1 can persist them and the View menu can reach them), `LoadEditorSettings` and `SaveEditorSettings`. `EditorContext::GetSettings()` is the copy the panels read, and `EditorLayer::OpenProject` fills it from the project and `CloseProject` writes it back.
 - The read is field by field: a key the file does not hold keeps its default, so a file an older editor wrote opens, and `Clamp` puts a value outside a range back inside it rather than refusing to start. A file whose `Format` is not `EditorSettings`, or that cannot be parsed, is moved to `EditorSettings.json.bad`, logged as `Warn`, and answered with the defaults.
+- `FontSize` reaches the theme through `ImGuiLayer::SetFontSize`, which clamps to 10–24 and restyles only when the size changed; `EditorLayer::OpenProject` pushes the loaded value in, and the preferences panel pushes every edit.
 - `ShowGrid` and `ShowIcons` are applied by `ViewportPanel` to the grid and icon passes every frame, which is also where `G` toggles the grid (§10.3.12). `ShowColliders` is stored and drawn by the View menu and nothing reads it yet: §6.12.4's collider draw needs the debug renderer of §6.6.8.
 
 An invalid file is renamed to `EditorSettings.json.bad` and defaults are used, with `Warn` "EditorSettings.json was invalid and has been reset (<reason>)". With no project open, defaults are used and nothing is written.

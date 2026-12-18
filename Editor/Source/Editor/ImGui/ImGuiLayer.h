@@ -77,6 +77,15 @@ namespace Basalt::Editor
 		// layout the user arranged by hand survives every frame in between.
 		void ResetDockLayout();
 
+		// Re-applies the theme with a new base font size, which is the only part of
+		// it EditorSettings.FontSize (10-Editor.md section 10.7.1) controls. The
+		// editor calls it when the project's settings load and when the preferences
+		// panel changes the field; the size is clamped to the same 10-24 range.
+		void SetFontSize(int fontSize);
+
+		// The base font size the theme is using, for the preferences panel's field.
+		[[nodiscard]] int GetFontSize() const { return m_FontSize; }
+
 		void OnAttach() override;
 		void OnDetach() override;
 
@@ -92,6 +101,9 @@ namespace Basalt::Editor
 		// Docks the four panels into 10 section 10.3's regions. False while a panel
 		// has no window yet, which leaves the layout to be built on a later frame.
 		[[nodiscard]] bool BuildDockLayout(unsigned int rootId);
+
+		// EditorSettings.FontSize, clamped; the theme reads it every time it runs.
+		int m_FontSize = 15;
 
 		GraphicsDevice& m_Device;
 		Window& m_Window;
