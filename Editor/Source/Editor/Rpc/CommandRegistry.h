@@ -1,0 +1,162 @@
+// The command registry, docs/design/11-AgentControl.md section 11.2.1.
+//
+// One registry feeds all three front-ends -- the HTTP server, the generated
+// `Docs/AgentCommands.md` and the MCP tool list -- so they cannot drift. Every
+// command is registered once at start-up and the registry is immutable after
+// that, which is what lets the HTTP worker threads validate params against the
+// schemas without a lock (section 11.2.1).
+
+#pragma once
+
+#include "Basalt/Core/Base.h"
+#include "Basalt/Core/Result.h"
+#include "Basalt/Serialization/JsonUtils.h"
+#include "RpcError.h"
+
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace Basalt::Editor
+{
+	class EditorContext;
+
+	// Section 11.2.1's bit set. The single letters of section 11.3.6 are these.
+	enum class RpcCommandFlag : uint32_t
+	{
+		None = 0,
+		Mutating = 1u << 0,             // M
+		Undoable = 1u << 1,             // U
+		RequiresProject = 1u << 2,      // P
+		EditOnly = 1u << 3,             // E
+		RequiresPlay = 1u << 4,         // R
+		FrameSpanning = 1u << 5,        // F
+		ReturnsJob = 1u << 6,           // J
+		AllowedInAtomicBatch = 1u << 7, // A
+	};
+
+	// The flags of one command as a plain mask. A bit set rather than an
+	// enum class so a command can be declared with `M | P` and so the mask can
+	// be stored and compared without wrapping it.
+	using RpcCommandFlags = uint32_t;
+
+	[[nodiscard]] constexpr RpcCommandFlags operator|(RpcCommandFlags left, RpcCommandFlag right)
+	{
+		return left | static_cast<RpcCommandFlags>(right);
+	}
+	[[nodiscard]] constexpr RpcCommandFlags operator|(RpcCommandFlag left, RpcCommandFlag right)
+	{
+		return static_cast<RpcCommandFlags>(left) | static_cast<RpcCommandFlags>(right);
+	}
+	[[nodiscard]] constexpr RpcCommandFlags operator&(RpcCommandFlags left, RpcCommandFlag right)
+	{
+		return left & static_cast<RpcCommandFlags>(right);
+	}
+	[[nodiscard]] constexpr bool HasFlag(RpcCommandFlags flags, RpcCommandFlag flag)
+	{
+		return (flags & static_cast<RpcCommandFlags>(flag)) != 0;
+	}
+
+	// Section 11.2.1's RpcHandlerResult. A handler either finishes now, with a
+	// value or an error, or returns Pending with a continuation the dispatcher
+	// calls once per frame until it produces an answer.
+	enum class RpcStatus : uint8_t
+	{
+		Completed = 0,
+		Pending,
+	};
+
+	struct RpcHandlerResult
+	{
+		RpcStatus Status = RpcStatus::Completed;
+		// The result, or the error. Read when `Status` is Completed.
+		//
+		// Default-constructed holding an error, because Result<T> has no default
+		// constructor: a handler that reported Completed without a value would
+		// otherwise read a value that was never written, and -32603 with this
+		// message is the honest answer to that bug.
+		Result<Json::Document> Value{ MakeError(ErrorCode::Unknown, "handler returned no result") };
+		// Called once per frame while Pending. An empty optional means "still
+		// pending"; a value -- ok or error -- completes the request.
+		std::function<std::optional<Result<Json::Document>>(EditorContext&)> Continuation;
+
+		// The three ways a handler answers. Written out here so a handler reads as
+		// `return RpcHandlerResult::Completed(document);`.
+		[[nodiscard]] static RpcHandlerResult Ok(Json::Document value);
+		[[nodiscard]] static RpcHandlerResult Failed(Error error);
+		[[nodiscard]] static RpcHandlerResult Deferred(std::function<std::optional<Result<Json::Document>>(EditorContext&)> continuation);
+	};
+
+	// Section 11.2.1's handler: params are already schema-validated and have had
+	// their reserved `_timeoutMs` stripped.
+	using RpcHandler = std::function<RpcHandlerResult(EditorContext&, const Json::Document&)>;
+
+	// Section 11.2.1's RpcCommandInfo. The three schemas are JSON Schema draft
+	// 2020-12 objects; `Example` is required, because it is what the generated
+	// reference shows and an example nobody wrote is an example nobody checked.
+	struct RpcCommandInfo
+	{
+		std::string Method;
+		std::string Description;
+		Json::Document ParamsSchema = Json::Document::object();
+		Json::Document ResultSchema = Json::Document::object();
+		Json::Document Example = Json::Document::object();
+		RpcCommandFlags Flags = 0;
+	};
+
+	// All commands, registered at start-up (section 10.1.1 step 2) and read from
+	// any thread afterwards.
+	class CommandRegistry
+	{
+	public:
+		// Start-up only. A duplicate method is a programming error and fails the
+		// verify: two handlers for one name would make the registry's answer
+		// depend on registration order.
+		void Register(RpcCommandInfo info, RpcHandler handler);
+
+		// Null when the method is not registered. The pointers stay valid for the
+		// life of the registry, which is the point of registering at start-up.
+		[[nodiscard]] const RpcCommandInfo* Find(std::string_view method) const;
+		[[nodiscard]] const RpcHandler* FindHandler(std::string_view method) const;
+
+		// Sorted by method. `nameSpace` is the part before the first dot
+		// ("entity"); empty lists every command.
+		[[nodiscard]] std::vector<const RpcCommandInfo*> List(std::string_view nameSpace = {}) const;
+
+		[[nodiscard]] size_t GetCount() const { return m_Commands.size(); }
+
+		// Section 11.2.1's per-method counters, which the coverage gate of
+		// section 13.6 reads. Main thread only: the dispatcher records after a
+		// handler ran.
+		void RecordCall(std::string_view method, bool success);
+		struct CallCount
+		{
+			uint64_t Calls = 0;
+			uint64_t Failures = 0;
+		};
+		[[nodiscard]] CallCount GetCallCount(std::string_view method) const;
+		// Methods with no call recorded, in registration order. The coverage gate
+		// fails on a non-empty list.
+		[[nodiscard]] std::vector<std::string> GetUncalledMethods() const;
+
+		// Section 11.2.3: up to three registered methods within edit distance 3 of
+		// a method that does not exist, so "entiy.create" still tells the agent
+		// what it meant.
+		[[nodiscard]] std::vector<std::string> Suggest(std::string_view method) const;
+
+	private:
+		struct Entry
+		{
+			RpcCommandInfo Info;
+			RpcHandler Handler;
+		};
+
+		// Ordered by method, so List is sorted without a second sort and the
+		// generated docs come out in the order the reference lists them.
+		std::map<std::string, Entry> m_Commands;
+		std::map<std::string, CallCount> m_Calls;
+	};
+} // namespace Basalt::Editor

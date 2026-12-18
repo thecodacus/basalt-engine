@@ -44,6 +44,11 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Selection.cpp
 	Source/Editor/EditorLayer.cpp
 	Source/Editor/EditorVersion.cpp
+	Source/Editor/Rpc/CommandRegistry.cpp
+	Source/Editor/Rpc/RpcDispatcher.cpp
+	Source/Editor/Rpc/RpcError.cpp
+	Source/Editor/Rpc/RpcProtocol.cpp
+	Source/Editor/Rpc/RpcServer.cpp
 	Source/Editor/ImGui/EditorIcons.cpp
 	Source/Editor/ImGui/FolderBrowser.cpp
 	Source/Editor/ImGui/TreeRows.cpp
