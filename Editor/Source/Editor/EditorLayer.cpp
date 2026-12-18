@@ -10,6 +10,7 @@
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "EditorContext.h"
 #include "ImGui/ImGuiLayer.h"
+#include "Panels/ContentBrowserPanel.h"
 #include "Panels/HierarchyPanel.h"
 #include "Panels/InspectorPanel.h"
 #include "Project/Project.h"
@@ -109,6 +110,7 @@ namespace Basalt::Editor
 		// with the milestones that own them.
 		m_Panels.push_back(std::make_unique<HierarchyPanel>());
 		m_Panels.push_back(std::make_unique<InspectorPanel>());
+		m_Panels.push_back(std::make_unique<ContentBrowserPanel>());
 
 		// NOTE (M10): parse the command line (section 10.4), start the RPC
 		// server and the jobs.

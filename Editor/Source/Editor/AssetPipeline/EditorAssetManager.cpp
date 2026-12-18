@@ -8,6 +8,7 @@
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/ThreadPool.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "FontImporter.h"
 #include "GltfImporter.h"
@@ -1317,6 +1318,100 @@ namespace Basalt::Editor
 		metadata.State = AssetState::NotLoaded;
 		RegisterMetadata(std::move(metadata));
 		return handle;
+	}
+
+	std::filesystem::path EditorAssetManager::MetaPathOf(const std::filesystem::path& source) const
+	{
+		return MetaPathFor(source);
+	}
+
+	bool EditorAssetManager::IsInsideAssetsDirectory(const std::filesystem::path& path) const
+	{
+		// FileSystem::ToUtf8 gives generic separators on every platform, so this is
+		// one string test plus the boundary check that keeps a sibling directory
+		// named "AssetsOther" out of "Assets".
+		const std::string base = FileSystem::ToUtf8(m_AssetsDirectory);
+		const std::string text = FileSystem::ToUtf8(path);
+		if (text == base) return true;
+		return text.size() > base.size() && text.starts_with(base) && text[base.size()] == '/';
+	}
+
+	Result<void> EditorAssetManager::MoveSource(const std::filesystem::path& from, const std::filesystem::path& to)
+	{
+		if (!m_Project) return MakeError(ErrorCode::NotFound, "no project is open");
+		if (from.empty() || to.empty()) return MakeError(ErrorCode::InvalidArgument, "MoveSource: the paths are empty");
+
+		const std::filesystem::path absoluteFrom = std::filesystem::absolute(from);
+		const std::filesystem::path absoluteTo = std::filesystem::absolute(to);
+		if (!FileSystem::Exists(absoluteFrom))
+		{
+			return MakeError(ErrorCode::FileNotFound, "MoveSource: '{}' does not exist", FileSystem::ToUtf8(absoluteFrom));
+		}
+		if (FileSystem::Exists(absoluteTo))
+		{
+			return MakeError(ErrorCode::AlreadyExists, "MoveSource: '{}' already exists", FileSystem::ToUtf8(absoluteTo));
+		}
+
+		// The destination has to be inside `Assets/`, or the move would take an
+		// asset out of the project and leave its `.meta` behind.
+		if (!IsInsideAssetsDirectory(absoluteTo))
+		{
+			return MakeError(
+				ErrorCode::InvalidArgument, "MoveSource: '{}' is outside the assets directory", FileSystem::ToUtf8(absoluteTo));
+		}
+
+		// Section 4.1: the sidecar travels with the source. Both moves happen
+		// before the rescan, so a scan never sees a source without its `.meta` and
+		// regenerates a handle for it.
+		Result<void> movedSource = FileSystem::Move(absoluteFrom, absoluteTo);
+		if (movedSource.IsError()) return movedSource;
+
+		const std::filesystem::path metaFrom = MetaPathFor(absoluteFrom);
+		const std::filesystem::path metaTo = MetaPathFor(absoluteTo);
+		if (FileSystem::Exists(metaFrom))
+		{
+			const Result<void> movedMeta = FileSystem::Move(metaFrom, metaTo);
+			if (movedMeta.IsError())
+			{
+				// Put the source back rather than leave an asset without its sidecar.
+				(void)FileSystem::Move(absoluteTo, absoluteFrom);
+				return movedMeta;
+			}
+		}
+
+		// A folder, or a file whose extension is not an asset's, needs no rescan.
+		if (AssetMetaFile::TypeForExtension(absoluteTo) != AssetType::None) Refresh();
+		return {};
+	}
+
+	Result<void> EditorAssetManager::TrashSource(const std::filesystem::path& path)
+	{
+		if (path.empty()) return MakeError(ErrorCode::InvalidArgument, "TrashSource: the path is empty");
+
+		const std::filesystem::path absolute = std::filesystem::absolute(path);
+		if (!FileSystem::Exists(absolute))
+		{
+			return MakeError(ErrorCode::FileNotFound, "TrashSource: '{}' does not exist", FileSystem::ToUtf8(absolute));
+		}
+		if (!IsInsideAssetsDirectory(absolute))
+		{
+			return MakeError(ErrorCode::InvalidArgument, "TrashSource: '{}' is outside the assets directory", FileSystem::ToUtf8(absolute));
+		}
+
+		// The OS trash, never a hard delete: the content browser's Delete goes
+		// through here (03-CoreSystems.md section 3.14).
+		Result<void> trashedSource = PlatformUtils::MoveToTrash(absolute);
+		if (trashedSource.IsError()) return trashedSource;
+
+		const std::filesystem::path metaPath = MetaPathFor(absolute);
+		if (FileSystem::Exists(metaPath))
+		{
+			const Result<void> trashedMeta = PlatformUtils::MoveToTrash(metaPath);
+			if (trashedMeta.IsError()) return trashedMeta;
+		}
+
+		if (AssetMetaFile::TypeForExtension(absolute) != AssetType::None) Refresh();
+		return {};
 	}
 
 	Result<void> EditorAssetManager::SetAssetData(AssetHandle handle, const Json::Document& data)

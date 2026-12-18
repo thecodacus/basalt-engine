@@ -1,0 +1,118 @@
+// ContentBrowserPanel, docs/design/10-Editor.md section 10.3.5: the file view of a
+// project's `Assets/` folder.
+//
+// The panel is a view, not a model: everything it changes goes through the asset
+// manager's MoveSource and TrashSource (04-AssetSystem.md section 4.1), so a
+// rename keeps its handle, a move keeps every reference and a delete lands in the
+// OS trash rather than a hard delete. The panel keeps only the state a browser has
+// and no more: the folder it shows, the selection, the search text and the
+// thumbnail size.
+//
+// NOTE (M9.4b): the thumbnails. Section 10.3.5 wants a 256 px offscreen render per
+// asset, at most two per frame, cached under `Cache/Thumbnails`. Until the
+// ThumbnailRenderer lands every item draws the icon its type has, which is also
+// what a texture that has not been rendered yet draws.
+
+#pragma once
+
+#include "Basalt/Asset/AssetTypes.h"
+#include "Basalt/Core/Result.h"
+#include "Basalt/Core/UUID.h"
+#include "EditorPanel.h"
+
+#include <filesystem>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace Basalt::Editor
+{
+	class EditorAssetManager;
+
+	class ContentBrowserPanel final : public EditorPanel
+	{
+	public:
+		[[nodiscard]] const char* GetName() const override { return "Content Browser"; }
+
+		void OnImGuiRender(EditorContext& context) override;
+
+		// One entry of the grid: a folder or a file under it.
+		struct Item
+		{
+			std::filesystem::path Path;
+			std::string Name;
+			bool IsDirectory = false;
+			// The asset type the file's extension implies, or None for a file whose
+			// extension the project does not know.
+			Basalt::AssetType Type = Basalt::AssetType::None;
+		};
+
+		// The folder the grid shows. Public so a test and the RPC layer can point the
+		// browser somewhere without a window.
+		void NavigateTo(const std::filesystem::path& folder);
+
+		// Selects one item by its absolute path, or clears the selection when the path
+		// is empty.
+		void Select(const std::filesystem::path& path);
+
+		// The selected item, or an empty path when nothing is.
+		[[nodiscard]] const std::filesystem::path& GetSelection() const { return m_Selection; }
+
+		// The section 10.3.5 file operations, exposed so a test drives the same path
+		// the widgets do. Each answers with the error the panel shows rather than
+		// leaving a half-done change behind.
+		[[nodiscard]] static Result<void> Rename(EditorAssetManager& assets, const std::filesystem::path& item, std::string_view newName);
+		[[nodiscard]] static Result<void> Move(
+			EditorAssetManager& assets, const std::filesystem::path& item, const std::filesystem::path& destinationFolder);
+		[[nodiscard]] static Result<void> Delete(EditorAssetManager& assets, const std::filesystem::path& item);
+
+	private:
+		void DrawToolbar(EditorContext& context);
+		void DrawFolderTree(EditorContext& context);
+		void DrawTreeFolder(EditorContext& context, EditorAssetManager& assets, const std::filesystem::path& folder, int depth);
+		void DrawGrid(EditorContext& context, const std::vector<Item>& items);
+		void DrawItem(EditorContext& context, const Item& item, float cellSize);
+		void DrawBackgroundMenu(EditorContext& context);
+		void DrawItemMenu(EditorContext& context, const Item& item);
+		void DrawDeleteModal(EditorContext& context, EditorAssetManager& assets);
+
+		// The drop of a dragged item onto `destinationFolder` (section 10.3.5).
+		void ApplyDrop(EditorContext& context, const std::string& sourcePath, const std::filesystem::path& destinationFolder);
+
+		// The rename box: F2 or the menu starts one, Enter or a click outside commits
+		// it and Escape cancels.
+		void BeginRename(const std::filesystem::path& item);
+		void CommitRename(EditorContext& context);
+
+		// Create Folder / Material / Script of section 10.3.5, in the current folder
+		// under a name the folder does not already use.
+		void CreateEntry(EditorContext& context, bool directory, std::string_view baseName);
+
+		// Section 10.3.5: a double click on a scene opens it as the edit scene.
+		static void OpenScene(EditorContext& context, const std::filesystem::path& path);
+
+		// The entries of a folder, folders first and then by name, case-insensitive.
+		[[nodiscard]] std::vector<Item> ListFolder(const std::filesystem::path& folder) const;
+		// Every file under `folder` whose name holds the search text.
+		[[nodiscard]] std::vector<Item> SearchRecursively(const std::filesystem::path& folder, std::string_view text) const;
+
+		std::filesystem::path m_Folder;
+		std::filesystem::path m_TreeFolder;
+		std::filesystem::path m_Selection;
+		std::set<std::string> m_ExpandedFolders;
+		std::string m_SearchText;
+		float m_ThumbnailSize = 96.0f;
+
+		// The item being renamed and the text of its box; an empty m_RenameTarget means
+		// no rename is in progress.
+		std::filesystem::path m_RenameTarget;
+		std::string m_RenameText;
+		// The item the Delete confirmation is about.
+		std::filesystem::path m_DeleteTarget;
+		// The bytes of the drag payload, which have to outlive the call that sets it.
+		std::string m_DragPayload;
+		// The last error a file operation produced, drawn under the toolbar until the
+		// next successful one.
+		std::string m_LastError;
+	};
+} // namespace Basalt::Editor

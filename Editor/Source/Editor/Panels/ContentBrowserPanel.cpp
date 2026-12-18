@@ -1,0 +1,717 @@
+// ContentBrowserPanel, docs/design/10-Editor.md section 10.3.5.
+
+#include "ContentBrowserPanel.h"
+
+#include "../AssetPipeline/AssetMetaFile.h"
+#include "../AssetPipeline/EditorAssetManager.h"
+#include "../EditorContext.h"
+#include "Basalt/Asset/AssetTypes.h"
+#include "Basalt/Core/Log.h"
+#include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/Scene/Scene.h"
+#include "Basalt/Scene/SceneSerializer.h"
+#include "Basalt/Serialization/JsonUtils.h"
+
+#include <imgui.h>
+// imgui_stdlib.h declares the std::string overloads of InputText and needs
+// imgui.h first; clang-format keeps the two together by putting it here.
+#include "misc/cpp/imgui_stdlib.h"
+
+#include <algorithm>
+#include <cctype>
+
+namespace Basalt::Editor
+{
+	namespace
+	{
+		// Section 10.3.5: the thumbnail size slider runs 48 to 256 pixels and starts
+		// at 96.
+		constexpr float MinThumbnailSize = 48.0f;
+		constexpr float MaxThumbnailSize = 256.0f;
+
+		// The gap between two cells and the height of the name under a thumbnail.
+		constexpr float CellSpacing = 8.0f;
+		constexpr float LabelHeight = 18.0f;
+
+		// The drag payload a folder accepts (section 10.3.5: "drag items onto a folder
+		// to move them"). The payload is the source's path, NUL-terminated.
+		constexpr const char* DragPayloadType = "basalt.contentbrowser.item";
+
+		// Section 4.1: these never show up, whatever their extension.
+		bool IsHiddenEntry(const std::string& name)
+		{
+			return name.starts_with('.') || name.ends_with(".meta") || name.ends_with(".tmp");
+		}
+
+		std::string Lower(std::string_view text)
+		{
+			std::string lowered(text);
+			std::transform(lowered.begin(), lowered.end(), lowered.begin(),
+				[](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+			return lowered;
+		}
+
+		// Section 10.3.5: folders first, then by name, case-insensitive.
+		bool ItemOrderLess(const ContentBrowserPanel::Item& left, const ContentBrowserPanel::Item& right)
+		{
+			if (left.IsDirectory != right.IsDirectory) return left.IsDirectory;
+			const std::string leftName = Lower(left.Name);
+			const std::string rightName = Lower(right.Name);
+			if (leftName != rightName) return leftName < rightName;
+			return left.Name < right.Name;
+		}
+
+		// A path relative to the assets directory, the form the registry and the asset
+		// logs use.
+		std::string AssetsRelative(const std::filesystem::path& assetsDirectory, const std::filesystem::path& path)
+		{
+			const std::string base = FileSystem::ToUtf8(assetsDirectory);
+			std::string text = FileSystem::ToUtf8(path);
+			if (text.size() > base.size() && text.starts_with(base) && text[base.size()] == '/')
+			{
+				return text.substr(base.size() + 1);
+			}
+			return text;
+		}
+
+		// The name a new item takes when the folder already holds one: "New Folder",
+		// "New Folder 2", and so on.
+		std::string UniqueName(const std::vector<ContentBrowserPanel::Item>& items, std::string_view base)
+		{
+			std::set<std::string> taken;
+			for (const ContentBrowserPanel::Item& item : items)
+				taken.insert(Lower(item.Name));
+
+			std::string candidate{ base };
+			for (int suffix = 2; taken.contains(Lower(candidate)); ++suffix)
+			{
+				candidate = std::string(base) + " " + std::to_string(suffix);
+			}
+			return candidate;
+		}
+
+		// One colour per asset type, so an icon reads at a glance. NOTE (M9.4b) the
+		// ThumbnailRenderer replaces these with a picture of the asset.
+		ImVec4 TypeTint(Basalt::AssetType type)
+		{
+			switch (type)
+			{
+				case Basalt::AssetType::Scene:
+					return ImVec4(0.35f, 0.55f, 0.78f, 1.0f);
+				case Basalt::AssetType::Prefab:
+					return ImVec4(0.59f, 0.43f, 0.78f, 1.0f);
+				case Basalt::AssetType::Model:
+				case Basalt::AssetType::Mesh:
+					return ImVec4(0.78f, 0.59f, 0.31f, 1.0f);
+				case Basalt::AssetType::Material:
+					return ImVec4(0.31f, 0.71f, 0.59f, 1.0f);
+				case Basalt::AssetType::Texture2D:
+					return ImVec4(0.47f, 0.63f, 0.35f, 1.0f);
+				case Basalt::AssetType::EnvironmentMap:
+					return ImVec4(0.78f, 0.75f, 0.35f, 1.0f);
+				case Basalt::AssetType::AudioClip:
+					return ImVec4(0.78f, 0.43f, 0.47f, 1.0f);
+				case Basalt::AssetType::Font:
+					return ImVec4(0.59f, 0.59f, 0.67f, 1.0f);
+				case Basalt::AssetType::Script:
+					return ImVec4(0.43f, 0.51f, 0.78f, 1.0f);
+				default:
+					return ImVec4(0.47f, 0.47f, 0.47f, 1.0f);
+			}
+		}
+
+		// The Behaviour template of 09-Scripting.md section 9.7.2, with the class name
+		// taken from the file. NOTE (M9.8) `script.create` grows the same templates and
+		// both should share one copy then.
+		std::string BehaviourTemplate(std::string_view className)
+		{
+			const std::string name(className);
+			return "-- " + name +
+				": a behaviour of 09-Scripting.md section 9.2.\n"
+				"local " +
+				name + " = {}\n\n" + name +
+				".Properties = {}\n\n"
+				"function " +
+				name +
+				".OnCreate(self)\nend\n\n"
+				"function " +
+				name +
+				".OnUpdate(self, deltaTime)\nend\n\n"
+				"return " +
+				name + "\n";
+		}
+
+		// The path a drag payload carries. ImGui copies what the source passed, so the
+		// terminator is part of it.
+		std::string PayloadPath(const ImGuiPayload* payload)
+		{
+			const auto* bytes = static_cast<const char*>(payload->Data);
+			const size_t length = payload->DataSize > 0 ? payload->DataSize - 1 : 0;
+			return std::string(bytes, length);
+		}
+	} // namespace
+
+	void ContentBrowserPanel::NavigateTo(const std::filesystem::path& folder)
+	{
+		m_Folder = folder;
+		m_TreeFolder = folder;
+		m_Selection.clear();
+		m_SearchText.clear();
+	}
+
+	void ContentBrowserPanel::Select(const std::filesystem::path& path)
+	{
+		m_Selection = path;
+	}
+
+	Result<void> ContentBrowserPanel::Rename(EditorAssetManager& assets, const std::filesystem::path& item, std::string_view newName)
+	{
+		if (newName.empty()) return MakeError(ErrorCode::InvalidArgument, "the new name is empty");
+		if (newName.find('/') != std::string_view::npos || newName.find('\\') != std::string_view::npos)
+		{
+			return MakeError(ErrorCode::InvalidArgument, "'{}' holds a separator", newName);
+		}
+
+		const std::filesystem::path source = std::filesystem::absolute(item);
+		const std::filesystem::path destination = source.parent_path() / FileSystem::FromUtf8(newName);
+		if (source == destination) return {};
+
+		// The file and its `.meta` move together, which is what keeps the handle
+		// (04-AssetSystem.md section 4.1).
+		return assets.MoveSource(source, destination);
+	}
+
+	Result<void> ContentBrowserPanel::Move(
+		EditorAssetManager& assets, const std::filesystem::path& item, const std::filesystem::path& destinationFolder)
+	{
+		if (!FileSystem::IsDirectory(destinationFolder))
+		{
+			return MakeError(ErrorCode::NotFound, "'{}' is not a folder", FileSystem::ToUtf8(destinationFolder));
+		}
+
+		const std::filesystem::path source = std::filesystem::absolute(item);
+		const std::filesystem::path destination = destinationFolder / source.filename();
+		if (source.parent_path() == destination.parent_path()) return {};
+
+		return assets.MoveSource(source, destination);
+	}
+
+	Result<void> ContentBrowserPanel::Delete(EditorAssetManager& assets, const std::filesystem::path& item)
+	{
+		// The OS trash and never a hard delete (03-CoreSystems.md section 3.14): the
+		// asset manager trashes the source and its `.meta` and rescans.
+		return assets.TrashSource(std::filesystem::absolute(item));
+	}
+
+	std::vector<ContentBrowserPanel::Item> ContentBrowserPanel::ListFolder(const std::filesystem::path& folder) const
+	{
+		std::vector<Item> items;
+		const Result<std::vector<DirectoryEntry>> entries = FileSystem::ListDirectory(folder, false);
+		if (entries.IsError()) return items;
+
+		for (const DirectoryEntry& entry : entries.GetValue())
+		{
+			const std::string name = FileSystem::ToUtf8(entry.Path.filename());
+			if (IsHiddenEntry(name)) continue;
+
+			Item item;
+			item.Path = entry.Path;
+			item.Name = name;
+			item.IsDirectory = entry.IsDirectory;
+			if (!entry.IsDirectory) item.Type = AssetMetaFile::TypeForExtension(entry.Path);
+			items.push_back(std::move(item));
+		}
+
+		std::sort(items.begin(), items.end(), ItemOrderLess);
+		return items;
+	}
+
+	std::vector<ContentBrowserPanel::Item> ContentBrowserPanel::SearchRecursively(
+		const std::filesystem::path& folder, std::string_view text) const
+	{
+		std::vector<Item> matches;
+		const Result<std::vector<DirectoryEntry>> entries = FileSystem::ListDirectory(folder, true);
+		if (entries.IsError()) return matches;
+
+		const std::string needle = Lower(text);
+		for (const DirectoryEntry& entry : entries.GetValue())
+		{
+			if (entry.IsDirectory) continue;
+			const std::string name = FileSystem::ToUtf8(entry.Path.filename());
+			if (IsHiddenEntry(name)) continue;
+			if (Lower(name).find(needle) == std::string::npos) continue;
+
+			Item item;
+			item.Path = entry.Path;
+			item.Name = name;
+			item.Type = AssetMetaFile::TypeForExtension(entry.Path);
+			matches.push_back(std::move(item));
+		}
+
+		std::sort(matches.begin(), matches.end(), ItemOrderLess);
+		return matches;
+	}
+
+	void ContentBrowserPanel::OnImGuiRender(EditorContext& context)
+	{
+		ImGui::Begin("Content Browser");
+
+		EditorAssetManager* assets = context.GetAssetManager();
+		if (assets == nullptr)
+		{
+			ImGui::TextDisabled("No project is open");
+			ImGui::End();
+			return;
+		}
+
+		const std::filesystem::path assetsDirectory = assets->GetAssetsDirectory();
+		// The folder the user navigated to may have been renamed or deleted from
+		// outside the editor; fall back to the assets directory then.
+		if (!FileSystem::IsDirectory(m_Folder))
+		{
+			m_Folder = assetsDirectory;
+			m_TreeFolder = assetsDirectory;
+		}
+		if (!FileSystem::IsDirectory(m_TreeFolder)) m_TreeFolder = assetsDirectory;
+
+		DrawToolbar(context);
+
+		const float treeWidth = ImGui::GetContentRegionAvail().x * 0.28f;
+		ImGui::BeginChild("Folders", ImVec2(treeWidth, 0.0f), true);
+		DrawFolderTree(context);
+		ImGui::EndChild();
+
+		ImGui::SameLine();
+		ImGui::BeginChild("Items", ImVec2(0.0f, 0.0f), false);
+		const std::vector<Item> items = m_SearchText.empty() ? ListFolder(m_Folder) : SearchRecursively(m_Folder, m_SearchText);
+		DrawGrid(context, items);
+		ImGui::EndChild();
+
+		ImGui::End();
+
+		if (!m_DeleteTarget.empty()) DrawDeleteModal(context, *assets);
+	}
+
+	void ContentBrowserPanel::DrawToolbar(EditorContext& context)
+	{
+		EditorAssetManager* assets = context.GetAssetManager();
+		if (assets == nullptr) return;
+		const std::filesystem::path assetsDirectory = assets->GetAssetsDirectory();
+
+		// The breadcrumb bar: one button per folder from `Assets` down. The last one is
+		// plain text, because it is where the user already is.
+		std::vector<std::filesystem::path> chain;
+		for (std::filesystem::path part = m_Folder; part != assetsDirectory && part.has_parent_path(); part = part.parent_path())
+		{
+			chain.push_back(part);
+		}
+		std::reverse(chain.begin(), chain.end());
+
+		ImGui::TextUnformatted("Assets");
+		ImGui::SameLine();
+		for (size_t index = 0; index < chain.size(); ++index)
+		{
+			ImGui::TextUnformatted("/");
+			ImGui::SameLine();
+			const std::string name = FileSystem::ToUtf8(chain[index].filename());
+			if (index + 1 == chain.size())
+			{
+				ImGui::TextUnformatted(name.c_str());
+			}
+			else if (ImGui::SmallButton(name.c_str()))
+			{
+				NavigateTo(chain[index]);
+			}
+			ImGui::SameLine();
+		}
+
+		// The search box filters by file name, recursively (section 10.3.5).
+		ImGui::SetNextItemWidth(-160.0f);
+		ImGui::InputTextWithHint("##search", "Search assets", &m_SearchText, ImGuiInputTextFlags_EnterReturnsTrue);
+
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(150.0f);
+		ImGui::SliderFloat("##thumbSize", &m_ThumbnailSize, MinThumbnailSize, MaxThumbnailSize, "%.0f px");
+
+		if (!m_LastError.empty())
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.9f, 0.45f, 0.45f, 1.0f));
+			ImGui::TextUnformatted(m_LastError.c_str());
+			ImGui::PopStyleColor();
+		}
+		ImGui::Separator();
+	}
+
+	void ContentBrowserPanel::DrawFolderTree(EditorContext& context)
+	{
+		EditorAssetManager* assets = context.GetAssetManager();
+		if (assets == nullptr) return;
+		const std::filesystem::path assetsDirectory = assets->GetAssetsDirectory();
+
+		// The root row is the assets directory itself.
+		ImGui::PushID("Assets");
+		ImGui::Selectable("Assets", m_Folder == assetsDirectory, ImGuiSelectableFlags_SpanAllColumns);
+		if (ImGui::IsItemClicked()) NavigateTo(assetsDirectory);
+		if (ImGui::BeginDragDropTarget())
+		{
+			if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(DragPayloadType))
+			{
+				ApplyDrop(context, PayloadPath(payload), assetsDirectory);
+			}
+			ImGui::EndDragDropTarget();
+		}
+		ImGui::PopID();
+
+		DrawTreeFolder(context, *assets, assetsDirectory, 1);
+	}
+
+	void ContentBrowserPanel::DrawTreeFolder(
+		EditorContext& context, EditorAssetManager& assets, const std::filesystem::path& folder, int depth)
+	{
+		const std::string label = FileSystem::ToUtf8(folder.filename());
+		const std::string key = FileSystem::ToUtf8(folder);
+
+		ImGui::PushID(key.c_str());
+		ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
+		if (m_ExpandedFolders.contains(key)) flags |= ImGuiTreeNodeFlags_DefaultOpen;
+		const bool open = ImGui::TreeNodeEx(label.c_str(), flags);
+		const bool clicked = ImGui::IsItemClicked();
+
+		if (ImGui::BeginDragDropTarget())
+		{
+			if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(DragPayloadType))
+			{
+				ApplyDrop(context, PayloadPath(payload), folder);
+			}
+			ImGui::EndDragDropTarget();
+		}
+
+		if (clicked) NavigateTo(folder);
+
+		if (!open)
+		{
+			ImGui::PopID();
+			return;
+		}
+
+		for (const Item& item : ListFolder(folder))
+		{
+			if (!item.IsDirectory) continue;
+			DrawTreeFolder(context, assets, item.Path, depth + 1);
+		}
+		ImGui::TreePop();
+		ImGui::PopID();
+	}
+
+	void ContentBrowserPanel::DrawGrid(EditorContext& context, const std::vector<Item>& items)
+	{
+		// The right-click menu of the background (section 10.3.5's Create list).
+		DrawBackgroundMenu(context);
+
+		const float available = ImGui::GetContentRegionAvail().x;
+		int columns = static_cast<int>((available + CellSpacing) / (m_ThumbnailSize + CellSpacing));
+		columns = columns < 1 ? 1 : columns;
+
+		for (size_t index = 0; index < items.size(); ++index)
+		{
+			if (index % static_cast<size_t>(columns) != 0) ImGui::SameLine();
+			DrawItem(context, items[index], m_ThumbnailSize);
+		}
+
+		if (items.empty())
+		{
+			ImGui::TextDisabled(m_SearchText.empty() ? "This folder is empty" : "No asset matches the search");
+		}
+
+		// F2 renames and Delete asks (section 10.3.5), while no text field owns the
+		// keyboard.
+		if (!ImGui::IsAnyItemActive() && !m_Selection.empty())
+		{
+			if (ImGui::IsKeyPressed(ImGuiKey_F2)) BeginRename(m_Selection);
+			if (ImGui::IsKeyPressed(ImGuiKey_Delete)) m_DeleteTarget = m_Selection;
+		}
+	}
+
+	void ContentBrowserPanel::DrawItem(EditorContext& context, const Item& item, float cellSize)
+	{
+		ImGui::PushID(FileSystem::ToUtf8(item.Path).c_str());
+
+		const ImVec2 cellStart = ImGui::GetCursorScreenPos();
+		ImGui::InvisibleButton("##item", ImVec2(cellSize, cellSize + LabelHeight));
+		const bool hovered = ImGui::IsItemHovered();
+		const bool selected = m_Selection == item.Path;
+
+		if (ImGui::IsItemClicked()) m_Selection = item.Path;
+
+		// Section 10.3.5: a double click enters a folder, opens a scene and sends a
+		// script to the external editor; every other type only selects.
+		if (ImGui::IsItemClicked() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+		{
+			if (item.IsDirectory)
+			{
+				NavigateTo(item.Path);
+			}
+			else if (item.Type == AssetType::Scene)
+			{
+				OpenScene(context, item.Path);
+			}
+			else if (item.Type == AssetType::Script)
+			{
+				// NOTE (M9.8): `EditorSettings.ExternalScriptEditor`, and the OS default
+				// application when it is empty, arrive with the project settings.
+				BS_CORE_INFO_TAG("Editor", "Opening {} in the script editor", FileSystem::ToUtf8(item.Path));
+			}
+		}
+
+		// The thumbnail: a tinted square with the item's first letter until the
+		// ThumbnailRenderer lands (NOTE at the top of this file).
+		ImDrawList* drawList = ImGui::GetWindowDrawList();
+		const ImVec4 tint = item.IsDirectory ? ImVec4(0.63f, 0.63f, 0.63f, 1.0f) : TypeTint(item.Type);
+		const ImU32 fill = ImGui::ColorConvertFloat4ToU32(ImVec4(tint.x, tint.y, tint.z, 0.35f));
+		const ImU32 border = ImGui::ColorConvertFloat4ToU32(tint);
+		const ImVec2 cellEnd(cellStart.x + cellSize, cellStart.y + cellSize);
+		drawList->AddRectFilled(cellStart, cellEnd, fill, 4.0f);
+		if (selected) drawList->AddRect(cellStart, cellEnd, ImGui::GetColorU32(ImGuiCol_ButtonActive), 4.0f, 2.0f);
+		drawList->AddRect(cellStart, cellEnd, border, 4.0f, 1.0f);
+
+		const std::string initial = item.Name.empty() ? std::string("?") : item.Name.substr(0, 1);
+		const ImVec2 textSize = ImGui::CalcTextSize(initial.c_str());
+		drawList->AddText(
+			ImVec2(cellStart.x + (cellSize - textSize.x) * 0.5f, cellStart.y + (cellSize - textSize.y) * 0.5f), border, initial.c_str());
+
+		// The name, centred under the thumbnail and clipped by ImGui; the tooltip carries
+		// the whole path.
+		const float nameWidth = ImGui::CalcTextSize(item.Name.c_str()).x;
+		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (cellSize - nameWidth) * 0.5f));
+		ImGui::TextUnformatted(item.Name.c_str());
+		if (hovered) ImGui::SetTooltip("%s", FileSystem::ToUtf8(item.Path).c_str());
+
+		// The rename box replaces the label while a rename is in progress.
+		if (m_RenameTarget == item.Path)
+		{
+			ImGui::SetNextItemWidth(cellSize);
+			const bool applied =
+				ImGui::InputText("##rename", &m_RenameText, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+			if (applied || ImGui::IsKeyPressed(ImGuiKey_Enter)) CommitRename(context);
+			if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+			{
+				m_RenameTarget.clear();
+				m_RenameText.clear();
+			}
+		}
+
+		DrawItemMenu(context, item);
+
+		// A drag source, and a drop target when this is a folder.
+		if (hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 4.0f))
+		{
+			m_DragPayload = FileSystem::ToUtf8(item.Path);
+			ImGui::SetDragDropPayload(DragPayloadType, m_DragPayload.c_str(), m_DragPayload.size() + 1, ImGuiCond_Always);
+		}
+		if (item.IsDirectory && ImGui::BeginDragDropTarget())
+		{
+			if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(DragPayloadType))
+			{
+				ApplyDrop(context, PayloadPath(payload), item.Path);
+			}
+			ImGui::EndDragDropTarget();
+		}
+
+		ImGui::PopID();
+	}
+
+	void ContentBrowserPanel::DrawBackgroundMenu(EditorContext& context)
+	{
+		if (!ImGui::BeginPopupContextWindow("##background", ImGuiPopupFlags_MouseButtonRight)) return;
+
+		if (ImGui::MenuItem("Create Folder")) CreateEntry(context, true, "New Folder");
+		if (ImGui::MenuItem("Create Material")) CreateEntry(context, false, "New Material");
+		if (ImGui::MenuItem("Create Script")) CreateEntry(context, false, "New Script");
+
+		ImGui::Separator();
+		// NOTE (M9.4): "Show in Explorer/Finder/File Manager" needs
+		// PlatformUtils::OpenWithDefaultApplication, which arrives with the project
+		// settings of M9.8. Create Scene and Create Prefab need their documents, which
+		// arrive with their importers.
+		ImGui::EndPopup();
+	}
+
+	void ContentBrowserPanel::DrawItemMenu(EditorContext& context, const Item& item)
+	{
+		ImGui::PushID("itemMenu");
+		if (!ImGui::BeginPopupContextItem("##item"))
+		{
+			ImGui::PopID();
+			return;
+		}
+
+		if (item.IsDirectory)
+		{
+			if (ImGui::MenuItem("Open")) NavigateTo(item.Path);
+		}
+		else if (item.Type == AssetType::Scene && ImGui::MenuItem("Open Scene"))
+		{
+			OpenScene(context, item.Path);
+		}
+		if (ImGui::MenuItem("Rename", "F2")) BeginRename(item.Path);
+		if (ImGui::MenuItem("Delete", "Del")) m_DeleteTarget = item.Path;
+
+		ImGui::EndPopup();
+		ImGui::PopID();
+	}
+
+	void ContentBrowserPanel::DrawDeleteModal(EditorContext& context, EditorAssetManager& assets)
+	{
+		(void)context;
+		const std::filesystem::path target = m_DeleteTarget;
+		const std::string title = "Delete " + FileSystem::ToUtf8(target.filename());
+
+		ImGui::OpenPopup(title.c_str());
+		if (!ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+		{
+			// The popup was closed without a choice: keep the target so the next frame
+			// does not reopen it on its own.
+			return;
+		}
+
+		ImGui::TextUnformatted(FileSystem::ToUtf8(target).c_str());
+		ImGui::TextUnformatted("The file and its .meta move to the system trash.");
+
+		// Section 10.3.5: the modal lists the dependents when there are any.
+		const AssetHandle handle = assets.FindAssetByPath(AssetsRelative(assets.GetAssetsDirectory(), target));
+		if (handle.IsValid())
+		{
+			const std::vector<AssetHandle>& dependents = assets.GetDependents(handle);
+			if (!dependents.empty())
+			{
+				ImGui::Separator();
+				ImGui::TextUnformatted("Used by:");
+				for (const AssetHandle dependent : dependents)
+				{
+					const AssetMetadata* metadata = assets.GetMetadata(dependent);
+					ImGui::BulletText("%s", metadata != nullptr ? metadata->Path.c_str() : AssetHandleToString(dependent).c_str());
+				}
+			}
+		}
+
+		ImGui::Separator();
+		if (ImGui::Button("Delete", ImVec2(120.0f, 0.0f)))
+		{
+			const Result<void> deleted = Delete(assets, target);
+			if (deleted.IsError())
+			{
+				m_LastError = FileSystem::ToUtf8(target.filename()) + ": " + deleted.GetError().Message;
+			}
+			else if (m_Selection == target)
+			{
+				m_Selection.clear();
+			}
+			m_DeleteTarget.clear();
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("Cancel", ImVec2(120.0f, 0.0f)))
+		{
+			m_DeleteTarget.clear();
+			ImGui::CloseCurrentPopup();
+		}
+
+		ImGui::EndPopup();
+	}
+
+	void ContentBrowserPanel::ApplyDrop(
+		EditorContext& context, const std::string& sourcePath, const std::filesystem::path& destinationFolder)
+	{
+		(void)context;
+		EditorAssetManager* assets = context.GetAssetManager();
+		if (assets == nullptr || sourcePath.empty()) return;
+
+		const Result<void> moved = Move(*assets, FileSystem::FromUtf8(sourcePath), destinationFolder);
+		m_LastError = moved.IsOk() ? std::string{} : moved.GetError().Message;
+	}
+
+	void ContentBrowserPanel::BeginRename(const std::filesystem::path& item)
+	{
+		m_RenameTarget = item;
+		m_RenameText = FileSystem::ToUtf8(item.filename());
+		m_Selection = item;
+	}
+
+	void ContentBrowserPanel::CommitRename(EditorContext& context)
+	{
+		EditorAssetManager* assets = context.GetAssetManager();
+		const std::filesystem::path target = m_RenameTarget;
+		m_RenameTarget.clear();
+
+		if (assets == nullptr || target.empty() || m_RenameText.empty())
+		{
+			m_RenameText.clear();
+			return;
+		}
+
+		const Result<void> renamed = Rename(*assets, target, m_RenameText);
+		m_LastError = renamed.IsOk() ? std::string{} : renamed.GetError().Message;
+		m_RenameText.clear();
+	}
+
+	void ContentBrowserPanel::CreateEntry(EditorContext& context, bool directory, std::string_view baseName)
+	{
+		EditorAssetManager* assets = context.GetAssetManager();
+		if (assets == nullptr) return;
+
+		const std::vector<Item> existing = ListFolder(m_Folder);
+		const std::string name = UniqueName(existing, baseName);
+		const std::filesystem::path target = m_Folder / FileSystem::FromUtf8(name);
+
+		if (directory)
+		{
+			const Result<void> created = FileSystem::CreateDirectories(target);
+			m_LastError = created.IsOk() ? std::string{} : created.GetError().Message;
+			if (created.IsOk()) m_Selection = target;
+			return;
+		}
+
+		const std::string relative = AssetsRelative(assets->GetAssetsDirectory(), target);
+		if (name.ends_with(".lua"))
+		{
+			// A script is a text file the scan picks up; there is no document to write.
+			const std::string className = FileSystem::ToUtf8(target.stem());
+			const Result<void> written = FileSystem::WriteText(target, BehaviourTemplate(className));
+			if (written.IsOk()) assets->Refresh();
+			m_LastError = written.IsOk() ? std::string{} : written.GetError().Message;
+			if (written.IsOk()) m_Selection = target;
+			return;
+		}
+
+		// Everything else goes through the asset manager, which writes the file and its
+		// `.meta` and registers the asset in one step.
+		const Result<AssetHandle> created = assets->CreateAsset(AssetType::Material, relative, Json::Document::object());
+		if (created.IsError())
+		{
+			m_LastError = created.GetError().Message;
+			return;
+		}
+		m_Selection = target;
+	}
+
+	void ContentBrowserPanel::OpenScene(EditorContext& context, const std::filesystem::path& path)
+	{
+		const Result<Json::Document> document = Json::ParseFile(path);
+		if (document.IsError())
+		{
+			BS_CORE_ERROR_TAG("Editor", "Could not open '{}': {}", FileSystem::ToUtf8(path), document.GetError().Message);
+			return;
+		}
+
+		Ref<Scene> scene = CreateRef<Scene>(FileSystem::ToUtf8(path.stem()));
+		const Result<void> loaded = SceneSerializer::Deserialize(document.GetValue(), *scene);
+		if (loaded.IsError())
+		{
+			BS_CORE_ERROR_TAG("Editor", "'{}' is not a scene: {}", FileSystem::ToUtf8(path), loaded.GetError().Message);
+			return;
+		}
+
+		context.SetEditScene(scene);
+		BS_CORE_INFO_TAG("Editor", "Opened '{}' with {} entities", FileSystem::ToUtf8(path), scene->GetRootEntities().size());
+	}
+} // namespace Basalt::Editor

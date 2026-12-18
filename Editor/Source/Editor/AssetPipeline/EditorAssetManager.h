@@ -152,6 +152,20 @@ namespace Basalt::Editor
 		// NOTE (M9): a Prefab document arrives with the prefab importer.
 		[[nodiscard]] Result<void> SetAssetData(AssetHandle handle, const Json::Document& data);
 
+		// Section 4.1: what the content browser does when a user renames, moves or
+		// deletes something under `Assets/`. Both take absolute paths and move or
+		// trash the `.meta` sidecar together with the source, so a rename keeps its
+		// handle and a move keeps every reference (section 4.1: the handle is stable
+		// across renames and moves). Each ends with a rescan, which is what puts the
+		// registry back in step; a source that is not an asset (a folder, or a file
+		// whose extension is unknown) is moved or trashed without one.
+		[[nodiscard]] Result<void> MoveSource(const std::filesystem::path& from, const std::filesystem::path& to);
+		[[nodiscard]] Result<void> TrashSource(const std::filesystem::path& path);
+
+		// The `.meta` path of a source under `Assets/`, which is the sidecar the two
+		// calls above move with it.
+		[[nodiscard]] std::filesystem::path MetaPathOf(const std::filesystem::path& source) const;
+
 		const Project& GetProject() const { return *m_Project; }
 		const std::filesystem::path& GetAssetsDirectory() const { return m_AssetsDirectory; }
 
@@ -173,6 +187,10 @@ namespace Basalt::Editor
 		Ref<Asset> LoadAssetObject(AssetHandle handle) override;
 
 	private:
+		// Whether an absolute path is the assets directory or something inside it,
+		// the range the content browser's moves and deletes stay within.
+		[[nodiscard]] bool IsInsideAssetsDirectory(const std::filesystem::path& path) const;
+
 		// One source file as the scan sees it: where it is, what type its
 		// extension implies and what its `.meta` said.
 		struct ScanEntry

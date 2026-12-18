@@ -1,0 +1,236 @@
+// The content browser's file operations, docs/design/10-Editor.md section 10.3.5:
+// a rename keeps the handle, a move keeps it too, and a delete lands in the OS
+// trash instead of removing the file (03-CoreSystems.md section 3.14).
+//
+// The frame part is the check that catches a panel that draws itself wrong — an id
+// stack that does not balance, a cursor moved past the window — which no file
+// operation test can see, so Dear ImGui's recoverable errors are collected through
+// the context's error callback.
+
+#include "Editor/Panels/ContentBrowserPanel.h"
+
+#include "Basalt/Asset/AssetMetadata.h"
+#include "Basalt/Asset/AssetTypes.h"
+#include "Basalt/Core/Base.h"
+#include "Basalt/FileSystem/FileSystem.h"
+#include "Editor/AssetPipeline/EditorAssetManager.h"
+#include "Editor/Common/HeadlessEditorFixture.h"
+#include "Editor/EditorContext.h"
+#include "Editor/EditorLayer.h"
+
+#include <doctest.h>
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+using Basalt::AssetHandle;
+using Basalt::AssetType;
+using Basalt::FileSystem;
+using Basalt::Result;
+using Basalt::Editor::ContentBrowserPanel;
+using Basalt::Editor::EditorAssetManager;
+using Basalt::Editor::EditorContext;
+using Basalt::Json::Document;
+using Basalt::Testing::HeadlessEditorFixture;
+
+namespace
+{
+	// Collects Dear ImGui's recoverable errors for one frame.
+	void CollectImGuiError(ImGuiContext*, void* userData, const char* message)
+	{
+		auto* errors = static_cast<std::vector<std::string>*>(userData);
+		errors->emplace_back(message);
+	}
+
+	// Points $XDG_DATA_HOME at a directory, so the trash the delete produces is one
+	// the test can look into.
+	class ScopedDataHome
+	{
+	public:
+#if defined(BS_PLATFORM_LINUX)
+		explicit ScopedDataHome(const std::filesystem::path& directory)
+		{
+			if (const char* previous = std::getenv("XDG_DATA_HOME")) m_Previous = previous;
+			::setenv("XDG_DATA_HOME", FileSystem::ToUtf8(directory).c_str(), 1);
+		}
+
+		~ScopedDataHome()
+		{
+			if (m_Previous.empty())
+			{
+				::unsetenv("XDG_DATA_HOME");
+				return;
+			}
+			::setenv("XDG_DATA_HOME", m_Previous.c_str(), 1);
+		}
+#endif
+
+	private:
+		std::string m_Previous;
+	};
+
+	// Writes a script and a folder the browser has to show.
+	void SeedAssets(EditorAssetManager& assets)
+	{
+		const std::filesystem::path assetsDirectory = assets.GetAssetsDirectory();
+		CHECK(FileSystem::CreateDirectories(assetsDirectory / "Textures").IsOk());
+
+		std::ofstream script(assetsDirectory / "Spinner.lua");
+		script << "local Spinner = {}\nreturn Spinner\n";
+
+		std::ofstream notes(assetsDirectory / "README.txt");
+		notes << "not an asset";
+
+		const Result<AssetHandle> material = assets.CreateAsset(AssetType::Material, "Brick.mat", Document::object());
+		if (material.IsError()) FAIL(material.GetError().Message);
+		REQUIRE(material.IsOk());
+
+		assets.Refresh();
+	}
+
+	// Runs one Dear ImGui frame with the panel drawing, and returns the errors Dear
+	// ImGui reported while it did.
+	std::vector<std::string> DrawOneFrame(EditorContext& context)
+	{
+		ImGui::CreateContext();
+		ImGuiIO& io = ImGui::GetIO();
+		io.IniFilename = nullptr;
+		io.DisplaySize = ImVec2(900.0f, 600.0f);
+		// The errors are collected, not asserted on: a failing frame still has to
+		// finish so the test can report every problem at once.
+		io.ConfigErrorRecoveryEnableAssert = false;
+		// The engine's backend uploads the atlas itself; without the flag Dear ImGui
+		// expects the legacy GetTexData path and reports a missing font texture.
+		io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+		io.Fonts->AddFontDefault();
+
+		std::vector<std::string> errors;
+		ImGuiContext* ui = ImGui::GetCurrentContext();
+		ui->ErrorCallback = &CollectImGuiError;
+		ui->ErrorCallbackUserData = &errors;
+
+		ImGui::NewFrame();
+		ContentBrowserPanel browser;
+		browser.OnImGuiRender(context);
+		ImGui::EndFrame();
+		ImGui::DestroyContext();
+		return errors;
+	}
+} // namespace
+
+TEST_SUITE("Editor")
+{
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: content browser draws and its file operations keep the registry in step")
+	{
+		Start();
+		EditorAssetManager& assets = GetAssets();
+		EditorContext& context = GetEditorLayer().GetContext();
+		SeedAssets(assets);
+
+		const std::filesystem::path assetsDirectory = assets.GetAssetsDirectory();
+		const std::filesystem::path script = assetsDirectory / "Spinner.lua";
+		const std::filesystem::path textures = assetsDirectory / "Textures";
+
+		SUBCASE("the panel draws a frame with a project open")
+		{
+			const std::vector<std::string> errors = DrawOneFrame(context);
+			CHECK_MESSAGE(errors.empty(), "Dear ImGui reported: " << (errors.empty() ? std::string{} : errors[0]));
+		}
+
+		SUBCASE("the panel draws a frame with no project open")
+		{
+			context.ClearActiveProject();
+			const std::vector<std::string> errors = DrawOneFrame(context);
+			CHECK_MESSAGE(errors.empty(), "Dear ImGui reported: " << (errors.empty() ? std::string{} : errors[0]));
+		}
+
+		SUBCASE("a rename keeps the handle")
+		{
+			const AssetHandle before = assets.FindAssetByPath("Spinner.lua");
+			REQUIRE_MESSAGE(before.IsValid(), "the script was not registered");
+
+			const Result<void> renamed = ContentBrowserPanel::Rename(assets, script, "Spinners.lua");
+			if (renamed.IsError()) FAIL(renamed.GetError().Message);
+			REQUIRE(renamed.IsOk());
+
+			CHECK_FALSE(std::filesystem::exists(script));
+			CHECK(std::filesystem::exists(assetsDirectory / "Spinners.lua"));
+			CHECK(assets.FindAssetByPath("Spinners.lua") == before);
+			CHECK(FileSystem::Exists(assetsDirectory / "Spinners.lua.meta"));
+
+			// A name with a separator, or an empty one, changes nothing.
+			CHECK(ContentBrowserPanel::Rename(assets, assetsDirectory / "Spinners.lua", "../Escape.lua").GetError().Code ==
+				Basalt::ErrorCode::InvalidArgument);
+			CHECK(ContentBrowserPanel::Rename(assets, assetsDirectory / "Spinners.lua", "").GetError().Code ==
+				Basalt::ErrorCode::InvalidArgument);
+			CHECK(std::filesystem::exists(assetsDirectory / "Spinners.lua"));
+		}
+
+		SUBCASE("a move into a folder keeps the handle")
+		{
+			const AssetHandle before = assets.FindAssetByPath("Spinner.lua");
+			REQUIRE_MESSAGE(before.IsValid(), "the script was not registered");
+
+			const Result<void> moved = ContentBrowserPanel::Move(assets, script, textures);
+			if (moved.IsError()) FAIL(moved.GetError().Message);
+			REQUIRE(moved.IsOk());
+
+			CHECK_FALSE(std::filesystem::exists(script));
+			CHECK(std::filesystem::exists(textures / "Spinner.lua"));
+			CHECK(assets.FindAssetByPath("Textures/Spinner.lua") == before);
+		}
+
+		SUBCASE("a delete goes to the trash and leaves the registry")
+		{
+			const std::filesystem::path trashedHome = GetTempDirectory() / "Trash";
+			ScopedDataHome guard{ trashedHome };
+
+			const AssetHandle handle = assets.FindAssetByPath("Brick.mat");
+			REQUIRE_MESSAGE(handle.IsValid(), "the material was not registered");
+
+			const std::filesystem::path material = assetsDirectory / "Brick.mat";
+			const Result<void> deleted = ContentBrowserPanel::Delete(assets, material);
+			if (deleted.IsError()) FAIL(deleted.GetError().Message);
+			REQUIRE(deleted.IsOk());
+
+			CHECK_FALSE(std::filesystem::exists(material));
+#if defined(BS_PLATFORM_LINUX)
+			// Only Linux has a trash layout a test can look into.
+			CHECK_FALSE(FileSystem::Exists(assetsDirectory / "Brick.mat.meta"));
+			CHECK(std::filesystem::exists(trashedHome / "Trash" / "files" / "Brick.mat"));
+			CHECK(std::filesystem::exists(trashedHome / "Trash" / "info" / "Brick.mat.trashinfo"));
+#endif
+
+			// The rescan the delete ends with marks the entry missing rather than
+			// dropping it: a scene that still holds the handle keeps resolving it to
+			// the error asset (04-AssetSystem.md section 4.3.1).
+			const Basalt::AssetMetadata* metadata = assets.GetMetadata(handle);
+			REQUIRE_MESSAGE(metadata != nullptr, "the deleted asset left the registry");
+			CHECK(metadata->State == Basalt::AssetState::Missing);
+
+			// A file outside `Assets` is never touched.
+			const std::filesystem::path outside = GetTempDirectory() / "Outside.txt";
+			std::ofstream file(outside);
+			file << "keep me";
+			CHECK(ContentBrowserPanel::Delete(assets, outside).GetError().Code == Basalt::ErrorCode::InvalidArgument);
+			CHECK(std::filesystem::exists(outside));
+		}
+
+		SUBCASE("a folder move keeps the assets inside it")
+		{
+			const std::filesystem::path moved = assetsDirectory / "Textures" / "Nested";
+			CHECK(FileSystem::CreateDirectories(moved / "Inner").IsOk());
+
+			const Result<void> result = ContentBrowserPanel::Move(assets, moved, assetsDirectory / "Textures");
+			CHECK(result.IsOk());
+			CHECK(std::filesystem::exists(assetsDirectory / "Textures" / "Nested" / "Inner"));
+		}
+
+		Stop();
+	}
+}
