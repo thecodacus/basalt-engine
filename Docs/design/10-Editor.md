@@ -674,6 +674,16 @@ Every panel is an `EditorPanel` (abstract base class, `Editor/Source/Editor/Pane
 
 Game View, Project Settings, Render Stats, Agent Activity and Editor Preferences start closed. Agent Activity opens automatically on the first RPC request of a session, unless the user has closed it in this project before (a flag in `EditorState.json`).
 
+**Implementation notes (M9.8, panels that start closed):** `EditorPanel::IsOpenByDefault` is the panel's answer to "does the editor open
+with this one showing"; `EditorLayer` applies it once when it creates the panels and View > Reset Layout applies it again, so the list of
+closed panels lives with the panels rather than in the menu. Render Stats overrides it to false and docks in the right column beside the
+inspector, where it appears when the View menu opens it.
+
+**Implementation notes (M9.8, Render Stats):** the panel reads `RendererStats` from the viewport's `SceneRenderer`, which
+`EditorLayer::GetViewportPanel` hands out, and smooths the per-pass GPU times with the section's alpha = 0.1, showing the raw sample in
+the tooltip. The CPU frame time is the gap between two draws of the panel, because no subsystem publishes it. On a device that reports no
+GPU timing the pass list is empty and the panel says so; the counts, the exposure read-back and the entity count are always there.
+
 **Implementation notes (M9.8, Console):** the panel owns a copy of every record it has seen and pulls the rest out of the log's ring
 buffer a page at a time with `Log::Query` -- the buffer is a ring, so a record the panel has not drawn yet can be evicted by a burst,
 and re-querying from the start would redraw up to 10,000 rows a frame. The filters, Clear's sequence cut-off and the Collapse runs are

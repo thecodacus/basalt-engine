@@ -39,6 +39,11 @@ namespace Basalt::Editor
 			(void)event;
 		}
 
+		// Whether the editor opens with this panel showing. Section 10.3 keeps five
+		// panels closed by default; the layer applies this once, when it creates the
+		// panel, and View > Reset Layout applies it again.
+		[[nodiscard]] virtual bool IsOpenByDefault() const { return true; }
+
 		// Toggled from the View menu; persisted in EditorState.json (section 10.7.2,
 		// M9.8).
 		bool IsOpen = true;

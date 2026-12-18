@@ -182,6 +182,9 @@ namespace Basalt::Editor
 		static const std::pair<const char*, int> Titles[] = {
 			{ "Scene Hierarchy", RegionLeft      },
             { "Inspector",       RegionInspector },
+			// The stats panel starts closed (section 10.3); when the View menu opens
+			// it lands in the right column beside the inspector.
+			{ "Render Stats",    RegionInspector },
 			// The bottom node takes two windows, so the content browser and the console
 			// are tabs of one node (section 10.3).
 			{ "Content Browser", RegionBottom    },

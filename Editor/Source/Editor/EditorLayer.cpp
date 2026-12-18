@@ -18,6 +18,7 @@
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/HierarchyPanel.h"
 #include "Panels/InspectorPanel.h"
+#include "Panels/RenderStatsPanel.h"
 #include "Panels/ViewportPanel.h"
 #include "Project/Project.h"
 
@@ -452,12 +453,20 @@ namespace Basalt::Editor
 		m_Panels.push_back(std::make_unique<InspectorPanel>());
 		m_Panels.push_back(std::make_unique<ContentBrowserPanel>());
 		m_Panels.push_back(std::make_unique<ConsolePanel>());
+		m_Panels.push_back(std::make_unique<RenderStatsPanel>());
 		// The pointer is kept, not taken from the list later: the list is the order the
 		// panels draw in, and a panel added after the viewport must not change which one
 		// renders.
 		auto viewportPanel = std::make_unique<ViewportPanel>();
 		ViewportPanel* viewport = viewportPanel.get();
+		m_ViewportPanel = viewport;
 		m_Panels.push_back(std::move(viewportPanel));
+		// Section 10.3: five panels start closed, and the panel says which it is.
+		for (const std::unique_ptr<EditorPanel>& panel : m_Panels)
+		{
+			if (panel != nullptr) panel->IsOpen = panel->IsOpenByDefault();
+		}
+
 		// Section 10.1.2 puts some operations on this layer rather than on the context
 		// -- the play transport, opening a scene -- and a panel that offers one needs
 		// the pointer (EditorPanel::Layer).

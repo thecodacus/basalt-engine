@@ -38,6 +38,7 @@ namespace Basalt::Editor
 	class EditorContext;
 	class EditorPanel;
 	class ImGuiLayer;
+	class ViewportPanel;
 
 	class EditorLayer final : public Layer
 	{
@@ -148,6 +149,11 @@ namespace Basalt::Editor
 		// panel.
 		[[nodiscard]] std::vector<EditorPanel*> GetPanels() const;
 
+		// The viewport panel, which owns the SceneRenderer the frame is drawn with and
+		// so the stats of 06-Renderer.md section 6.15 that section 10.3.8's panel reads.
+		// Null before OnAttach.
+		[[nodiscard]] ViewportPanel* GetViewportPanel() const { return m_ViewportPanel; }
+
 		// The layer that owns the ImGui context and the dockspace, or null in
 		// --headless where there is no UI at all (10 section 10.1).
 		[[nodiscard]] ImGuiLayer* GetImGuiLayer() const { return m_ImGuiLayer; }
@@ -192,6 +198,10 @@ namespace Basalt::Editor
 
 		// Section 10.3's panels, owned here and drawn in order by OnImGuiRender.
 		std::vector<std::unique_ptr<EditorPanel>> m_Panels;
+		// The one panel another panel needs by type: the render stats read the
+		// viewport's renderer. Kept as a pointer rather than looked up, because the
+		// list holds base pointers.
+		ViewportPanel* m_ViewportPanel = nullptr;
 		// NOTE (M9): the RPC server and dispatcher, the session lock and the
 		// autosave service (section 10.1.2).
 		ThreadPool& m_Pool;

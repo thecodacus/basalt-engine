@@ -42,17 +42,6 @@ namespace Basalt::Editor
 		constexpr const char* SaveSceneAsDialog = "BasaltSaveSceneAs";
 		constexpr const char* AboutDialog = "BasaltAbout";
 
-		// Section 10.3's default layout: the four panels the editor opens with, and
-		// the five that start closed. Reset Layout puts these back.
-		bool IsDefaultOpenPanel(std::string_view name)
-		{
-			// The window titles of section 10.3's table, which are also the panels'
-			// GetName() values: Reset Layout closes what the default layout closes.
-			static constexpr std::string_view DefaultOpenPanels[] = { "Scene Hierarchy", "Inspector", "Content Browser", "Console",
-				"Viewport" };
-			return std::find(std::begin(DefaultOpenPanels), std::end(DefaultOpenPanels), name) != std::end(DefaultOpenPanels);
-		}
-
 		std::string PlayStateName(PlayState state)
 		{
 			switch (state)
@@ -349,7 +338,7 @@ namespace Basalt::Editor
 		{
 			for (EditorPanel* panel : layer.GetPanels())
 			{
-				if (panel != nullptr) panel->IsOpen = IsDefaultOpenPanel(panel->GetName());
+				if (panel != nullptr) panel->IsOpen = panel->IsOpenByDefault();
 			}
 			// Section 10.3: the panels go back to their regions as well as reopening.
 			if (ImGuiLayer* imguiLayer = layer.GetImGuiLayer()) imguiLayer->ResetDockLayout();
