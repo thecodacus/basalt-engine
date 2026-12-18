@@ -30,6 +30,7 @@ namespace Basalt::Editor
 		// stack of section 10.4.1 rule 6 is cleared with them: its entries name
 		// entities that no longer exist.
 		m_Undo.Clear();
+		m_Selection.Clear();
 		m_EditScene.reset();
 		m_Project.reset();
 	}
@@ -38,8 +39,10 @@ namespace Basalt::Editor
 	{
 		m_EditScene = std::move(scene);
 		// A new scene has no history: the entries of the old one undo into a scene
-		// that is gone.
+		// that is gone, and its selection names entities the new scene does not hold
+		// (section 10.1.2: opening a scene clears both).
 		m_Undo.Clear();
+		m_Selection.Clear();
 	}
 
 	Scene* EditorContext::GetEditScene()

@@ -12,6 +12,7 @@
 #include "Basalt/Scene/Entity.h"
 #include "Basalt/Scene/Scene.h"
 #include "EditorCommand.h"
+#include "UndoStack.h"
 
 #include <glm/glm.hpp>
 
@@ -79,6 +80,16 @@ namespace Basalt::Editor
 		UUID m_EntityID;
 		std::string m_EntityName;
 	};
+
+	// Runs a command through the editor's undo stack (10-Editor.md section 10.4.1):
+	// the command executes, and on success it becomes one entry, merging into the
+	// one before it when it says it may. Panels and RPC handlers both push this way,
+	// so nothing mutates the edit scene outside the stack.
+	[[nodiscard]] inline Result<uint64_t> PushCommand(
+		EditorContext& context, Scope<EditorCommand> command, CommandSource source = CommandSource::UI)
+	{
+		return context.GetUndoStack().Execute(std::move(command), source, context);
+	}
 
 	// The edit scene, or InvalidState when no project is open (10-Editor.md
 	// section 10.1.2: the edit scene is non-null whenever a project is open).

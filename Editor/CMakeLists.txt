@@ -22,6 +22,8 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Commands/HierarchyCommands.cpp
 	Source/Editor/Commands/UndoStack.cpp
 	Source/Editor/EditorContext.cpp
+	Source/Editor/Panels/HierarchyPanel.cpp
+	Source/Editor/Selection.cpp
 	Source/Editor/EditorLayer.cpp
 	Source/Editor/EditorVersion.cpp
 	Source/Editor/ImGui/ImGuiLayer.cpp

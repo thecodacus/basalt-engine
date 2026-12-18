@@ -15,7 +15,9 @@
 #include "Basalt/Core/Time.h"
 
 #include <filesystem>
+#include <memory>
 #include <string_view>
+#include <vector>
 
 namespace Basalt
 {
@@ -26,6 +28,7 @@ namespace Basalt
 namespace Basalt::Editor
 {
 	class EditorContext;
+	class EditorPanel;
 	class ImGuiLayer;
 
 	class EditorLayer final : public Layer
@@ -68,6 +71,11 @@ namespace Basalt::Editor
 		// The context this layer owns. Only valid while the layer is attached.
 		[[nodiscard]] EditorContext& GetContext();
 
+		// Section 10.3: the panels, in the order they were created and in the order
+		// they draw. The View menu toggles IsOpen; nothing outside the layer owns a
+		// panel.
+		[[nodiscard]] std::vector<EditorPanel*> GetPanels() const;
+
 		void OnAttach() override;
 		void OnDetach() override;
 		void OnUpdate(Timestep ts) override;
@@ -79,8 +87,10 @@ namespace Basalt::Editor
 		// frame of section 10.1.1 step 9 runs whether or not a project is open.
 		void UpdateAssetImports();
 
-		// NOTE (M9): the panels, the RPC server and dispatcher, the session lock
-		// and the autosave service (section 10.1.2).
+		// Section 10.3's panels, owned here and drawn in order by OnImGuiRender.
+		std::vector<std::unique_ptr<EditorPanel>> m_Panels;
+		// NOTE (M9): the RPC server and dispatcher, the session lock and the
+		// autosave service (section 10.1.2).
 		ThreadPool& m_Pool;
 		GraphicsDevice* m_Device;
 		// Non-owning: the layer stack owns the ImGui layer, and the application

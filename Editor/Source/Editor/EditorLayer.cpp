@@ -8,6 +8,7 @@
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "EditorContext.h"
 #include "ImGui/ImGuiLayer.h"
+#include "Panels/HierarchyPanel.h"
 #include "Project/Project.h"
 
 namespace Basalt::Editor
@@ -81,11 +82,28 @@ namespace Basalt::Editor
 		return *m_Context;
 	}
 
+	std::vector<EditorPanel*> EditorLayer::GetPanels() const
+	{
+		std::vector<EditorPanel*> panels;
+		panels.reserve(m_Panels.size());
+		for (const std::unique_ptr<EditorPanel>& panel : m_Panels)
+		{
+			if (panel != nullptr) panels.push_back(panel.get());
+		}
+		return panels;
+	}
+
 	void EditorLayer::OnAttach()
 	{
 		// Section 10.1.1 steps 1-2.
 		BS_CORE_ASSERT(m_Context == nullptr, "The editor context was created twice");
 		m_Context = std::make_unique<EditorContext>(m_Pool, m_Device);
+
+		// Section 10.3's panels, in creation order. The Scene Hierarchy is the first
+		// one; the Inspector, the Content Browser, the Console and the rest follow
+		// with the milestones that own them.
+		m_Panels.push_back(std::make_unique<HierarchyPanel>());
+
 		// NOTE (M10): parse the command line (section 10.4), start the RPC
 		// server and the jobs.
 	}
@@ -166,10 +184,23 @@ namespace Basalt::Editor
 
 	void EditorLayer::OnImGuiRender()
 	{
+		// Section 10.3: every open panel draws in creation order, inside the frame the
+		// ImGui layer opened. The panels read the context and own no state of their
+		// own.
+		for (const std::unique_ptr<EditorPanel>& panel : m_Panels)
+		{
+			if (panel != nullptr && panel->IsOpen) panel->OnImGuiRender(*m_Context);
+		}
 	}
 
-	void EditorLayer::OnEvent(Event& /*event*/)
+	void EditorLayer::OnEvent(Event& event)
 	{
+		// Section 10.3: a panel sees the events the layer sees, so the hierarchy can
+		// react to F2 and the viewport to the mouse.
+		for (const std::unique_ptr<EditorPanel>& panel : m_Panels)
+		{
+			if (panel != nullptr) panel->OnEvent(*m_Context, event);
+		}
 		// NOTE (M9): input actions and the scene view's key bindings.
 	}
 } // namespace Basalt::Editor

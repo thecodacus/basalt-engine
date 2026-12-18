@@ -4,9 +4,10 @@
 //
 // M4.3 delivers the two fields the asset work needs, `ActiveProject` and
 // `AssetManager`, plus `IsProjectOpen`. M9.2 adds `EditScene` and the undo
-// stack the commands run on. The play state, the selection, the camera, the
-// gizmo, the settings, the command registry, the jobs and the RPC dispatcher
-// arrive with the editor milestones that first use them; see the NOTE comments.
+// stack the commands run on; M9.3 adds the selection the panels drive. The play
+// state, the camera, the gizmo, the settings, the command registry, the jobs and
+// the RPC dispatcher arrive with the editor milestones that first use them; see
+// the NOTE comments.
 
 #pragma once
 
@@ -16,6 +17,7 @@
 #include "Basalt/Core/Result.h"
 #include "Basalt/Platform/FileWatcher.h"
 #include "Commands/UndoStack.h"
+#include "Selection.h"
 
 #include <filesystem>
 #include <memory>
@@ -75,6 +77,11 @@ namespace Basalt::Editor
 		// rest of the context.
 		UndoStack& GetUndoStack() { return m_Undo; }
 
+		// Section 10.1.2's `EditorSelection`. The panels own it: the hierarchy
+		// selects, the inspector edits, and nothing about it is undoable.
+		Selection& GetSelection() { return m_Selection; }
+		const Selection& GetSelection() const { return m_Selection; }
+
 		// Null when no project is open.
 		const Project* GetActiveProject() const { return m_Project.get(); }
 
@@ -88,12 +95,13 @@ namespace Basalt::Editor
 		ThreadPool& m_Pool;
 		GraphicsDevice* m_Device;
 		// NOTE (M9): EditSceneHandle, EditScenePath, RuntimeScene, State,
-		// PlayOptions, PendingStepFrames, EditorSelection, Camera, Gizmo,
-		// Settings, Commands, Jobs and Dispatcher.
+		// PlayOptions, PendingStepFrames, Camera, Gizmo, Settings, Commands, Jobs
+		// and Dispatcher.
 		Ref<Project> m_Project;
 		Scope<EditorAssetManager> m_Assets;
 		Ref<Scene> m_EditScene;
 		UndoStack m_Undo;
+		Selection m_Selection;
 		// Section 4.7: the watcher of the open project, owned here because its
 		// life is the project's. StopFileWatcher joins its thread.
 		Scope<FileWatcher> m_FileWatcher;
