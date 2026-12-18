@@ -232,6 +232,21 @@ namespace
 		return device->createBindingLayout(desc);
 	}
 
+	// Editor/ImGui.hlsl is the other graphics shader that declares its own set-0
+	// resources: the font atlas at t0 with a linear clamp sampler and the ImGui
+	// vertex transform as 16 bytes of push constants (10 section 10.1.5). Neither
+	// matches the view layout, so it needs its own.
+	nvrhi::BindingLayoutHandle CreateImGuiLayout(nvrhi::IDevice* device)
+	{
+		nvrhi::BindingLayoutDesc desc;
+		desc.setVisibility(nvrhi::ShaderType::Vertex | nvrhi::ShaderType::Pixel);
+		desc.setRegisterSpaceAndDescriptorSet(0);
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Texture_SRV));
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Sampler));
+		desc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, 16));
+		return device->createBindingLayout(desc);
+	}
+
 	// One compute layout for every compute entry in the config that writes a
 	// buffer. Each pass shader declares a pass-local cbuffer at b0 and a
 	// RWStructuredBuffer<float> at u0; ShaderInteropTest.hlsl instead reads the ten
@@ -466,6 +481,7 @@ namespace
 		nvrhi::BindingLayoutHandle viewLayout = CreateViewLayout(device);
 		nvrhi::BindingLayoutHandle materialLayout = CreateMaterialLayout(device);
 		nvrhi::BindingLayoutHandle presentLayout = CreatePresentLayout(device);
+		nvrhi::BindingLayoutHandle imguiLayout = CreateImGuiLayout(device);
 		nvrhi::BindingLayoutHandle computeLayout = CreateStubComputeLayout(device);
 		nvrhi::BindingLayoutHandle iblComputeLayout = CreateIblComputeLayout(device);
 		nvrhi::BindingLayoutHandle shProjectLayout = CreateShProjectLayout(device);
@@ -560,6 +576,12 @@ namespace
 					// Present.hlsl declares its own set-0 resources instead of
 					// including Common/Bindings.hlsli (CreatePresentLayout).
 					desc.bindingLayouts.push_back(presentLayout);
+				}
+				else if (entry.File == "ImGui.hlsl")
+				{
+					// The editor's ImGui shaders are in the editor config, which
+					// this test walks with the engine prefixes (CreateImGuiLayout).
+					desc.bindingLayouts.push_back(imguiLayout);
 				}
 				else
 				{

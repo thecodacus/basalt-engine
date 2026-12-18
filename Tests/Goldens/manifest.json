@@ -118,6 +118,12 @@
       "Width": 640,
       "Height": 360,
       "Frame": 60
+    },
+    {
+      "Name": "Editor_ImGui_GoldenFrame",
+      "Width": 640,
+      "Height": 360,
+      "Frame": 1
     }
   ]
 }

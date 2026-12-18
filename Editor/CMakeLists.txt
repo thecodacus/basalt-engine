@@ -20,14 +20,17 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/EditorContext.cpp
 	Source/Editor/EditorLayer.cpp
 	Source/Editor/EditorVersion.cpp
+	Source/Editor/ImGui/ImGuiRendererNvrhi.cpp
 	Source/Editor/Project/Project.cpp)
 
 bs_set_compiler_options(BasaltEditorLib)
 
 target_include_directories(BasaltEditorLib PUBLIC Source)
 target_link_libraries(BasaltEditorLib PUBLIC Basalt)
+# imgui is PUBLIC because the ImGui backend's headers include <imgui.h> and the
+# layer's header is included by tests and the editor application.
+target_link_libraries(BasaltEditorLib PUBLIC imgui)
 target_link_libraries(BasaltEditorLib PRIVATE
-	imgui
 	imguizmo
 	nfd
 	httplib::httplib

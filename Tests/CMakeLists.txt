@@ -141,16 +141,33 @@ bs_add_test_executable(BasaltTests)
 add_executable(BasaltEditorTests
 	Editor/TestMain.cpp
 	Editor/AssetPipeline/EditorAssetPipelineTests.cpp
+	Editor/ImGui/ImGuiRendererTests.cpp
 	Common/EngineTestArgs.cpp
+	Common/GpuListing.cpp
+	Common/GpuTestContext.cpp
+	Common/ImageCompare.cpp
 	Editor/Common/HeadlessEditorFixture.cpp
 	Common/TestEnvironment.cpp)
 
 target_compile_definitions(BasaltEditorTests PRIVATE
 	BS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Data"
-	BS_TEST_RESULTS_DIR="${CMAKE_BINARY_DIR}/test-results")
+	BS_TEST_RESULTS_DIR="${CMAKE_BINARY_DIR}/test-results"
+	# The committed golden images (13 section 13.5.1); the ImGui backend's
+	# golden frame lives here too.
+	BS_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Goldens"
+	# The path of this executable, for tests that mount the engine scheme at it
+	# and for --death-test.
+	BS_TEST_EXECUTABLE="$<TARGET_FILE:BasaltEditorTests>")
 
+# The ImGui backend tests drive a real device, so the shader blobs have to
+# exist before the binary runs (13 section 13.2.2).
+add_dependencies(BasaltEditorTests EditorShaders)
+
+# The shared GPU helpers read and write PNGs with stb (13 section 13.2.2),
+# which Basalt does not expose.
 target_include_directories(BasaltEditorTests PRIVATE
-	"${CMAKE_CURRENT_SOURCE_DIR}")
+	"${CMAKE_CURRENT_SOURCE_DIR}"
+	"${CMAKE_SOURCE_DIR}/ThirdParty/stb")
 
 target_link_libraries(BasaltEditorTests PRIVATE
 	BasaltEditorLib
