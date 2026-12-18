@@ -21,6 +21,7 @@
 #include "Basalt/Renderer/RenderScene.h"
 #include "Basalt/Renderer/RendererStats.h"
 #include "Basalt/Renderer/ShaderInterop.h"
+#include "Basalt/Renderer/SpotShadows.h"
 
 #include <glm/glm.hpp>
 #include <nvrhi/nvrhi.h>
@@ -131,6 +132,16 @@ namespace Basalt
 		// matrices and the fitted spheres, which a test needs to reason about the map
 		// without repeating the fit.
 		[[nodiscard]] const CascadeFitOutput& GetCascadeFit() const { return m_CascadeFit; }
+
+		// The D32 spot shadow atlas of section 6.8.1, cut into the tiles of section
+		// 6.8.6. Null until the first successful Render, and never resized by
+		// one, for the reason GetCascadeShadowMap gives.
+		[[nodiscard]] nvrhi::ITexture* GetSpotShadowAtlas() const;
+
+		// Section 6.8.6's allocation of the frame just rendered: which spot lights got
+		// a tile and where. A test reads it to reason about the atlas without repeating
+		// the allocation.
+		[[nodiscard]] const SpotShadowLayout& GetSpotShadowLayout() const { return m_SpotShadowLayout; }
 
 		// Pass 0: cull, sort and batch `scene`, and fill GetStats.
 		//
@@ -302,7 +313,7 @@ namespace Basalt
 		void BuildViewBindingSet();
 		// The frame's set 0 with the cascade shadow map at t4 as given; the shadow
 		// pass gets one that binds the substitute.
-		[[nodiscard]] nvrhi::BindingSetHandle CreateViewBindingSet(nvrhi::ITexture* cascadeShadowMap);
+		[[nodiscard]] nvrhi::BindingSetHandle CreateViewBindingSet(nvrhi::ITexture* cascadeShadowMap, nvrhi::ITexture* spotShadowAtlas);
 
 		// Normals + Depth, at the internal resolution. Cached, because a resize
 		// invalidates it and everything else does too.
@@ -324,14 +335,37 @@ namespace Basalt
 		// Pass 2 (section 6.6.3). Returns the drawIndexed count it recorded.
 		[[nodiscard]] uint32_t RenderDepthPrepass(nvrhi::ICommandList* commandList);
 
+		// Section 6.10.6's quality row: the counts and limits that every shadow lookup
+		// reads, whatever casts it. They belong to the shadow system rather than to the
+		// cascade fit, because a scene with a shadowing spot and no sun still filters.
+		void UpdateShadowQualityConstants();
+
 		// Section 6.8.3: fits the directional light's cascades and writes them into
 		// m_ShadowConstantData and m_CascadeFit. Runs once per frame, before the frame
 		// constants are uploaded, and needs no device.
 		void FitShadowCascades(const RenderScene& scene);
 
+		// Section 6.8.6: picks the frame's shadow-casting spots, sizes and packs their
+		// tiles into the atlas, and writes the result into m_ShadowConstantData and
+		// m_SpotShadowLayout. Runs with FitShadowCascades, before the light list is
+		// written, because a spot's ShadowIndex is the tile it was given.
+		void LayoutSpotShadowMaps(const RenderScene& scene);
+
 		// Pass 1 (section 6.8). Records every cascade's depth into its layer of the
-		// frame's cascade map. Returns the drawIndexed count it recorded.
+		// frame's cascade map, then every spot light's into its tile of the atlas.
+		// Returns the drawIndexed count it recorded.
 		[[nodiscard]] uint32_t RenderShadowMaps(nvrhi::ICommandList* commandList);
+
+		// Section 6.8.6: records every allocated spot light's casters into its tile of
+		// the atlas. Returns the drawIndexed count it recorded.
+		[[nodiscard]] uint32_t RenderSpotShadowMaps(nvrhi::ICommandList* commandList);
+		// One shadow view's worth of casters into `framebuffer` through `viewport`.
+		// Shared by the cascades and the spot tiles: they differ only in the two.
+		[[nodiscard]] uint32_t DrawShadowCasters(
+			nvrhi::ICommandList* commandList, nvrhi::IFramebuffer* framebuffer, const nvrhi::ViewportState& viewport);
+		// A framebuffer over the whole spot atlas; a tile is its viewport, not a second
+		// framebuffer.
+		[[nodiscard]] nvrhi::IFramebuffer* GetSpotAtlasFramebuffer();
 
 		// Section 6.8.2's caster pipeline. alphaMode 0 is the position-only variant
 		// with no pixel shader; 1 adds ShadowMaskPS for the alpha-clipped materials.
@@ -375,6 +409,11 @@ namespace Basalt
 		// The direction the cascades were fitted to, for the w of ShadowViewConstants'
 		// Params. Zero when nothing casts.
 		glm::vec3 m_ShadowLightDirection{ 0.0f, 0.0f, 1.0f };
+		// Section 6.8.6's decision for the frame, and the tile index of every spot light
+		// of the scene, indexed the way RenderScene::SpotLights is. NoShadowIndex where
+		// the light cast no shadow or got no tile.
+		SpotShadowLayout m_SpotShadowLayout{};
+		std::vector<uint32_t> m_SpotShadowIndexByLight{};
 
 		GraphicsDevice* m_Device = nullptr;
 		AssetManagerBase* m_Assets = nullptr;
@@ -394,6 +433,9 @@ namespace Basalt
 		// 6.8.2 renders into a single layer of a four-layer array, and a framebuffer
 		// binds the layer through its attachment's subresource set.
 		std::array<nvrhi::FramebufferHandle, MaxCascadeCount> m_CascadeFramebuffers;
+		// One for the whole spot atlas: section 6.8.2 makes a tile a viewport and a
+		// scissor of the image rather than an attachment of its own.
+		nvrhi::FramebufferHandle m_SpotAtlasFramebuffer{};
 		nvrhi::BufferHandle m_PostConstants;
 		uint64_t m_InstanceCapacityBytes = 0;
 		nvrhi::BufferHandle m_InstanceBuffer;

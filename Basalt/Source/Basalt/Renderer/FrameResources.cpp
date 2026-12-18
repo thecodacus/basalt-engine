@@ -143,9 +143,20 @@ namespace Basalt
 			return MakeError(ErrorCode::DeviceError, "the cascade shadow map could not be created");
 		}
 
-		// NOTE (M7.4): SpotShadowAtlas. NOTE (M7.5): PointShadowCubes.
-		// NOTE (M8.1): the AO chain. NOTE (M8.2): BloomChain. NOTE (M9.1): EntityId
-		// when enabled.
+		// Section 6.8.1's spot atlas. Like the cascade map it is sized by the preset
+		// and not by the window. One 2D texture rather than an array: section 6.8.6
+		// cuts it into tiles of three sizes and a light takes one tile, so the tiles
+		// live side by side in one image and the shader offsets into it.
+		m_SpotAtlasResolution = shadow.SpotAtlasResolution;
+		m_SpotShadowAtlas =
+			CreateTexture(gpu, "SpotShadowAtlas", nvrhi::Format::D32, m_SpotAtlasResolution, m_SpotAtlasResolution, 1, true);
+		if (m_SpotShadowAtlas == nullptr)
+		{
+			return MakeError(ErrorCode::DeviceError, "the spot shadow atlas could not be created");
+		}
+
+		// NOTE (M7.5): PointShadowCubes. NOTE (M8.1): the AO chain. NOTE (M8.2):
+		// BloomChain. NOTE (M9.1): EntityId when enabled.
 
 		m_IsValid = true;
 		return {};

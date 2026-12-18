@@ -234,14 +234,24 @@ float4 ForwardPS(ForwardVSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 
 		// Step 4: the spot cone. A point light takes neither this branch nor the
 		// cone factor, so it stays a plain inverse-square light with a window.
+		float shadow = 1.0;
 		if (light.Type == 1u)
 		{
 			const float coneCos = dot(light.Direction, -lightVec);
 			const float cone = saturate((coneCos - light.CosOuterAngle) / max(light.CosInnerAngle - light.CosOuterAngle, 1e-4f));
 			attenuation *= cone * cone;
+
+			// Section 6.8.6's lookup, for the spots that got a tile of the atlas. The
+			// cone factor above already takes a fragment outside the cone to zero, so
+			// the shadow only ever multiplies light that is meant to be seen.
+			if (light.ShadowIndex != NoShadowIndex && input.ReceiveShadows != 0.0 && (View.Flags & ViewFlagShadows) != 0u)
+			{
+				shadow = SpotShadow(input.WorldPosition, normalize(input.Normal), input.Position.xy, light.Position,
+					normalize(light.Direction), light.ShadowIndex);
+			}
 		}
 
-		const float3 radiance = light.Radiance * attenuation;
+		const float3 radiance = light.Radiance * attenuation * shadow;
 
 		if (light.SourceRadius <= 0.0f)
 		{

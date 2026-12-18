@@ -64,6 +64,10 @@ struct ViewConstants                 // cbuffer b0, space0, 784 bytes
 // The bits of InstanceData::Flags (06-Renderer.md section 6.4.7).
 #define InstanceFlagReceiveShadows 1u // bit 0
 
+// The ShadowIndex value that means "this light casts nothing" (06-Renderer.md
+// section 6.4.4). Mirrors Basalt::NoShadowIndex.
+#define NoShadowIndex 0xFFFFFFFFu
+
 struct LightData                     // StructuredBuffer element, 64 bytes
 {
 	float3 Position;                  // 0: world

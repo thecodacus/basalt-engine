@@ -538,6 +538,12 @@ The cache key is the string `file|entry|NAME=V;NAME=V` with defines sorted by na
 
 When a resource doesn't exist this frame (no sky, no shadows), a 1×1 dummy of the right dimension and format is bound: a black sky cube, depth 0.0 shadow textures, which read as "lit" because `ref < 0` is never true, white occlusion, and a BrdfLut of `(1, 0)` — the neutral split-sum pair, which makes the multiscatter energy compensation of §6.5.3 a no-op until the real table exists (§6.7.6). A dummy is bound and read, so its contents are always defined; an uninitialized image reads as whatever the allocator left behind.
 
+`t0` to `t2` are not in that class. The light buffer and the two cluster lists are created with the
+renderer and exist from the first frame, so binding a dummy there is not a fallback but a bug: it
+zeroes every clustered light, and nothing but a test that compares a shadow against no shadow
+(`Shadows: spot light casts`, 13 §13.3.2) would ever notice. The substitutes exist for the
+per-frame resources that genuinely may not have been built.
+
 **Set 1, `MaterialSet`** (one per `Material`, cached on it; visibility = pixel, plus vertex for Mask):
 
 | Register | Resource |
@@ -1649,6 +1655,12 @@ Inputs:
 7. `shadow` = the average of `FilterSampleCount` taps `ShadowTap(SpotShadowAtlas, toAtlas(tileUV + Vogel_k · radiusUV), dR)`.
 
 `zLin` in the normal offset is the receiver's distance along the spot axis, computed as `dot(worldPos − position, direction)`. The `LOW` path is a 3×3 PCF in the tile.
+
+`BlockerSampleCount`, `FilterSampleCount` and `MaxPenumbraTexels` belong to the quality preset of
+§6.10.6, not to the cascade fit, and are written **every frame** whether or not a cascade was
+fitted. A scene with a shadowing spot and no sun fits no cascade, and a `BlockerSampleCount` left
+at its initial zero runs step 5's loop zero times, finds no blocker, and returns 1 — every spot
+shadow silently lit.
 
 ### 6.8.7 Point lights: cube shadow maps
 

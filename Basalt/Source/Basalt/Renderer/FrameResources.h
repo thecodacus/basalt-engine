@@ -38,10 +38,9 @@ namespace Basalt
 		Ultra
 	};
 
-	// The two rows of section 6.10.6's preset table the cascade fitting reads. The
-	// rest of that table -- the spot atlas and its cap, the point cube faces and
-	// their cap, and the PCSS sample counts -- arrives with the shadow presets of
-	// M7.6, which also brings the golden that shows the differences.
+	// The rows of section 6.10.6's preset table the shadow passes read. The point
+	// cube face resolution and its cap arrive with the point shadows of M7.5, and
+	// M7.6 brings the golden that shows the preset differences.
 	// NOTE (M7.6): the remaining rows.
 	struct ShadowPreset
 	{
@@ -53,6 +52,12 @@ namespace Basalt
 		uint32_t ShadowQuality = 1;
 		uint32_t BlockerSampleCount = 16;
 		uint32_t FilterSampleCount = 16;
+		// Section 6.8.1's spot shadow atlas: the edge length, and how many of the
+		// frame's shadow-casting spots section 6.8.6 shadows. The atlas is shared and
+		// the quadtree of 6.8.6 divides it, so the cap is what stops a scene with
+		// forty spot lights from asking for forty tiles.
+		uint32_t SpotAtlasResolution = 2048;
+		uint32_t SpotShadowCap = 8;
 	};
 
 	// Section 6.10.6's table, as a function of the quality the frame resources were
@@ -64,19 +69,31 @@ namespace Basalt
 			case FrameQuality::Low:
 				// Section 6.10.6 gives the low preset no PCSS counts: it runs the
 				// 3x3 PCF instead, and the two counts below are never read.
-				return { .CascadeResolution = 1024, .CascadeCap = 2, .ShadowQuality = 0 };
+				return { .CascadeResolution = 1024, .CascadeCap = 2, .ShadowQuality = 0, .SpotAtlasResolution = 1024, .SpotShadowCap = 4 };
 			case FrameQuality::Medium:
-				return {
-					.CascadeResolution = 2048, .CascadeCap = 4, .ShadowQuality = 1, .BlockerSampleCount = 16, .FilterSampleCount = 16
-				};
+				return { .CascadeResolution = 2048,
+					.CascadeCap = 4,
+					.ShadowQuality = 1,
+					.BlockerSampleCount = 16,
+					.FilterSampleCount = 16,
+					.SpotAtlasResolution = 2048,
+					.SpotShadowCap = 8 };
 			case FrameQuality::High:
-				return {
-					.CascadeResolution = 2048, .CascadeCap = 4, .ShadowQuality = 1, .BlockerSampleCount = 16, .FilterSampleCount = 32
-				};
+				return { .CascadeResolution = 2048,
+					.CascadeCap = 4,
+					.ShadowQuality = 1,
+					.BlockerSampleCount = 16,
+					.FilterSampleCount = 32,
+					.SpotAtlasResolution = 4096,
+					.SpotShadowCap = 16 };
 			case FrameQuality::Ultra:
-				return {
-					.CascadeResolution = 4096, .CascadeCap = 4, .ShadowQuality = 1, .BlockerSampleCount = 32, .FilterSampleCount = 48
-				};
+				return { .CascadeResolution = 4096,
+					.CascadeCap = 4,
+					.ShadowQuality = 1,
+					.BlockerSampleCount = 32,
+					.FilterSampleCount = 48,
+					.SpotAtlasResolution = 4096,
+					.SpotShadowCap = 16 };
 		}
 		return { .CascadeResolution = 2048, .CascadeCap = 4, .ShadowQuality = 1 };
 	}
@@ -162,7 +179,18 @@ namespace Basalt
 		// 6.10.6's CascadeResolution for this frame's quality.
 		[[nodiscard]] uint32_t GetCascadeResolution() const { return m_CascadeResolution; }
 
-		// NOTE (M7.4): SpotShadowAtlas. NOTE (M7.5): PointShadowCubes.
+		// D32_FLOAT, SpotAtlasResolution square (section 6.8.1): the spot lights'
+		// shadow maps, cut into tiles by the quadtree of section 6.8.6. One texture
+		// rather than one per light because a scene's spot lights are individually
+		// small and numerous, and a texture per light would cost a descriptor and a
+		// barrier each.
+		[[nodiscard]] nvrhi::ITexture* GetSpotShadowAtlas() const { return m_SpotShadowAtlas; }
+
+		// The edge length GetSpotShadowAtlas was created with, which is section
+		// 6.10.6's SpotAtlasResolution for this frame's quality.
+		[[nodiscard]] uint32_t GetSpotAtlasResolution() const { return m_SpotAtlasResolution; }
+
+		// NOTE (M7.5): PointShadowCubes.
 		// NOTE (M8.1): AmbientOcclusion, AODepthMips, AORaw, AOPing.
 		// NOTE (M8.2): BloomChain.
 		// NOTE (M9.1): EntityId, R32_UINT at the internal size, when enabled.
@@ -179,6 +207,7 @@ namespace Basalt
 		nvrhi::TextureHandle m_Ldr;
 		nvrhi::TextureHandle m_Output;
 		nvrhi::TextureHandle m_CascadeShadowMap;
+		nvrhi::TextureHandle m_SpotShadowAtlas;
 
 		// The refcounted handles, so a resize cannot drop a texture that an
 		// in-flight command list still reads.
@@ -192,6 +221,7 @@ namespace Basalt
 		uint32_t m_OutputWidth = 0;
 		uint32_t m_OutputHeight = 0;
 		uint32_t m_CascadeResolution = 0;
+		uint32_t m_SpotAtlasResolution = 0;
 		FrameQuality m_Quality = FrameQuality::Medium;
 		bool m_EnableEntityIdPass = false;
 	};

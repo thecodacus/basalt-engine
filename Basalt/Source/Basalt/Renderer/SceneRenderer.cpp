@@ -11,6 +11,7 @@
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Renderer/Renderer.h"
 #include "Basalt/Renderer/ShaderLibrary.h"
+#include "Basalt/Renderer/SpotShadows.h"
 
 #include <algorithm>
 #include <cmath>
@@ -456,6 +457,11 @@ namespace Basalt
 		}
 	}
 
+	nvrhi::ITexture* SceneRenderer::GetSpotShadowAtlas() const
+	{
+		return m_Resources.GetSpotShadowAtlas();
+	}
+
 	nvrhi::ITexture* SceneRenderer::GetCascadeShadowMap() const
 	{
 		return m_Resources.GetCascadeShadowMap();
@@ -464,7 +470,7 @@ namespace Basalt
 	// The frame's set 0, with the cascade shadow map at t4 as given. Two of these are
 	// built per frame: one for the passes that may read the map and one for the shadow
 	// pass itself, which must not (see the t4 comment below).
-	nvrhi::BindingSetHandle SceneRenderer::CreateViewBindingSet(nvrhi::ITexture* cascadeShadowMap)
+	nvrhi::BindingSetHandle SceneRenderer::CreateViewBindingSet(nvrhi::ITexture* cascadeShadowMap, nvrhi::ITexture* spotShadowAtlas)
 	{
 		const uint32_t slot = m_Device->GetFrameInFlightIndex();
 		if (slot >= m_ViewConstants.size() || m_ViewConstants[slot] == nullptr)
@@ -523,9 +529,17 @@ namespace Basalt
 		// build it.
 		nvrhi::TextureHandle brdfLut = Renderer::GetBrdfLut();
 
-		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(0, dummies.Lights.Get()));
-		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(1, dummies.ClusterLightCounts.Get()));
-		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(2, dummies.ClusterLightIndices.Get()));
+		// t0 to t2, the light list and the cluster lists: the frame's own buffers, and
+		// the dummies only until CreateClusterBuffers has run. These are not
+		// substitutes in section 6.3.6's sense -- that is for a resource a pass cannot
+		// bind, like the shadow map in the shadow pass -- and binding them here is the
+		// only way a point or a spot light reaches the forward pass at all.
+		description.addItem(
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(0, m_LightBuffer != nullptr ? m_LightBuffer.Get() : dummies.Lights.Get()));
+		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(
+			1, m_ClusterLightCounts != nullptr ? m_ClusterLightCounts.Get() : dummies.ClusterLightCounts.Get()));
+		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(
+			2, m_ClusterLightIndices != nullptr ? m_ClusterLightIndices.Get() : dummies.ClusterLightIndices.Get()));
 		// t4, the cascade shadow map: the frame's passes bind the real one, the shadow
 		// pass binds the substitute. Binding the real map in the shadow pass would put
 		// one image in a sampled descriptor and in a depth attachment of the same
@@ -535,7 +549,11 @@ namespace Basalt
 		// reports VUID-vkCmdBeginRendering-pRenderingInfo-09588.
 		nvrhi::ITexture* cascade = cascadeShadowMap != nullptr ? cascadeShadowMap : dummies.CascadeShadowMap.Get();
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(4, cascade));
-		description.addItem(nvrhi::BindingSetItem::Texture_SRV(5, dummies.SpotShadowAtlas.Get()));
+		// t5, the spot atlas: the same rule as t4, and for the same reason. Section
+		// 6.8.6's tiles are written by the shadow pass and read by the forward pass,
+		// and a frame that allocates no tile leaves it untouched.
+		nvrhi::ITexture* atlas = spotShadowAtlas != nullptr ? spotShadowAtlas : dummies.SpotShadowAtlas.Get();
+		description.addItem(nvrhi::BindingSetItem::Texture_SRV(5, atlas));
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(6, dummies.PointShadowCubes.Get()));
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(7, skyPrefiltered));
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(8, brdfLut != nullptr ? brdfLut.Get() : dummies.BrdfLut.Get()));
@@ -557,11 +575,11 @@ namespace Basalt
 
 	void SceneRenderer::BuildViewBindingSet()
 	{
-		m_ViewBindingSet = CreateViewBindingSet(m_Resources.GetCascadeShadowMap());
+		m_ViewBindingSet = CreateViewBindingSet(m_Resources.GetCascadeShadowMap(), m_Resources.GetSpotShadowAtlas());
 		// The shadow pass draws into the map, so it binds the substitute: binding the
 		// real image as a sampled descriptor in the same pass that uses it as a depth
 		// attachment is a feedback loop.
-		m_ShadowViewBindingSet = CreateViewBindingSet(nullptr);
+		m_ShadowViewBindingSet = CreateViewBindingSet(nullptr, nullptr);
 	}
 
 	void SceneRenderer::FillViewConstants(const RenderScene& scene)
@@ -609,9 +627,11 @@ namespace Basalt
 		{
 			flags |= ViewFlag::HasSky;
 		}
-		// Section 6.3.7 bit 2: there is something to sample this frame. The fit ran
-		// before this point, so the count is this frame's.
-		if (m_CascadeFit.CascadeCount > 0)
+		// Section 6.3.7 bit 2: there is something to sample this frame. The fit and
+		// the spot allocation both ran before this point, so the counts are this
+		// frame's -- and a frame with no sun but a shadowing spot light still has
+		// something to sample.
+		if (m_CascadeFit.CascadeCount > 0 || m_ShadowConstantData.SpotShadowCount > 0)
 		{
 			flags |= ViewFlag::Shadows;
 		}
@@ -1042,11 +1062,160 @@ namespace Basalt
 		// Section 6.8.4's two directional biases, in the units of 6.8.5.
 		constants.DirectionalNormalBias = light->NormalBias;
 		constants.DirectionalConstantBias = light->ShadowBias;
-		// Section 6.10.6's PCSS sample counts, and MaxPenumbraTexels.
+	}
+
+	void SceneRenderer::UpdateShadowQualityConstants()
+	{
+		// Section 6.10.6's PCSS sample counts and MaxPenumbraTexels. Every shadow
+		// lookup reads these, including the spot one, so they are written every frame
+		// here rather than from FitShadowCascades: a scene with a shadowing spot and no
+		// sun never fits a cascade, and a blocker count left at zero would run the
+		// blocker search zero times and report every fragment as lit.
+		const ShadowPreset preset = GetShadowPreset(m_Resources.GetQuality());
+		ShadowConstants& constants = m_ShadowConstantData;
 		constants.BlockerSampleCount = preset.BlockerSampleCount;
 		constants.FilterSampleCount = preset.FilterSampleCount;
 		constants.MaxPenumbraTexels = 16.0f;
 		constants.CascadeResolution = static_cast<float>(m_Resources.GetCascadeResolution());
+	}
+
+	void SceneRenderer::LayoutSpotShadowMaps(const RenderScene& scene)
+	{
+		m_SpotShadowLayout = {};
+		m_SpotShadowIndexByLight.assign(scene.SpotLights.size(), NoShadowIndex);
+		ShadowConstants& constants = m_ShadowConstantData;
+		constants.SpotShadowCount = 0;
+
+		const uint32_t atlasResolution = m_Resources.GetSpotAtlasResolution();
+		if (atlasResolution == 0u || m_Resources.GetSpotShadowAtlas() == nullptr)
+		{
+			return;
+		}
+		const ShadowPreset preset = GetShadowPreset(m_Resources.GetQuality());
+		if (preset.SpotShadowCap == 0u)
+		{
+			return;
+		}
+
+		// Section 6.8.6's candidates: shadow-casting spots inside the camera frustum.
+		// The frustum test uses the same conservative cone sphere the light list uses,
+		// so a light the frame cannot see never reaches the allocator.
+		const RenderCamera& camera = scene.Camera;
+		const FrustumCulling::Frustum frustum = FrustumCulling::BuildFrustum(camera.Projection * camera.View);
+		// Section 6.8.6's importance: the light's bounding sphere against the screen's
+		// half height, which is what decides whether it gets a quarter, an eighth or a
+		// sixteenth of the atlas.
+		const float tanHalfFov = camera.IsOrthographic ? 0.0f : std::tan(0.5f * camera.VerticalFov);
+		const float orthoHalfHeight = 0.5f * camera.OrthographicHeight;
+
+		struct Candidate
+		{
+			SpotShadowRequest Request;
+			uint32_t LightIndex = 0;
+		};
+		std::vector<Candidate> candidates;
+		for (uint32_t index = 0; index < scene.SpotLights.size(); ++index)
+		{
+			const RenderSpotLight& light = scene.SpotLights[index];
+			if (!light.CastShadows || light.Range <= 0.0f)
+			{
+				continue;
+			}
+			const float cosOuter = std::cos(light.OuterAngle);
+			glm::vec3 sphereCenter = light.Position;
+			float sphereRadius = light.Range;
+			if (light.OuterAngle > QuarterTurn)
+			{
+				sphereCenter = light.Position + light.Direction * (light.Range * cosOuter);
+				sphereRadius = light.Range * std::sin(light.OuterAngle);
+			}
+			else if (std::abs(cosOuter) > 0.0f)
+			{
+				const float reach = light.Range / (2.0f * cosOuter);
+				sphereCenter = light.Position + light.Direction * reach;
+				sphereRadius = reach;
+			}
+			if (!FrustumCulling::IntersectsSphere(frustum, sphereCenter, sphereRadius))
+			{
+				continue;
+			}
+
+			const glm::vec3 offset = sphereCenter - camera.Position;
+			// Section 6.8.6's 0.01 floor, so a light the camera sits inside does not
+			// ask for a tile the size of the atlas.
+			const float distance = std::max(glm::length(offset), 0.01f);
+			// An orthographic camera has no perspective to divide by: the sphere's
+			// share of the screen is its radius against the visible half height, at
+			// any distance.
+			const float fraction =
+				camera.IsOrthographic ? sphereRadius / std::max(orthoHalfHeight, 0.0001f) : sphereRadius / (distance * tanHalfFov);
+
+			SpotShadowRequest request;
+			request.Position = light.Position;
+			request.Direction = glm::length(light.Direction) > 0.0f ? glm::normalize(light.Direction) : glm::vec3{ 0.0f, 0.0f, -1.0f };
+			request.OuterAngle = light.OuterAngle;
+			request.InnerAngle = light.InnerAngle;
+			request.Range = light.Range;
+			request.SourceRadius = light.SourceRadius;
+			request.Importance = std::clamp(fraction, 0.0f, 1.0f);
+			request.LightIndex = index;
+			candidates.push_back(Candidate{ request, index });
+		}
+
+		// Section 6.8.6: most important first, so that the atlas fills with the lights
+		// that cover the most of the screen. The sort is stable, so two lights of equal
+		// importance keep their scene order and a frame is reproducible.
+		std::stable_sort(candidates.begin(), candidates.end(),
+			[](const Candidate& left, const Candidate& right) { return left.Request.Importance > right.Request.Importance; });
+
+		std::vector<SpotShadowRequest> requests;
+		requests.reserve(candidates.size());
+		for (const Candidate& candidate : candidates)
+		{
+			requests.push_back(candidate.Request);
+		}
+		m_SpotShadowLayout = LayoutSpotShadows(requests, atlasResolution, preset.SpotShadowCap);
+
+		for (const SpotAtlasAllocation& allocation : m_SpotShadowLayout.Allocations)
+		{
+			if (allocation.RequestIndex >= candidates.size())
+			{
+				continue;
+			}
+			const SpotShadowRequest& request = requests[allocation.RequestIndex];
+			const SpotShadowView view = BuildSpotShadowView(request);
+			const float resolution = static_cast<float>(atlasResolution);
+
+			SpotShadowGpu& gpu = constants.SpotShadows[constants.SpotShadowCount];
+			gpu.ViewProjection = view.ViewProjection;
+			// Section 6.8.6 step 3: atlasUV = tileUV * scale + offset, where the scale
+			// is the tile's share of the atlas and the offset its origin.
+			gpu.AtlasScaleOffset =
+				glm::vec4(static_cast<float>(allocation.Size) / resolution, static_cast<float>(allocation.Size) / resolution,
+					static_cast<float>(allocation.Left) / resolution, static_cast<float>(allocation.Top) / resolution);
+			gpu.NearClip = view.NearClip;
+			gpu.FarClip = view.FarClip;
+			// Section 6.8.6's LightSizeUV: the source radius as a fraction of the tile,
+			// which is what steps 5 and 6 scale their search and penumbra radii by. The
+			// range does not enter: a UV of the tile is an angle, not a distance.
+			gpu.LightSizeUV = view.TanHalfFov > 0.0f ? request.SourceRadius / (2.0f * view.TanHalfFov) : 0.0f;
+			gpu.TanHalfFov = view.TanHalfFov;
+
+			m_SpotShadowIndexByLight[request.LightIndex] = constants.SpotShadowCount;
+			++constants.SpotShadowCount;
+		}
+		constants.SpotAtlasResolution = static_cast<float>(atlasResolution);
+
+		// Section 6.8.6's last step: a light that got no tile is drawn without a shadow
+		// and logged. Trace, because a scene with more spot lights than the preset
+		// shadows is a scene that asked for it, not a fault.
+		for (const uint32_t request : m_SpotShadowLayout.Unshadowed)
+		{
+			if (request < candidates.size())
+			{
+				BS_CORE_TRACE_TAG("Renderer", "spot light {} has no shadow tile: the atlas is full", candidates[request].LightIndex);
+			}
+		}
 	}
 
 	nvrhi::GraphicsPipelineHandle SceneRenderer::GetShadowPipeline(uint32_t alphaMode, bool doubleSided, bool mirrored)
@@ -1157,9 +1326,58 @@ namespace Basalt
 		return m_CascadeFramebuffers[layer].Get();
 	}
 
+	uint32_t SceneRenderer::DrawShadowCasters(
+		nvrhi::ICommandList* commandList, nvrhi::IFramebuffer* framebuffer, const nvrhi::ViewportState& viewport)
+	{
+		if (framebuffer == nullptr)
+		{
+			return 0;
+		}
+
+		uint32_t draws = 0;
+		// NOTE (spec divergence): per-view culling. Section 6.8.2's Casters row and
+		// section 6.4.6 both ask for a caster list per shadow view, culled against
+		// that view's frustum. Nothing schedules one -- 16's M7 rows are the fit, PCSS,
+		// transitions, spot, point and presets -- and no named test needs it, so every
+		// shadow view draws every shadow-casting item. That is correct and only
+		// slower: the map holds what the view's volume contains either way, because
+		// anything outside it lands outside the clip volume and is discarded by the
+		// rasteriser.
+		for (const DrawBatch& batch : m_OpaqueBatches)
+		{
+			const Material* material = batch.MaterialAsset;
+			if (material == nullptr || !batch.CastShadows)
+			{
+				continue;
+			}
+			// Section 6.8.2's two rows. A blended material casts nothing: there is no
+			// alpha cutoff to discard at and a translucent surface that shadowed
+			// everything behind it would be wrong far more often than right.
+			const AlphaMode alpha = material->GetParameters().Alpha;
+			if (alpha == AlphaMode::Blend)
+			{
+				continue;
+			}
+			const bool doubleSided = material->GetParameters().DoubleSided;
+			nvrhi::GraphicsPipelineHandle pipeline = GetShadowPipeline(alpha == AlphaMode::Mask ? 1u : 0u, doubleSided, batch.Mirrored);
+			if (pipeline == nullptr)
+			{
+				continue;
+			}
+			// Only the Mask row declares the material's layout: the Opaque row draws
+			// with the position-only layout and no pixel shader, and nvrhi refuses a
+			// binding set the pipeline does not declare.
+			if (RecordBatchDraw(
+					commandList, pipeline, framebuffer, viewport, batch, doubleSided, alpha == AlphaMode::Mask, m_ShadowViewBindingSet))
+			{
+				++draws;
+			}
+		}
+		return draws;
+	}
+
 	uint32_t SceneRenderer::RenderShadowMaps(nvrhi::ICommandList* commandList)
 	{
-		const uint32_t count = m_CascadeFit.CascadeCount;
 		if (m_ShadowViewConstants == nullptr)
 		{
 			return 0;
@@ -1176,93 +1394,131 @@ namespace Basalt
 			commandList->writeBuffer(m_ShadowViewConstants.Get(), &placeholder, sizeof(placeholder));
 		}
 
-		if (count == 0 || m_Resources.GetCascadeShadowMap() == nullptr)
+		uint32_t draws = 0;
+		const uint32_t count = m_CascadeFit.CascadeCount;
+		// A frame can have spot shadows and no sun, so the two halves are guarded
+		// separately rather than by one early out.
+		if (count > 0 && m_Resources.GetCascadeShadowMap() != nullptr)
+		{
+			const float edge = static_cast<float>(m_Resources.GetCascadeResolution());
+
+			// The same treatment the prepass gives its attachments: nvrhi tracks
+			// resource states per command list, so a layer that more than one frame
+			// touches needs its prior state declared or the first pass to use it
+			// reports an unknown one. The clear below then records a real transition
+			// instead of suppressing one, and starting from Common discards last
+			// frame's map, which is what section 6.6.2 wants.
+			const nvrhi::TextureSubresourceSet entire(0, 1, 0, CascadeShadowLayerCount);
+			commandList->beginTrackingTextureState(m_Resources.GetCascadeShadowMap(), entire, nvrhi::ResourceStates::Common);
+			// Clearing the whole array in one call, before any render pass opens, is
+			// the same work as clearing a layer per cascade and keeps the four layers
+			// in one barrier.
+			commandList->clearDepthStencilTexture(m_Resources.GetCascadeShadowMap(), entire, true, 0.0f, false, 0);
+
+			for (uint32_t cascade = 0; cascade < count; ++cascade)
+			{
+				nvrhi::IFramebuffer* framebuffer = GetCascadeFramebuffer(cascade);
+				if (framebuffer == nullptr)
+				{
+					break;
+				}
+
+				// Section 6.6.2: clear to 0.0, the far plane under reversed-Z, so a
+				// texel nothing wrote is "infinitely far" and every surface is shadowed
+				// by nothing there.
+				nvrhi::ViewportState viewport;
+				viewport.addViewportAndScissorRect(nvrhi::Viewport(edge, edge));
+
+				// Section 6.4.7: b3 is written before every shadow view, so each
+				// cascade gets its own write of the volatile buffer with its own
+				// matrices.
+				ShadowViewConstants view{};
+				view.ViewProjection = m_CascadeFit.ViewProjection[cascade];
+				// Section 6.8.2's Params: the light direction the cascade was fitted
+				// to, and the cascade index, which section 6.8.5's lookup needs to
+				// pick a layer.
+				view.Params = glm::vec4(m_ShadowLightDirection, static_cast<float>(cascade));
+				commandList->writeBuffer(m_ShadowViewConstants.Get(), &view, sizeof(view));
+
+				draws += DrawShadowCasters(commandList, framebuffer, viewport);
+			}
+		}
+
+		// Section 6.8.6's tiles share the pass: the same casters seen from each spot
+		// light, into another atlas.
+		draws += RenderSpotShadowMaps(commandList);
+
+		m_Stats.ShadowViews = count;
+		return draws;
+	}
+
+	nvrhi::IFramebuffer* SceneRenderer::GetSpotAtlasFramebuffer()
+	{
+		if (m_SpotAtlasFramebuffer)
+		{
+			return m_SpotAtlasFramebuffer.Get();
+		}
+		nvrhi::ITexture* atlas = m_Resources.GetSpotShadowAtlas();
+		if (atlas == nullptr)
+		{
+			return nullptr;
+		}
+
+		// The whole atlas is the attachment and the tile is the viewport: section
+		// 6.8.2 asks for the atlas tile's rectangle as both viewport and scissor,
+		// which needs one framebuffer for the image and a rectangle per tile rather
+		// than one framebuffer per tile.
+		nvrhi::FramebufferDesc description;
+		description.setDepthAttachment(atlas);
+		m_SpotAtlasFramebuffer = m_Device->GetDevice()->createFramebuffer(description);
+		if (!m_SpotAtlasFramebuffer)
+		{
+			BS_CORE_ERROR_TAG("Renderer", "the spot atlas framebuffer of '{}' could not be created", m_Specification.DebugName);
+			return nullptr;
+		}
+		return m_SpotAtlasFramebuffer.Get();
+	}
+
+	uint32_t SceneRenderer::RenderSpotShadowMaps(nvrhi::ICommandList* commandList)
+	{
+		if (m_SpotShadowLayout.Allocations.empty() || m_ShadowViewConstants == nullptr)
+		{
+			return 0;
+		}
+		nvrhi::IFramebuffer* framebuffer = GetSpotAtlasFramebuffer();
+		if (framebuffer == nullptr)
 		{
 			return 0;
 		}
 
-		const uint32_t resolution = m_Resources.GetCascadeResolution();
-		const float edge = static_cast<float>(resolution);
-
-		// The same treatment the prepass gives its attachments: nvrhi tracks resource
-		// states per command list, so a layer that more than one frame touches needs
-		// its prior state declared or the first pass to use it reports an unknown
-		// one. The clear below then records a real transition instead of suppressing
-		// one, and starting from Common discards last frame's map, which is what
-		// section 6.6.2 wants.
-		const nvrhi::TextureSubresourceSet entire(0, 1, 0, CascadeShadowLayerCount);
-		commandList->beginTrackingTextureState(m_Resources.GetCascadeShadowMap(), entire, nvrhi::ResourceStates::Common);
-		// Clearing the whole array in one call, before any render pass opens, is the
-		// same work as clearing a layer per cascade and keeps the four layers in one
-		// barrier.
-		commandList->clearDepthStencilTexture(m_Resources.GetCascadeShadowMap(), entire, true, 0.0f, false, 0);
+		// The whole atlas is cleared in one call, before any tile's viewport is set.
+		// nvrhi's clear takes a subresource range and not a rectangle, so clearing
+		// per tile would mean a render pass each; one clear of the image is a single
+		// barrier and discards the tiles the allocator did not use this frame, which
+		// is what a shared atlas has to do anyway.
+		const nvrhi::TextureSubresourceSet entire{};
+		commandList->beginTrackingTextureState(m_Resources.GetSpotShadowAtlas(), entire, nvrhi::ResourceStates::Common);
+		commandList->clearDepthStencilTexture(m_Resources.GetSpotShadowAtlas(), entire, true, 0.0f, false, 0);
 
 		uint32_t draws = 0;
-		for (uint32_t cascade = 0; cascade < count; ++cascade)
+		for (const SpotAtlasAllocation& allocation : m_SpotShadowLayout.Allocations)
 		{
-			nvrhi::IFramebuffer* framebuffer = GetCascadeFramebuffer(cascade);
-			if (framebuffer == nullptr)
-			{
-				break;
-			}
-
-			// Section 6.6.2: clear to 0.0, the far plane under reversed-Z, so a texel
-			// nothing wrote is "infinitely far" and every surface is shadowed by
-			// nothing there.
+			const float size = static_cast<float>(allocation.Size);
 			nvrhi::ViewportState viewport;
-			viewport.addViewportAndScissorRect(nvrhi::Viewport(edge, edge));
+			// Section 6.8.2: the viewport is the tile's rectangle and the scissor is
+			// the same rectangle, so a draw from one light cannot reach into its
+			// neighbour's tile.
+			viewport.addViewportAndScissorRect(
+				nvrhi::Viewport(static_cast<float>(allocation.Left), static_cast<float>(allocation.Left) + size,
+					static_cast<float>(allocation.Top), static_cast<float>(allocation.Top) + size, 0.0f, 1.0f));
 
-			// Section 6.4.7: b3 is written before every shadow view, so each cascade
-			// gets its own write of the volatile buffer with its own matrices.
+			// Section 6.4.7: b3 is written before every shadow view.
 			ShadowViewConstants view{};
-			view.ViewProjection = m_CascadeFit.ViewProjection[cascade];
-			// Section 6.8.2's Params: the light direction the cascade was fitted to,
-			// and the cascade index, which section 6.8.5's lookup needs to pick a
-			// layer.
-			view.Params = glm::vec4(m_ShadowLightDirection, static_cast<float>(cascade));
+			view.ViewProjection = m_ShadowConstantData.SpotShadows[allocation.RequestIndex].ViewProjection;
 			commandList->writeBuffer(m_ShadowViewConstants.Get(), &view, sizeof(view));
 
-			// NOTE (spec divergence): per-cascade culling. Section 6.8.2's Casters row
-			// and section 6.4.6 both ask for a shadow caster list per cascade, culled
-			// against that cascade's frustum. Nothing schedules one -- 16's M7 rows are
-			// the fit, PCSS, transitions, spot, point and presets -- and no named test
-			// needs it, so every cascade draws every shadow-casting item. That is
-			// correct and only slower: the map holds what the cascade's volume contains
-			// either way, because anything outside it lands outside the clip volume and
-			// is discarded by the rasteriser.
-			for (const DrawBatch& batch : m_OpaqueBatches)
-			{
-				const Material* material = batch.MaterialAsset;
-				if (material == nullptr || !batch.CastShadows)
-				{
-					continue;
-				}
-				// Section 6.8.2's two rows. A blended material casts nothing: there is
-				// no alpha cutoff to discard at and a translucent surface that shadowed
-				// everything behind it would be wrong far more often than right.
-				const AlphaMode alpha = material->GetParameters().Alpha;
-				if (alpha == AlphaMode::Blend)
-				{
-					continue;
-				}
-				const bool doubleSided = material->GetParameters().DoubleSided;
-				nvrhi::GraphicsPipelineHandle pipeline = GetShadowPipeline(alpha == AlphaMode::Mask ? 1u : 0u, doubleSided, batch.Mirrored);
-				if (pipeline == nullptr)
-				{
-					continue;
-				}
-				// Only the Mask row declares the material's layout: the Opaque row
-				// draws with the position-only layout and no pixel shader, and nvrhi
-				// refuses a binding set the pipeline does not declare.
-				if (RecordBatchDraw(
-						commandList, pipeline, framebuffer, viewport, batch, doubleSided, alpha == AlphaMode::Mask, m_ShadowViewBindingSet))
-				{
-					++draws;
-				}
-			}
+			draws += DrawShadowCasters(commandList, framebuffer, viewport);
 		}
-
-		m_Stats.ShadowViews = count;
 		return draws;
 	}
 
@@ -2027,8 +2283,9 @@ namespace Basalt
 			candidates.push_back(Candidate{ data, priority(light.Color, light.Intensity, light.Position), false });
 		}
 
-		for (const RenderSpotLight& light : scene.SpotLights)
+		for (uint32_t lightIndex = 0; lightIndex < scene.SpotLights.size(); ++lightIndex)
 		{
+			const RenderSpotLight& light = scene.SpotLights[lightIndex];
 			if (light.Range <= 0.0f)
 			{
 				continue;
@@ -2063,7 +2320,9 @@ namespace Basalt
 			data.CosOuterAngle = cosOuter;
 			data.CosInnerAngle = std::cos(light.InnerAngle);
 			data.Type = static_cast<uint32_t>(LightType::Spot);
-			data.ShadowIndex = NoShadowIndex;
+			// Section 6.8.6's ShadowIndex: the tile LayoutSpotShadowMaps gave this
+			// light, or NoShadowIndex when it casts nothing or the atlas was full.
+			data.ShadowIndex = lightIndex < m_SpotShadowIndexByLight.size() ? m_SpotShadowIndexByLight[lightIndex] : NoShadowIndex;
 			data.InverseRangeSquared = 1.0f / (light.Range * light.Range);
 			candidates.push_back(Candidate{ data, priority(light.Color, light.Intensity, light.Position), true });
 		}
@@ -2419,7 +2678,11 @@ namespace Basalt
 		// Section 6.8.3's fit first: FillViewConstants decides which light's
 		// ShadowIndex means "the cascades", and that depends on the fit having
 		// produced at least one cascade.
+		UpdateShadowQualityConstants();
 		FitShadowCascades(scene);
+		// Section 6.8.6's allocation, before WriteLights: a spot light's ShadowIndex is
+		// the tile the allocator gave it, and the light list is where that lands.
+		LayoutSpotShadowMaps(scene);
 		FillViewConstants(scene);
 		WriteInstances();
 		WriteLights();
@@ -2458,6 +2721,9 @@ namespace Basalt
 			// prior state would otherwise be unknown the first time a pass binds it.
 			commandList->beginTrackingTextureState(m_Resources.GetCascadeShadowMap(),
 				nvrhi::TextureSubresourceSet(0, 1, 0, CascadeShadowLayerCount), nvrhi::ResourceStates::Common);
+			// The spot atlas is bound at t5 on every frame for the same reason.
+			commandList->beginTrackingTextureState(
+				m_Resources.GetSpotShadowAtlas(), nvrhi::TextureSubresourceSet{}, nvrhi::ResourceStates::Common);
 			commandList->beginTrackingTextureState(m_Resources.GetSceneColor(), entire, nvrhi::ResourceStates::Common);
 			commandList->beginTrackingTextureState(m_Resources.GetLdr(), entire, nvrhi::ResourceStates::Common);
 			commandList->beginTrackingTextureState(m_Resources.GetOutput(), entire, nvrhi::ResourceStates::Common);

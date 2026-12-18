@@ -47,6 +47,7 @@
 #include "Basalt/Renderer/RenderScene.h"
 #include "Basalt/Renderer/Renderer.h"
 #include "Basalt/Renderer/SceneRenderer.h"
+#include "Basalt/Renderer/SpotShadows.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scene/TransformSystem.h"
@@ -721,6 +722,180 @@ TEST_SUITE("Unit")
 			}
 		}
 	}
+
+	TEST_CASE("Shadows: spot atlas allocation")
+	{
+		// Section 6.8.6's allocator is pure arithmetic over a 64-leaf quadtree, so it
+		// is tested without a device: what it decides is which light gets how much of
+		// the atlas, and a wrong answer there is a shadow in the wrong place rather
+		// than a crash.
+		const uint32_t atlas = 1024;
+		// Section 6.8.6's deepest level is a sixteenth of the atlas, so a sixteenth is
+		// the allocator's unit and every tile below it is a whole multiple of it.
+		const uint32_t leaf = atlas / 16u;
+
+		SUBCASE("importance picks the tile size")
+		{
+			// Section 6.8.6's table: 0.5 and above is a quarter, 0.15 and above an
+			// eighth, everything below a sixteenth. The two boundaries are the ones
+			// worth testing, because >= rather than > is what makes them exclusive.
+			CHECK(Basalt::SpotTileLevelForImportance(0.5f) == Basalt::SpotTileLevel::Large);
+			CHECK(Basalt::SpotTileLevelForImportance(0.499f) == Basalt::SpotTileLevel::Medium);
+			CHECK(Basalt::SpotTileLevelForImportance(0.15f) == Basalt::SpotTileLevel::Medium);
+			CHECK(Basalt::SpotTileLevelForImportance(0.149f) == Basalt::SpotTileLevel::Small);
+			CHECK(Basalt::SpotTileLevelForImportance(0.0f) == Basalt::SpotTileLevel::Small);
+
+			Basalt::SpotShadowRequest large;
+			large.Importance = 0.9f;
+			Basalt::SpotShadowRequest medium;
+			medium.Importance = 0.2f;
+			Basalt::SpotShadowRequest small;
+			small.Importance = 0.01f;
+			const std::vector<Basalt::SpotShadowRequest> requests{ large, medium, small };
+			const Basalt::SpotShadowLayout layout = Basalt::LayoutSpotShadows(requests, atlas, 8);
+
+			REQUIRE_MESSAGE(layout.Allocations.size() == 3u, "three requests, got ", layout.Allocations.size());
+			CHECK_MESSAGE(
+				layout.Allocations[0].Size == leaf * 4u, "a quarter of the screen asks for A/4, got ", layout.Allocations[0].Size);
+			CHECK_MESSAGE(layout.Allocations[1].Size == leaf * 2u, "a sixth of the screen asks for A/8, got ", layout.Allocations[1].Size);
+			CHECK_MESSAGE(layout.Allocations[2].Size == leaf, "everything else asks for A/16, got ", layout.Allocations[2].Size);
+			CHECK(layout.Unshadowed.empty());
+		}
+
+		SUBCASE("tiles never overlap and stay inside the atlas")
+		{
+			// 16 x 16 sixteenths fill the atlas, so 257 small requests ask for one more
+			// tile than exists. Overlaps would show up as two lights' shadows bleeding
+			// into each other's tile, which is the failure mode worth ruling out.
+			std::vector<Basalt::SpotShadowRequest> requests;
+			for (uint32_t index = 0u; index < 257u; ++index)
+			{
+				Basalt::SpotShadowRequest request;
+				request.Importance = 0.01f;
+				request.LightIndex = index;
+				requests.push_back(request);
+			}
+			const Basalt::SpotShadowLayout layout = Basalt::LayoutSpotShadows(requests, atlas, 257);
+
+			CHECK_MESSAGE(
+				layout.Allocations.size() == Basalt::SpotAtlasLeafCount, "256 sixteenths fill the atlas, got ", layout.Allocations.size());
+			REQUIRE_MESSAGE(layout.Unshadowed.size() == 1u, "the 257th light is unshadowed, got ", layout.Unshadowed.size());
+			CHECK(layout.Unshadowed[0] == 256u);
+
+			// Every leaf of the atlas is claimed at most once, and all of them are.
+			std::vector<uint32_t> claims(atlas * atlas, 0u);
+			for (const Basalt::SpotAtlasAllocation& allocation : layout.Allocations)
+			{
+				CHECK_MESSAGE(allocation.Left + allocation.Size <= atlas, "tile (", allocation.Left, ", ", allocation.Top, ") runs ",
+					allocation.Size, " texels wide past the atlas");
+				CHECK_MESSAGE(allocation.Top + allocation.Size <= atlas, "tile (", allocation.Left, ", ", allocation.Top, ") runs ",
+					allocation.Size, " texels down past the atlas");
+				for (uint32_t y = allocation.Top; y < allocation.Top + allocation.Size; ++y)
+				{
+					for (uint32_t x = allocation.Left; x < allocation.Left + allocation.Size; ++x)
+					{
+						++claims[y * atlas + x];
+					}
+				}
+			}
+			uint32_t claimed = 0u;
+			for (uint32_t index = 0u; index < claims.size(); ++index)
+			{
+				CHECK_MESSAGE(
+					claims[index] <= 1u, "atlas texel ", index % atlas, ", ", index / atlas, " belongs to ", claims[index], " tiles");
+				claimed += claims[index] == 1u ? 1u : 0u;
+			}
+			CHECK_MESSAGE(claimed == atlas * atlas, "every texel of the atlas was claimed exactly once, got ", claimed);
+		}
+
+		SUBCASE("a request whose level is full retries one level down")
+		{
+			// Section 6.8.6's allocator: "take a free node at level L; else split the
+			// smallest free node above L; else retry at level L+1 (smaller)". Reaching
+			// that third step needs an atlas that is fragmented rather than merely full,
+			// so this builds one: sixteen sixteenths fill the atlas's first leaf row,
+			// which blocks every quarter that touches it; twelve quarters fill the other
+			// twelve, which blocks the remaining four. The thirteenth quarter has no
+			// room at its own level, and no eighth in the first two leaf rows either, so
+			// it takes the first eighth one row below -- a smaller shadow rather than
+			// none.
+			std::vector<Basalt::SpotShadowRequest> requests;
+			for (uint32_t index = 0u; index < 16u; ++index)
+			{
+				Basalt::SpotShadowRequest small;
+				small.Importance = 0.01f;
+				requests.push_back(small);
+			}
+			for (uint32_t index = 0u; index < 12u; ++index)
+			{
+				Basalt::SpotShadowRequest large;
+				large.Importance = 0.9f;
+				requests.push_back(large);
+			}
+			Basalt::SpotShadowRequest thirteenth;
+			thirteenth.Importance = 0.9f;
+			requests.push_back(thirteenth);
+
+			const Basalt::SpotShadowLayout layout = Basalt::LayoutSpotShadows(requests, atlas, 29);
+			REQUIRE_MESSAGE(layout.Allocations.size() == 29u, "every light was shadowed, got ", layout.Allocations.size());
+			CHECK(layout.Allocations[0].Size == leaf);
+			CHECK(layout.Allocations[16].Size == leaf * 4u);
+			CHECK_MESSAGE(layout.Allocations[28].Size == leaf * 2u, "the thirteenth quarter settled for an eighth, got ",
+				layout.Allocations[28].Size);
+			CHECK_MESSAGE(layout.Allocations[28].Top == 2u * leaf, "and it is the first eighth below the full leaf row, at ",
+				layout.Allocations[28].Top);
+			CHECK(layout.Allocations[28].Left == 0u);
+		}
+
+		SUBCASE("the preset's cap is the ceiling")
+		{
+			std::vector<Basalt::SpotShadowRequest> requests;
+			for (uint32_t index = 0u; index < 20u; ++index)
+			{
+				Basalt::SpotShadowRequest request;
+				request.Importance = static_cast<float>(index) / 20.0f;
+				requests.push_back(request);
+			}
+			const Basalt::SpotShadowLayout layout = Basalt::LayoutSpotShadows(requests, atlas, 4);
+
+			CHECK_MESSAGE(layout.Allocations.size() == 4u, "the cap of 4 was honoured, got ", layout.Allocations.size());
+			CHECK_MESSAGE(layout.Unshadowed.size() == 16u, "the other 16 are unshadowed, got ", layout.Unshadowed.size());
+		}
+
+		SUBCASE("the caller's order decides, not the scene's")
+		{
+			// Section 6.8.6 sorts by importance and allocates in that order, so the
+			// allocator has to take them as given. Reversed here: the first request is
+			// the least important, and it still gets the corner.
+			Basalt::SpotShadowRequest weak;
+			weak.Importance = 0.01f;
+			Basalt::SpotShadowRequest strong;
+			strong.Importance = 0.9f;
+			const std::vector<Basalt::SpotShadowRequest> requests{ weak, strong };
+			const Basalt::SpotShadowLayout layout = Basalt::LayoutSpotShadows(requests, atlas, 8);
+
+			REQUIRE_MESSAGE(layout.Allocations.size() == 2u, "both were shadowed, got ", layout.Allocations.size());
+			CHECK_MESSAGE(
+				layout.Allocations[0].Size == leaf, "the first request in the list is served first, got ", layout.Allocations[0].Size);
+			CHECK(layout.Allocations[0].RequestIndex == 0u);
+			CHECK(layout.Allocations[1].RequestIndex == 1u);
+		}
+
+		SUBCASE("the light's index travels with its tile")
+		{
+			// The allocation is what WriteLights turns into a spot's ShadowIndex, so a
+			// tile that points at the wrong light shadows one light with another's map.
+			Basalt::SpotShadowRequest request;
+			request.Importance = 0.2f;
+			request.LightIndex = 7u;
+			const Basalt::SpotShadowLayout layout = Basalt::LayoutSpotShadows({ request }, atlas, 8);
+
+			REQUIRE_MESSAGE(layout.Allocations.size() == 1u, "one tile, got ", layout.Allocations.size());
+			CHECK(layout.Allocations[0].LightIndex == 7u);
+			CHECK(layout.Allocations[0].RequestIndex == 0u);
+			CHECK(layout.AtlasResolution == atlas);
+		}
+	}
 }
 
 TEST_SUITE("Gpu")
@@ -947,6 +1122,124 @@ TEST_SUITE("Gpu")
 			width, height, 60);
 
 		context.CheckGolden(image, "Renderer_Shadows");
+
+		Basalt::Renderer::Shutdown();
+	}
+
+	TEST_CASE("Shadows: spot light casts")
+	{
+		// The whole of section 6.8.6 seen from the outside: a spot light that casts,
+		// a caster between it and the floor, and the floor behind the caster. Nothing
+		// here assumes where the shadow lands -- the frame is rendered twice, once with
+		// the light casting and once without, and the two are compared. Turning the
+		// feature off has to change the image, and every pixel it changes has to get
+		// darker, which is what "a shadow" means and what no assertion about a pixel
+		// value could show as directly.
+		GpuTestContext context;
+		REQUIRE(context.GetDevice() != nullptr);
+
+		Basalt::VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+
+		TestAssetManager assets;
+		REQUIRE(Basalt::Renderer::Initialize(context.GetGraphicsDevice(), fileSystem).IsOk());
+		Basalt::BuiltinAssets::Register(assets, &context.GetGraphicsDevice());
+		const ShadowAssets shadowAssets = RegisterShadowAssets(assets);
+
+		Basalt::Scene scene;
+		// A floor and one caster on it, 6 m below a light that points straight down.
+		AddBox(scene, "Ground", shadowAssets, glm::vec3{ 0.0f, -0.5f, 0.0f }, glm::vec3{ 20.0f, 1.0f, 20.0f });
+		AddBox(scene, "Caster", shadowAssets, glm::vec3{ 0.0f, 1.0f, 0.0f }, glm::vec3{ 2.0f, 2.0f, 2.0f });
+
+		Basalt::Entity spot = scene.CreateEntity("Spot");
+		Basalt::TransformComponent& spotTransform = spot.GetOrAddComponent<Basalt::TransformComponent>();
+		// Behind the caster and above it, so the shadow falls towards the camera and
+		// onto floor the camera can see. A light straight over the caster would cast
+		// straight down, and its shadow would hide under the caster.
+		spotTransform.Translation = glm::vec3{ 0.0f, 6.0f, -5.0f };
+		spotTransform.Rotation = glm::quat(CameraRotation(spotTransform.Translation, glm::vec3{ 0.0f, 0.0f, 0.0f }));
+		scene.NotifyTransformChanged(spot);
+		Basalt::SpotLightComponent& spotComponent = spot.GetOrAddComponent<Basalt::SpotLightComponent>();
+		spotComponent.Color = glm::vec3(1.0f);
+		spotComponent.Intensity = 300.0f;
+		spotComponent.Range = 20.0f;
+		// A cone wide enough to cover the caster and the floor around it, and a source
+		// radius of zero so the penumbra is not what is being measured.
+		spotComponent.InnerAngle = 30.0f;
+		spotComponent.OuterAngle = 45.0f;
+		spotComponent.SourceRadius = 0.0f;
+		spotComponent.CastShadows = true;
+
+		Basalt::Entity camera = scene.CreateEntity("Camera");
+		Basalt::CameraComponent& cameraComponent = camera.AddComponent<Basalt::CameraComponent>();
+		cameraComponent.FieldOfView = 50.0f;
+		cameraComponent.NearClip = 0.1f;
+		cameraComponent.FarClip = 200.0f;
+		cameraComponent.ClearColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+		Basalt::TransformComponent& cameraTransform = camera.GetOrAddComponent<Basalt::TransformComponent>();
+		cameraTransform.Translation = glm::vec3{ 0.0f, 5.0f, 12.0f };
+		cameraTransform.Rotation = glm::quat(CameraRotation(cameraTransform.Translation, glm::vec3{ 0.0f, 0.0f, 0.0f }));
+		scene.NotifyTransformChanged(camera);
+
+		constexpr uint32_t width = 640;
+		constexpr uint32_t height = 360;
+		Basalt::SceneRendererSpecification specification;
+		specification.DebugName = "SpotShadow";
+		specification.OutputWidth = width;
+		specification.OutputHeight = height;
+		Basalt::SceneRenderer sceneRenderer(context.GetGraphicsDevice(), assets, specification);
+
+		const auto frameOf = [&](uint32_t)
+		{
+			Basalt::RenderScene renderScene;
+			Basalt::TransformSystem::Update(scene);
+			scene.BuildRenderScene(renderScene, &assets, width, height);
+			return renderScene;
+		};
+
+		const Basalt::Testing::Image shadowed = context.CaptureScene(sceneRenderer, frameOf, width, height);
+
+		// The allocator ran, and the light it shadowed is this light: the atlas has a
+		// tile only because something asked for one.
+		CHECK_MESSAGE(sceneRenderer.GetSpotShadowLayout().Allocations.size() == 1u, "the spot got a tile, got ",
+			sceneRenderer.GetSpotShadowLayout().Allocations.size());
+		CHECK(sceneRenderer.GetSpotShadowLayout().Unshadowed.empty());
+
+		spotComponent.CastShadows = false;
+		const Basalt::Testing::Image unshadowed = context.CaptureScene(sceneRenderer, frameOf, width, height);
+
+		uint32_t darker = 0u;
+		uint32_t brighter = 0u;
+		double worstDarkening = 0.0;
+		for (uint32_t y = 0; y < height; ++y)
+		{
+			for (uint32_t x = 0; x < width; ++x)
+			{
+				const double withShadow = Luminance(shadowed, x, y);
+				const double withoutShadow = Luminance(unshadowed, x, y);
+				if (withShadow + 1e-4 < withoutShadow)
+				{
+					++darker;
+					worstDarkening = std::max(worstDarkening, withoutShadow - withShadow);
+				}
+				else if (withoutShadow + 1e-4 < withShadow)
+				{
+					++brighter;
+				}
+			}
+		}
+
+		// A shadow on a 20 m floor under a 2 m cube covers a real part of the frame; a
+		// few dozen pixels would be a tile landing in the wrong place rather than a
+		// shadow. 640 x 360 is 230400 pixels, so 500 is a fifth of a percent.
+		CHECK_MESSAGE(
+			darker > 500u, "turning the spot's shadow off changed ", darker, " pixels, all of them brighter by at most ", worstDarkening);
+		// The shadow may only take light away. A pixel that got brighter is the tile
+		// showing something that was not there before.
+		CHECK_MESSAGE(brighter == 0u, brighter, " pixels got brighter when the shadow was turned on");
+		// And it has to be a shadow, not a dimming: at least one pixel loses most of
+		// what it had.
+		CHECK_MESSAGE(worstDarkening > 0.05, "the deepest pixel lost ", worstDarkening, " of its luminance");
 
 		Basalt::Renderer::Shutdown();
 	}
