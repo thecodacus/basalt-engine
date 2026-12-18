@@ -893,6 +893,13 @@ One collapsible section per `Settings` group of §10.2.2, using the field widget
 
 Each change issues one `SetProjectSettingsCommand` and writes the `.bsproj` immediately.
 
+**Implementation notes (M9.8):** the section is delivered as `SetProjectSettingsCommand`
+(`Editor/Source/Editor/Commands/ProjectCommands.h`), which stores the whole project document except the four identity fields, rebuilds a
+complete document with `ProjectFile::FromJson` for validation, and writes the `.bsproj` through `Project::SetFile` + `Project::Save` — so an
+invalid change never reaches memory or disk. `MakeSettingsDocument` gives a panel the document to edit and `ApplySettingsChanges` merges a
+change into it. The panel that draws the sections and the "apply live" half (input actions, physics layers, quality, volumes) follow their
+subsystems; neither exists yet (section 10.2.2's NOTE).
+
 ### 10.3.8 Render Stats
 
 Shows the values of `stats.get` (§11.4.18), refreshed every frame:

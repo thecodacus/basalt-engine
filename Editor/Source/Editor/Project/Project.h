@@ -70,6 +70,11 @@ namespace Basalt::Editor
 		// last read or wrote rather than a dirty flag of its own.
 		[[nodiscard]] Result<bool> Save();
 
+		// Replaces the in-memory file, which the next Save writes. SetProjectSettingsCommand
+		// parses a whole document with ProjectFile::FromJson and hands it over here,
+		// so a change is validated before it reaches either memory or disk.
+		void SetFile(const ProjectFile& file) { m_File = file; }
+
 		const ProjectFile& GetFile() const { return m_File; }
 		const std::filesystem::path& GetFilePath() const { return m_FilePath; }
 		const std::filesystem::path& GetDirectory() const { return m_Directory; }

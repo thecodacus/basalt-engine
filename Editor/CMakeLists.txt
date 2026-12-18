@@ -19,6 +19,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/EditorApplication.cpp
 	Source/Editor/Commands/ComponentCommands.cpp
 	Source/Editor/Commands/CompositeCommand.cpp
+	Source/Editor/Commands/ProjectCommands.cpp
 	Source/Editor/Commands/HierarchyCommands.cpp
 	Source/Editor/Commands/UndoStack.cpp
 	Source/Editor/EditorContext.cpp

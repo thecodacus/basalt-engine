@@ -1,0 +1,143 @@
+// SetProjectSettingsCommand, docs/design/10-Editor.md section 10.4.2 and the
+// project.setSettings RPC of 11-AgentControl.md section 11.4.
+
+#include "Basalt/Serialization/JsonUtils.h"
+#include "Common/TestEnvironment.h"
+#include "Editor/Commands/CommandUtils.h"
+#include "Editor/Commands/ProjectCommands.h"
+#include "Editor/Common/HeadlessEditorFixture.h"
+#include "Editor/EditorContext.h"
+#include "Editor/EditorLayer.h"
+#include "Editor/Project/Project.h"
+
+#include <doctest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+
+using Basalt::Editor::ApplySettingsChanges;
+using Basalt::Editor::CommandSource;
+using Basalt::Editor::EditorContext;
+using Basalt::Editor::EditorLayer;
+using Basalt::Editor::MakeSettingsDocument;
+using Basalt::Editor::Project;
+using Basalt::Editor::ProjectFile;
+using Basalt::Editor::PushCommand;
+using Basalt::Editor::SetProjectSettingsCommand;
+namespace Json = Basalt::Json;
+using Basalt::Result;
+using Basalt::Testing::HeadlessEditorFixture;
+
+namespace
+{
+	std::string ReadText(const std::filesystem::path& path)
+	{
+		std::ifstream file(path);
+		return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+	}
+
+	Json::Document ParseProject(const std::string& text)
+	{
+		return Json::Document::parse(text);
+	}
+
+	const ProjectFile& FileOf(const Project& project)
+	{
+		return project.GetFile();
+	}
+} // namespace
+
+TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: project settings are written, undone and validated")
+{
+	Start({});
+
+	EditorLayer& layer = GetEditorLayer();
+	EditorContext& context = layer.GetContext();
+	const std::filesystem::path projectPath = context.GetActiveProject()->GetFilePath();
+	const std::string companyAtStart = FileOf(*context.GetActiveProject()).Company;
+
+	SUBCASE("the settings document holds everything but the project's identity")
+	{
+		const Json::Document settings = MakeSettingsDocument(FileOf(*context.GetActiveProject()));
+		CHECK_FALSE(settings.contains("Format"));
+		CHECK_FALSE(settings.contains("Version"));
+		CHECK_FALSE(settings.contains("Name"));
+		CHECK_FALSE(settings.contains("EngineVersion"));
+		CHECK_MESSAGE(settings.contains("Company"), "the top-level fields are settings too");
+		CHECK_MESSAGE(settings.contains("Settings"), "so is the Settings object");
+	}
+
+	SUBCASE("a change reaches the file and undo takes it back")
+	{
+		const Json::Document before = MakeSettingsDocument(FileOf(*context.GetActiveProject()));
+
+		Json::Document settings = before["Settings"];
+		Json::Document physics = Json::Document::object();
+		physics["Gravity"] = -19.6;
+		settings["Physics"] = std::move(physics);
+
+		Json::Document changes = Json::Document::object();
+		changes["Company"] = "Pi Games";
+		changes["Settings"] = std::move(settings);
+
+		auto command = std::make_unique<SetProjectSettingsCommand>(before, changes);
+		const std::string description = command->GetDescription();
+		const Result<uint64_t> executed = PushCommand(context, std::move(command), CommandSource::UI);
+		// The message outlives the macro: a temporary would dangle by the time
+		// doctest prints it.
+		const std::string failureMessage = executed.IsOk() ? std::string() : executed.GetError().Message;
+		REQUIRE_MESSAGE(executed.IsOk(), failureMessage.c_str());
+
+		CHECK_MESSAGE(ParseProject(ReadText(projectPath))["Settings"]["Physics"]["Gravity"] == -19.6, "the file carries the new value");
+		CHECK_MESSAGE(FileOf(*context.GetActiveProject()).Company == "Pi Games", "and so does the open project");
+		CHECK_MESSAGE(description.find("Company") != std::string::npos, "the description names the field that changed");
+		CHECK_MESSAGE(description.find("Physics") != std::string::npos, "and the section");
+
+		const Result<uint64_t> undone = context.GetUndoStack().Undo(context);
+		const std::string undoFailure = undone.IsOk() ? std::string() : undone.GetError().Message;
+		REQUIRE_MESSAGE(undone.IsOk(), undoFailure.c_str());
+		CHECK_MESSAGE(ReadText(projectPath).find("Pi Games") == std::string::npos, "undo rewrites the file");
+		CHECK_MESSAGE(FileOf(*context.GetActiveProject()).Company == companyAtStart, "and the project in memory");
+
+		const Result<uint64_t> redone = context.GetUndoStack().Redo(context);
+		const std::string redoFailure = redone.IsOk() ? std::string() : redone.GetError().Message;
+		REQUIRE_MESSAGE(redone.IsOk(), redoFailure.c_str());
+		CHECK_MESSAGE(FileOf(*context.GetActiveProject()).Company == "Pi Games", "redo writes it again");
+	}
+
+	SUBCASE("the merge drops the identity fields a caller cannot set")
+	{
+		const Json::Document before = MakeSettingsDocument(FileOf(*context.GetActiveProject()));
+
+		Json::Document changes = Json::Document::object();
+		changes["Name"] = "Hijacked";
+		changes["Format"] = "Something Else";
+		changes["Company"] = "Pi Games";
+
+		const Json::Document merged = ApplySettingsChanges(before, changes);
+		CHECK_FALSE(merged.contains("Name"));
+		CHECK_FALSE(merged.contains("Format"));
+		CHECK_MESSAGE(merged["Company"] == "Pi Games", "a plain field survives");
+
+		// And a change that omits a key leaves it alone rather than clearing it.
+		Json::Document onlyCompany = Json::Document::object();
+		onlyCompany["Company"] = "Pi Games";
+		CHECK_MESSAGE(ApplySettingsChanges(before, onlyCompany)["Settings"] == before["Settings"], "the Settings object is untouched");
+	}
+
+	SUBCASE("a document the project file would reject never reaches the disk")
+	{
+		const std::string writtenBefore = ReadText(projectPath);
+
+		Json::Document changes = MakeSettingsDocument(FileOf(*context.GetActiveProject()));
+		changes["BuildScenes"] = "not a list";
+
+		auto command = std::make_unique<SetProjectSettingsCommand>(MakeSettingsDocument(FileOf(*context.GetActiveProject())), changes);
+		const Result<uint64_t> executed = PushCommand(context, std::move(command), CommandSource::UI);
+		CHECK_MESSAGE(!executed.IsOk(), "a malformed BuildScenes is refused");
+		CHECK_MESSAGE(ReadText(projectPath) == writtenBefore, "the file is untouched");
+		CHECK_MESSAGE(FileOf(*context.GetActiveProject()).Company == companyAtStart, "nor is the project in memory");
+	}
+}

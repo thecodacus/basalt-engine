@@ -1,0 +1,55 @@
+// SetProjectSettingsCommand, docs/design/10-Editor.md section 10.4.2.
+//
+// The project's settings are one JSON document rather than a struct, so the
+// command carries documents too: the whole project document except Format,
+// Version, Name and EngineVersion (those four are not settings, and the project
+// file's own identity stays out of an undo entry).
+
+#pragma once
+
+#include "../Project/Project.h"
+#include "Basalt/Core/Base.h"
+#include "Basalt/Core/Result.h"
+#include "Basalt/Serialization/JsonUtils.h"
+#include "EditorCommand.h"
+
+namespace Basalt::Editor
+{
+	// The part of a project file that section 10.4.2 stores in the command: every
+	// top-level field except Format, Version, Name and EngineVersion, plus the
+	// Settings object.
+	[[nodiscard]] Json::Document MakeSettingsDocument(const ProjectFile& file);
+
+	// Overlays `changes` on `base`, dropping the keys `changes` does not have: the
+	// merge a caller of project.setSettings does by hand.
+	[[nodiscard]] Json::Document ApplySettingsChanges(const Json::Document& base, const Json::Document& changes);
+
+	// Writes `changes` into the open project's file and rewrites the `.bsproj`.
+	// Undo writes and applies the old document.
+	//
+	// NOTE (M9.8): "apply live" also means pushing the new input actions, physics
+	// layers, quality and volumes into their subsystems. None of those exist yet,
+	// so the file is the only thing this changes (10-Editor.md section 10.3.7).
+	class SetProjectSettingsCommand final : public EditorCommand
+	{
+	public:
+		SetProjectSettingsCommand(Json::Document oldSettings, Json::Document newSettings);
+
+		[[nodiscard]] Result<void> Execute(EditorContext& context) override;
+		[[nodiscard]] Result<void> Undo(EditorContext& context) override;
+		[[nodiscard]] std::string GetDescription() const override;
+
+		// The two documents, so a caller can tell what changed and a test can
+		// assert on what the command holds.
+		[[nodiscard]] const Json::Document& GetOldSettings() const { return m_OldSettings; }
+		[[nodiscard]] const Json::Document& GetNewSettings() const { return m_NewSettings; }
+
+	private:
+		// Writes `document` into the project and the file, or fails without
+		// touching either.
+		[[nodiscard]] Result<void> Write(const Json::Document& document, EditorContext& context) const;
+
+		Json::Document m_OldSettings = Json::Document::object();
+		Json::Document m_NewSettings = Json::Document::object();
+	};
+} // namespace Basalt::Editor
