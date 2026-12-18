@@ -125,6 +125,11 @@ namespace Basalt::Editor
 		// machine cannot write does not stop the project from opening.
 		const Result<bool> remembered = RememberProject(projectFilePath);
 		if (remembered.IsError()) BS_CORE_WARN_TAG("Editor", "RecentProjects.json was not updated: {}", remembered.GetError().Message);
+
+		// Section 11.2.2: opening a project writes the project's copy of the connection
+		// info, so a client that knows the project directory can find the editor without
+		// reading the per-user config.
+		if (m_RpcServer != nullptr) m_RpcServer->SetProjectPath(projectFilePath);
 		return {};
 	}
 
@@ -181,6 +186,10 @@ namespace Basalt::Editor
 			}
 			m_Context->ClearActiveProject();
 		}
+
+		// Section 11.2.2: the project's copy of the connection info goes with the
+		// project, so a client that reads it never finds an editor that has moved on.
+		if (m_RpcServer != nullptr) m_RpcServer->SetProjectPath({});
 		return {};
 	}
 
@@ -656,20 +665,66 @@ namespace Basalt::Editor
 			m_ImGuiLayer->SetFrameRenderCallback([this, viewport] { viewport->RenderView(*m_Context); });
 		}
 
-		// NOTE (M10): parse the command line (section 10.4), start the RPC
-		// server and the jobs.
+		// Section 11.2.1's server and its queue. The registry is empty until the
+		// command handlers of section 11.4 register into it; the queue runs whether or
+		// not anything is listening, because a frame that only processes an empty
+		// queue costs nothing and a test can drive it directly.
+		m_Commands = std::make_unique<CommandRegistry>();
+		m_RpcDispatcher = std::make_unique<RpcDispatcher>(*m_Context, *m_Commands);
+		m_RpcServer = std::make_unique<RpcServer>();
+
+		if (!m_RpcOptions.Enabled)
+		{
+			// --no-rpc: the queue and the registry still exist, nothing listens.
+			return;
+		}
+
+		// Section 11.2.2's startup cleanup: an instance file whose process is gone
+		// belongs to an editor that crashed, and `basaltctl` would otherwise find it
+		// and conclude a stale editor is running.
+		if (!m_RpcOptions.InstanceDirectory.empty())
+		{
+			const std::vector<std::filesystem::path> stale = RpcServer::RemoveStaleInstanceFiles(m_RpcOptions.InstanceDirectory);
+			if (!stale.empty()) BS_CORE_INFO_TAG("Rpc", "removed {} stale instance file(s)", stale.size());
+		}
+
+		RpcServerSpecification specification;
+		specification.Port = m_RpcOptions.Port;
+		specification.Dispatcher = m_RpcDispatcher.get();
+		specification.Registry = m_Commands.get();
+		specification.InfoFile = m_RpcOptions.InfoFile;
+		specification.InstanceDirectory = m_RpcOptions.InstanceDirectory;
+		if (const Result<std::uint16_t> started = m_RpcServer->Start(specification); started.IsError())
+		{
+			// Section 10.1.4: exit 3 when the server cannot start and exit 4 when the
+			// port is taken. The application reads GetRpcStartError and turns the code
+			// into an exit status; the layer cannot exit itself.
+			m_RpcStartError = started.GetError();
+			m_RpcServer.reset();
+			BS_CORE_ERROR_TAG("Rpc", "the RPC server did not start: {}", m_RpcStartError.Message);
+		}
 	}
 
 	void EditorLayer::OnDetach()
 	{
 		// The shutdown order of section 10.1.1.
-		// NOTE (M9): steps 2, 4 and 6, the editor state and the session files.
-		// NOTE (M10): stop and join the RPC thread (step 4).
+		// NOTE (M9): steps 4 and 6, the editor state and the session files.
+		//
+		// Step 2: the server stops first, so no request can arrive while the project
+		// and the context it would touch are going away. BeginShutdown makes every
+		// request that is already in flight answer Busy, CancelAll empties the queue,
+		// and Stop joins the threads.
+		if (m_RpcServer != nullptr) m_RpcServer->BeginShutdown();
+		if (m_RpcDispatcher != nullptr) m_RpcDispatcher->CancelAll(RpcErrorCode::Busy, "editor shutting down");
 		// NOTE (M4.4): step 3, wait for the importer jobs.
 		// Step 1: a session that is still playing is stopped, so the runtime scene
 		// is torn down against an asset manager and a project that still exist.
 		(void)StopPlay();
 		if (m_Context != nullptr) m_Context->ClearActiveProject();
+		// The queue and the registry borrow the context, so they go before it.
+		m_RpcDispatcher.reset();
+		m_Commands.reset();
+		m_RpcServer.reset();
 		m_Context.reset();
 	}
 
@@ -813,8 +868,16 @@ namespace Basalt::Editor
 
 	void EditorLayer::OnUpdate(Timestep ts)
 	{
+		// Section 10.1.1 step 1: the queued RPC requests, inside the frame budget of
+		// section 11.2.4. First, so a handler sees the state the last frame left.
+		if (m_RpcDispatcher != nullptr) m_RpcDispatcher->ProcessQueue();
+
 		UpdateAssetImports();
 		UpdateScene(ts);
+
+		// Step 6: the frame-spanning requests advance after the scene they were
+		// waiting for, so `play.runFrames` counts frames the game has actually run.
+		if (m_RpcDispatcher != nullptr) m_RpcDispatcher->UpdateContinuations();
 		m_LastDeltaTime = static_cast<float>(ts.GetSeconds());
 
 		// Section 10.1.1 step 8: the autosave timer.

@@ -4,10 +4,12 @@
 // M9.1 parses the subset the windowed and headless editor needs -- --size,
 // --project, --headless, --null-gpu, --vk-validation, --help and --version --
 // and runs the Application, which draws the ImGui layer of 10 section 10.1.
+// M10.1 adds the three that turn the agent interface off or point it somewhere:
+// --no-rpc, --rpc-port and --rpc-info-file (11-AgentControl.md section 11.2.2).
 // NOTE (M9.8): the batch modes of 10 section 10.1.4 (--run-tests, --run-batch,
 // --export, --generate-docs, --generate-script-docs, --benchmark) and the rest
-// of 01 section 1.9.1's list (--rpc-info-file, --no-rpc, --gpu, --log-file,
-// --log-level, --renderdoc, --fullscreen) arrive with their milestones.
+// of 01 section 1.9.1's list (--gpu, --log-file, --log-level, --renderdoc,
+// --fullscreen) arrive with their milestones.
 
 #include "Basalt/Core/Application.h"
 #include "Basalt/Core/CommandLine.h"
@@ -45,6 +47,14 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 	parser.AddOption(MakeOption("headless", Basalt::OptionKind::Flag, "", "no window"));
 	parser.AddOption(MakeOption("null-gpu", Basalt::OptionKind::Flag, "", "run without a Vulkan device"));
 	parser.AddOption(MakeOption("vk-validation", Basalt::OptionKind::Flag, "", "enable the Vulkan validation layers"));
+	Basalt::CommandLineOption rpcPort =
+		MakeOption("rpc-port", Basalt::OptionKind::Integer, "<port>", "port for the agent RPC server (0 picks one)");
+	rpcPort.Min = 0;
+	rpcPort.Max = 65535;
+
+	parser.AddOption(MakeOption("no-rpc", Basalt::OptionKind::Flag, "", "do not start the agent RPC server"));
+	parser.AddOption(std::move(rpcPort));
+	parser.AddOption(MakeOption("rpc-info-file", Basalt::OptionKind::NewPath, "<file>", "write the RPC connection info here too"));
 	parser.AddOption(MakeOption("help", Basalt::OptionKind::Flag, "", "print usage"));
 	parser.AddOption(MakeOption("version", Basalt::OptionKind::Flag, "", "print version"));
 
@@ -119,6 +129,18 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 	}
 
 	Basalt::Scope<Basalt::Editor::EditorApplication> application = CreateScope<Basalt::Editor::EditorApplication>(specification);
+
+	// Section 11.2.2's two exits: a server that will not start is fatal (3), and an
+	// explicit port that is taken is fatal on its own code (4), because a caller that
+	// asked for a port and got another editor's is not a configuration problem it can
+	// retry. The layer already logged why; the message is repeated on stderr for a
+	// caller that reads neither.
+	if (const Basalt::Error& rpcError = application->GetEditorLayer().GetRpcStartError(); !rpcError.Message.empty())
+	{
+		outExitCode = rpcError.Code == Basalt::ErrorCode::Busy ? 4 : 3;
+		std::fprintf(stderr, "error: %s\n", rpcError.Message.c_str());
+		return nullptr;
+	}
 
 	// Section 10.1.1 step 5: open the project the command line asks for, or create it.
 	// NOTE (M9.8): the project launcher, which windowed mode falls back to when this

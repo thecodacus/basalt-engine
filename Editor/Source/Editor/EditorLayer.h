@@ -17,14 +17,20 @@
 #include "Basalt/Core/Layer.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Core/Time.h"
+#include "Basalt/Platform/PlatformUtils.h"
 #include "EditorChrome.h"
 #include "EditorSettings.h"
 #include "PlaySession.h"
 #include "Project/EditorState.h"
+#include "Rpc/CommandRegistry.h"
+#include "Rpc/RpcDispatcher.h"
+#include "Rpc/RpcServer.h"
 #include "SceneTemplate.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -169,6 +175,44 @@ namespace Basalt::Editor
 		// NOTE (M9): the session lock and the exit code it writes.
 		[[nodiscard]] Result<void> RequestQuit(bool force);
 
+		// --- the agent interface (section 11.2) ---
+		//
+		// Section 10.1.1 step 6 starts the server in OnAttach, so the command line
+		// that decides it has to be read before the layer is pushed. EditorApplication
+		// reads the options and hands them over here.
+
+		struct RpcOptions
+		{
+			// `--no-rpc`. The default starts the server on an ephemeral port.
+			bool Enabled = true;
+			// `--rpc-port <n>`; empty is "auto".
+			std::optional<std::uint16_t> Port;
+			// `--rpc-info-file <path>`: a third copy of the connection info, for a
+			// caller that watches a file rather than the config directory.
+			std::filesystem::path InfoFile;
+			// Where the per-process instance files live. The real editor uses
+			// `<UserConfigDir>/BasaltEditor/instances`; a test points this at a
+			// temporary directory, and empty skips the copy altogether.
+			std::filesystem::path InstanceDirectory = PlatformUtils::GetUserConfigDirectory() / "BasaltEditor" / "instances";
+		};
+
+		void SetRpcOptions(const RpcOptions& options) { m_RpcOptions = options; }
+		[[nodiscard]] const RpcOptions& GetRpcOptions() const { return m_RpcOptions; }
+
+		// Section 11.2.1's server and dispatcher. Null when `--no-rpc` was given or
+		// the server failed to start; the dispatcher always exists, because the frame
+		// runs its queue whether or not anything is listening.
+		[[nodiscard]] RpcServer* GetRpcServer() const { return m_RpcServer.get(); }
+		[[nodiscard]] RpcDispatcher* GetRpcDispatcher() const { return m_RpcDispatcher.get(); }
+		[[nodiscard]] CommandRegistry& GetCommandRegistry()
+		{
+			BS_CORE_ASSERT(m_Commands != nullptr, "no command registry");
+			return *m_Commands;
+		}
+		// Section 11.2.2: what the editor did when the server started. `Busy` with the
+		// message "RPC port <n> is in use" is the exit code 4 of section 10.1.4.
+		[[nodiscard]] const Error& GetRpcStartError() const { return m_RpcStartError; }
+
 		// The context this layer owns. Only valid while the layer is attached.
 		[[nodiscard]] EditorContext& GetContext();
 
@@ -275,8 +319,16 @@ namespace Basalt::Editor
 		// viewport's renderer. Kept as a pointer rather than looked up, because the
 		// list holds base pointers.
 		ViewportPanel* m_ViewportPanel = nullptr;
-		// NOTE (M9): the RPC server and dispatcher, the session lock and the
-		// autosave service (section 10.1.2).
+		// Section 11.2's server, its queue and the schemas they serve. Owned here
+		// because section 10.1.1's frame order owns when they run.
+		std::unique_ptr<CommandRegistry> m_Commands;
+		std::unique_ptr<RpcDispatcher> m_RpcDispatcher;
+		std::unique_ptr<RpcServer> m_RpcServer;
+		RpcOptions m_RpcOptions;
+		// What Start returned, so the application can turn it into an exit code.
+		Error m_RpcStartError;
+
+		// NOTE (M9): the session lock and the autosave service (section 10.1.2).
 		ThreadPool& m_Pool;
 		GraphicsDevice* m_Device;
 		// Non-owning: the layer stack owns the ImGui layer, and the application

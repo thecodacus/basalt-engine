@@ -12,6 +12,34 @@
 
 namespace Basalt::Editor
 {
+	namespace
+	{
+		// The three RPC switches of 11-AgentControl.md section 11.2.2, read off the
+		// already-parsed command line. An out-of-range port is left as "auto" with a
+		// warning rather than a failure: a caller that typed --rpc-port 99999 wants an
+		// editor, and the port it gets is in the info file either way.
+		EditorLayer::RpcOptions RpcOptionsFromCommandLine(const ParsedCommandLine& commandLine)
+		{
+			EditorLayer::RpcOptions options;
+			if (commandLine.Has("no-rpc")) options.Enabled = false;
+			if (commandLine.Has("rpc-port"))
+			{
+				const int64_t port = commandLine.GetInteger("rpc-port");
+				if (port >= 0 && port <= 65535)
+				{
+					// 0 means "pick one", which is what an absent option means too.
+					if (port > 0) options.Port = static_cast<uint16_t>(port);
+				}
+				else
+				{
+					BS_CORE_WARN_TAG("Rpc", "--rpc-port {} is not a port; picking one instead", port);
+				}
+			}
+			if (commandLine.Has("rpc-info-file")) options.InfoFile = commandLine.GetPath("rpc-info-file");
+			return options;
+		}
+	} // namespace
+
 	EditorApplication::EditorApplication(const ApplicationSpecification& specification) : Application(specification)
 	{
 		// 10 section 10.1.1 step 1: the engine scheme is mounted at the executable
@@ -66,6 +94,13 @@ namespace Basalt::Editor
 		}
 
 		Scope<EditorLayer> layer = CreateScope<EditorLayer>(*m_Pool, m_Device.get(), imguiLayer, &m_FileSystem);
+
+		// 11-AgentControl.md section 11.2.2: the RPC options come off the command
+		// line, and they have to be set before the layer is pushed, because pushing
+		// it is what starts the server. The specification carries the parsed command
+		// line already, so no second parse happens here.
+		layer->SetRpcOptions(RpcOptionsFromCommandLine(GetSpecification().CommandLine));
+
 		// The layer stack keeps the only owner afterwards; m_EditorLayer only
 		// observes it so the destructor can pop the layer.
 		m_EditorLayer = layer.get();
