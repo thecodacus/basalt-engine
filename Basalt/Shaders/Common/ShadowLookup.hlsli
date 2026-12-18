@@ -19,6 +19,13 @@ float ShadowTap(Texture2DArray<float> map, float3 uvw, float reference)
 	return 1.0 - map.SampleCmpLevelZero(ShadowCompare, uvw, reference);
 }
 
+// The same tap for section 6.8.7's cube array, where the coordinate is a direction
+// and a cube index rather than a UV and a layer.
+float ShadowTapCube(TextureCubeArray<float> map, float4 uvw, float reference)
+{
+	return 1.0 - map.SampleCmpLevelZero(ShadowCompare, uvw, reference);
+}
+
 // Section 6.8.5, the directional lookup. `worldPosition` is the shaded point,
 // `normalGeometry` the interpolated vertex normal before normal mapping, and
 // `pixel` the fragment coordinate in framebuffer pixels -- the noise of 6.8.4's
@@ -261,4 +268,66 @@ float SpotShadow(float3 worldPosition, float3 normalGeometry, float2 pixel, floa
 	shadow = sum / 9.0;
 #endif
 	return shadow;
+}
+
+// Section 6.8.7, the point lookup. `worldPosition` and `normalGeometry` mean what
+// they do in DirectionalShadow, and `shadowIndex` is the light's cube in
+// PointShadowCubes. A point light has one map seen from the inside, so the
+// receiver picks the face by its major axis and the taps move in world space
+// rather than in the map's.
+float PointShadow(float3 worldPosition, float3 normalGeometry, float2 pixel, uint cubeIndex)
+{
+	// Section 6.5.4: no cube, no shadow.
+	if (cubeIndex >= Shadows.PointShadowCount)
+	{
+		return 1.0;
+	}
+	const PointShadowGpu shadow = Shadows.PointShadows[cubeIndex];
+	const float3 lightPosition = shadow.Position;
+	const float sourceRadius = shadow.SourceRadius;
+	const float nearClip = shadow.NearClip;
+	const float farClip = shadow.FarClip;
+	const float texelAngle = shadow.TexelAngle;
+
+	// Step 1. The major axis decides both the face and the world size of a texel:
+	// a face covers 90 degrees, so a texel is TexelAngle radians wide and the
+	// receiver is TexelAngle * zMajor metres from the light along that axis.
+	const float3 v0 = worldPosition - lightPosition;
+	const float zMajor0 = max(max(abs(v0.x), abs(v0.y)), abs(v0.z));
+	const float texel = texelAngle * zMajor0;
+
+	// Step 2. The normal offset, in world space this time: a point light's map has
+	// no texel-per-metre the way a cascade does, so the offset scales with distance.
+	const float3 offsetWorld = worldPosition + normalGeometry * (1.5 * texel);
+	const float3 v = offsetWorld - lightPosition;
+	const float zMajor = max(max(abs(v.x), abs(v.y)), abs(v.z));
+
+	// Step 3. Reversed-Z depth on the major face. A point face's projection has no
+	// w to divide by in the usual way, so the depth is the reversed-Z formula
+	// applied to the linear distance.
+	const float receiverDepth = nearClip * (farClip - zMajor) / max((farClip - nearClip) * zMajor, 1e-6);
+
+	// Step 4. The two axes the taps move along, perpendicular to the direction to
+	// the receiver, built the way section 6.7.5 step 2 builds one.
+	const float distanceToReceiver = max(length(v), 1e-6f);
+	const float3 direction = v / distanceToReceiver;
+	const float3 up = abs(direction.z) < 0.999 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
+	const float3 tangent = normalize(cross(up, direction));
+	const float3 bitangent = cross(direction, tangent);
+
+	// Step 5. The light's own radius, and never less than a texel: a light with no
+	// radius still has a map with a finite resolution, and filtering it at a point
+	// would alias.
+	const float radius = max(sourceRadius, 1.5 * texel);
+	const float phi = 6.28318530718 * InterleavedGradientNoise(pixel);
+
+	float sum = 0.0;
+	const uint sampleCount = SHADOW_QUALITY == SHADOW_QUALITY_HIGH ? 16u : 4u;
+	[loop] for (uint sampleIndex = 0u; sampleIndex < sampleCount; ++sampleIndex)
+	{
+		const float2 offset = VogelDiskSample(sampleIndex, sampleCount, phi);
+		const float3 samplePosition = v + (tangent * offset.x + bitangent * offset.y) * radius;
+		sum += ShadowTapCube(PointShadowCubes, float4(samplePosition, float(cubeIndex)), receiverDepth);
+	}
+	return sum / float(sampleCount);
 }

@@ -38,9 +38,8 @@ namespace Basalt
 		Ultra
 	};
 
-	// The rows of section 6.10.6's preset table the shadow passes read. The point
-	// cube face resolution and its cap arrive with the point shadows of M7.5, and
-	// M7.6 brings the golden that shows the preset differences.
+	// The rows of section 6.10.6's preset table the shadow passes read. M7.6 brings
+	// the golden that shows the differences between them.
 	// NOTE (M7.6): the remaining rows.
 	struct ShadowPreset
 	{
@@ -58,6 +57,12 @@ namespace Basalt
 		// forty spot lights from asking for forty tiles.
 		uint32_t SpotAtlasResolution = 2048;
 		uint32_t SpotShadowCap = 8;
+		// Section 6.8.7's point cubes: the edge of one face, and how many point
+		// lights the frame shadows. A cube costs six faces of this resolution, so
+		// the cap is what keeps a room full of lamps from costing more depth than
+		// the cascades do.
+		uint32_t PointResolution = 512;
+		uint32_t PointShadowCap = 2;
 	};
 
 	// Section 6.10.6's table, as a function of the quality the frame resources were
@@ -69,7 +74,13 @@ namespace Basalt
 			case FrameQuality::Low:
 				// Section 6.10.6 gives the low preset no PCSS counts: it runs the
 				// 3x3 PCF instead, and the two counts below are never read.
-				return { .CascadeResolution = 1024, .CascadeCap = 2, .ShadowQuality = 0, .SpotAtlasResolution = 1024, .SpotShadowCap = 4 };
+				return { .CascadeResolution = 1024,
+					.CascadeCap = 2,
+					.ShadowQuality = 0,
+					.SpotAtlasResolution = 1024,
+					.SpotShadowCap = 4,
+					.PointResolution = 256,
+					.PointShadowCap = 1 };
 			case FrameQuality::Medium:
 				return { .CascadeResolution = 2048,
 					.CascadeCap = 4,
@@ -77,7 +88,9 @@ namespace Basalt
 					.BlockerSampleCount = 16,
 					.FilterSampleCount = 16,
 					.SpotAtlasResolution = 2048,
-					.SpotShadowCap = 8 };
+					.SpotShadowCap = 8,
+					.PointResolution = 512,
+					.PointShadowCap = 2 };
 			case FrameQuality::High:
 				return { .CascadeResolution = 2048,
 					.CascadeCap = 4,
@@ -85,7 +98,9 @@ namespace Basalt
 					.BlockerSampleCount = 16,
 					.FilterSampleCount = 32,
 					.SpotAtlasResolution = 4096,
-					.SpotShadowCap = 16 };
+					.SpotShadowCap = 16,
+					.PointResolution = 512,
+					.PointShadowCap = 4 };
 			case FrameQuality::Ultra:
 				return { .CascadeResolution = 4096,
 					.CascadeCap = 4,
@@ -93,7 +108,9 @@ namespace Basalt
 					.BlockerSampleCount = 32,
 					.FilterSampleCount = 48,
 					.SpotAtlasResolution = 4096,
-					.SpotShadowCap = 16 };
+					.SpotShadowCap = 16,
+					.PointResolution = 1024,
+					.PointShadowCap = 4 };
 		}
 		return { .CascadeResolution = 2048, .CascadeCap = 4, .ShadowQuality = 1 };
 	}
@@ -101,6 +118,12 @@ namespace Basalt
 	// Section 6.8.1: four layers whatever the cascade count, because the count is a
 	// per-frame property of the light and the resource is a per-renderer one.
 	constexpr uint32_t CascadeShadowLayerCount = 4;
+
+	// Section 6.8.1: six faces per cube and four cubes, 24 layers, whatever the frame
+	// shadows. Section 6.8.7 numbers them cube * 6 + face.
+	constexpr uint32_t PointShadowCubeCount = 4;
+	constexpr uint32_t PointShadowFaceCount = 6;
+	constexpr uint32_t PointShadowLayerCount = PointShadowCubeCount * PointShadowFaceCount;
 
 	struct FrameResourcesSpecification
 	{
@@ -190,7 +213,16 @@ namespace Basalt
 		// 6.10.6's SpotAtlasResolution for this frame's quality.
 		[[nodiscard]] uint32_t GetSpotAtlasResolution() const { return m_SpotAtlasResolution; }
 
-		// NOTE (M7.5): PointShadowCubes.
+		// D32_FLOAT, PointResolution square, six faces per cube and four cubes (section
+		// 6.8.1): the point lights' shadow maps. Layer cube * 6 + face, which is the
+		// order section 6.8.7 writes them in and the order the sampler addresses a
+		// TextureCubeArray in.
+		[[nodiscard]] nvrhi::ITexture* GetPointShadowCubes() const { return m_PointShadowCubes; }
+
+		// The edge of one face of GetPointShadowCubes, section 6.10.6's Point cube
+		// face resolution for this frame's quality.
+		[[nodiscard]] uint32_t GetPointResolution() const { return m_PointResolution; }
+
 		// NOTE (M8.1): AmbientOcclusion, AODepthMips, AORaw, AOPing.
 		// NOTE (M8.2): BloomChain.
 		// NOTE (M9.1): EntityId, R32_UINT at the internal size, when enabled.
@@ -201,6 +233,10 @@ namespace Basalt
 		[[nodiscard]] nvrhi::ITexture* CreateTexture(nvrhi::IDevice* gpu, const char* textureName, nvrhi::Format format, uint32_t width,
 			uint32_t height, uint32_t layers, bool isRenderTarget);
 
+		// The same for section 6.8.1's cube array: `cubes` cubes of six faces each.
+		[[nodiscard]] nvrhi::ITexture* CreateCubeArrayTexture(
+			nvrhi::IDevice* gpu, const char* textureName, nvrhi::Format format, uint32_t edge, uint32_t cubes, bool isRenderTarget);
+
 		nvrhi::TextureHandle m_Depth;
 		nvrhi::TextureHandle m_Normals;
 		nvrhi::TextureHandle m_SceneColor;
@@ -208,6 +244,7 @@ namespace Basalt
 		nvrhi::TextureHandle m_Output;
 		nvrhi::TextureHandle m_CascadeShadowMap;
 		nvrhi::TextureHandle m_SpotShadowAtlas;
+		nvrhi::TextureHandle m_PointShadowCubes;
 
 		// The refcounted handles, so a resize cannot drop a texture that an
 		// in-flight command list still reads.
@@ -222,6 +259,7 @@ namespace Basalt
 		uint32_t m_OutputHeight = 0;
 		uint32_t m_CascadeResolution = 0;
 		uint32_t m_SpotAtlasResolution = 0;
+		uint32_t m_PointResolution = 0;
 		FrameQuality m_Quality = FrameQuality::Medium;
 		bool m_EnableEntityIdPass = false;
 	};

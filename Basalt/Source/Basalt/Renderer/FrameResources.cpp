@@ -155,8 +155,20 @@ namespace Basalt
 			return MakeError(ErrorCode::DeviceError, "the spot shadow atlas could not be created");
 		}
 
-		// NOTE (M7.5): PointShadowCubes. NOTE (M8.1): the AO chain. NOTE (M8.2):
-		// BloomChain. NOTE (M9.1): EntityId when enabled.
+		// Section 6.8.1's point cubes: four cubes of six faces. A cube array rather
+		// than an array of 2D layers because section 6.8.7 step 6 samples it with a
+		// direction and a cube index, which is what a TextureCubeArray takes; the
+		// write side addresses the same 24 layers one at a time.
+		m_PointResolution = shadow.PointResolution;
+		m_PointShadowCubes =
+			CreateCubeArrayTexture(gpu, "PointShadowCubes", nvrhi::Format::D32, m_PointResolution, PointShadowCubeCount, true);
+		if (m_PointShadowCubes == nullptr)
+		{
+			return MakeError(ErrorCode::DeviceError, "the point shadow cubes could not be created");
+		}
+
+		// NOTE (M8.1): the AO chain. NOTE (M8.2): BloomChain. NOTE (M9.1): EntityId
+		// when enabled.
 
 		m_IsValid = true;
 		return {};
@@ -167,6 +179,25 @@ namespace Basalt
 	{
 		const std::string debugName = std::format("{}/{}", m_DebugName, textureName);
 		nvrhi::TextureDesc description = MakeTextureDesc(debugName, format, width, height, layers, isRenderTarget);
+		nvrhi::TextureHandle texture = gpu->createTexture(description);
+		if (texture == nullptr)
+		{
+			BS_CORE_ERROR_TAG("Renderer", "Failed to create frame texture '{}'", debugName);
+			return nullptr;
+		}
+		m_Textures.push_back(texture);
+		return texture;
+	}
+
+	nvrhi::ITexture* FrameResources::CreateCubeArrayTexture(
+		nvrhi::IDevice* gpu, const char* textureName, nvrhi::Format format, uint32_t edge, uint32_t cubes, bool isRenderTarget)
+	{
+		const std::string debugName = std::format("{}/{}", m_DebugName, textureName);
+		nvrhi::TextureDesc description = MakeTextureDesc(debugName, format, edge, edge, cubes * PointShadowFaceCount, isRenderTarget);
+		// MakeTextureDesc called an array of more than one layer a Texture2DArray; a
+		// cube array is a different dimension and the sampler of 6.8.7 step 6 needs it
+		// to be, or the direction it samples with does not resolve to a face.
+		description.dimension = nvrhi::TextureDimension::TextureCubeArray;
 		nvrhi::TextureHandle texture = gpu->createTexture(description);
 		if (texture == nullptr)
 		{

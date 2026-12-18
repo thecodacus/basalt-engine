@@ -18,6 +18,7 @@
 #include "Basalt/Renderer/Cascades.h"
 #include "Basalt/Renderer/FrameResources.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
+#include "Basalt/Renderer/PointShadows.h"
 #include "Basalt/Renderer/RenderScene.h"
 #include "Basalt/Renderer/RendererStats.h"
 #include "Basalt/Renderer/ShaderInterop.h"
@@ -142,6 +143,10 @@ namespace Basalt
 		// a tile and where. A test reads it to reason about the atlas without repeating
 		// the allocation.
 		[[nodiscard]] const SpotShadowLayout& GetSpotShadowLayout() const { return m_SpotShadowLayout; }
+
+		// Section 6.8.7's selection for the frame just rendered: which point lights
+		// got a cube and in which order, which is their cube index.
+		[[nodiscard]] const PointShadowLayout& GetPointShadowLayout() const { return m_PointShadowLayout; }
 
 		// Pass 0: cull, sort and batch `scene`, and fill GetStats.
 		//
@@ -313,7 +318,8 @@ namespace Basalt
 		void BuildViewBindingSet();
 		// The frame's set 0 with the cascade shadow map at t4 as given; the shadow
 		// pass gets one that binds the substitute.
-		[[nodiscard]] nvrhi::BindingSetHandle CreateViewBindingSet(nvrhi::ITexture* cascadeShadowMap, nvrhi::ITexture* spotShadowAtlas);
+		[[nodiscard]] nvrhi::BindingSetHandle CreateViewBindingSet(
+			nvrhi::ITexture* cascadeShadowMap, nvrhi::ITexture* spotShadowAtlas, nvrhi::ITexture* pointShadowCubes);
 
 		// Normals + Depth, at the internal resolution. Cached, because a resize
 		// invalidates it and everything else does too.
@@ -351,6 +357,12 @@ namespace Basalt
 		// written, because a spot's ShadowIndex is the tile it was given.
 		void LayoutSpotShadowMaps(const RenderScene& scene);
 
+		// Section 6.8.7: picks the frame's shadow-casting points, in importance order
+		// so that a light's place in the result is its cube index, and writes the
+		// result into m_ShadowConstantData and m_PointShadowLayout. Runs with
+		// LayoutSpotShadowMaps and for the same reason.
+		void LayoutPointShadowMaps(const RenderScene& scene);
+
 		// Pass 1 (section 6.8). Records every cascade's depth into its layer of the
 		// frame's cascade map, then every spot light's into its tile of the atlas.
 		// Returns the drawIndexed count it recorded.
@@ -358,18 +370,28 @@ namespace Basalt
 
 		// Section 6.8.6: records every allocated spot light's casters into its tile of
 		// the atlas. Returns the drawIndexed count it recorded.
-		[[nodiscard]] uint32_t RenderSpotShadowMaps(nvrhi::ICommandList* commandList);
+		// Both return the draws they issue and report how many views they rendered, so
+		// RendererStats::ShadowViews can count cascades, tiles and cube faces alike.
+		[[nodiscard]] uint32_t RenderSpotShadowMaps(nvrhi::ICommandList* commandList, uint32_t& viewsRendered);
+		// Section 6.8.7: records every shadowed point light's casters into its six
+		// faces. Returns the drawIndexed count it recorded.
+		[[nodiscard]] uint32_t RenderPointShadowMaps(nvrhi::ICommandList* commandList, uint32_t& viewsRendered);
+		// A framebuffer over one layer of the point cubes.
+		[[nodiscard]] nvrhi::IFramebuffer* GetPointShadowFramebuffer(uint32_t layer);
 		// One shadow view's worth of casters into `framebuffer` through `viewport`.
 		// Shared by the cascades and the spot tiles: they differ only in the two.
+		// faceView inverts the winding for section 6.8.7's cube faces.
 		[[nodiscard]] uint32_t DrawShadowCasters(
-			nvrhi::ICommandList* commandList, nvrhi::IFramebuffer* framebuffer, const nvrhi::ViewportState& viewport);
+			nvrhi::ICommandList* commandList, nvrhi::IFramebuffer* framebuffer, const nvrhi::ViewportState& viewport, bool faceView);
 		// A framebuffer over the whole spot atlas; a tile is its viewport, not a second
 		// framebuffer.
 		[[nodiscard]] nvrhi::IFramebuffer* GetSpotAtlasFramebuffer();
 
 		// Section 6.8.2's caster pipeline. alphaMode 0 is the position-only variant
 		// with no pixel shader; 1 adds ShadowMaskPS for the alpha-clipped materials.
-		[[nodiscard]] nvrhi::GraphicsPipelineHandle GetShadowPipeline(uint32_t alphaMode, bool doubleSided, bool mirrored);
+		// faceView inverts the front-face winding for section 6.8.7's cube faces,
+		// whose views have determinant -1 (6.1.4).
+		[[nodiscard]] nvrhi::GraphicsPipelineHandle GetShadowPipeline(uint32_t alphaMode, bool doubleSided, bool mirrored, bool faceView);
 
 		// The framebuffer that renders into one layer of the cascade map. Created on
 		// demand and kept, because a framebuffer per frame would be 4 allocations a
@@ -414,6 +436,10 @@ namespace Basalt
 		// the light cast no shadow or got no tile.
 		SpotShadowLayout m_SpotShadowLayout{};
 		std::vector<uint32_t> m_SpotShadowIndexByLight{};
+		// Section 6.8.7's decision for the frame and the cube index of every point
+		// light of the scene, indexed the way RenderScene::PointLights is.
+		PointShadowLayout m_PointShadowLayout{};
+		std::vector<uint32_t> m_PointShadowIndexByLight{};
 
 		GraphicsDevice* m_Device = nullptr;
 		AssetManagerBase* m_Assets = nullptr;
@@ -436,6 +462,8 @@ namespace Basalt
 		// One for the whole spot atlas: section 6.8.2 makes a tile a viewport and a
 		// scissor of the image rather than an attachment of its own.
 		nvrhi::FramebufferHandle m_SpotAtlasFramebuffer{};
+		// One per point shadow layer, created on demand by GetPointShadowFramebuffer.
+		std::array<nvrhi::FramebufferHandle, PointShadowLayerCount> m_PointShadowFramebuffers{};
 		nvrhi::BufferHandle m_PostConstants;
 		uint64_t m_InstanceCapacityBytes = 0;
 		nvrhi::BufferHandle m_InstanceBuffer;

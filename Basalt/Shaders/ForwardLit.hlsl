@@ -235,7 +235,17 @@ float4 ForwardPS(ForwardVSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 		// Step 4: the spot cone. A point light takes neither this branch nor the
 		// cone factor, so it stays a plain inverse-square light with a window.
 		float shadow = 1.0;
-		if (light.Type == 1u)
+		if (light.Type == 0u)
+		{
+			// Section 6.8.7's lookup, for the points that got a cube of the array.
+			// Every quantity it needs the light's own near, far and texel angle
+			// included is in PointShadows, so the index is the whole argument.
+			if (light.ShadowIndex != NoShadowIndex && input.ReceiveShadows != 0.0 && (View.Flags & ViewFlagShadows) != 0u)
+			{
+				shadow = PointShadow(input.WorldPosition, normalize(input.Normal), input.Position.xy, light.ShadowIndex);
+			}
+		}
+		else if (light.Type == 1u)
 		{
 			const float coneCos = dot(light.Direction, -lightVec);
 			const float cone = saturate((coneCos - light.CosOuterAngle) / max(light.CosInnerAngle - light.CosOuterAngle, 1e-4f));

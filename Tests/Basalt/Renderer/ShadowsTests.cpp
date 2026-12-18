@@ -1349,6 +1349,296 @@ TEST_SUITE("Gpu")
 		Basalt::Renderer::Shutdown();
 	}
 
+	TEST_CASE("Shadows: point light 6 faces")
+	{
+		// 13-Testing.md section 13.3.2: a point light inside a box of six occluder
+		// planes, each with a hole, and a wall outside each plane. Section 6.8.7 says a
+		// receiver picks the cube face by its major axis and then filters that face's
+		// map in world space, so a face whose view-projection is wrong shows up as a
+		// lit patch in the wrong place rather than as a missing shadow: the light still
+		// reaches the wall, only through the wrong hole.
+		//
+		// The camera sits at the light. That is deliberate. From the light, the hole and
+		// the patch it casts subtend the same solid angle, so the frame shows the patch
+		// exactly where the hole is -- and the wall behind an opaque plane is hidden, so
+		// comparing the frame with the light casting against the same frame with it not
+		// casting leaves a difference mask that is precisely the hole's aperture. Its
+		// centre is then a measurement of where face `a`'s map put the hole, which is
+		// what the six face matrices are for.
+		GpuTestContext context;
+		REQUIRE(context.GetDevice() != nullptr);
+
+		Basalt::VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+
+		TestAssetManager assets;
+		REQUIRE(Basalt::Renderer::Initialize(context.GetGraphicsDevice(), fileSystem).IsOk());
+		Basalt::BuiltinAssets::Register(assets, &context.GetGraphicsDevice());
+		const ShadowAssets shadowAssets = RegisterShadowAssets(assets);
+
+		// The geometry. A plane at four metres from the light, a wall at ten, and a hole
+		// offset half a metre towards the next axis so that the six planes are not
+		// interchangeable: a transposed face matrix moves the patch sideways instead of
+		// leaving it where it is.
+		constexpr float planeDistance = 4.0f;
+		constexpr float wallDistance = 10.0f;
+		constexpr float planeSpan = 2.0f;
+		constexpr float holeHalf = 0.7f;
+		constexpr float holeOffset = 0.7f;
+		// Thin enough that the hole's own side walls, which a shadow lookup sees edge on,
+		// are a pixel or two wide rather than a band across the aperture.
+		constexpr float planeThickness = 0.05f;
+		constexpr float wallThickness = 0.5f;
+		constexpr float wallSpan = 40.0f;
+		const glm::vec3 axes[3] = {
+			{ 1.0f, 0.0f, 0.0f },
+            { 0.0f, 1.0f, 0.0f },
+            { 0.0f, 0.0f, 1.0f }
+		};
+
+		Basalt::Scene scene;
+		// Six walls, one outside each plane, big enough to fill the frame from the light.
+		for (uint32_t axis = 0; axis < 3u; ++axis)
+		{
+			for (int32_t sign = -1; sign <= 1; sign += 2)
+			{
+				// Thin along the axis it faces, wide in the other two.
+				glm::vec3 scale{ wallSpan, wallSpan, wallSpan };
+				scale[static_cast<int>(axis)] = wallThickness;
+				AddBox(scene, "Wall" + std::to_string(axis) + (sign > 0 ? "+" : "-"), shadowAssets,
+					axes[axis] * (static_cast<float>(sign) * wallDistance), scale);
+			}
+		}
+
+		// Six planes, each four thin boxes framing one hole. The strips are placed around
+		// the hole rather than the hole cut out of a box, because the engine's own meshes
+		// are the only geometry a shadow test should need.
+		struct Plane
+		{
+			uint32_t Axis = 0;
+			int32_t Sign = 1;
+			glm::vec3 HoleCentre{ 0.0f };
+		};
+		std::vector<Plane> planes;
+		for (uint32_t axis = 0; axis < 3u; ++axis)
+		{
+			const uint32_t offsetAxis = (axis + 1u) % 3u;
+			for (int32_t sign = -1; sign <= 1; sign += 2)
+			{
+				Plane plane{ axis, sign, glm::vec3{ 0.0f } };
+				plane.HoleCentre[static_cast<int>(offsetAxis)] = static_cast<float>(sign) * holeOffset;
+				planes.push_back(plane);
+
+				// Four strips framing the hole: two across the whole plane above and below
+				// it, two beside it. The hole is offset along `offsetAxis` and centred on
+				// the remaining one, so a face whose basis is transposed moves the patch
+				// sideways instead of leaving it where it is.
+				const float holeOffsetMin = plane.HoleCentre[static_cast<int>(offsetAxis)] - holeHalf;
+				const float holeOffsetMax = plane.HoleCentre[static_cast<int>(offsetAxis)] + holeHalf;
+				const uint32_t thirdAxis = (axis + 2u) % 3u;
+				// Each strip is { extent along the third axis, extent along the offset axis }.
+				const float strips[4][4] = {
+					{ -planeSpan, -holeHalf, -planeSpan,    planeSpan     },
+					{ holeHalf,   planeSpan, -planeSpan,    planeSpan     },
+					{ -holeHalf,  holeHalf,  -planeSpan,    holeOffsetMin },
+					{ -holeHalf,  holeHalf,  holeOffsetMax, planeSpan     },
+				};
+				for (const auto& strip : strips)
+				{
+					glm::vec3 centre{ 0.0f };
+					centre[static_cast<int>(axis)] = static_cast<float>(sign) * planeDistance;
+					centre[static_cast<int>(thirdAxis)] = (strip[0] + strip[1]) * 0.5f;
+					centre[static_cast<int>(offsetAxis)] = (strip[2] + strip[3]) * 0.5f;
+					glm::vec3 scale{ planeSpan, planeSpan, planeSpan };
+					scale[static_cast<int>(axis)] = planeThickness;
+					scale[static_cast<int>(offsetAxis)] = std::max(strip[3] - strip[2], 0.01f);
+					scale[static_cast<int>(thirdAxis)] = std::max(strip[1] - strip[0], 0.01f);
+					AddBox(scene, "Plane" + std::to_string(axis) + std::to_string(sign), shadowAssets, centre, scale);
+				}
+			}
+		}
+
+		Basalt::Entity lamp = scene.CreateEntity("Lamp");
+		lamp.GetOrAddComponent<Basalt::TransformComponent>().Translation = glm::vec3{ 0.0f };
+		scene.NotifyTransformChanged(lamp);
+		Basalt::PointLightComponent& light = lamp.AddComponent<Basalt::PointLightComponent>();
+		light.Color = glm::vec3(1.0f);
+		light.Intensity = 120.0f;
+		light.Range = 24.0f;
+		// A point source: the test measures where the hole's light lands, so the penumbra
+		// of 6.8.7 step 5 must not blur it away.
+		light.SourceRadius = 0.0f;
+		light.CastShadows = true;
+
+		Basalt::Entity camera = scene.CreateEntity("Camera");
+		Basalt::CameraComponent& cameraComponent = camera.AddComponent<Basalt::CameraComponent>();
+		constexpr float fieldOfView = 60.0f;
+		cameraComponent.FieldOfView = fieldOfView;
+		cameraComponent.NearClip = 0.1f;
+		cameraComponent.FarClip = 80.0f;
+		cameraComponent.ClearColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+		Basalt::TransformComponent& cameraTransform = camera.GetOrAddComponent<Basalt::TransformComponent>();
+		cameraTransform.Translation = glm::vec3{ 0.0f };
+
+		constexpr uint32_t width = 640;
+		constexpr uint32_t height = 360;
+		Basalt::SceneRendererSpecification specification;
+		specification.DebugName = "PointShadow";
+		specification.OutputWidth = width;
+		specification.OutputHeight = height;
+		Basalt::SceneRenderer sceneRenderer(context.GetGraphicsDevice(), assets, specification);
+
+		// Where the centre of a hole should land in the frame, in pixels: the hole is
+		// seen from the light it belongs to, so its position is pure projection.
+		const auto expectedPixel = [&](const Plane& plane)
+		{
+			const glm::vec3 target = axes[plane.Axis] * (static_cast<float>(plane.Sign) * wallDistance);
+			const glm::mat3 rotation = CameraRotation(glm::vec3{ 0.0f }, target);
+			const glm::vec3 offset = plane.HoleCentre + axes[plane.Axis] * (static_cast<float>(plane.Sign) * planeDistance);
+			const glm::vec3 right = rotation[0];
+			const glm::vec3 up = rotation[1];
+			const glm::vec3 forward = -rotation[2];
+			const float depth = std::max(glm::dot(offset, forward), 1e-3f);
+			const float halfField = std::tan(glm::radians(fieldOfView) * 0.5f);
+			const float ndcY = glm::dot(offset, up) / (depth * halfField);
+			const float ndcX = glm::dot(offset, right) / (depth * halfField * (static_cast<float>(width) / static_cast<float>(height)));
+			return glm::vec2{ (ndcX * 0.5f + 0.5f) * static_cast<float>(width), (0.5f - ndcY * 0.5f) * static_cast<float>(height) };
+		};
+
+		uint32_t worstAxis = 0;
+		int32_t worstSign = 1;
+		double worstError = 0.0;
+		uint32_t smallestMask = 0xFFFFFFFFu;
+		// Section 6.8.7 step 6's average: the light that reaches the wall through the
+		// hole has to be the light that would reach it with no shadow map at all.
+		std::vector<double> litPatches;
+		for (const Plane& plane : planes)
+		{
+			const glm::vec3 target = axes[plane.Axis] * (static_cast<float>(plane.Sign) * wallDistance);
+			cameraTransform.Rotation = glm::quat(CameraRotation(glm::vec3{ 0.0f }, target));
+			scene.NotifyTransformChanged(camera);
+
+			const auto frameOf = [&](uint32_t)
+			{
+				Basalt::RenderScene renderScene;
+				Basalt::TransformSystem::Update(scene);
+				scene.BuildRenderScene(renderScene, &assets, width, height);
+				return renderScene;
+			};
+
+			const Basalt::Testing::Image shadowed = context.CaptureScene(sceneRenderer, frameOf, width, height);
+			light.CastShadows = false;
+			const Basalt::Testing::Image unshadowed = context.CaptureScene(sceneRenderer, frameOf, width, height);
+			light.CastShadows = true;
+
+			// The difference mask. Wherever the plane hides the wall the two frames agree
+			// however the shadow behaves, so what is left is where the light gets through:
+			// the rim of the hole, where the filter of 6.8.7 step 5 blends lit against
+			// shadow. Its centre is therefore a measurement of where this face's map put
+			// the hole.
+			double peak = 0.0;
+			for (uint32_t y = 0; y < height; ++y)
+			{
+				for (uint32_t x = 0; x < width; ++x)
+				{
+					peak = std::max(peak, static_cast<double>(Luminance(unshadowed, x, y) - Luminance(shadowed, x, y)));
+				}
+			}
+			// A quarter of the peak rather than a tenth: below it the difference is spread
+			// over the whole frame -- the tone mapper lifting a frame that lost light
+			// somewhere else -- while a quarter keeps the pixels that belong to the hole's
+			// rim, whose bounding box is the aperture itself.
+			const double threshold = peak * 0.25;
+			// The patch through the hole, measured as the mean luminance of a disc at the
+			// hole's projected centre: if the lookup read another face, the wall there is
+			// shadowed and this falls towards zero.
+			double litSum = 0.0;
+			double openSum = 0.0;
+			uint32_t litCount = 0u;
+			constexpr float discRadius = 18.0f;
+			const glm::vec2 expected = expectedPixel(plane);
+			for (int32_t dy = -static_cast<int32_t>(discRadius); dy <= static_cast<int32_t>(discRadius); ++dy)
+			{
+				for (int32_t dx = -static_cast<int32_t>(discRadius); dx <= static_cast<int32_t>(discRadius); ++dx)
+				{
+					if (static_cast<float>(dx * dx + dy * dy) > discRadius * discRadius)
+					{
+						continue;
+					}
+					const int32_t column = static_cast<int32_t>(expected.x) + dx;
+					const int32_t row = static_cast<int32_t>(expected.y) + dy;
+					if (column < 0 || row < 0 || column >= static_cast<int32_t>(width) || row >= static_cast<int32_t>(height))
+					{
+						continue;
+					}
+					++litCount;
+					litSum += Luminance(shadowed, static_cast<uint32_t>(column), static_cast<uint32_t>(row));
+					openSum += Luminance(unshadowed, static_cast<uint32_t>(column), static_cast<uint32_t>(row));
+				}
+			}
+			double sumX = 0.0;
+			double sumY = 0.0;
+			uint32_t count = 0u;
+			for (uint32_t y = 0; y < height; ++y)
+			{
+				for (uint32_t x = 0; x < width; ++x)
+				{
+					if (Luminance(unshadowed, x, y) - Luminance(shadowed, x, y) > threshold)
+					{
+						++count;
+						sumX += static_cast<double>(x);
+						sumY += static_cast<double>(y);
+					}
+				}
+			}
+			smallestMask = std::min(smallestMask, count);
+			const double error = count == 0u
+				? 1e6
+				: std::hypot(sumX / static_cast<double>(count) - expected.x, sumY / static_cast<double>(count) - expected.y);
+			litPatches.push_back(litCount == 0u ? 0.0 : (litSum / litCount) / std::max(openSum / static_cast<double>(litCount), 1e-6));
+			if (error > worstError)
+			{
+				worstError = error;
+				worstAxis = plane.Axis;
+				worstSign = plane.Sign;
+			}
+		}
+
+		// One cube for the one shadow-casting lamp, and every face of it rendered: the
+		// layout is per frame, so it is read after the last frame the lamp cast.
+		light.CastShadows = true;
+		const auto shadowedFrame = [&](uint32_t)
+		{
+			Basalt::RenderScene renderScene;
+			Basalt::TransformSystem::Update(scene);
+			scene.BuildRenderScene(renderScene, &assets, width, height);
+			return renderScene;
+		};
+		cameraTransform.Rotation = glm::quat(CameraRotation(glm::vec3{ 0.0f }, axes[2] * wallDistance));
+		scene.NotifyTransformChanged(camera);
+		context.CaptureScene(sceneRenderer, shadowedFrame, width, height);
+		CHECK_MESSAGE(sceneRenderer.GetPointShadowLayout().Shadowed.size() == 1u, "the lamp got a cube, got ",
+			sceneRenderer.GetPointShadowLayout().Shadowed.size());
+		CHECK_MESSAGE(sceneRenderer.GetPointShadowLayout().Unshadowed.empty(), "the lamp was left out of the cap");
+
+		// A hole's rim is where the filter of 6.8.7 step 5 blends lit against shadow, so
+		// the mask is that rim and nothing else: the plate hides the wall however the
+		// shadow behaves, and through the hole the light gets there either way.
+		CHECK_MESSAGE(smallestMask > 250u, "the smallest hole's rim was ", smallestMask, " pixels");
+		CHECK_MESSAGE(worstError < 12.0, "the patch furthest from its hole is on plane ", worstAxis, "/", worstSign, ", ", worstError,
+			" pixels away");
+		// And every patch is lit: a wall the lookup read the wrong face of is dark where
+		// the hole says light should land.
+		double worstPatch = 2.0;
+		for (const double ratio : litPatches)
+		{
+			worstPatch = std::min(worstPatch, ratio);
+		}
+		CHECK_MESSAGE(worstPatch > 0.9, "the least lit patch kept ", worstPatch, " of the light it should get");
+
+		Basalt::Renderer::Shutdown();
+	}
+
 	TEST_CASE("Shadows: contact hardening")
 	{
 		// 13-Testing.md section 13.3.2: a pole on a plane; the penumbra of its shadow
