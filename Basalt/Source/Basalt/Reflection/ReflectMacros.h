@@ -190,6 +190,10 @@ namespace Basalt::Detail
 			// that may meet an existing component -- the scene loader, section
 			// 5.5.3 -- checks Has first.
 			descriptor.Add = [](auto entity) -> void* { return static_cast<void*>(&entity.template AddComponent<Type>()); };
+			// The typed counterpart of Add, so a type-erased caller -- the editor's
+			// commands, the scene loader, the RPC -- can take a component away the
+			// same way it put it there (03-CoreSystems.md section 3.10.3).
+			descriptor.Remove = [](auto entity) { entity.template RemoveComponent<Type>(); };
 			descriptor.CopyTo = [](auto source, auto destination)
 			{
 				// Add before taking any reference: an emplace may invalidate the

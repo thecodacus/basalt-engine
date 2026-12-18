@@ -17,7 +17,9 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/AssetPipeline/TextureAssets.cpp
 	Source/Editor/AssetPipeline/TextureImporter.cpp
 	Source/Editor/EditorApplication.cpp
+	Source/Editor/Commands/ComponentCommands.cpp
 	Source/Editor/Commands/CompositeCommand.cpp
+	Source/Editor/Commands/HierarchyCommands.cpp
 	Source/Editor/Commands/UndoStack.cpp
 	Source/Editor/EditorContext.cpp
 	Source/Editor/EditorLayer.cpp

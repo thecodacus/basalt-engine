@@ -147,6 +147,7 @@ add_executable(BasaltEditorTests
 	Common/GpuTestContext.cpp
 	Common/ImageCompare.cpp
 	Editor/Commands/CompositeCommandTests.cpp
+	Editor/Commands/EditorCommandTests.cpp
 	Editor/Commands/UndoStackTests.cpp
 	Editor/Common/HeadlessEditorFixture.cpp
 	Common/TestEnvironment.cpp)

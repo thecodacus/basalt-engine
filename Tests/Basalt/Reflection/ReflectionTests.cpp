@@ -318,6 +318,17 @@ TEST_SUITE("Unit")
 			CHECK_MESSAGE(all[index].Name == expected[index],
 				"component " << index << " is '" << all[index].Name << "', expected '" << expected[index] << "'");
 
+		// A component that can be added can also be taken away: Add and Remove are
+		// wired together, and a tag component wires neither (03-CoreSystems.md
+		// section 3.10.3).
+		for (const ComponentDescriptor& descriptor : all)
+		{
+			CHECK_MESSAGE((descriptor.Add == nullptr) == (descriptor.Remove == nullptr),
+				"component '" << descriptor.Name << "' has Add without Remove or Remove without Add");
+			CHECK_MESSAGE((descriptor.Add == nullptr) == (descriptor.Has == nullptr),
+				"component '" << descriptor.Name << "' has Add without Has or Has without Add");
+		}
+
 		ComponentRegistry::Shutdown();
 	}
 
