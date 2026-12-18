@@ -155,6 +155,7 @@ add_executable(BasaltEditorTests
 	Editor/EditorCameraTests.cpp
 	Editor/PickingTests.cpp
 	Editor/SelectionOutlineTests.cpp
+	Editor/ViewportGridTests.cpp
 	Editor/Panels/InspectorPanelTests.cpp
 	Editor/Panels/SelectionTests.cpp
 	Editor/Commands/UndoStackTests.cpp

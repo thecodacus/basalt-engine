@@ -152,39 +152,54 @@ TEST_CASE("Editor: selection outline")
 	SelectionOutlinePass& outline = *static_cast<SelectionOutlinePass*>(
 		renderer.AddPassHook(Basalt::PassHookPoint::AfterTonemap, std::make_unique<SelectionOutlinePass>()));
 
-	Basalt::RenderScene renderScene;
-	scene->BuildRenderScene(renderScene, assets.get(), FrameWidth, FrameHeight);
 	const float aspect = static_cast<float>(FrameWidth) / static_cast<float>(FrameHeight);
-	renderScene.Camera.View = glm::lookAt(glm::vec3(0.0f, 0.0f, 6.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-	renderScene.Camera.Projection = Basalt::Math::PerspectiveReversedZ(FieldOfView * 0.017453292519943295f, aspect, NearClip, FarClip);
-	renderScene.Camera.Position = glm::vec3(0.0f, 0.0f, 6.0f);
-	renderScene.Camera.AspectRatio = aspect;
-	renderScene.Camera.VerticalFov = FieldOfView * 0.017453292519943295f;
-	renderScene.Camera.NearClip = NearClip;
-	renderScene.Camera.FarClip = FarClip;
+	const float fieldOfView = FieldOfView * 0.017453292519943295f;
+	Basalt::RenderScene renderScene;
+	const glm::vec3 cameraEye(0.0f, 0.0f, 6.0f);
+	const glm::mat4 view = glm::lookAt(cameraEye, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	const glm::mat4 projection = Basalt::Math::PerspectiveReversedZ(fieldOfView, aspect, NearClip, FarClip);
 
-	const glm::ivec2 centre = PixelOf(renderScene.Camera.Projection * renderScene.Camera.View, glm::vec3(0.0f, 0.0f, 0.0f));
+	// BuildRenderScene clears the frame it fills -- the camera and the post chain
+	// included -- and this scene has no camera entity, so the camera is handed back
+	// every frame. Without it the renderer draws with an identity one and the cube
+	// fills a quarter of the frame instead of standing in it.
+	const auto renderFrame = [&](const Selection& selection)
+	{
+		scene->BuildRenderScene(renderScene, assets.get(), FrameWidth, FrameHeight);
+		renderScene.Camera.View = view;
+		renderScene.Camera.Projection = projection;
+		renderScene.Camera.Position = cameraEye;
+		renderScene.Camera.AspectRatio = aspect;
+		renderScene.Camera.VerticalFov = fieldOfView;
+		renderScene.Camera.NearClip = NearClip;
+		renderScene.Camera.FarClip = FarClip;
+		// An empty scene is its own grey, and section 6.10.3's automatic exposure
+		// settles over the first frames; a manual one keeps two frames captured apart
+		// comparable.
+		renderScene.PostProcess.Exposure = Basalt::ExposureMode::Manual;
+		outline.Update(*scene, renderScene, selection);
+		renderer.Render(renderScene);
+	};
+	const auto capture = [&](const Selection& selection)
+	{
+		return gpu.CaptureFrames(
+			2, [&] { renderFrame(selection); }, [&] { return renderer.GetOutput(); }, FrameWidth, FrameHeight,
+			nvrhi::ResourceStates::RenderTarget);
+	};
+
+	const glm::ivec2 centre = PixelOf(projection * view, glm::vec3(0.0f, 0.0f, 0.0f));
 	REQUIRE_MESSAGE(centre.x > 4, "the cube does not project inside the frame");
 	REQUIRE_MESSAGE(centre.y > 4, "the cube does not project inside the frame");
 	// The cube's half-width in pixels, from its own projection: a unit cube seen from
 	// 6 m with a 50 degree field of view is a small square in the middle of the frame.
-	const glm::ivec2 edge = PixelOf(renderScene.Camera.Projection * renderScene.Camera.View, glm::vec3(0.5f, 0.0f, 0.0f));
+	const glm::ivec2 edge = PixelOf(projection * view, glm::vec3(0.5f, 0.0f, 0.0f));
 	const int halfWidth = edge.x - centre.x;
 	REQUIRE_MESSAGE(halfWidth > 6, "the cube projects to fewer pixels than the ring needs");
 
 	// Nothing selected: the frame is drawn without a ring, and the pixel in the middle
 	// of the cube is the cube's own shading.
-	Selection empty;
-	outline.Update(*scene, renderScene, empty);
-	const Image plain = gpu.CaptureFrames(
-		2,
-		[&]
-		{
-			scene->BuildRenderScene(renderScene, assets.get(), FrameWidth, FrameHeight);
-			outline.Update(*scene, renderScene, empty);
-			renderer.Render(renderScene);
-		},
-		[&] { return renderer.GetOutput(); }, FrameWidth, FrameHeight, nvrhi::ResourceStates::RenderTarget);
+	const Selection empty;
+	const Image plain = capture(empty);
 	REQUIRE_MESSAGE(plain.Width == FrameWidth, "the frame did not come back at its own width");
 	REQUIRE_MESSAGE(plain.Height == FrameHeight, "the frame did not come back at its own height");
 	const size_t plainOrange = CountColour(plain, Orange, 12);
@@ -195,16 +210,7 @@ TEST_CASE("Editor: selection outline")
 	{
 		Selection selected;
 		selected.Select(cubeEntity.GetUUID());
-		outline.Update(*scene, renderScene, selected);
-		const Image ringed = gpu.CaptureFrames(
-			2,
-			[&]
-			{
-				scene->BuildRenderScene(renderScene, assets.get(), FrameWidth, FrameHeight);
-				outline.Update(*scene, renderScene, selected);
-				renderer.Render(renderScene);
-			},
-			[&] { return renderer.GetOutput(); }, FrameWidth, FrameHeight, nvrhi::ResourceStates::RenderTarget);
+		const Image ringed = capture(selected);
 
 		// The ring: a few pixels wide, all of them orange.
 		const size_t ring = CountColour(ringed, Orange, 12);
@@ -221,16 +227,7 @@ TEST_CASE("Editor: selection outline")
 		// The empty parent: it has no silhouette of its own, so only the cube gets a
 		// ring, and in yellow.
 		selected.Select(parent.GetUUID());
-		outline.Update(*scene, renderScene, selected);
-		const Image ringed = gpu.CaptureFrames(
-			2,
-			[&]
-			{
-				scene->BuildRenderScene(renderScene, assets.get(), FrameWidth, FrameHeight);
-				outline.Update(*scene, renderScene, selected);
-				renderer.Render(renderScene);
-			},
-			[&] { return renderer.GetOutput(); }, FrameWidth, FrameHeight, nvrhi::ResourceStates::RenderTarget);
+		const Image ringed = capture(selected);
 
 		const size_t yellow = CountColour(ringed, Yellow, 20);
 		CHECK_MESSAGE(yellow > 0u, "a descendant of the selection grew no outline");

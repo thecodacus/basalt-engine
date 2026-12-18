@@ -9,6 +9,7 @@
 #include "../GizmoTransform.h"
 #include "../Gizmos/EntityIdPass.h"
 #include "../Gizmos/SelectionOutline.h"
+#include "../Gizmos/ViewportGridPass.h"
 #include "../ImGui/ImGuiLayer.h"
 #include "../ImGui/ImGuiRendererNvrhi.h"
 #include "Basalt/Core/Input.h"
@@ -126,9 +127,11 @@ namespace Basalt::Editor
 		// so the panel keeps a pointer for the clicks.
 		m_Picker =
 			static_cast<EntityPicker*>(m_Renderer->AddPassHook(Basalt::PassHookPoint::AfterPrepass, std::make_unique<EntityPicker>()));
-		// Section 6.12.3's outline runs after the frame's post chain, over the image the
-		// user sees. Section 6.6.1 names the three editor hooks at this point in this
-		// order, so the outline is registered last of the two that exist so far.
+		// Section 6.12.4's grid runs after the frame's post chain too, over the image
+		// the user sees. Section 6.6.1 names the three editor hooks at this point in
+		// this order -- grid, icons, outline -- and hooks at one point run in insertion
+		// order, so the grid is registered before the outline.
+		static_cast<void>(m_Renderer->AddPassHook(Basalt::PassHookPoint::AfterTonemap, std::make_unique<ViewportGridPass>()));
 		m_Outline = static_cast<SelectionOutlinePass*>(
 			m_Renderer->AddPassHook(Basalt::PassHookPoint::AfterTonemap, std::make_unique<SelectionOutlinePass>()));
 		return true;
