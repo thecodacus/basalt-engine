@@ -807,7 +807,11 @@ The Inspector shows the **active selection** (or the selected asset, if the Cont
 - Each item shows a thumbnail and its name, truncated with "…". Sub-assets of a model are shown when the model item is expanded (arrow on the item).
 
 **Thumbnails:**
-- Meshes, materials, prefabs, model prefabs and environment maps are rendered offscreen at 256² by `ThumbnailRenderer`: an isolated `RenderScene` with the asset framed by a 30° yaw / −20° pitch camera, lit by `DefaultSky`.
+- Meshes, materials, prefabs, model prefabs and environment maps are rendered offscreen at 256² by `ThumbnailRenderer`: an isolated `RenderScene` with the asset framed by a 30° yaw / −20° pitch camera. A material is drawn on the built-in sphere; a prefab (which is also what a model file resolves to, [04-AssetSystem.md §4.4.4](04-AssetSystem.md)) is instantiated with `SceneSerializer::DeserializeEntities`; an environment map is its own skybox.
+- Lighting: `DefaultSky` plus one directional key light behind and above the camera, turned slightly to one side, and `SceneSettings.AmbientColor` at 0.04 linear. `DefaultSky` is the error asset until its HDRI import lands ([04-AssetSystem.md §4.9](04-AssetSystem.md)), so a metal/roughness material lit by it alone is black; the key light is what makes the thumbnail a picture today, and the sky starts contributing when the asset has content. Exposure is manual at EV 0 with bloom, AO and FXAA off, so the same asset always renders the same pixels.
+- A render takes **two frames**: the renderer records the frame and a copy of `Output` into a staging texture without waiting, and the pixels are collected `FramesUntilReadable` (2) frames later with one `waitForIdle`, which is §6.12.2 step 3's schedule and why. Only one render is ever in flight, so the wait finds a GPU that finished long ago.
+- The copy reads `Output`, whose alpha is luminance (§6.6.9); the thumbnail is opaque, so alpha is set to 1 before the pixels are used.
+- An asset with nothing to draw -- the empty prefab of §4.9, a prefab whose meshes are all missing -- gets **no** thumbnail, and the item draws its type's icon. A thumbnail that failed once is not retried until the asset's key changes, so a browser over a folder of undecodable files decodes each once.
 - At most **2 per frame**, in the order they become visible.
 - Results are cached as PNG in `Cache/Thumbnails/<handle>-<derivedDataKey>.png`. A changed asset gets a new key, so stale thumbnails are never reused.
 - Textures use a downscaled copy of the texture. Other types use fixed icons.

@@ -114,8 +114,10 @@ namespace Basalt::Editor
 			return candidate;
 		}
 
-		// One colour per asset type, so an icon reads at a glance. NOTE (M9.4b) the
-		// ThumbnailRenderer replaces these with a picture of the asset.
+		// One colour per asset type, so an icon reads at a glance. The types section
+		// 10.3.5 renders -- meshes, materials, prefabs and environment maps -- draw a
+		// picture of the asset instead, and these tints are what the rest and the frames
+		// before a thumbnail exists fall back to.
 		ImVec4 TypeTint(Basalt::AssetType type)
 		{
 			switch (type)
@@ -306,7 +308,7 @@ namespace Basalt::Editor
 
 		// Section 10.3.5: at most two thumbnails are built per frame, in the order
 		// they become visible, which is the order the grid draws them below.
-		context.GetThumbnails().Update();
+		context.GetThumbnails().Update(*context.GetAssetManager());
 
 		DrawToolbar(context);
 
@@ -499,9 +501,9 @@ namespace Basalt::Editor
 		}
 
 		// Section 10.3.5: a thumbnail when the cache has one for this asset, and the
-		// tinted square with the item's first letter otherwise -- which is also what a
-		// type the ThumbnailRenderer has not landed for draws (NOTE at the top of this
-		// file).
+		// tinted square with the item's first letter otherwise -- which is what a type
+		// with no thumbnail of its own draws, and what a rendered type draws in the two
+		// frames before its render comes back.
 		nvrhi::ITexture* thumbnail = nullptr;
 		if (const Basalt::AssetMetadata* metadata = MetadataOf(context, item))
 		{

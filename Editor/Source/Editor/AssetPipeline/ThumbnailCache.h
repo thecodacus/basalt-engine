@@ -5,17 +5,18 @@
 // section 4.5). A changed asset gets a new key, so a stale thumbnail is never
 // drawn.
 //
-// This file is the cache and the texture half of section 10.3.5: it holds the PNG
-// files, decodes and downscales them, uploads what it decodes to the GPU and hands
-// the ImGui backend a texture id. The rendered half -- meshes, materials, prefabs
-// and environment maps drawn offscreen by a `ThumbnailRenderer` -- arrives with the
-// next commit; until then those types have no thumbnail and the browser draws the
-// icon of their type.
+// This file is the cache: it holds the PNG files, decodes and downscales the ones
+// whose asset has a source image, uploads what it built to the GPU and hands the
+// ImGui backend a texture id. The asset types that have no source image -- meshes,
+// materials, prefabs and environment maps -- are drawn offscreen by
+// `ThumbnailRenderer`, which this class owns and drives.
 //
-// The readback of a rendered thumbnail blocks the GPU, which the render loop of
-// 06-Renderer.md section 6.2.7 forbids, so the rendered half will build its PNG on
-// a worker thread from a copy of the frame rather than reading back here. The
-// texture half needs no GPU wait: it decodes a file the importer already wrote.
+// A rendered thumbnail takes two frames: `ThumbnailRenderer::Begin` issues the render
+// and the copy of its output, and `End` collects the pixels this many frames later
+// (section 6.12.2 step 3's schedule, which the picker follows). The cache keeps that
+// one render in flight on its own and builds the source-image thumbnails of the same
+// frame around it, so a folder of mixed assets never stalls the frame it is drawn
+// in.
 
 #pragma once
 
@@ -23,6 +24,7 @@
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/UUID.h"
+#include "ThumbnailRenderer.h"
 
 #include <nvrhi/nvrhi.h>
 
@@ -68,10 +70,11 @@ namespace Basalt::Editor
 		// ten thousand files builds one thumbnail per asset and no more.
 		void Request(EditorAssetManager& assets, const AssetMetadata& metadata);
 
-		// Builds at most MaxBuiltPerFrame of the queue. Called once per frame by the
-		// panel that draws the grid, which is what gives section 10.3.5's "in the
-		// order they become visible".
-		void Update();
+		// Collects the render issued on an earlier frame, then builds at most
+		// MaxBuiltPerFrame of the queue. Called once per frame by the panel that draws
+		// the grid, which is what gives section 10.3.5's "in the order they become
+		// visible".
+		void Update(EditorAssetManager& assets);
 
 		[[nodiscard]] bool Has(AssetHandle handle) const;
 		[[nodiscard]] size_t PendingCount() const { return m_Pending.size(); }
@@ -107,12 +110,21 @@ namespace Basalt::Editor
 		// Section 10.3.5's file name: `<handle>-<key as 16 hex digits>.png`.
 		[[nodiscard]] std::filesystem::path PathFor(const AssetMetadata& metadata, uint64_t key) const;
 
+		// True when `metadata` already failed to produce a thumbnail at its current key.
+		[[nodiscard]] bool FailedAt(EditorAssetManager& assets, const AssetMetadata& metadata) const;
+
 		// True for the types whose thumbnail is a downscaled copy of the source file.
 		[[nodiscard]] static bool HasSourceImage(AssetType type);
 
+		// True for every type section 10.3.5 gives a thumbnail to: the source-image
+		// types above and the types `ThumbnailRenderer` draws.
+		[[nodiscard]] static bool HasThumbnail(AssetType type);
+
 		// Decodes the source file, downscales it into the square and writes the PNG.
 		// Leaves the item's pixels empty when the file cannot produce a thumbnail.
-		void Build(PendingItem& item);
+		// A rendered type issues its render here and leaves the pixels to the frame that
+		// collects them.
+		void Build(EditorAssetManager& assets, PendingItem& item);
 
 		// Uploads an item's pixels and stores the entry under its key.
 		bool Upload(const PendingItem& item);
@@ -121,5 +133,17 @@ namespace Basalt::Editor
 		std::filesystem::path m_Directory;
 		std::map<AssetHandle, Entry> m_Entries;
 		std::vector<PendingItem> m_Pending;
+
+		// The one render in flight, and the item it was issued for. A render is never
+		// issued while one is in flight, so the readback of section 10.3.5's offscreen
+		// draw never competes with the frame it runs in.
+		ThumbnailRenderer m_Renderer;
+		PendingItem m_InFlight;
+
+		// Handles that produced no thumbnail -- an undecodable file, an empty prefab --
+		// with the key they failed at. Without this the browser would queue the same
+		// asset again on every frame it drew, and decode it again; a changed asset has a
+		// new key and is tried once more.
+		std::map<AssetHandle, uint64_t> m_NoThumbnail;
 	};
 } // namespace Basalt::Editor

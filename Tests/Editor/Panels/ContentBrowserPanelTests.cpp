@@ -11,11 +11,14 @@
 
 #include "Basalt/Asset/AssetMetadata.h"
 #include "Basalt/Asset/AssetTypes.h"
+#include "Basalt/Asset/BuiltinAssets.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Events/WindowEvents.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Common/GpuTestContext.h"
 #include "Editor/AssetPipeline/EditorAssetManager.h"
 #include "Editor/AssetPipeline/ThumbnailCache.h"
+#include "Editor/AssetPipeline/ThumbnailRenderer.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
@@ -25,6 +28,7 @@
 #include <imgui_internal.h>
 #include <nvrhi/nvrhi.h>
 
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -272,7 +276,7 @@ TEST_SUITE("Editor")
 			thumbnails.Request(assets, *metadata);
 			CHECK_EQ(thumbnails.PendingCount(), 1u);
 			CHECK(thumbnails.Get(assets, *metadata) == nullptr);
-			thumbnails.Update();
+			thumbnails.Update(assets);
 			CHECK_EQ(thumbnails.PendingCount(), 0u);
 
 			// The PNG is under `Cache/Thumbnails`, named after the handle and the
@@ -308,7 +312,7 @@ TEST_SUITE("Editor")
 			asScript.Type = Basalt::AssetType::Script;
 			asScript.Path = "Checker_256.png";
 			CHECK(other.Get(assets, asScript) == nullptr);
-			other.Update();
+			other.Update(assets);
 			CHECK_EQ(other.PendingCount(), 0u);
 		}
 
@@ -320,6 +324,155 @@ TEST_SUITE("Editor")
 			const Result<void> result = ContentBrowserPanel::Move(assets, moved, assetsDirectory / "Textures");
 			CHECK(result.IsOk());
 			CHECK(std::filesystem::exists(assetsDirectory / "Textures" / "Nested" / "Inner"));
+		}
+
+		Stop();
+	}
+
+	// Section 10.3.5's rendered thumbnails: the asset types that have no source image
+	// to downscale get a render of the asset instead, issued on one frame and collected
+	// two later.
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: content browser renders the thumbnails of assets that have no image")
+	{
+		SUBCASE("the rendered types are the ones section 10.3.5 lists")
+		{
+			CHECK(Basalt::Editor::ThumbnailRenderer::CanRender(AssetType::Mesh));
+			CHECK(Basalt::Editor::ThumbnailRenderer::CanRender(AssetType::Material));
+			CHECK(Basalt::Editor::ThumbnailRenderer::CanRender(AssetType::Prefab));
+			CHECK(Basalt::Editor::ThumbnailRenderer::CanRender(AssetType::EnvironmentMap));
+			// A texture is downscaled from its file, a scene is opened rather than drawn,
+			// and the rest of section 10.3.5's types get a fixed icon.
+			CHECK_FALSE(Basalt::Editor::ThumbnailRenderer::CanRender(AssetType::Texture2D));
+			CHECK_FALSE(Basalt::Editor::ThumbnailRenderer::CanRender(AssetType::Scene));
+			CHECK_FALSE(Basalt::Editor::ThumbnailRenderer::CanRender(AssetType::Script));
+			CHECK_FALSE(Basalt::Editor::ThumbnailRenderer::CanRender(AssetType::Font));
+			CHECK_FALSE(Basalt::Editor::ThumbnailRenderer::CanRender(AssetType::AudioClip));
+		}
+
+		Start();
+		EditorAssetManager& assets = GetAssets();
+		EditorContext& context = GetEditorLayer().GetContext();
+		ThumbnailCache& thumbnails = context.GetThumbnails();
+		const std::filesystem::path directory = thumbnails.GetDirectory();
+
+		SUBCASE("a built-in mesh gets a picture of the mesh")
+		{
+			const AssetHandle cube = AssetHandle(Basalt::BuiltinAssets::MeshCube);
+			const Basalt::AssetMetadata* metadata = assets.GetMetadata(cube);
+			REQUIRE_MESSAGE(metadata != nullptr, "the built-in cube is not registered");
+			CHECK_EQ(static_cast<int>(metadata->Type), static_cast<int>(AssetType::Mesh));
+
+			thumbnails.Request(assets, *metadata);
+			CHECK_EQ(thumbnails.PendingCount(), 1u);
+
+			// One frame issues the render and the copy of its output; section 6.12.2 step
+			// 3's schedule collects it FramesUntilReadable frames later. Nothing is in the
+			// cache before that.
+			thumbnails.Update(assets);
+			CHECK_FALSE(thumbnails.Has(cube));
+			for (int frame = 0; frame < 6 && !thumbnails.Has(cube); ++frame)
+			{
+				thumbnails.Update(assets);
+			}
+			REQUIRE_MESSAGE(thumbnails.Has(cube), "the cube's thumbnail was never built");
+			CHECK_EQ(thumbnails.PendingCount(), 0u);
+
+			nvrhi::ITexture* texture = thumbnails.Get(assets, *metadata);
+			if (context.GetDevice() == nullptr)
+			{
+				// --null-gpu renders nothing and holds no textures.
+				CHECK(texture == nullptr);
+				return;
+			}
+
+			REQUIRE_MESSAGE(texture != nullptr, "the cache holds no texture for the cube");
+			CHECK_EQ(texture->getDesc().width, ThumbnailCache::ThumbnailSize);
+			CHECK_EQ(texture->getDesc().height, ThumbnailCache::ThumbnailSize);
+
+			// The PNG on disk is the same render: section 10.3.5 caches it so the next
+			// start does not draw the asset again.
+			std::filesystem::path png;
+			for (const auto& entry : std::filesystem::directory_iterator(directory))
+			{
+				if (entry.path().extension() == ".png") png = entry.path();
+			}
+			REQUIRE_MESSAGE(FileSystem::Exists(png), "no thumbnail was written to the cache");
+
+			const Basalt::Testing::Image image = Basalt::Testing::ReadImageFile(png);
+			CHECK_EQ(image.Width, ThumbnailCache::ThumbnailSize);
+			CHECK_EQ(image.Height, ThumbnailCache::ThumbnailSize);
+
+			// A cube lit by the key light and the ambient floor is not one flat colour, and
+			// it is not the whole frame either: section 10.3.5's camera frames the asset
+			// with a margin, so the background and the shaded faces are both in the picture.
+			const int total = static_cast<int>(image.Width) * static_cast<int>(image.Height);
+			int counts[256] = { 0 };
+			for (uint32_t pixel = 0; pixel < static_cast<uint32_t>(total); ++pixel)
+			{
+				++counts[image.Pixels[static_cast<size_t>(pixel) * 4]];
+			}
+			int background = 0;
+			int backgroundCount = 0;
+			for (int value = 0; value < 256; ++value)
+			{
+				if (counts[value] > backgroundCount)
+				{
+					backgroundCount = counts[value];
+					background = value;
+				}
+			}
+			int different = 0;
+			for (uint32_t pixel = 0; pixel < static_cast<uint32_t>(total); ++pixel)
+			{
+				const int value = static_cast<int>(image.Pixels[static_cast<size_t>(pixel) * 4]);
+				if (std::abs(value - background) > 8) ++different;
+			}
+			// doctest forbids a compound expression inside a check, so the two bounds of
+			// the framing are two checks.
+			CHECK_MESSAGE(backgroundCount > total / 4,
+				"the thumbnail holds no dominant background colour: the render is not what section 10.3.5 frames");
+			CHECK_MESSAGE(different > total / 50,
+				"the cube covers " << different << " of " << total << " pixels: the render is blank or the camera is too far");
+			CHECK_MESSAGE(different < total / 2, "the cube covers " << different << " of " << total << " pixels: the camera is too close");
+			// Every pixel is opaque: the output pass stores luminance in alpha, and a
+			// thumbnail the ImGui backend blended by that would fade out.
+			bool opaque = true;
+			for (uint32_t pixel = 0; pixel < static_cast<uint32_t>(total); ++pixel)
+			{
+				opaque = opaque && image.Pixels[static_cast<size_t>(pixel) * 4 + 3] == 255;
+			}
+			CHECK_MESSAGE(opaque, "a thumbnail pixel is not opaque");
+		}
+
+		SUBCASE("an asset with nothing to draw gets no thumbnail")
+		{
+			// Section 4.9's empty prefab holds no entities, so there is nothing to frame.
+			const AssetHandle empty = AssetHandle(Basalt::BuiltinAssets::PrefabEmpty);
+			const Basalt::AssetMetadata* metadata = assets.GetMetadata(empty);
+			REQUIRE_MESSAGE(metadata != nullptr, "the empty prefab is not registered");
+
+			thumbnails.Request(assets, *metadata);
+			for (int frame = 0; frame < 8; ++frame)
+			{
+				thumbnails.Update(assets);
+			}
+			CHECK_FALSE(thumbnails.Has(empty));
+			CHECK(thumbnails.Get(assets, *metadata) == nullptr);
+			CHECK_EQ(thumbnails.PendingCount(), 0u);
+		}
+
+		SUBCASE("a type with no thumbnail of its own is not queued")
+		{
+			Basalt::AssetMetadata asScript;
+			asScript.Handle = AssetHandle(0xABCD);
+			asScript.Type = AssetType::Script;
+			asScript.Path = "Spinner.lua";
+			ThumbnailCache other{ context.GetDevice() };
+			other.SetDirectory(directory);
+			other.Request(assets, asScript);
+			CHECK_EQ(other.PendingCount(), 0u);
+			other.Update(assets);
+			CHECK(other.Get(assets, asScript) == nullptr);
 		}
 
 		Stop();

@@ -24,6 +24,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/EditorContext.cpp
 	Source/Editor/Panels/ViewportPanel.cpp
 	Source/Editor/AssetPipeline/ThumbnailCache.cpp
+	Source/Editor/AssetPipeline/ThumbnailRenderer.cpp
 	Source/Editor/EditorCamera.cpp
 	Source/Editor/Gizmos/EntityIdPass.cpp
 	Source/Editor/Gizmos/EntityPicker.cpp

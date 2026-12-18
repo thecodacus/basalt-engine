@@ -38,7 +38,7 @@ namespace Basalt::Editor
 		}
 	} // namespace
 
-	ThumbnailCache::ThumbnailCache(GraphicsDevice* device) : m_Device(device)
+	ThumbnailCache::ThumbnailCache(GraphicsDevice* device) : m_Device(device), m_Renderer(device)
 	{
 	}
 
@@ -51,6 +51,7 @@ namespace Basalt::Editor
 	{
 		m_Entries.clear();
 		m_Pending.clear();
+		m_NoThumbnail.clear();
 	}
 
 	void ThumbnailCache::SetDirectory(const std::filesystem::path& directory)
@@ -69,10 +70,18 @@ namespace Basalt::Editor
 
 	bool ThumbnailCache::HasSourceImage(AssetType type)
 	{
-		// Only the texture half of section 10.3.5 lives in this file.
-		// NOTE (M9.4b): meshes, materials, prefabs and environment maps are rendered
-		// offscreen by the ThumbnailRenderer, which has not landed yet.
 		return type == AssetType::Texture2D;
+	}
+
+	bool ThumbnailCache::FailedAt(EditorAssetManager& assets, const AssetMetadata& metadata) const
+	{
+		const auto failed = m_NoThumbnail.find(metadata.Handle);
+		return failed != m_NoThumbnail.end() && failed->second == assets.DerivedDataKeyOf(metadata);
+	}
+
+	bool ThumbnailCache::HasThumbnail(AssetType type)
+	{
+		return HasSourceImage(type) || ThumbnailRenderer::CanRender(type);
 	}
 
 	std::filesystem::path ThumbnailCache::PathFor(const AssetMetadata& metadata, uint64_t key) const
@@ -85,7 +94,7 @@ namespace Basalt::Editor
 
 	nvrhi::ITexture* ThumbnailCache::Get(EditorAssetManager& assets, const AssetMetadata& metadata)
 	{
-		if (m_Directory.empty() || !HasSourceImage(metadata.Type)) return nullptr;
+		if (m_Directory.empty() || !HasThumbnail(metadata.Type)) return nullptr;
 
 		const uint64_t key = assets.DerivedDataKeyOf(metadata);
 		const auto entry = m_Entries.find(metadata.Handle);
@@ -96,13 +105,15 @@ namespace Basalt::Editor
 			if (entry->second.Key == key) return entry->second.Texture;
 			m_Entries.erase(entry);
 		}
+		if (FailedAt(assets, metadata)) return nullptr;
 		Request(assets, metadata);
 		return nullptr;
 	}
 
 	void ThumbnailCache::Request(EditorAssetManager& assets, const AssetMetadata& metadata)
 	{
-		if (!HasSourceImage(metadata.Type)) return;
+		if (!HasThumbnail(metadata.Type)) return;
+		if (FailedAt(assets, metadata)) return;
 		for (const PendingItem& pending : m_Pending)
 		{
 			if (pending.Metadata.Handle == metadata.Handle) return;
@@ -115,8 +126,46 @@ namespace Basalt::Editor
 		m_Pending.push_back(std::move(item));
 	}
 
-	void ThumbnailCache::Update()
+	void ThumbnailCache::Update(EditorAssetManager& assets)
 	{
+		// Section 10.3.5's rendered types take two frames: this frame collects the render
+		// issued FramesUntilReadable frames ago, and the pixels it returns become that
+		// item's thumbnail. One render is ever in flight, so the wait inside End finds a
+		// GPU that finished long ago.
+		if (m_Renderer.IsPending())
+		{
+			// End returns the pixels on the frame after FramesUntilReadable, so the item
+			// is kept until they arrive rather than when the render was issued.
+			std::vector<uint8_t> pixels;
+			if (m_Renderer.End(ThumbnailSize, pixels))
+			{
+				const PendingItem item = m_InFlight;
+				m_InFlight = PendingItem{};
+				if (pixels.empty())
+				{
+					// The render was issued and produced nothing: no thumbnail for this
+					// key, and no retry until the asset changes.
+					m_NoThumbnail[item.Metadata.Handle] = item.Key;
+				}
+				if (!pixels.empty())
+				{
+					PendingItem built = item;
+					built.Pixels = std::move(pixels);
+					built.Width = ThumbnailSize;
+					built.Height = ThumbnailSize;
+					// Section 10.3.5 caches a render as a PNG under the same name as a
+					// downscaled one, so a restart does not draw the asset again.
+					const std::filesystem::path cachePath = PathFor(built.Metadata, built.Key);
+					if (!WritePng(cachePath, built.Pixels.data(), built.Width, built.Height))
+					{
+						BS_CORE_WARN_TAG("Editor", "Thumbnail: cannot write '{}'", FileSystem::ToUtf8(cachePath));
+						// The pixels are still good, so they are uploaded anyway.
+					}
+					Upload(built);
+				}
+			}
+		}
+
 		size_t built = 0;
 		while (!m_Pending.empty() && built < MaxBuiltPerFrame)
 		{
@@ -127,14 +176,44 @@ namespace Basalt::Editor
 			// A thumbnail this handle already has is done.
 			if (Has(item.Metadata.Handle)) continue;
 
-			Build(item);
-			if (!item.Pixels.empty()) Upload(item);
+			const bool rendered = !HasSourceImage(item.Metadata.Type);
+			Build(assets, item);
+			if (rendered)
+			{
+				// The render is in flight and its pixels arrive on a later frame; a render
+				// that could not be issued leaves nothing in flight and the item is dropped
+				// with it. Issuing counted against this frame's budget either way.
+				m_InFlight = m_Renderer.IsPending() ? item : PendingItem{};
+				if (!m_Renderer.IsPending()) m_NoThumbnail[item.Metadata.Handle] = item.Key;
+				continue;
+			}
+			if (!item.Pixels.empty())
+			{
+				Upload(item);
+			}
+			else
+			{
+				// A file this build cannot decode, or one that vanished: remembered so the
+				// frame the browser draws next does not decode it again.
+				m_NoThumbnail[item.Metadata.Handle] = item.Key;
+			}
 		}
 	}
 
-	void ThumbnailCache::Build(PendingItem& item)
+	void ThumbnailCache::Build(EditorAssetManager& assets, PendingItem& item)
 	{
 		const AssetMetadata& metadata = item.Metadata;
+
+		if (!HasSourceImage(metadata.Type))
+		{
+			// Section 10.3.5 renders these. Begin issues the render and the copy of its
+			// output and waits for nothing; the pixels come from the End two frames later.
+			// A render that could not be issued leaves the item without pixels, which is
+			// the thumbnail-less case the browser serves with the type's icon.
+			(void)m_Renderer.Begin(assets, metadata, ThumbnailSize);
+			return;
+		}
+
 		const Result<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(item.SourcePath);
 		if (bytes.IsError())
 		{
