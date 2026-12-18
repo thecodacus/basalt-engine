@@ -57,6 +57,11 @@ namespace Basalt
 		bool PresentToBackbuffer = false;
 		// The prefix of every frame texture's debug name.
 		std::string DebugName = "SceneRenderer";
+		// Section 6.11's RenderSettings::Quality. Until M9.8 lands that section the
+		// preset is a value on the specification, and this is where a test or a game
+		// picks one. It decides the shadow map sizes and the PCSS sample counts of
+		// section 6.10.6.
+		FrameQuality Quality = FrameQuality::Medium;
 	};
 
 	// One drawIndexed's worth of work: a contiguous run of instances of the
@@ -108,6 +113,16 @@ namespace Basalt
 
 		// Takes effect at the next Render (section 6.14.1).
 		void SetOutputSize(uint32_t width, uint32_t height);
+
+		// Section 6.10.6: changes the quality preset. The affected FrameResources --
+		// the cascade map, the spot atlas and the point cubes, all of which are sized
+		// by the preset rather than by the window -- are recreated at the next Render.
+		// Takes effect at the next Render, like SetOutputSize.
+		void SetQuality(FrameQuality quality);
+
+		// The quality the frame resources were last built at, which is the preset the
+		// last Render used.
+		[[nodiscard]] FrameQuality GetQuality() const;
 
 		// The D32 depth target, at the internal resolution. Null until the first
 		// successful Render.
@@ -196,6 +211,12 @@ namespace Basalt
 		// Drops and rebuilds the frame textures when any of the four values of
 		// section 6.14.2 changed.
 		void EnsureFrameResources();
+
+		// Drops every cached framebuffer, which the pass that needs one rebuilds.
+		// Called whenever the frame resources are recreated: a framebuffer binds the
+		// textures of the set it was built from, so one that outlived its set would
+		// draw the frame into textures that are no longer the renderer's.
+		void ReleaseFramebuffers();
 
 		// Fills the ViewConstants of section 6.4.7 into this frame's slot. The
 		// write to the volatile constant buffer happens on the frame's command
@@ -526,6 +547,9 @@ namespace Basalt
 		// is detected without asking FrameResources.
 		uint32_t m_DesiredInternalWidth = 0;
 		uint32_t m_DesiredInternalHeight = 0;
+		// The quality the live FrameResources were built at, kept apart from the
+		// specification's so a SetQuality is only applied once the resources follow.
+		FrameQuality m_ResourcesQuality = FrameQuality::Medium;
 		// Frame-local ids, section 6.4.6: the first time a pointer is seen this
 		// frame it gets the next id, counting from 0. Both maps are cleared every
 		// frame along with their counter, so the ids a frame uses are always the

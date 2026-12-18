@@ -38,9 +38,11 @@ namespace Basalt
 		Ultra
 	};
 
-	// The rows of section 6.10.6's preset table the shadow passes read. M7.6 brings
-	// the golden that shows the differences between them.
-	// NOTE (M7.6): the remaining rows.
+	// The rows of section 6.10.6's preset table the shadow passes read.
+	// `Renderer: golden quality presets` is the golden that shows the differences
+	// between them and `Shadows: quality preset table` the Unit test that reads the
+	// table row by row.
+	// NOTE (M9.8): the GTAO and Bloom rows of the same table.
 	struct ShadowPreset
 	{
 		uint32_t CascadeResolution = 2048;
@@ -51,6 +53,10 @@ namespace Basalt
 		uint32_t ShadowQuality = 1;
 		uint32_t BlockerSampleCount = 16;
 		uint32_t FilterSampleCount = 16;
+		// How far, in shadow-map texels, the PCSS blocker search and the penumbra
+		// clamp reach (section 6.8.4). Section 6.10.6 gives it as 16 for every preset
+		// that runs PCSS and as not applicable for the one that runs PCF.
+		uint32_t MaxPenumbraTexels = 16;
 		// Section 6.8.1's spot shadow atlas: the edge length, and how many of the
 		// frame's shadow-casting spots section 6.8.6 shadows. The atlas is shared and
 		// the quadtree of 6.8.6 divides it, so the cap is what stops a scene with
@@ -73,7 +79,9 @@ namespace Basalt
 		{
 			case FrameQuality::Low:
 				// Section 6.10.6 gives the low preset no PCSS counts: it runs the
-				// 3x3 PCF instead, and the two counts below are never read.
+				// 3x3 PCF instead, and the three counts below are never read. They
+				// keep their defaults rather than zeros, so a stray reader of one
+				// gets a sane number rather than a search of zero taps.
 				return { .CascadeResolution = 1024,
 					.CascadeCap = 2,
 					.ShadowQuality = 0,
@@ -87,6 +95,7 @@ namespace Basalt
 					.ShadowQuality = 1,
 					.BlockerSampleCount = 16,
 					.FilterSampleCount = 16,
+					.MaxPenumbraTexels = 16,
 					.SpotAtlasResolution = 2048,
 					.SpotShadowCap = 8,
 					.PointResolution = 512,
@@ -97,6 +106,7 @@ namespace Basalt
 					.ShadowQuality = 1,
 					.BlockerSampleCount = 16,
 					.FilterSampleCount = 32,
+					.MaxPenumbraTexels = 16,
 					.SpotAtlasResolution = 4096,
 					.SpotShadowCap = 16,
 					.PointResolution = 512,
@@ -107,6 +117,7 @@ namespace Basalt
 					.ShadowQuality = 1,
 					.BlockerSampleCount = 32,
 					.FilterSampleCount = 48,
+					.MaxPenumbraTexels = 16,
 					.SpotAtlasResolution = 4096,
 					.SpotShadowCap = 16,
 					.PointResolution = 1024,
@@ -159,6 +170,18 @@ namespace Basalt
 		// created, or whose creation failed, has null handles and is safe to
 		// read.
 		[[nodiscard]] bool IsValid() const { return m_IsValid; }
+
+		// Records a known prior state for every texture of the set on `commandList`
+		// (section 6.2.4). A texture nvrhi has not seen in this command list has no
+		// state to transition from, so a set that was recreated mid-run -- a resize,
+		// or section 6.10.6's quality change -- has to declare one before any pass
+		// touches it. The declaration has to be made on the list that will use the
+		// textures: nvrhi tracks texture state per command list, so declaring it on a
+		// list of its own would be forgotten by the next one.
+		void DeclareInitialState(nvrhi::ICommandList* commandList);
+
+		// True from Create until DeclareInitialState has been handed a command list.
+		[[nodiscard]] bool HasPendingStateDeclaration() const { return m_PendingStateDeclaration; }
 
 		// The four values Create was called with, and the test SceneRenderer::Render
 		// compares against to decide whether to recreate.
@@ -249,6 +272,7 @@ namespace Basalt
 		// The refcounted handles, so a resize cannot drop a texture that an
 		// in-flight command list still reads.
 		std::vector<nvrhi::TextureHandle> m_Textures;
+		bool m_PendingStateDeclaration = false;
 		std::string m_DebugName = "SceneRenderer";
 
 		nvrhi::IDevice* m_Device = nullptr;

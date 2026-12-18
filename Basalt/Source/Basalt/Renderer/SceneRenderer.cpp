@@ -316,7 +316,7 @@ namespace Basalt
 		// The device is idle when a renderer goes away (section 6.1.7), and
 		// dropping a handle is the release: NVRHI defers the freeing until the
 		// in-flight command lists that read it have finished.
-		m_Framebuffer = nullptr;
+		ReleaseFramebuffers();
 		m_ViewBindingSet = nullptr;
 		m_ShadowViewBindingSet = nullptr;
 		m_ShadowConstants = nullptr;
@@ -357,11 +357,41 @@ namespace Basalt
 		m_Specification.OutputHeight = height;
 	}
 
+	void SceneRenderer::SetQuality(FrameQuality quality)
+	{
+		m_Specification.Quality = quality;
+	}
+
+	FrameQuality SceneRenderer::GetQuality() const
+	{
+		return m_ResourcesQuality;
+	}
+
+	void SceneRenderer::ReleaseFramebuffers()
+	{
+		// Section 6.14.2: a framebuffer is a binding of named textures, so it belongs
+		// to the set of textures it was built from and dies with it. Every one of them
+		// is rebuilt on demand by the pass that needs it.
+		m_Framebuffer = nullptr;
+		m_ForwardFramebuffer = nullptr;
+		m_TonemapFramebuffer = nullptr;
+		m_OutputFramebuffer = nullptr;
+		m_CascadeFramebuffers.fill(nullptr);
+		m_SpotAtlasFramebuffer = nullptr;
+		m_PointShadowFramebuffers.fill(nullptr);
+	}
+
 	void SceneRenderer::EnsureFrameResources()
 	{
 		const uint32_t width = GetInternalWidth();
 		const uint32_t height = GetInternalHeight();
-		if (m_Resources.IsValid() && m_DesiredInternalWidth == width && m_DesiredInternalHeight == height)
+		// Section 6.14.2: the set is compared against the four values it was created
+		// with. The shadow maps are sized by the preset rather than by the window, so
+		// a quality change recreates them too.
+		// NOTE (M9.1): the EntityId flag is compared but changes nothing yet, because
+		// the texture it guards arrives with the pass.
+		if (m_Resources.IsValid() && m_DesiredInternalWidth == width && m_DesiredInternalHeight == height &&
+			m_ResourcesQuality == m_Specification.Quality && m_Resources.IsEntityIdPassEnabled() == m_Specification.EnableEntityIdPass)
 		{
 			return;
 		}
@@ -373,11 +403,17 @@ namespace Basalt
 		specification.OutputWidth = m_Specification.OutputWidth;
 		specification.OutputHeight = m_Specification.OutputHeight;
 		specification.EnableEntityIdPass = m_Specification.EnableEntityIdPass;
+		specification.Quality = m_Specification.Quality;
 
 		// Section 6.14.2: on a change the handles are dropped and new ones made,
 		// and no WaitIdle is needed.
 		m_Resources.Release();
-		m_Framebuffer = nullptr;
+		// Every framebuffer of the table goes with it. A framebuffer binds the
+		// textures it was built from, so one that survived would keep drawing the
+		// frame into the textures of the set that was just released -- which is a
+		// silent wrong image, not a crash, because NVRHI keeps a released texture
+		// alive until the command lists using it finish.
+		ReleaseFramebuffers();
 		if (const Result<void> created = m_Resources.Create(*m_Device, specification); created.IsError())
 		{
 			// Section 6.16 asks for a retry at half RenderScale down to 0.5. There
@@ -389,6 +425,7 @@ namespace Basalt
 		}
 		m_DesiredInternalWidth = width;
 		m_DesiredInternalHeight = height;
+		m_ResourcesQuality = m_Specification.Quality;
 	}
 
 	void SceneRenderer::CreatePerFrameBuffers()
@@ -1081,7 +1118,7 @@ namespace Basalt
 		ShadowConstants& constants = m_ShadowConstantData;
 		constants.BlockerSampleCount = preset.BlockerSampleCount;
 		constants.FilterSampleCount = preset.FilterSampleCount;
-		constants.MaxPenumbraTexels = 16.0f;
+		constants.MaxPenumbraTexels = static_cast<float>(preset.MaxPenumbraTexels);
 		constants.CascadeResolution = static_cast<float>(m_Resources.GetCascadeResolution());
 	}
 
@@ -2900,6 +2937,14 @@ namespace Basalt
 		// may always start from UNDEFINED) and right for every frame after it: it
 		// discards the previous frame's contents, which nothing reads.
 		{
+			// A set that was recreated after the previous frame -- a resize, or
+			// section 6.10.6's quality change -- has no state at all yet, so it
+			// declares Common for all of its textures before the block below declares
+			// it for the handful the passes bind.
+			if (m_Resources.HasPendingStateDeclaration())
+			{
+				m_Resources.DeclareInitialState(commandList);
+			}
 			const nvrhi::TextureSubresourceSet entire{};
 			// The cascade shadow map is here too: the frame's set 0 binds it at t4 on
 			// every frame, and a frame that fits no cascade never touches it, so its

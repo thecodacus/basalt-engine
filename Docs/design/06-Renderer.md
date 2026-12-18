@@ -1951,6 +1951,8 @@ Per pixel:
 
 The preset caps combine with `RenderSettings` (§6.11) by taking the minimum. Changing the preset recreates the affected `FrameResources` at the next `Render`.
 
+**Implemented so far:** the cascade rows and the spot and point caps, by `SceneRenderer::SetQuality` and `GetShadowPreset`. The GTAO and Bloom rows arrive with §6.9 and §6.10.2. `RenderSettings` (§6.11) does not exist yet, so for now `SceneRendererSpecification::Quality` is the source of the preset and takes no minimum with anything; `NOTE (M9.8)` records that.
+
 ### 6.10.7 Anti-aliasing and resample (`FxaaPS` → `Output`)
 
 `Output` is RGBA8_UNORM at output resolution. The pass runs at output resolution and samples `Ldr` (internal resolution) with `LinearClamp`.
@@ -2155,6 +2157,18 @@ Created by `FrameResources::Create(device, internalSize, outputSize, quality, en
 | shadow textures | §6.8.1 | by quality | |
 
 **Recreation:** `SceneRenderer::Render` compares (internal size, output size, quality, EntityId flag) with the current values. On a change it drops the handles and creates new ones. NVRHI keeps the old textures alive until in-flight command lists finish, so no `WaitIdle` is needed. Hooks get `OnResize`. Cluster AABBs are flagged for rebuild, and exposure `Reset = 1`.
+
+Two things a recreation has to carry with it, both of which fail silently if they are
+forgotten:
+
+- **Every cached framebuffer is dropped.** A framebuffer binds the textures it was built
+  from, so one that outlived its set keeps drawing the frame into textures that are no
+  longer the renderer's. The image is then wrong rather than broken, because NVRHI keeps
+  the released textures alive until in-flight command lists finish.
+- **The new textures' prior state is declared on the coming frame's command list.** NVRHI
+  tracks texture state per command list and has no record of a texture it has not seen in
+  this list, so the first pass to bind one reports an unknown prior state. Declaring it on
+  a command list of its own does not help: the record does not survive the list.
 
 ### 6.14.3 Resource lifetime summary
 

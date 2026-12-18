@@ -358,6 +358,40 @@ namespace
 		return entity;
 	}
 
+	// 13-Testing.md 13.3.2's "the shadow test scene", shared by the golden of M7.2
+	// and the per-preset goldens of M7.6, so that the two measure the same picture:
+	// casters at three distances, so the penumbra of the nearest one is wide and the
+	// far one's nearly sharp; a low side-on sun, so the shadows run across the frame
+	// rather than away from it; a shadow distance of 54 m, which puts the third of
+	// four cascade splits at 18.5 m, exactly where the middle caster's shadow crosses
+	// the ground. A blend band (06-Renderer.md 6.8.5 step 3) only changes pixels where
+	// two neighbouring cascades disagree, so a scene whose shadows never reach a split
+	// would not show one.
+	//
+	// One ground plane and nothing else: the shadows are the subject, and a wall
+	// behind them would face away from the sun and render as a black void.
+	void AddShadowGoldenScene(Basalt::Scene& scene, const ShadowAssets& assets)
+	{
+		AddSun(scene, "Sun", glm::normalize(glm::vec3{ -1.0f, 0.52f, 0.12f }), 14.0f, 54.0f);
+		Basalt::Entity camera = scene.CreateEntity("Camera");
+		Basalt::CameraComponent& cameraComponent = camera.AddComponent<Basalt::CameraComponent>();
+		cameraComponent.FieldOfView = 50.0f;
+		cameraComponent.NearClip = 0.1f;
+		cameraComponent.FarClip = 200.0f;
+		cameraComponent.ClearColor = glm::vec4(0.04f, 0.04f, 0.06f, 1.0f);
+		Basalt::TransformComponent& cameraTransform = camera.GetOrAddComponent<Basalt::TransformComponent>();
+		cameraTransform.Translation = glm::vec3{ 0.0f, 6.0f, 12.0f };
+		cameraTransform.Rotation = glm::quat(CameraRotation(cameraTransform.Translation, glm::vec3{ 0.0f, 0.5f, -6.0f }));
+		scene.NotifyTransformChanged(camera);
+
+		AddBox(scene, "Ground", assets, glm::vec3{ 0.0f, -0.5f, -6.0f }, glm::vec3{ 20.0f, 1.0f, 20.0f });
+		// Three casters, from three metres to thirteen metres from the camera, so the
+		// shadows differ in size and in how far along the cascades they fall.
+		AddBox(scene, "Near", assets, glm::vec3{ -4.0f, 1.0f, -1.0f }, glm::vec3{ 2.0f, 2.0f, 2.0f });
+		AddBox(scene, "Middle", assets, glm::vec3{ 0.0f, 1.2f, -5.0f }, glm::vec3{ 2.4f, 2.4f, 2.4f }, assets.Sphere);
+		AddBox(scene, "Far", assets, glm::vec3{ 4.0f, 1.5f, -9.0f }, glm::vec3{ 3.0f, 3.0f, 3.0f });
+	}
+
 	// `mesh` defaults to the cube; the sentinel has to be UUID::Invalid(), because a
 	// default-constructed Basalt::UUID is a fresh random one (03 section 3.1.2), so
 	// `AssetHandle{}` never compares equal to another default-constructed handle and
@@ -723,6 +757,100 @@ TEST_SUITE("Unit")
 		}
 	}
 
+	TEST_CASE("Shadows: quality preset table")
+	{
+		// Section 6.10.6's table is a contract: the golden `Renderer: golden quality
+		// presets` shows what the shadow rows look like, but only this test says which
+		// number each cell holds, and it holds without a GPU. A cell that drifts would
+		// otherwise be caught only by a golden changing, which reads as noise.
+		//
+		// The rows are written out per preset rather than as four arrays, so that a
+		// reader comparing this with the table of 6.10.6 can read a column.
+		SUBCASE("Low")
+		{
+			const Basalt::ShadowPreset preset = Basalt::GetShadowPreset(Basalt::FrameQuality::Low);
+			CHECK(preset.CascadeResolution == 1024u);
+			CHECK(preset.CascadeCap == 2u);
+			CHECK(preset.ShadowQuality == 0u);
+			CHECK(preset.SpotAtlasResolution == 1024u);
+			CHECK(preset.SpotShadowCap == 4u);
+			CHECK(preset.PointResolution == 256u);
+			CHECK(preset.PointShadowCap == 1u);
+		}
+
+		SUBCASE("Medium, the default")
+		{
+			const Basalt::ShadowPreset preset = Basalt::GetShadowPreset(Basalt::FrameQuality::Medium);
+			CHECK(preset.CascadeResolution == 2048u);
+			CHECK(preset.CascadeCap == 4u);
+			CHECK(preset.ShadowQuality == 1u);
+			CHECK(preset.BlockerSampleCount == 16u);
+			CHECK(preset.FilterSampleCount == 16u);
+			CHECK(preset.MaxPenumbraTexels == 16u);
+			CHECK(preset.SpotAtlasResolution == 2048u);
+			CHECK(preset.SpotShadowCap == 8u);
+			CHECK(preset.PointResolution == 512u);
+			CHECK(preset.PointShadowCap == 2u);
+
+			// The default of section 6.10.6 and of the specification are the same
+			// preset, so a renderer that was never told a quality draws Medium.
+			Basalt::SceneRendererSpecification specification;
+			CHECK(specification.Quality == Basalt::FrameQuality::Medium);
+		}
+
+		SUBCASE("High")
+		{
+			const Basalt::ShadowPreset preset = Basalt::GetShadowPreset(Basalt::FrameQuality::High);
+			// High changes only the penumbra: the cascade map stays at Medium's size
+			// and only the filter search widens, which is why the golden pair
+			// High -> Ultra moves the most after Low -> Medium.
+			CHECK(preset.CascadeResolution == 2048u);
+			CHECK(preset.CascadeCap == 4u);
+			CHECK(preset.ShadowQuality == 1u);
+			CHECK(preset.BlockerSampleCount == 16u);
+			CHECK(preset.FilterSampleCount == 32u);
+			CHECK(preset.MaxPenumbraTexels == 16u);
+			CHECK(preset.SpotAtlasResolution == 4096u);
+			CHECK(preset.SpotShadowCap == 16u);
+			CHECK(preset.PointResolution == 512u);
+			CHECK(preset.PointShadowCap == 4u);
+		}
+
+		SUBCASE("Ultra")
+		{
+			const Basalt::ShadowPreset preset = Basalt::GetShadowPreset(Basalt::FrameQuality::Ultra);
+			CHECK(preset.CascadeResolution == 4096u);
+			CHECK(preset.CascadeCap == 4u);
+			CHECK(preset.ShadowQuality == 1u);
+			CHECK(preset.BlockerSampleCount == 32u);
+			CHECK(preset.FilterSampleCount == 48u);
+			CHECK(preset.MaxPenumbraTexels == 16u);
+			CHECK(preset.SpotAtlasResolution == 4096u);
+			CHECK(preset.SpotShadowCap == 16u);
+			CHECK(preset.PointResolution == 1024u);
+			CHECK(preset.PointShadowCap == 4u);
+		}
+
+		SUBCASE("every preset runs no more shadowed lights than the caps allow")
+		{
+			// Section 6.8.1's textures are sized by the preset and never by the
+			// scene, so a cap above the texture would be a light drawing into a layer
+			// that does not exist. Four cascade layers and four point cubes are all
+			// the frame resources ever make, whatever the preset says.
+			for (const Basalt::FrameQuality quality :
+				{ Basalt::FrameQuality::Low, Basalt::FrameQuality::Medium, Basalt::FrameQuality::High, Basalt::FrameQuality::Ultra })
+			{
+				const Basalt::ShadowPreset preset = Basalt::GetShadowPreset(quality);
+				CHECK(preset.CascadeCap <= Basalt::CascadeShadowLayerCount);
+				CHECK(preset.PointShadowCap <= Basalt::PointShadowCubeCount);
+				CHECK(preset.ShadowQuality <= 1u);
+				CHECK(preset.CascadeResolution > 0u);
+				CHECK(preset.SpotAtlasResolution > 0u);
+				CHECK(preset.PointResolution > 0u);
+			}
+		}
+	}
+
 	TEST_CASE("Shadows: spot atlas allocation")
 	{
 		// Section 6.8.6's allocator is pure arithmetic over a 64-leaf quadtree, so it
@@ -1079,27 +1207,7 @@ TEST_SUITE("Gpu")
 		const ShadowAssets shadowAssets = RegisterShadowAssets(assets);
 
 		Basalt::Scene scene;
-		AddSun(scene, "Sun", glm::normalize(glm::vec3{ -1.0f, 0.52f, 0.12f }), 14.0f, 54.0f);
-		Basalt::Entity camera = scene.CreateEntity("Camera");
-		Basalt::CameraComponent& cameraComponent = camera.AddComponent<Basalt::CameraComponent>();
-		cameraComponent.FieldOfView = 50.0f;
-		cameraComponent.NearClip = 0.1f;
-		cameraComponent.FarClip = 200.0f;
-		cameraComponent.ClearColor = glm::vec4(0.04f, 0.04f, 0.06f, 1.0f);
-		Basalt::TransformComponent& cameraTransform = camera.GetOrAddComponent<Basalt::TransformComponent>();
-		cameraTransform.Translation = glm::vec3{ 0.0f, 6.0f, 12.0f };
-		cameraTransform.Rotation = glm::quat(CameraRotation(cameraTransform.Translation, glm::vec3{ 0.0f, 0.5f, -6.0f }));
-		scene.NotifyTransformChanged(camera);
-
-		// One ground plane and nothing else: the shadows are the subject, and a wall
-		// behind them would face away from the sun and render as a black void.
-		AddBox(scene, "Ground", shadowAssets, glm::vec3{ 0.0f, -0.5f, -6.0f }, glm::vec3{ 20.0f, 1.0f, 20.0f });
-
-		// Three casters, from three metres to thirteen metres from the camera, so the
-		// shadows differ in size and in how far along the cascades they fall.
-		AddBox(scene, "Near", shadowAssets, glm::vec3{ -4.0f, 1.0f, -1.0f }, glm::vec3{ 2.0f, 2.0f, 2.0f });
-		AddBox(scene, "Middle", shadowAssets, glm::vec3{ 0.0f, 1.2f, -5.0f }, glm::vec3{ 2.4f, 2.4f, 2.4f }, shadowAssets.Sphere);
-		AddBox(scene, "Far", shadowAssets, glm::vec3{ 4.0f, 1.5f, -9.0f }, glm::vec3{ 3.0f, 3.0f, 3.0f });
+		AddShadowGoldenScene(scene, shadowAssets);
 
 		constexpr uint32_t width = 640;
 		constexpr uint32_t height = 360;
@@ -1122,6 +1230,105 @@ TEST_SUITE("Gpu")
 			width, height, 60);
 
 		context.CheckGolden(image, "Renderer_Shadows");
+
+		Basalt::Renderer::Shutdown();
+	}
+
+	TEST_CASE("Renderer: golden quality presets")
+	{
+		// 13-Testing.md 13.3.2: the shadow test scene captured once per quality
+		// preset, and 6.10.6's table decides what may differ between the four. The
+		// shadow rows of that table are the only ones that exist until M8, so this
+		// golden is the picture of them: cascade resolution and count (1024 and 2 at
+		// Low, 2048 and 4 above it), SHADOW_QUALITY (the 3x3 PCF of 6.8.4 at Low, PCSS
+		// everywhere else) and the PCSS sample counts (16/16, 16/32, 32/48).
+		//
+		// One renderer walks the four presets rather than four renderers being built,
+		// because 6.10.6 asks that "changing the preset recreates the affected
+		// FrameResources at the next Render": the cascade map, the spot atlas and the
+		// point cubes are sized by the preset, so a SetQuality has to drop and rebuild
+		// them mid-run, and the goldens are only honest if they were drawn by a
+		// renderer that really did that.
+		GpuTestContext context;
+		REQUIRE(context.GetDevice() != nullptr);
+
+		Basalt::VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+
+		TestAssetManager assets;
+		REQUIRE(Basalt::Renderer::Initialize(context.GetGraphicsDevice(), fileSystem).IsOk());
+		Basalt::BuiltinAssets::Register(assets, &context.GetGraphicsDevice());
+		const ShadowAssets shadowAssets = RegisterShadowAssets(assets);
+
+		Basalt::Scene scene;
+		AddShadowGoldenScene(scene, shadowAssets);
+
+		constexpr uint32_t width = 640;
+		constexpr uint32_t height = 360;
+		Basalt::SceneRendererSpecification specification;
+		specification.DebugName = "QualityGolden";
+		specification.OutputWidth = width;
+		specification.OutputHeight = height;
+		Basalt::SceneRenderer sceneRenderer(context.GetGraphicsDevice(), assets, specification);
+
+		const auto frameOf = [&](uint32_t)
+		{
+			Basalt::RenderScene renderScene;
+			Basalt::TransformSystem::Update(scene);
+			scene.BuildRenderScene(renderScene, &assets, width, height);
+			return renderScene;
+		};
+
+		const struct
+		{
+			Basalt::FrameQuality Quality;
+			std::string_view Name;
+		} presets[] = {
+			{ Basalt::FrameQuality::Low,    "Renderer_Quality_Low"    },
+			{ Basalt::FrameQuality::Medium, "Renderer_Quality_Medium" },
+			{ Basalt::FrameQuality::High,   "Renderer_Quality_High"   },
+			{ Basalt::FrameQuality::Ultra,  "Renderer_Quality_Ultra"  },
+		};
+
+		std::vector<Basalt::Testing::Image> frames;
+		for (const auto& preset : presets)
+		{
+			sceneRenderer.SetQuality(preset.Quality);
+			const Basalt::Testing::Image captured = context.CaptureScene(sceneRenderer, frameOf, width, height, 60);
+			frames.push_back(captured);
+			REQUIRE(sceneRenderer.GetQuality() == preset.Quality);
+			// The resources followed the preset rather than the previous frame's: the
+			// cascade map is sized by it, so its edge length says whether a SetQuality
+			// really recreated anything. Without this the three captures that share a
+			// resolution would pass on the strength of the previous frame's resources.
+			nvrhi::ITexture* cascadeMap = sceneRenderer.GetCascadeShadowMap();
+			REQUIRE(cascadeMap != nullptr);
+			REQUIRE(cascadeMap->getDesc().width == GetShadowPreset(preset.Quality).CascadeResolution);
+			context.CheckGolden(frames.back(), preset.Name);
+		}
+
+		// 16-ImplementationPlan.md M7.6 asks for visible shadow differences, which a
+		// set of four identical goldens would not show. Consecutive presets differ by
+		// one row of 6.10.6's table at a time, so the floor is per pair and not one
+		// number for the whole: Low to Medium changes the cascade count and the
+		// filtering, Medium to High only the filter sample count, High to Ultra the
+		// cascade resolution and both counts.
+		//
+		// The comparison of 13.5.3 measures two frames as if one were a golden; only
+		// its statistics are wanted here, not its verdict.
+		const Basalt::Testing::ImageCompareSettings settings = Basalt::Testing::GetStrictImageCompareSettings();
+		const std::string_view transitions[] = { "Low -> Medium", "Medium -> High", "High -> Ultra" };
+		const int32_t minimumDifferingPixels[] = { 1500, 300, 1200 };
+		for (size_t index = 1; index < frames.size(); ++index)
+		{
+			const Basalt::Testing::ImageCompareResult result = Basalt::Testing::CompareImages(frames[index - 1], frames[index], settings);
+			REQUIRE(result.SizesMatch);
+			INFO(transitions[index - 1]);
+			INFO("differing pixels: ", result.DifferingPixelCount);
+			INFO("max channel difference: ", result.MaxChannelDifference);
+			CHECK(result.DifferingPixelCount >= minimumDifferingPixels[index - 1]);
+			CHECK(result.MaxChannelDifference >= 16);
+		}
 
 		Basalt::Renderer::Shutdown();
 	}

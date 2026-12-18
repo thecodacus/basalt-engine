@@ -18,6 +18,30 @@
       "Frame": 60
     },
     {
+      "Name": "Renderer_Quality_High",
+      "Width": 640,
+      "Height": 360,
+      "Frame": 60
+    },
+    {
+      "Name": "Renderer_Quality_Low",
+      "Width": 640,
+      "Height": 360,
+      "Frame": 60
+    },
+    {
+      "Name": "Renderer_Quality_Medium",
+      "Width": 640,
+      "Height": 360,
+      "Frame": 60
+    },
+    {
+      "Name": "Renderer_Quality_Ultra",
+      "Width": 640,
+      "Height": 360,
+      "Frame": 60
+    },
+    {
       "Name": "Renderer_Shadows",
       "Width": 640,
       "Height": 360,

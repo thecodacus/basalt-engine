@@ -170,8 +170,42 @@ namespace Basalt
 		// NOTE (M8.1): the AO chain. NOTE (M8.2): BloomChain. NOTE (M9.1): EntityId
 		// when enabled.
 
+		// Section 6.2.4: this set has no history, and the passes may not use a
+		// texture whose prior state nvrhi does not know. The declaration belongs on
+		// the command list that will use these textures, so Create only asks for it
+		// and SceneRenderer hands it the list of the coming frame.
+		m_PendingStateDeclaration = true;
+
 		m_IsValid = true;
 		return {};
+	}
+
+	void FrameResources::DeclareInitialState(nvrhi::ICommandList* commandList)
+	{
+		m_PendingStateDeclaration = false;
+		if (commandList == nullptr)
+		{
+			return;
+		}
+
+		// Section 6.2.4: a command list may not use a texture whose prior state it
+		// does not know. Every pass declares the state it wants as part of a clear, a
+		// render-target bind or a barrier, which is enough for a texture that command
+		// list has already used -- but a set created after the list was opened has no
+		// history in it, so the first pass to touch one reports an unknown prior
+		// state. Declaring Common on the coming frame's list is what lets a resize or
+		// a quality change of 6.10.6 recreate the set mid-run.
+		for (const nvrhi::TextureHandle& texture : m_Textures)
+		{
+			// Every layer, not just the first: a default-constructed
+			// TextureSubresourceSet means "the first layer of the first mip", which
+			// would leave the cascade map's three spare layers and twenty of the point
+			// cubes' twenty-four layers untracked all the same.
+			commandList->beginTrackingTextureState(texture.Get(),
+				nvrhi::TextureSubresourceSet(
+					0, nvrhi::TextureSubresourceSet::AllMipLevels, 0, nvrhi::TextureSubresourceSet::AllArraySlices),
+				nvrhi::ResourceStates::Common);
+		}
 	}
 
 	nvrhi::ITexture* FrameResources::CreateTexture(nvrhi::IDevice* gpu, const char* textureName, nvrhi::Format format, uint32_t width,
