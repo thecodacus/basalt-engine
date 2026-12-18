@@ -188,6 +188,14 @@ namespace Basalt
 
 		[[nodiscard]] const RendererStats& GetStats() const { return m_Stats; }
 
+		// Section 6.15: the timer of one pass. `BeginPassTimer` returns null when
+		// the device has no timestamp queries, and `EndPassTimer` accepts that.
+		[[nodiscard]] nvrhi::TimerQueryHandle BeginPassTimer(nvrhi::ICommandList* commandList, std::string_view name);
+		void EndPassTimer(nvrhi::ICommandList* commandList, nvrhi::TimerQueryHandle query);
+		// Reads the queries of the slot this frame reuses -- the frame two frames
+		// ago -- into m_PassGpuMs, and returns them to the pool.
+		void PollPassTimers();
+
 		// The batched Opaque and Mask items in draw order. Each is one
 		// drawIndexed.
 		[[nodiscard]] std::span<const DrawBatch> GetOpaqueBatches() const { return m_OpaqueBatches; }
@@ -280,7 +288,10 @@ namespace Basalt
 		// 6.6.7). The Blend variant carries the premultiplied blend state of
 		// section 6.5.1. SHADOW_QUALITY is always the low variant until the shadow
 		// maps exist (section 6.5.4).
-		[[nodiscard]] nvrhi::GraphicsPipelineHandle GetForwardPipeline(uint32_t alphaMode, bool doubleSided, bool mirrored);
+		// `overdraw` is section 6.17's fragment-count view: no depth test and additive
+		// blending, so the pass counts fragments instead of shading them.
+		[[nodiscard]] nvrhi::GraphicsPipelineHandle GetForwardPipeline(
+			uint32_t alphaMode, bool doubleSided, bool mirrored, bool overdraw = false);
 
 		// SceneColor + Depth, at the internal resolution. Cached like the prepass
 		// framebuffer.
@@ -298,6 +309,11 @@ namespace Basalt
 		// Pass 7 (section 6.6.7): the Blend items, one draw each and back to front,
 		// into SceneColor. Returns the drawIndexed count it recorded.
 		[[nodiscard]] uint32_t RenderForwardTransparent(nvrhi::ICommandList* commandList);
+
+		// Section 6.17's wireframe view: the frame's meshes drawn again as lines, in
+		// the place of 6.6.1's pass 8.
+		[[nodiscard]] nvrhi::GraphicsPipelineHandle GetWireframePipeline();
+		[[nodiscard]] uint32_t RenderWireframe(nvrhi::ICommandList* commandList);
 
 		// Pass 11 (section 6.10.4): SceneColor into Ldr, at the internal
 		// resolution. Pass 12 (section 6.10.7): Ldr into Output, at the output
@@ -597,6 +613,23 @@ namespace Basalt
 		SceneRendererSpecification m_Specification;
 		FrameResources m_Resources;
 		RendererStats m_Stats;
+
+		// Section 6.15's per-pass GPU timers: one query per pass per frame in
+		// flight, read two frames later, when the slot that recorded them comes
+		// round again. A device without timestamp queries leaves them all null and
+		// the statistics stay empty rather than wrong.
+		struct PassTimer
+		{
+			std::string Name;
+			nvrhi::TimerQueryHandle Query;
+		};
+		std::array<std::vector<PassTimer>, GraphicsDevice::FramesInFlight> m_PassTimers;
+		// The times of the frame that used each slot two frames ago, in pass order.
+		std::array<std::vector<std::pair<std::string, float>>, GraphicsDevice::FramesInFlight> m_PassGpuMs;
+		// Queries released by the read-back above, reused by the next frame rather
+		// than created and destroyed every one.
+		std::vector<nvrhi::TimerQueryHandle> m_FreeTimerQueries;
+		bool m_TimerQueriesSupported = true;
 		// Counts frames since the renderer started, so the staging slot to read
 		// is two frames behind the one being written.
 		uint32_t m_FeedbackReadBack = 0;

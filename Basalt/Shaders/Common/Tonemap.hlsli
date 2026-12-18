@@ -107,3 +107,24 @@ float3 TonemapColor(float3 value)
 	return saturate(value);
 #endif
 }
+
+// Section 6.17's overdraw ramp. The forward pass adds one tenth of a fragment per
+// fragment while that view is on, so the value that arrives here is a count: black
+// under one tenth of the way to two fragments, blue up to five, green to ten, and
+// red from there on. The ramp is defined on display-linear values, so the encode
+// that follows it applies as it does to every other view.
+float3 OverdrawRamp(float count)
+{
+	const float3 blue = float3(0.0, 0.0, 1.0);
+	const float3 green = float3(0.0, 1.0, 0.0);
+	const float3 red = float3(1.0, 0.0, 0.0);
+	if (count < 0.2)
+	{
+		return blue * (count / 0.2);
+	}
+	if (count < 0.5)
+	{
+		return lerp(blue, green, (count - 0.2) / 0.3);
+	}
+	return lerp(green, red, saturate((count - 0.5) / 0.5));
+}

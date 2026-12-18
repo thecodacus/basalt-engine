@@ -32,9 +32,8 @@ namespace Basalt
 		// were culled.
 		uint32_t CulledObjects = 0;
 
-		// NOTE (M5.3): Lights, ShadowViews, GpuFrameMs and PassGpuMs are filled
-		// by the passes that produce them: light upload in M5.4, shadows in
-		// M5.8, and the GPU timers with the first pass that queries one.
+		// NOTE (M5.3): Lights and ShadowViews are filled by the passes that
+		// produce them: light upload in M5.4, shadows in M5.8.
 		uint32_t Lights = 0;
 		// RendererFeedback[0] of two frames ago (06-Renderer.md section 6.6.4):
 		// how many clusters hit the 128-light cap. Read from the staging copy, so
@@ -48,9 +47,11 @@ namespace Basalt
 		// neutral 1 rather than at 0.
 		float Exposure = 1.0f;
 
+		// The sum of PassGpuMs, as 06-Renderer.md section 6.15 defines it.
 		float GpuFrameMs = 0.0f;
-		// One entry per pass that ran this frame, in pass order, hooks
-		// included; the names are the marker names of section 6.6.1.
+		// One entry per pass that ran two frames ago, in pass order, hooks
+		// included; the names are the marker names of section 6.6.1. Empty on a
+		// device that cannot create a timer query, which logs one warning.
 		std::vector<std::pair<std::string, float>> PassGpuMs;
 
 		// GpuMemoryTracker estimate, so the UI labels it "estimated".

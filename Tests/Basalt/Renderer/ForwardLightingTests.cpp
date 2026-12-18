@@ -470,7 +470,7 @@ TEST_SUITE("Gpu")
 	// an invalid one when a step failed.
 	AssetHandle BuildEnvironmentMap(GpuTestContext & context, VirtualFileSystem & fileSystem, TestAssetManager & assets)
 	{
-		constexpr uint32_t FaceSize = 128;
+		constexpr uint32_t faceSize = 128;
 
 		int width = 0;
 		int height = 0;
@@ -525,13 +525,13 @@ TEST_SUITE("Gpu")
 
 		nvrhi::TextureHandle radiance;
 		{
-			const Basalt::Result<nvrhi::TextureHandle> cube = generator.GenerateRadianceCube(*commandList, source, FaceSize);
+			const Basalt::Result<nvrhi::TextureHandle> cube = generator.GenerateRadianceCube(*commandList, source, faceSize);
 			if (cube.IsError())
 			{
 				FAIL_CHECK("the radiance cube failed: {}", cube.GetError().Message);
 				return AssetHandle(0);
 			}
-			radiance = std::move(cube).GetValue();
+			radiance = cube.GetValue();
 		}
 
 		nvrhi::TextureHandle prefiltered;
@@ -543,16 +543,16 @@ TEST_SUITE("Gpu")
 				FAIL_CHECK("the SH projection failed: {}", coefficients.GetError().Message);
 				return AssetHandle(0);
 			}
-			projection = std::move(coefficients).GetValue();
+			projection = coefficients.GetValue();
 		}
 		{
-			const Basalt::Result<nvrhi::TextureHandle> cube = generator.GeneratePrefilteredCube(*commandList, radiance, FaceSize);
+			const Basalt::Result<nvrhi::TextureHandle> cube = generator.GeneratePrefilteredCube(*commandList, radiance, faceSize);
 			if (cube.IsError())
 			{
 				FAIL_CHECK("the prefiltered cube failed: {}", cube.GetError().Message);
 				return AssetHandle(0);
 			}
-			prefiltered = std::move(cube).GetValue();
+			prefiltered = cube.GetValue();
 		}
 		commandList->close();
 		device->executeCommandList(commandList);
@@ -602,7 +602,7 @@ TEST_SUITE("Gpu")
 		}
 
 		const Ref<EnvironmentMap> map = CreateRef<EnvironmentMap>();
-		map->SetSizes(FaceSize, FaceSize);
+		map->SetSizes(faceSize, faceSize);
 		map->SetSH9(coefficients);
 		map->SetCubes(radiance.Get(), prefiltered.Get());
 		// The two cube handles are the asset's; keeping them alive here as well is
@@ -672,6 +672,100 @@ TEST_SUITE("Gpu")
 
 			// The frame resources do not exist until a frame has run, so the output
 			// texture cannot be named before the renderer has drawn one.
+			context.CaptureScene(sceneRenderer, sceneOfFrame, width, height, 1);
+
+			const Image image = context.CaptureRendererTexture(
+				sceneRenderer, sceneOfFrame, sceneRenderer.GetOutput(), width, height, 60, nvrhi::ResourceStates::RenderTarget);
+
+			context.CheckGolden(image, goldenNames[index]);
+		}
+
+		context.GetGraphicsDevice().WaitIdle();
+		Renderer::Shutdown();
+	}
+
+	TEST_CASE("Renderer: golden debug views")
+	{
+		// 13-Testing.md section 13.3.2's debug-view row: the materials scene, captured
+		// once per DebugViewMode, six goldens of which five are deliberately not
+		// pictures of the frame.
+		//
+		// What they pin is the *branch*, not the maths: Normals is the shading normal
+		// remapped, AmbientOcclusion is the visibility the ambient term would have
+		// used, ShadowCascades is the lit frame multiplied by the cascade's colour,
+		// Overdraw is a count and Wireframe is lines. Each of them would also look
+		// plausible if the pass it came from never ran -- a wireframe frame full of
+		// lines over a black clear colour is a wireframe view, and a grey frame is an
+		// ambient-occlusion view too. Comparing the whole image with a golden is what
+		// separates the views that differ by nothing but their source.
+		//
+		// Ambient occlusion is on for all six so that one setting explains all of them
+		// and the AmbientOcclusion view is not a capture of an off switch.
+		GpuTestContext context;
+		REQUIRE(context.GetDevice() != nullptr);
+
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+
+		TestAssetManager assets;
+		const Result<void> initialized = Renderer::Initialize(context.GetGraphicsDevice(), fileSystem);
+		REQUIRE(initialized.IsOk());
+
+		const Fixture fixture = BuildFixture(assets, context);
+
+		constexpr uint32_t width = 640;
+		constexpr uint32_t height = 360;
+
+		Scene scene;
+		AddMaterialsRow(scene, fixture);
+
+		// The order is the enum's, so a view added without a golden fails the coverage
+		// test below rather than silently missing from this one.
+		const DebugViewMode views[6] = { DebugViewMode::Lit, DebugViewMode::Normals, DebugViewMode::AmbientOcclusion,
+			DebugViewMode::ShadowCascades, DebugViewMode::Overdraw, DebugViewMode::Wireframe };
+		const char* goldenNames[6] = { "Renderer_DebugView_Lit", "Renderer_DebugView_Normals", "Renderer_DebugView_AmbientOcclusion",
+			"Renderer_DebugView_ShadowCascades", "Renderer_DebugView_Overdraw", "Renderer_DebugView_Wireframe" };
+
+		SceneRendererSpecification specification;
+		specification.DebugName = "DebugViewGoldens";
+		specification.OutputWidth = width;
+		specification.OutputHeight = height;
+
+		for (uint32_t index = 0; index < 6; ++index)
+		{
+			CAPTURE(goldenNames[index]);
+			const DebugViewMode view = views[index];
+			const auto sceneOfFrame = [&](uint32_t)
+			{
+				RenderScene renderScene;
+				Basalt::TransformSystem::Update(scene);
+				scene.BuildRenderScene(renderScene, &assets, width, height);
+				renderScene.DebugView = view;
+				renderScene.PostProcess.AmbientOcclusion = true;
+				// The exposure pinned rather than adapted. These views are answers to
+				// "what is in the frame", and an exposure still climbing over the
+				// capture's 60 frames would answer with a different brightness every
+				// time the scene behind them changed: a wireframe of white lines over a
+				// blown-out frame is a white frame. Manual at zero stops is 2^0 = 1.
+				renderScene.PostProcess.Exposure = ExposureMode::Manual;
+				renderScene.PostProcess.ManualExposure = 0.0f;
+				renderScene.PostProcess.ExposureCompensation = 0.0f;
+				// X72: a golden that measures pixels of the presented image must not
+				// depend on the filter of 6.10.7.
+				renderScene.PostProcess.AA = AntiAliasingMode::None;
+				return renderScene;
+			};
+
+			// One renderer per view rather than one renderer for all six. The exposure
+			// of section 6.10.3 adapts over the frames a renderer draws, and these six
+			// views differ in brightness by two orders of magnitude: an overdraw frame
+			// is almost entirely black, so a renderer that had just drawn one would
+			// hand the next view an exposure adapted to it and display its frame blown
+			// out. A renderer of its own adapts from the same starting point every time,
+			// which is what makes the goldens comparable with each other.
+			SceneRenderer sceneRenderer(context.GetGraphicsDevice(), assets, specification);
+
+			// The warm-up frame exists so the frame resources are there to read from.
 			context.CaptureScene(sceneRenderer, sceneOfFrame, width, height, 1);
 
 			const Image image = context.CaptureRendererTexture(
@@ -819,8 +913,8 @@ TEST_SUITE("Gpu")
 			float Metallic;
 			float Roughness;
 		};
-		constexpr size_t SurfaceCount = 4;
-		const Surface surfaces[SurfaceCount] = {
+		constexpr size_t surfaceCount = 4;
+		const Surface surfaces[surfaceCount] = {
 			{ "Mirror",       glm::vec4(0.95f, 0.95f, 0.95f, 1.0f), 1.0f, 0.0f  },
 			{ "BrushedMetal", glm::vec4(0.85f, 0.75f, 0.55f, 1.0f), 1.0f, 0.45f },
 			{ "Dielectric",   glm::vec4(0.7f,  0.2f,  0.25f, 1.0f), 0.0f, 0.3f  },
@@ -828,7 +922,7 @@ TEST_SUITE("Gpu")
 		};
 
 		std::vector<AssetHandle> materialHandles;
-		for (size_t index = 0; index < SurfaceCount; ++index)
+		for (size_t index = 0; index < surfaceCount; ++index)
 		{
 			const Surface& surface = surfaces[index];
 			const Ref<Material> material = CreateRef<Material>();
@@ -863,8 +957,8 @@ TEST_SUITE("Gpu")
 		// golden pins the IBL and nothing else. A directional light would dominate
 		// the dielectric's specular and hide a wrong diffuse irradiance.
 		const float spacing = 1.3f;
-		const float firstX = -spacing * (static_cast<float>(SurfaceCount) - 1.0f) * 0.5f;
-		for (size_t index = 0; index < SurfaceCount; ++index)
+		const float firstX = -spacing * (static_cast<float>(surfaceCount) - 1.0f) * 0.5f;
+		for (size_t index = 0; index < surfaceCount; ++index)
 		{
 			const float x = firstX + spacing * static_cast<float>(index);
 			AddMeshEntity(scene, std::string("Sphere") + surfaces[index].Name, fixture.Sphere, materialHandles[index],

@@ -15,6 +15,7 @@
 
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Result.h"
+#include "Basalt/Reflection/EnumTraits.h"
 
 #include <glm/glm.hpp>
 #include <nvrhi/nvrhi.h>
@@ -39,6 +40,9 @@ namespace Basalt
 		High,
 		Ultra
 	};
+	// As DebugViewMode's: `Renderer: golden coverage` builds the name of every
+	// preset's golden from this table.
+	BS_REFLECT_ENUM(FrameQuality, "Low", "Medium", "High", "Ultra")
 
 	// The rows of section 6.10.6's preset table the shadow passes read.
 	// `Renderer: golden quality presets` is the golden that shows the differences

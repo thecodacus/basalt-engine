@@ -9,6 +9,8 @@
 #ifndef BASALT_SHADER_INTEROP_HLSLI
 #define BASALT_SHADER_INTEROP_HLSLI
 
+#include "DebugView.hlsli"
+
 struct DirectionalLightGpu
 {
 	float3 DirectionToLight;           // 0: toward the light, world space

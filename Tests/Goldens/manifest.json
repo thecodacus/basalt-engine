@@ -6,6 +6,42 @@
   "Renderer": "llvmpipe (LLVM 15.0.6, 256 bits)",
   "Goldens": [
     {
+      "Name": "Renderer_DebugView_Lit",
+      "Width": 640,
+      "Height": 360,
+      "Frame": 60
+    },
+    {
+      "Name": "Renderer_DebugView_Normals",
+      "Width": 640,
+      "Height": 360,
+      "Frame": 60
+    },
+    {
+      "Name": "Renderer_DebugView_AmbientOcclusion",
+      "Width": 640,
+      "Height": 360,
+      "Frame": 60
+    },
+    {
+      "Name": "Renderer_DebugView_ShadowCascades",
+      "Width": 640,
+      "Height": 360,
+      "Frame": 60
+    },
+    {
+      "Name": "Renderer_DebugView_Overdraw",
+      "Width": 640,
+      "Height": 360,
+      "Frame": 60
+    },
+    {
+      "Name": "Renderer_DebugView_Wireframe",
+      "Width": 640,
+      "Height": 360,
+      "Frame": 60
+    },
+    {
       "Name": "Renderer_GTAO",
       "Width": 640,
       "Height": 360,

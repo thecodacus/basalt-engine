@@ -8,6 +8,7 @@
 // step 5, which leaves step 8's debug view (section 6.17) for M8.6.
 
 #include "Common/ColorSpace.hlsli"
+#include "Common/DebugView.hlsli"
 #include "Common/Math.hlsli"
 #include "Common/Permutations.hlsli"
 #include "Common/PostBindings.hlsli"
@@ -40,35 +41,53 @@ float4 TonemapPS(TonemapPSInput input) : SV_Target0
 	// every other fullscreen pass of the post chain.
 	float3 hdr = PostInput.Sample(PointClamp, input.UV).rgb;
 
-	// Step 2: the finest level of the bloom chain, mixed in rather than added, so an
-	// intensity of 1 gives a pixel its own glow instead of blowing it out. The pass
-	// binds a black 1x1 when the scene turned bloom off, so the branch is not the
-	// only thing that makes this a no-op then.
-	if (BloomEnabled != 0u)
+	// Section 6.17's views that are not pictures of the frame: the normal, the
+	// occlusion and the fragment count are display-referred numbers the forward pass
+	// wrote directly, so steps 2 to 5 do not apply to them and the value goes
+	// straight to the encode.
+	float3 srgb;
+	if (DebugView == DebugViewNormals || DebugView == DebugViewAmbientOcclusion)
 	{
-		const float3 bloom = BloomChain.Sample(LinearClamp, input.UV).rgb;
-		hdr = lerp(hdr, bloom, saturate(BloomIntensity));
+		srgb = LinearToSrgb(saturate(hdr));
 	}
+	else if (DebugView == DebugViewOverdraw)
+	{
+		// The count is accumulated in the red channel; the other two are the same
+		// number, because the forward pass adds grey.
+		srgb = LinearToSrgb(saturate(OverdrawRamp(hdr.r)));
+	}
+	else
+	{
+		// Step 2: the finest level of the bloom chain, mixed in rather than added, so
+		// an intensity of 1 gives a pixel its own glow instead of blowing it out. The
+		// pass binds a black 1x1 when the scene turned bloom off, so the branch is not
+		// the only thing that makes this a no-op then.
+		if (BloomEnabled != 0u)
+		{
+			const float3 bloom = BloomChain.Sample(LinearClamp, input.UV).rgb;
+			hdr = lerp(hdr, bloom, saturate(BloomIntensity));
+		}
 
-	// Step 3: the exposure of section 6.10.3, applied before the curve so the curve
-	// sees the frame's real HDR range. ExposureBuffer[0] is the multiplier the
-	// adaptation wrote this frame; the forward pass reads the same buffer at the same
-	// register, so a frame with no exposure pass reads the renderer's neutral
-	// substitute of 1.
-	hdr *= ExposureBuffer[0];
+		// Step 3: the exposure of section 6.10.3, applied before the curve so the
+		// curve sees the frame's real HDR range. ExposureBuffer[0] is the multiplier
+		// the adaptation wrote this frame; the forward pass reads the same buffer at
+		// the same register, so a frame with no exposure pass reads the renderer's
+		// neutral substitute of 1.
+		hdr *= ExposureBuffer[0];
 
-	// Step 4: the curve the scene asked for, one permutation per tonemapper, so a
-	// scene that never changes it costs nothing over the linear clamp.
-	const float3 tone = TonemapColor(hdr);
+		// Step 4: the curve the scene asked for, one permutation per tonemapper, so a
+		// scene that never changes it costs nothing over the linear clamp.
+		const float3 tone = TonemapColor(hdr);
 
-	// Step 5: the vignette, a squared falloff that is 1 at the corners and 0 at the
-	// centre. It is applied to the tone, before the encode, because a vignette is a
-	// property of the exposure rather than of the display.
-	const float d = length(input.UV - 0.5) * 1.41421356;
-	const float3 vignetted = tone * (1.0 - Vignette * d * d);
+		// Step 5: the vignette, a squared falloff that is 1 at the corners and 0 at
+		// the centre. It is applied to the tone, before the encode, because a vignette
+		// is a property of the exposure rather than of the display.
+		const float d = length(input.UV - 0.5) * 1.41421356;
+		const float3 vignetted = tone * (1.0 - Vignette * d * d);
 
-	// Step 6.
-	float3 srgb = LinearToSrgb(saturate(vignetted));
+		// Step 6.
+		srgb = LinearToSrgb(saturate(vignetted));
+	}
 
 	// Step 7: a dither before the 8-bit quantisation, so a smooth gradient does
 	// not band.

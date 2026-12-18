@@ -13,6 +13,7 @@
 
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/UUID.h"
+#include "Basalt/Reflection/EnumTraits.h"
 #include "Basalt/Scene/Components.h"
 
 #include <glm/glm.hpp>
@@ -38,6 +39,10 @@ namespace Basalt
 		Overdraw = 4,
 		Wireframe = 5
 	};
+	// The names are the goldens' and the RPC's, not the shader's: the enum values
+	// are what the shader contract fixes, and `Renderer: golden coverage` builds
+	// the name of every view's golden from this table.
+	BS_REFLECT_ENUM(DebugViewMode, "Lit", "Normals", "AmbientOcclusion", "ShadowCascades", "Overdraw", "Wireframe")
 
 	// One camera the frame is rendered from (section 6.4.3).
 	struct RenderCamera

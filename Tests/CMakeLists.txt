@@ -38,6 +38,7 @@ add_executable(BasaltTests
 	Basalt/Renderer/ShaderInteropTests.cpp
 	Basalt/Renderer/ShaderLibraryTests.cpp
 	Basalt/Renderer/FxaaTests.cpp
+	Basalt/Renderer/GoldenCoverageTests.cpp
 	Basalt/Renderer/TonemapTests.cpp
 	Basalt/Scene/RuntimeUpdateTests.cpp
 	Basalt/Scene/SceneTests.cpp

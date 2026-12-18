@@ -77,6 +77,15 @@ ForwardVSOutput ForwardVS(ForwardVSInput input, uint instanceId : SV_InstanceID)
 
 float4 ForwardPS(ForwardVSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target0
 {
+	// Section 6.17's overdraw view. The pass is drawn with the depth test off and
+	// additive blending while this view is on, so every fragment of every mesh adds
+	// one tenth of a fragment to the frame, and the tonemap reads the count through
+	// the ramp of that section. Nothing else in the surface evaluation matters.
+	if (View.DebugView == DebugViewOverdraw)
+	{
+		return float4(0.1f, 0.1f, 0.1f, 1.0f);
+	}
+
 	// 6.5.2 step 1: the two UV transforms.
 	const float2 uv = float2(dot(float3(input.UV, 1.0), Material.UVTransform0.xyz),
 		dot(float3(input.UV, 1.0), Material.UVTransform1.xyz));
@@ -118,12 +127,35 @@ float4 ForwardPS(ForwardVSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 	const float3 tangentSpace = float3(normalSample.xy * Material.NormalScale, normalSample.z);
 	normal = normalize(tangent * tangentSpace.x + bitangent * tangentSpace.y + normal * tangentSpace.z);
 
+	// Section 6.17's two views that are not pictures of the lit scene at all. Both
+	// leave here, before a single light is evaluated and before the unlit shortcut
+	// below: what they show is the shading normal and the occlusion, and neither has
+	// anything to do with the lighting.
+	if (View.DebugView == DebugViewNormals)
+	{
+		return float4(normal * 0.5f + 0.5f, 1.0f);
+	}
+
 	const float3 view = normalize(View.CameraPosition - input.WorldPosition);
 
 	// Step 6 and 7: occlusion and emissive.
 	const float ao = lerp(1.0, OcclusionMap.Sample(OcclusionSampler, uv).r, Material.OcclusionStrength);
 	const float3 emissive = Material.EmissiveFactor * Material.EmissiveStrength *
 		EmissiveMap.Sample(EmissiveSampler, uv).rgb;
+
+	if (View.DebugView == DebugViewAmbientOcclusion)
+	{
+		// The same visibility the ambient term below uses: the GTAO target's own
+		// visibility raised to the scene's intensity, times the material's
+		// occlusion. With the target absent it is the material's alone.
+		float visibility = ao;
+		if ((View.Flags & ViewFlagAO) != 0u)
+		{
+			const float4 aoTex = AmbientOcclusion.Load(int3(input.Position.xy, 0));
+			visibility = pow(aoTex.a, View.AOIntensity) * ao;
+		}
+		return float4(visibility, visibility, visibility, 1.0f);
+	}
 
 #if UNLIT == UNLIT_ON
 	// Step 9.
@@ -311,6 +343,19 @@ float4 ForwardPS(ForwardVSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 
 	// 6.5.5 step 11: the ambient term, the direct lights and the emissive.
 	color += emissive;
+
+	// Section 6.17's ShadowCascades view: the lit frame, multiplied by the tint of
+	// the cascade this pixel is in, so the boundaries of the splits are visible.
+	// Beyond the shadow distance there is no cascade and no tint, exactly as there
+	// is no shadow to sample.
+	if (View.DebugView == DebugViewShadowCascades && (View.Flags & ViewFlagShadows) != 0u)
+	{
+		const float zLinear = -mul(float4(input.WorldPosition, 1.0), View.View).z;
+		if (zLinear < Shadows.ShadowDistance && Shadows.CascadeCount != 0u)
+		{
+			color *= CascadeTint(CascadeIndexForDepth(zLinear));
+		}
+	}
 
 	return FinishOutput(color, alpha);
 }

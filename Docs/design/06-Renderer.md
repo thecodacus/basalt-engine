@@ -1171,6 +1171,7 @@ The internal resolution is `round(outputSize × RenderScale)`, min 64×64. Passe
 | 6h | hook `AfterOpaque` | hook names | | | |
 | 7 | Forward transparent (Blend) + world text | `ForwardTransparent` | set 0, materials, fonts | `SceneColor` | §6.6.7, §6.13 |
 | 8 | Debug geometry, depth-tested | `DebugLines` | `DebugRenderer` lines | `SceneColor` | §6.6.8 |
+| 8w | The wireframe debug view: every visible mesh again, as lines | `Wireframe` | set 0, materials | `SceneColor` | §6.17 |
 | 9 | Bloom (11 dispatches at 1080p) | `Bloom` | `SceneColor` | `BloomChain` | §6.10.2 |
 | 10 | Auto exposure (2 dispatches) | `AutoExposure` | `SceneColor` | `ExposureBuffer` | §6.10.3 |
 | 11 | Tonemap + composite | `Tonemap` | `SceneColor`, `BloomChain[0]`, `ExposureBuffer` | `Ldr` RGBA8_UNORM (internal res; rgb = sRGB-encoded, a = luma) | §6.10.4 |
@@ -1180,7 +1181,7 @@ The internal resolution is `round(outputSize × RenderScale)`, min 64×64. Passe
 | 13h | hook `Overlay` | hook names | | `Output` | |
 | 14 | Present (runtime only): fullscreen copy of `Output` to the swapchain image (the formats differ, BGRA vs RGBA). The editor shows `Output` in an ImGui image, and ImGui renders to the swapchain. | `Present` | `Output` | backbuffer | §6.6.9 |
 
-**Marker names** are exact, case-sensitive ASCII strings and part of the contract: each is used for `Renderer::SetCurrentPassName` (the device-lost breadcrumb), `commandList->beginMarker(name)` / `endMarker()` (visible in RenderDoc), the GPU timer of the pass (§6.15), `RendererStats::PassGpuMs` and `stats.get` `Passes[].Name` (11). A hook row uses each hook's `RenderPassHook::GetName()`; the editor hooks are named `EntityIdPass` (2h), `Grid`, `Icons` and `SelectionOutline` (12h, run in that order). Pass 3 has one marker covering both dispatches; pass 12 uses `AntiAliasing` whether FXAA is on or off. A pass that does not run in a frame (14 in the editor, 4 with AO off, 9 with bloom off) has no marker, timer or `PassGpuMs` entry that frame.
+**Marker names** are exact, case-sensitive ASCII strings and part of the contract: each is used for `Renderer::SetCurrentPassName` (the device-lost breadcrumb), `commandList->beginMarker(name)` / `endMarker()` (visible in RenderDoc), the GPU timer of the pass (§6.15), `RendererStats::PassGpuMs` and `stats.get` `Passes[].Name` (11). A hook row uses each hook's `RenderPassHook::GetName()`; the editor hooks are named `EntityIdPass` (2h), `Grid`, `Icons` and `SelectionOutline` (12h, run in that order). Pass 3 has one marker covering both dispatches; pass 12 uses `AntiAliasing` whether FXAA is on or off. Pass 8w exists only in the `Wireframe` debug view and is drawn where pass 8 would be; passes 8 and 13 have no implementation until the debug renderer of 16-ImplementationPlan.md M9.6 and the overlay text of M14.4, so no frame has their markers today. A pass that does not run in a frame (14 in the editor, 4 with AO off, 9 with bloom off) has no marker, timer or `PassGpuMs` entry that frame.
 
 **Command recording:** `SceneRenderer::Render` records the whole frame into **one** `nvrhi::CommandListHandle` owned by the `SceneRenderer` (`open()` → passes → `close()` → `device->executeCommandList()`).
 
@@ -2263,6 +2264,7 @@ PNG encoding (`stb_image_write`) happens on a worker thread (chapter 11 `viewpor
 ## 6.15 GPU timing and statistics
 
 - **Timers:** each pass (and each hook) has one `nvrhi::TimerQueryHandle` per frame in flight (`device->createTimerQuery()`), with `commandList->beginTimerQuery` / `endTimerQuery` around the pass. After `BeginFrame` has waited on a slot's fence, `device->pollTimerQuery(q)` is true, and `device->getTimerQueryTime(q)` (seconds) is read, then `resetTimerQuery(q)`. This adds 2 frames of latency.
+**Implemented:** the passes of §6.6.1 that exist record a timer around themselves -- `GTAO`, `Bloom`, `LightCulling`, `ForwardOpaque`, `Skybox`, `ForwardTransparent`, `Wireframe` (8w), `Tonemap`, `AntiAliasing`, `AutoExposure` and `Present` -- into `RendererStats::PassGpuMs` in that order, and `GpuFrameMs` is their sum. The queries of a slot are read at the start of the frame that reuses the slot, i.e. two frames later, and returned to a pool that the next frames reuse rather than creating and destroying one set per frame. A query that has not resolved when its slot comes round is left in place and simply missing from that frame's times. A device that cannot create a timer query logs one warning and records none at all, so the statistics stay empty rather than wrong.
 - **Smoothing:** the stats panel shows an exponential moving average, `α = 0.1`. `stats.get` (chapter 11) returns both the raw and the smoothed values.
 
 **`RendererStats`** (counts are per `Render` call; GPU times are from 2 frames ago)
@@ -2316,6 +2318,22 @@ PNG encoding (`stb_image_write`) happens on a worker thread (chapter 11 `viewpor
 | `ShadowCascades` | Lit, multiplied by the cascade tint: 0 = (1, 0.25, 0.25), 1 = (0.25, 1, 0.25), 2 = (0.25, 0.25, 1), 3 = (1, 1, 0.25); beyond the shadow distance = no tint |
 | `Overdraw` | the forward opaque pass is drawn with depth test **off** and additive blending, outputting 0.1 per fragment; the tonemap pass maps the value through the ramp black → blue (0.2) → green (0.5) → red (1.0+); tonemap bypassed |
 | `Wireframe` | Lit, then every visible mesh drawn again with `RasterFillMode::Wireframe`, `WireframePS` outputting white × `exposure⁻¹` in pass 8; requires `fillModeNonSolid` |
+
+### 6.17.1 What the passes do
+
+`SceneRenderer` reads `RenderScene::DebugView` and writes the same number to `ViewConstants.DebugView` (offset 776, §6.3.7) and to `PostPassConstants.Tonemap.DebugView` (offset 12 of the post chain's one constant buffer, §6.10.6). The six values live in `Basalt/Shaders/Common/DebugView.hlsli` as `DebugViewLit` … `DebugViewWireframe`; the post chain includes that header on its own, because it does not include `Common/ShaderInterop.hlsli` and has no use for the view constant buffer in it.
+
+The tonemap pass bypasses steps 2 to 5 of §6.10.6 -- bloom, the exposure multiply, the curve and the vignette -- for the `Normals`, `AmbientOcclusion` and `Overdraw` views. Those three are answers to a question about the frame, and a curve applied to an answer is a wrong answer. `ShadowCascades` and `Wireframe` are pictures of the frame and go through the whole chain.
+
+| View | Notes on the implementation |
+|---|---|
+| `Normals` | `ForwardPS` returns `normal × 0.5 + 0.5` at the point where the shading normal is known, so emissive, unlit and masked branches all show the same normal. |
+| `AmbientOcclusion` | Returns the visibility the ambient term would have used, `pow(AO.a, View.AOIntensity) × ao`, after the emissive add. With GTAO off it is the material's own AO alone. |
+| `ShadowCascades` | Multiplies the lit colour by the tint of the cascade the fragment's linear depth falls in (`CascadeIndexForDepth`, the same step the shadow lookup takes, so the tint agrees with the shadow the pixel has). Beyond `Shadows.ShadowDistance` the colour is untouched, and so is it with shadows off. |
+| `Overdraw` | Pass 5's pipeline is created with the depth test **off** and additive blending, and `ForwardPS` returns `0.1` grey at its first line, before any lighting. The skybox is not drawn (§6.6.6 would put a fragment behind every pixel) and the §6.6.2 clear stays **black** rather than the camera's colour divided by the exposure: the multiply that would have restored it is one of the steps this view bypasses, so the camera's colour would drift with the adaptation under a ramp whose black is black. |
+| `Wireframe` | Pass 8w, marker `Wireframe`, after the transparent pass. The pipeline is the forward vertex stage with `WireframePS` and `RasterFillMode::Wireframe`; the depth test is the forward one and nothing is written to depth, so a hidden edge stays hidden and the next frame's depth is intact. The view is skipped, silently, when `GpuInfo::SupportsWireframe` is false (§6.16 wants an overlay note there, and the overlay is M14.4). |
+
+**Test:** `Renderer: golden debug views` captures the materials scene once per view. It uses one `SceneRenderer` per view, because the six views differ in mean brightness by two orders of magnitude and the exposure of §6.10.3 adapts over the frames a renderer draws: a renderer that had just drawn the near-black overdraw frame would hand the next view an exposure adapted to it. The exposure is pinned to 1 (manual, zero compensation) so that each golden is a number rather than a moment in an adaptation.
 
 ## 6.18 Renderer tests (GPU suite, lavapipe in CI)
 

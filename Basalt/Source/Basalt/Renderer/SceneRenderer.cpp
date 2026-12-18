@@ -1072,6 +1072,7 @@ namespace Basalt
 
 		// Section 6.6.1: pass 4 is one marker over all five dispatches.
 		commandList->beginMarker("GTAO");
+		const nvrhi::TimerQueryHandle timer = BeginPassTimer(commandList, "GTAO");
 
 		// The search reads every level of the pyramid; nothing writes it here, so all
 		// of it can be one sampled view.
@@ -1170,6 +1171,7 @@ namespace Basalt
 			dispatch(m_AoUpsamplePipeline, raw, ambientOcclusion, internalGroupsX, internalGroupsY);
 		}
 
+		EndPassTimer(commandList, timer);
 		commandList->endMarker();
 	}
 
@@ -1208,6 +1210,7 @@ namespace Basalt
 		}
 
 		commandList->beginMarker("Bloom");
+		const nvrhi::TimerQueryHandle timer = BeginPassTimer(commandList, "Bloom");
 
 		// Section 6.10.2's "bloom = U(0) / L". The finest level's upsample is the
 		// last writer of level 0 and nothing reads it after that dispatch.
@@ -1309,6 +1312,7 @@ namespace Basalt
 			}
 		}
 
+		EndPassTimer(commandList, timer);
 		commandList->endMarker();
 	}
 
@@ -1334,6 +1338,7 @@ namespace Basalt
 
 		// Section 6.6.1: one marker covers both dispatches.
 		commandList->beginMarker("LightCulling");
+		const nvrhi::TimerQueryHandle timer = BeginPassTimer(commandList, "LightCulling");
 
 		// The two dispatches bind the same set, so it is built once and reused;
 		// only the pipeline differs.
@@ -1370,6 +1375,7 @@ namespace Basalt
 		commandList->setComputeState(state);
 		// 3456 clusters over 128 threads per group.
 		commandList->dispatch((ClusterTotal + LightBatch - 1u) / LightBatch, 1, 1);
+		EndPassTimer(commandList, timer);
 		commandList->endMarker();
 
 		// The copy is read two frames later (UpdateLightOverflow), so the buffer
@@ -2221,7 +2227,7 @@ namespace Basalt
 		return draws;
 	}
 
-	nvrhi::GraphicsPipelineHandle SceneRenderer::GetForwardPipeline(uint32_t alphaMode, bool doubleSided, bool mirrored)
+	nvrhi::GraphicsPipelineHandle SceneRenderer::GetForwardPipeline(uint32_t alphaMode, bool doubleSided, bool mirrored, bool overdraw)
 	{
 		PipelineCache* pipelines = Renderer::GetPipelineCache();
 		ShaderLibrary* shaders = Renderer::GetShaderLibrary();
@@ -2273,6 +2279,15 @@ namespace Basalt
 		// The winding rule of section 6.4.6, the same one the prepass uses, so the
 		// two passes agree on which fragments are inside.
 		state.rasterState.setFrontCounterClockwise(!mirrored);
+		if (overdraw)
+		{
+			// Section 6.17's overdraw view counts fragments rather than shading
+			// them: no depth test, so every surface of a pixel is drawn, and additive
+			// blending, so the one tenth the shader writes per fragment accumulates.
+			state.depthStencilState.setDepthTestEnable(false);
+			state.blendState.setRenderTarget(0,
+				nvrhi::BlendState::RenderTarget().enableBlend().setSrcBlend(nvrhi::BlendFactor::One).setDestBlend(nvrhi::BlendFactor::One));
+		}
 
 		GraphicsPipelineKey key;
 		key.VertexShader = vertexShader;
@@ -2317,6 +2332,7 @@ namespace Basalt
 		viewport.addViewportAndScissorRect(nvrhi::Viewport(width, height));
 
 		commandList->beginMarker("ForwardOpaque");
+		const nvrhi::TimerQueryHandle timer = BeginPassTimer(commandList, "ForwardOpaque");
 
 		// Section 6.6.2: SceneColor is cleared to the camera's clear colour divided
 		// by the frame's exposure, so a sky-less frame displays its clear colour at
@@ -2343,7 +2359,14 @@ namespace Basalt
 			{
 				exposure = 1.0f;
 			}
-			const glm::vec4 colour = scene.Camera.ClearColor;
+			// Section 6.17's overdraw view is a count of fragments, and the tonemap
+			// that displays it bypasses the exposure multiply of 6.10.6 step 3: the
+			// number that multiply would produce is the answer, not a scale. The clear
+			// then stays black. The camera's colour divided by an exposure nothing
+			// multiplies back out is a colour that drifts with the adaptation, under a
+			// ramp whose black is black.
+			const glm::vec4 colour =
+				scene.DebugView == DebugViewMode::Overdraw ? glm::vec4(0.0f, 0.0f, 0.0f, 1.0f) : scene.Camera.ClearColor;
 			clear = glm::vec4(colour.x / exposure, colour.y / exposure, colour.z / exposure, colour.w);
 		}
 		commandList->clearTextureFloat(m_Resources.GetSceneColor(), entire, nvrhi::Color(clear.x, clear.y, clear.z, clear.w));
@@ -2365,7 +2388,10 @@ namespace Basalt
 
 			// Section 6.6.5: Opaque and Mask, in the prepass's order. The
 			// permutation repeats the clip, which keeps derivatives consistent.
-			nvrhi::GraphicsPipelineHandle pipeline = GetForwardPipeline(alpha == AlphaMode::Mask ? 1u : 0u, doubleSided, batch.Mirrored);
+			// Section 6.17's overdraw view changes the render state of this pass and
+			// nothing else about it.
+			nvrhi::GraphicsPipelineHandle pipeline = GetForwardPipeline(
+				alpha == AlphaMode::Mask ? 1u : 0u, doubleSided, batch.Mirrored, scene.DebugView == DebugViewMode::Overdraw);
 			if (pipeline == nullptr)
 			{
 				continue;
@@ -2377,6 +2403,7 @@ namespace Basalt
 			}
 		}
 
+		EndPassTimer(commandList, timer);
 		commandList->endMarker();
 		return draws;
 	}
@@ -2451,6 +2478,12 @@ namespace Basalt
 		{
 			return false;
 		}
+		// Section 6.17's overdraw view counts the fragments of the meshes and nothing
+		// else, and a sky drawn behind them would add one to every pixel of the frame.
+		if (scene.DebugView == DebugViewMode::Overdraw)
+		{
+			return false;
+		}
 		nvrhi::GraphicsPipelineHandle pipeline = GetSkyboxPipeline();
 		nvrhi::IFramebuffer* framebuffer = GetForwardFramebuffer();
 		if (pipeline == nullptr || framebuffer == nullptr)
@@ -2459,6 +2492,7 @@ namespace Basalt
 		}
 
 		commandList->beginMarker("Skybox");
+		const nvrhi::TimerQueryHandle timer = BeginPassTimer(commandList, "Skybox");
 		nvrhi::ViewportState viewport;
 		viewport.addViewportAndScissorRect(
 			nvrhi::Viewport(static_cast<float>(GetInternalWidth()), static_cast<float>(GetInternalHeight())));
@@ -2477,6 +2511,7 @@ namespace Basalt
 		commandList->setPushConstants(&drawConstants, sizeof(drawConstants));
 
 		commandList->draw(nvrhi::DrawArguments().setVertexCount(3));
+		EndPassTimer(commandList, timer);
 		commandList->endMarker();
 		return true;
 	}
@@ -2495,6 +2530,7 @@ namespace Basalt
 		viewport.addViewportAndScissorRect(nvrhi::Viewport(width, height));
 
 		commandList->beginMarker("ForwardTransparent");
+		const nvrhi::TimerQueryHandle timer = BeginPassTimer(commandList, "ForwardTransparent");
 
 		// Section 6.6.7: the Blend items one at a time, back to front, which is the
 		// order Prepare sorted them into. The framebuffer is SceneColor and Depth,
@@ -2526,6 +2562,100 @@ namespace Basalt
 		// NOTE (M14.4): the world texts of section 6.13.5 are drawn here too,
 		// sorted back to front among themselves after every transparent mesh. Text
 		// rendering is M14.4 of 16-ImplementationPlan.md.
+		EndPassTimer(commandList, timer);
+		commandList->endMarker();
+		return draws;
+	}
+
+	// Section 6.17's wireframe view: the frame's meshes drawn again as lines over the
+	// lit result. The vertex stage is the forward one, so the instances, the meshes
+	// and the materials are the very ones pass 5 drew; only the pixel stage and the
+	// rasteriser's fill mode differ.
+	nvrhi::GraphicsPipelineHandle SceneRenderer::GetWireframePipeline()
+	{
+		PipelineCache* pipelines = Renderer::GetPipelineCache();
+		ShaderLibrary* shaders = Renderer::GetShaderLibrary();
+		if (pipelines == nullptr || shaders == nullptr)
+		{
+			return nullptr;
+		}
+
+		const std::vector<ShaderDefine> defines{
+			{ .Name = "ALPHA_MODE",     .Value = 0																			 },
+            { .Name = "UNLIT",          .Value = 0                                                                             },
+			{ .Name = "SHADOW_QUALITY", .Value = static_cast<int32_t>(GetShadowPreset(m_Resources.GetQuality()).ShadowQuality) }
+		};
+		nvrhi::ShaderHandle vertexShader = shaders->Get("ForwardLit.hlsl", "ForwardVS", nvrhi::ShaderType::Vertex, defines);
+		nvrhi::ShaderHandle pixelShader = shaders->Get("Wireframe.hlsl", "WireframePS", nvrhi::ShaderType::Pixel);
+		if (vertexShader == nullptr || pixelShader == nullptr)
+		{
+			return nullptr;
+		}
+
+		nvrhi::FramebufferInfo framebufferInfo;
+		framebufferInfo.colorFormats.push_back(nvrhi::Format::RGBA16_FLOAT);
+		framebufferInfo.depthFormat = nvrhi::Format::D32;
+
+		nvrhi::RenderState state;
+		// The same depth test as the forward pass, so a line hidden behind geometry
+		// stays hidden, and no depth write, so the overlay cannot corrupt the depth
+		// the next frame's passes read.
+		state.depthStencilState.setDepthTestEnable(true);
+		state.depthStencilState.setDepthWriteEnable(false);
+		state.depthStencilState.setDepthFunc(nvrhi::ComparisonFunc::GreaterOrEqual);
+		state.rasterState.setFillMode(nvrhi::RasterFillMode::Wireframe);
+		state.rasterState.setCullMode(nvrhi::RasterCullMode::None);
+		state.rasterState.setFrontCounterClockwise(true);
+
+		GraphicsPipelineKey key;
+		key.VertexShader = vertexShader;
+		key.PixelShader = pixelShader;
+		key.InputLayout = Renderer::GetFullLayout();
+		key.Topology = nvrhi::PrimitiveType::TriangleList;
+		key.State = state;
+		key.BindingLayouts = { Renderer::GetViewSetLayout(), Renderer::GetMaterialSetLayout() };
+		key.FramebufferInfo = framebufferInfo;
+		return pipelines->GetGraphics(key);
+	}
+
+	uint32_t SceneRenderer::RenderWireframe(nvrhi::ICommandList* commandList)
+	{
+		nvrhi::IFramebuffer* framebuffer = GetForwardFramebuffer();
+		nvrhi::GraphicsPipelineHandle pipeline = GetWireframePipeline();
+		if (framebuffer == nullptr || pipeline == nullptr)
+		{
+			return 0;
+		}
+
+		const float width = static_cast<float>(GetInternalWidth());
+		const float height = static_cast<float>(GetInternalHeight());
+		nvrhi::ViewportState viewport;
+		viewport.addViewportAndScissorRect(nvrhi::Viewport(width, height));
+
+		commandList->beginMarker("Wireframe");
+		const nvrhi::TimerQueryHandle timer = BeginPassTimer(commandList, "Wireframe");
+
+		uint32_t draws = 0;
+		// Every visible mesh, opaque and transparent alike: the view is about the
+		// shape of the frame's geometry, and a transparent surface is geometry too.
+		for (const std::vector<DrawBatch>* batches : { &m_OpaqueBatches, &m_TransparentBatches })
+		{
+			for (const DrawBatch& batch : *batches)
+			{
+				const Material* material = batch.MaterialAsset;
+				if (material == nullptr)
+				{
+					continue;
+				}
+				const bool doubleSided = material->GetParameters().DoubleSided;
+				if (RecordBatchDraw(commandList, pipeline, framebuffer, viewport, batch, doubleSided))
+				{
+					++draws;
+				}
+			}
+		}
+
+		EndPassTimer(commandList, timer);
 		commandList->endMarker();
 		return draws;
 	}
@@ -2702,7 +2832,9 @@ namespace Basalt
 		m_PostConstantData.Tonemap.BloomEnabled = scene.PostProcess.Bloom ? 1u : 0u;
 		m_PostConstantData.Tonemap.BloomIntensity = scene.PostProcess.BloomIntensity;
 		m_PostConstantData.Tonemap.Vignette = scene.PostProcess.Vignette;
-		m_PostConstantData.Tonemap.DebugView = 0u; // Section 6.17's views arrive with M8.6.
+		// Section 6.17: the three views that are not pictures of the frame bypass
+		// steps 2 to 5 with this number, which is the same one ViewConstants carries.
+		m_PostConstantData.Tonemap.DebugView = static_cast<uint32_t>(scene.DebugView);
 		m_PostConstantData.Fxaa.InputTexelSize = { 1.0f / static_cast<float>(GetInternalWidth()),
 			1.0f / static_cast<float>(GetInternalHeight()) };
 		m_PostConstantData.Fxaa.Unused = { 0.0f, 0.0f };
@@ -2719,6 +2851,7 @@ namespace Basalt
 		}
 
 		commandList->beginMarker("Tonemap");
+		const nvrhi::TimerQueryHandle timer = BeginPassTimer(commandList, "Tonemap");
 
 		// Section 6.10.4's step 4, whose selection is a permutation rather than a
 		// branch: one pipeline per tonemapper, taken from the scene's setting, so a
@@ -2729,6 +2862,7 @@ namespace Basalt
 			GetPostPipeline("Tonemap.hlsl", "TonemapPS", "TONEMAPPER", static_cast<int32_t>(scene.PostProcess.ToneMapper)), framebuffer,
 			static_cast<float>(GetInternalWidth()), static_cast<float>(GetInternalHeight()), input);
 
+		EndPassTimer(commandList, timer);
 		commandList->endMarker();
 	}
 
@@ -2742,6 +2876,7 @@ namespace Basalt
 		}
 
 		commandList->beginMarker("AntiAliasing");
+		const nvrhi::TimerQueryHandle timer = BeginPassTimer(commandList, "AntiAliasing");
 
 		// Section 6.10.7's choice is a permutation for the same reason the
 		// tonemapper's is: FXAA off has to stay a plain bilinear copy so that the
@@ -2757,6 +2892,7 @@ namespace Basalt
 		RecordFullscreenPass(commandList, GetPostPipeline("Fxaa.hlsl", "FxaaPS", "FXAA", fxaa), framebuffer,
 			static_cast<float>(m_Resources.GetOutputWidth()), static_cast<float>(m_Resources.GetOutputHeight()), input);
 
+		EndPassTimer(commandList, timer);
 		commandList->endMarker();
 	}
 
@@ -2785,8 +2921,10 @@ namespace Basalt
 		commandList->beginTrackingTextureState(backbuffer, nvrhi::TextureSubresourceSet(), nvrhi::ResourceStates::Common);
 
 		commandList->beginMarker("Present");
+		const nvrhi::TimerQueryHandle timer = BeginPassTimer(commandList, "Present");
 		RecordFullscreenPass(commandList, GetPresentPipeline(), framebuffer, static_cast<float>(m_Device->GetBackbufferWidth()),
 			static_cast<float>(m_Device->GetBackbufferHeight()), input, false);
+		EndPassTimer(commandList, timer);
 		commandList->endMarker();
 	}
 
@@ -3400,6 +3538,7 @@ namespace Basalt
 		}
 
 		commandList->beginMarker("AutoExposure");
+		const nvrhi::TimerQueryHandle timer = BeginPassTimer(commandList, "AutoExposure");
 
 		// Section 6.10.3: the histogram is cleared every frame, so a frame's bins are
 		// that frame's samples alone.
@@ -3469,6 +3608,7 @@ namespace Basalt
 		// this one just wrote.
 		m_ExposureResetPending = false;
 
+		EndPassTimer(commandList, timer);
 		commandList->endMarker();
 	}
 
@@ -3595,6 +3735,86 @@ namespace Basalt
 		}
 	}
 
+	// Section 6.15: the timer of one pass, which EndPassTimer takes. It is null when
+	// the device has no timestamp queries, and the pass runs either way. The queries
+	// live in the slot of the
+	// frame being recorded, so the frame two frames ago -- the one whose slot this
+	// is -- has already been read back by PollPassTimers before this frame starts.
+	nvrhi::TimerQueryHandle SceneRenderer::BeginPassTimer(nvrhi::ICommandList* commandList, std::string_view name)
+	{
+		if (commandList == nullptr || !m_TimerQueriesSupported)
+		{
+			return nullptr;
+		}
+
+		const size_t slot = m_Device->GetFrameInFlightIndex();
+		std::vector<PassTimer>& timers = m_PassTimers[slot];
+		PassTimer timer;
+		timer.Name = name;
+		if (!m_FreeTimerQueries.empty())
+		{
+			timer.Query = m_FreeTimerQueries.back();
+			m_FreeTimerQueries.pop_back();
+		}
+		else
+		{
+			timer.Query = m_Device->GetDevice()->createTimerQuery();
+			if (timer.Query == nullptr)
+			{
+				// A device without timestamp queries is not an error: the statistics
+				// panel simply has no times. One warning, then the timers stay off for
+				// the life of the renderer.
+				m_TimerQueriesSupported = false;
+				timers.clear();
+				BS_CORE_WARN("Renderer: the device has no timestamp queries; per-pass GPU timings are off");
+				return nullptr;
+			}
+		}
+
+		commandList->beginTimerQuery(timer.Query);
+		timers.push_back(timer);
+		return timer.Query;
+	}
+
+	void SceneRenderer::EndPassTimer(nvrhi::ICommandList* commandList, nvrhi::TimerQueryHandle query)
+	{
+		if (commandList == nullptr || query == nullptr)
+		{
+			return;
+		}
+		commandList->endTimerQuery(query);
+	}
+
+	void SceneRenderer::PollPassTimers()
+	{
+		if (!m_TimerQueriesSupported)
+		{
+			return;
+		}
+
+		const size_t slot = m_Device->GetFrameInFlightIndex();
+		std::vector<std::pair<std::string, float>>& times = m_PassGpuMs[slot];
+		times.clear();
+		for (PassTimer& timer : m_PassTimers[slot])
+		{
+			if (m_Device->GetDevice()->pollTimerQuery(timer.Query))
+			{
+				// Seconds, as nvrhi returns them; a pass that did not run between the
+				// two calls measures 0 rather than failing.
+				times.emplace_back(timer.Name, m_Device->GetDevice()->getTimerQueryTime(timer.Query) * 1000.0f);
+			}
+			else
+			{
+				// Not resolved yet. The query stays where it is and the frame's times
+				// simply miss that pass, which is what a stall looks like anyway.
+				continue;
+			}
+			m_FreeTimerQueries.push_back(timer.Query);
+			m_Device->GetDevice()->resetTimerQuery(timer.Query);
+		}
+		m_PassTimers[slot].clear();
+	}
+
 	void SceneRenderer::Render(const RenderScene& scene)
 	{
 		if (m_Device == nullptr || m_Assets == nullptr)
@@ -3605,6 +3825,11 @@ namespace Basalt
 			WarnNoDeviceOnce();
 			return;
 		}
+
+		// Section 6.15: read the queries of the frame that used this slot two frames
+		// ago before this frame records into the same slot. Nothing is recorded before
+		// here, so the slot is free.
+		PollPassTimers();
 
 		EnsureFrameResources();
 		if (!m_Resources.IsValid())
@@ -3629,6 +3854,14 @@ namespace Basalt
 		// happens after it: a frame that overflows reports it two frames later
 		// and never in the frame that caused it.
 		Prepare(scene);
+		// Section 6.15's two-frame-old times. Prepare clears the statistics, so this
+		// lands after it, and GpuFrameMs is the sum of the same entries.
+		m_Stats.PassGpuMs = m_PassGpuMs[m_Device->GetFrameInFlightIndex()];
+		for (const auto& [name, milliseconds] : m_Stats.PassGpuMs)
+		{
+			static_cast<void>(name);
+			m_Stats.GpuFrameMs += milliseconds;
+		}
 		BuildLightList(scene);
 		// Section 6.8.3's fit first: FillViewConstants decides which light's
 		// ShadowIndex means "the cascades", and that depends on the fit having
@@ -3757,6 +3990,14 @@ namespace Basalt
 		// Pass 7: the transparent items (section 6.6.7), blended over what pass 5
 		// drew and pass 6 painted behind.
 		const uint32_t transparentDraws = RenderForwardTransparent(commandList);
+
+		// Pass 8w: section 6.17's wireframe view, which is the only thing that draws
+		// here. The debug-geometry pass of 6.6.1's table arrives with the debug
+		// renderer of M9.6 and shares this place in the frame.
+		if (scene.DebugView == DebugViewMode::Wireframe && m_Device->GetGpuInfo().SupportsWireframe)
+		{
+			static_cast<void>(RenderWireframe(commandList));
+		}
 
 		// Pass 9: the bloom chain (section 6.10.2). It reads SceneColor, which the
 		// transparent pass has just finished writing.

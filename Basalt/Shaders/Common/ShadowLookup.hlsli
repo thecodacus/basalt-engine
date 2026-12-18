@@ -27,6 +27,40 @@ float ShadowTapCube(TextureCubeArray<float> map, float4 uvw, float reference)
 }
 
 // Section 6.8.5, the directional lookup. `worldPosition` is the shaded point,
+// The tint section 6.17's ShadowCascades view multiplies the frame by, per cascade.
+// A cascade beyond the three named ones takes the last of them.
+float3 CascadeTint(uint cascade)
+{
+	const float3 tints[4] = {
+		float3(1.00, 0.25, 0.25),
+		float3(0.25, 1.00, 0.25),
+		float3(0.25, 0.25, 1.00),
+		float3(1.00, 1.00, 0.25)
+	};
+	return tints[min(cascade, 3u)];
+}
+
+// The cascade a linear view-space depth falls in: 6.8.4 step 2's search on its own.
+// Entries of CascadeSplits beyond CascadeCount hold the shadow distance itself
+// (6.8.3 step 1), so the search stops at the last cascade that was rendered rather
+// than reading one that does not exist. Section 6.17's ShadowCascades view tints the
+// frame by the same index, so the two cannot disagree about which cascade a pixel is
+// in. A caller that has not already excluded the depths with no cascade at all
+// (beyond the shadow distance, or CascadeCount == 0) has to do so itself.
+uint CascadeIndexForDepth(float zLinear)
+{
+	uint cascade = Shadows.CascadeCount - 1u;
+	[unroll] for (uint index = 0u; index < Shadows.CascadeCount; ++index)
+	{
+		if (zLinear < Shadows.CascadeSplits[index])
+		{
+			cascade = index;
+			break;
+		}
+	}
+	return cascade;
+}
+
 // `normalGeometry` the interpolated vertex normal before normal mapping, and
 // `pixel` the fragment coordinate in framebuffer pixels -- the noise of 6.8.4's
 // per-pixel rotation is a function of it and of nothing else.
@@ -47,19 +81,9 @@ float DirectionalShadow(float3 worldPosition, float3 normalGeometry, float2 pixe
 		return 1.0;
 	}
 
-	// Step 2. The first cascade that reaches past this depth. Entries beyond
-	// CascadeCount hold the shadow distance itself (6.8.3 step 1), so the search
-	// stops at the last cascade that was rendered rather than reading one that
-	// does not exist.
-	uint cascade = Shadows.CascadeCount - 1u;
-	[unroll] for (uint index = 0u; index < Shadows.CascadeCount; ++index)
-	{
-		if (zLinear < Shadows.CascadeSplits[index])
-		{
-			cascade = index;
-			break;
-		}
-	}
+	// Step 2. Step 3 may move the receiver into the next cascade, so the index is
+	// not final here.
+	uint cascade = CascadeIndexForDepth(zLinear);
 
 	// Step 3. The last tenth of a cascade dithers into the next one. The two maps
 	// have a different texel world size, so a hard switch is a seam in the detail

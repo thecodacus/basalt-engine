@@ -156,6 +156,12 @@ TEST_SUITE("Renderer")
 		// lighting, transparency and the output passes -- and this case grows with
 		// it. What it asserts today is that every pass that does run is clean,
 		// which is the whole of the gate for the passes that exist.
+		//
+		// M8.6 added it the debug views of 06 section 6.17, which are the part of the
+		// frame most likely to break a pipeline: the overdraw view draws the opaque
+		// pass with the depth test off and additive blending, and the wireframe view
+		// draws it again with a wireframe fill mode. Both are new states of an
+		// existing shader, which is exactly what a validation layer catches.
 		GpuTestContext context;
 		REQUIRE(context.GetDevice() != nullptr);
 
@@ -210,9 +216,13 @@ TEST_SUITE("Renderer")
 		specification.OutputHeight = 64;
 		SceneRenderer sceneRenderer(context.GetGraphicsDevice(), assets, specification);
 
-		const auto drawOneFrame = [&]()
+		const auto drawOneFrame = [&](DebugViewMode view)
 		{
 			RenderScene renderScene;
+			renderScene.DebugView = view;
+			// The ambient-occlusion view reads what pass 4 wrote, and the shadow-cascade
+			// view reads the cascade index, so both are only exercised with the pass on.
+			renderScene.PostProcess.AmbientOcclusion = true;
 			renderScene.Camera.View = glm::lookAtLH(glm::vec3(0.0f, 0.0f, 4.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 			renderScene.Camera.Projection = glm::perspectiveLH_ZO(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
 			renderScene.Camera.Position = { 0.0f, 0.0f, 4.0f };
@@ -233,16 +243,22 @@ TEST_SUITE("Renderer")
 			context.GetGraphicsDevice().Present();
 		};
 
-		// 13-Testing.md section 13.6.2: five frames. The first one warms every
-		// lazy path (pipeline creation, the prepass framebuffer, the binding
-		// sets) and the rest exercise the steady state, which is where a stale
-		// resource state or a reused descriptor would show up.
+		// 13-Testing.md section 13.6.2: five frames per debug view, the first of
+		// which warms every lazy path (pipeline creation, the prepass framebuffer,
+		// the binding sets) and the rest exercise the steady state, which is where a
+		// stale resource state or a reused descriptor would show up. Every view runs,
+		// because a view that never drew would pass this gate by never happening.
+		const DebugViewMode views[] = { DebugViewMode::Lit, DebugViewMode::Normals, DebugViewMode::AmbientOcclusion,
+			DebugViewMode::ShadowCascades, DebugViewMode::Overdraw, DebugViewMode::Wireframe };
 		const std::vector<std::string> messages = CaptureLog(LogLevel::Warn,
 			[&]()
 			{
-				for (int frame = 0; frame < 5; ++frame)
+				for (const DebugViewMode view : views)
 				{
-					drawOneFrame();
+					for (int frame = 0; frame < 5; ++frame)
+					{
+						drawOneFrame(view);
+					}
 				}
 			});
 		context.GetGraphicsDevice().WaitIdle();
