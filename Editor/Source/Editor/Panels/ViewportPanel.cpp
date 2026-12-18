@@ -288,24 +288,24 @@ namespace Basalt::Editor
 		const PlayState state = context.GetPlayState();
 		const bool playing = state == PlayState::Playing;
 
-		if (ImGui::Button(state == PlayState::Edit ? "Play" : "Stop") && m_Layer != nullptr)
+		if (ImGui::Button(state == PlayState::Edit ? "Play" : "Stop") && Layer != nullptr)
 		{
-			const Result<void> done = state == PlayState::Edit ? m_Layer->StartPlay() : m_Layer->StopPlay();
+			const Result<void> done = state == PlayState::Edit ? Layer->StartPlay() : Layer->StopPlay();
 			ReportPlayFailure(state == PlayState::Edit ? "StartPlay" : "StopPlay", done);
 		}
 		ImGui::SameLine();
 
 		ImGui::BeginDisabled(!context.IsPlaying());
-		if (ImGui::Button(playing ? "Pause" : "Resume") && m_Layer != nullptr)
+		if (ImGui::Button(playing ? "Pause" : "Resume") && Layer != nullptr)
 		{
-			const Result<void> done = playing ? m_Layer->PausePlay() : m_Layer->ResumePlay();
+			const Result<void> done = playing ? Layer->PausePlay() : Layer->ResumePlay();
 			ReportPlayFailure(playing ? "PausePlay" : "ResumePlay", done);
 		}
 		ImGui::EndDisabled();
 		ImGui::SameLine();
 
 		ImGui::BeginDisabled(state != PlayState::Paused);
-		if (ImGui::Button("Step") && m_Layer != nullptr) ReportPlayFailure("StepPlay", m_Layer->StepPlay(1));
+		if (ImGui::Button("Step") && Layer != nullptr) ReportPlayFailure("StepPlay", Layer->StepPlay(1));
 		ImGui::EndDisabled();
 		ImGui::SameLine();
 	}

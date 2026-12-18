@@ -6,6 +6,7 @@
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Renderer/SceneRenderer.h"
 #include "Common/EngineTestArgs.h"
+#include "Common/ImageCompare.h"
 #include "Common/TestUtils.h"
 
 #include <doctest.h>
@@ -316,6 +317,29 @@ namespace Basalt::Testing
 			return {};
 		}
 		return ReadbackTexture(texture, width, height, priorState);
+	}
+
+	Image GpuTestContext::CaptureSettledFrames(const std::function<void()>& renderFrame,
+		const std::function<nvrhi::ITexture*()>& textureOfFrame, uint32_t width, uint32_t height, int maxAttempts,
+		nvrhi::ResourceStates priorState)
+	{
+		REQUIRE_MESSAGE(maxAttempts >= 2, "CaptureSettledFrames needs at least two attempts");
+		REQUIRE_MESSAGE(renderFrame != nullptr, "CaptureSettledFrames needs a frame routine");
+		REQUIRE_MESSAGE(textureOfFrame != nullptr, "CaptureSettledFrames needs a texture");
+
+		// One frame is enough to fill a target that did not exist yet; the loop below is
+		// what waits for the readback to catch up.
+		Image previous = CaptureFrames(1, renderFrame, textureOfFrame, width, height, priorState);
+
+		for (int attempt = 1; attempt < maxAttempts; ++attempt)
+		{
+			const Image current = CaptureFrames(1, renderFrame, textureOfFrame, width, height, priorState);
+			if (CountChangedPixels(previous, current) == 0u) return current;
+			previous = current;
+		}
+
+		FAIL("two captures of one state never agreed: the frame does not settle");
+		return {};
 	}
 
 	Image GpuTestContext::ReadbackTexture(nvrhi::ITexture* texture, uint32_t width, uint32_t height, nvrhi::ResourceStates priorState)

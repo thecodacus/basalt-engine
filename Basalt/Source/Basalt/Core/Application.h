@@ -70,6 +70,11 @@ namespace Basalt
 		// The loop exits after the current frame. Thread-safe.
 		void Close();
 
+		// True once Close() was called. The editor's quit path checks this so a
+		// refused quit can tell the caller the application is still running.
+		// Thread-safe.
+		[[nodiscard]] bool IsCloseRequested() const { return m_ShouldClose.load(); }
+
 		// The value main returns. Thread-safe.
 		void SetExitCode(int32_t exitCode);
 		int32_t GetExitCode() const;

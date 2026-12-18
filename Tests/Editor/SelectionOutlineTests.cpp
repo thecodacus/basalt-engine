@@ -180,10 +180,12 @@ TEST_CASE("Editor: selection outline")
 		outline.Update(*scene, renderScene, selection);
 		renderer.Render(renderScene);
 	};
+	// Each state is captured until two captures of it agree exactly: a frame read back
+	// soon after a renderer is built can come back unread, and two frames captured apart
+	// then differ over the whole frame, which has nothing to do with the outline.
 	const auto capture = [&](const Selection& selection)
 	{
-		return gpu.CaptureFrames(
-			2, [&] { renderFrame(selection); }, [&] { return renderer.GetOutput(); }, FrameWidth, FrameHeight,
+		return gpu.CaptureSettledFrames([&] { renderFrame(selection); }, [&] { return renderer.GetOutput(); }, FrameWidth, FrameHeight, 6,
 			nvrhi::ResourceStates::RenderTarget);
 	};
 

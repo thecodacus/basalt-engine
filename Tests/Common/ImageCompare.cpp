@@ -131,4 +131,22 @@ namespace Basalt::Testing
 		result.DiffImage = std::move(diffImage);
 		return result;
 	}
+
+	size_t CountChangedPixels(const Image& first, const Image& second)
+	{
+		// Images of different sizes are not comparable, and every pixel of one
+		// would differ from a pixel of the other only by index: report that they
+		// are as different as an image can be.
+		if (first.Width != second.Width || first.Height != second.Height) return static_cast<size_t>(-1);
+
+		size_t count = 0;
+		const size_t pixels = static_cast<size_t>(first.Width) * first.Height;
+		for (size_t pixel = 0; pixel < pixels; ++pixel)
+		{
+			const uint8_t* a = &first.Pixels[pixel * 4];
+			const uint8_t* b = &second.Pixels[pixel * 4];
+			count += (a[0] != b[0] || a[1] != b[1] || a[2] != b[2]) ? 1u : 0u;
+		}
+		return count;
+	}
 }

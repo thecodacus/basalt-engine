@@ -13,6 +13,7 @@
 #include "Basalt/Core/Version.h"
 #include "Basalt/Platform/CrashHandler.h"
 #include "Basalt/Platform/PlatformUtils.h"
+#include "Basalt/Reflection/ComponentRegistry.h"
 
 #include <thread>
 
@@ -59,7 +60,14 @@ namespace Basalt
 		BS_CORE_INFO("Basalt {} ({}, {}, commit {}); command line: '{}'; CPU threads: {}", EngineVersionString, EngineBuildConfig,
 			PlatformUtils::GetPlatformName(), EngineGitCommit, commandLineText, std::thread::hardware_concurrency());
 
-		// NOTE (M1.14): steps 6 and 7 (ComponentRegistry, ScriptEngine) and
+		// 01 section 1.6.1 step 6: the component registry. Everything that names a
+		// component -- a scene file, the inspector, an RPC that adds one, the Lua API --
+		// looks its descriptor up here, so a process that never initializes it cannot
+		// read a scene at all. Initialize is idempotent, and the JSON migrations
+		// register themselves the first time their format is read (03 section 3.11.2).
+		ComponentRegistry::Initialize();
+
+		// NOTE (M1.14): step 7 (ScriptEngine),
 		// NOTE (M1.9): step 8 (ThreadPool) and NOTE (M1.10): step 9 (VFS
 		// mounts) arrive with their milestones.
 

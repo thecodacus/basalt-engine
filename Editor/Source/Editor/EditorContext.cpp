@@ -47,6 +47,7 @@ namespace Basalt::Editor
 		m_Undo.Clear();
 		m_Selection.Clear();
 		m_EditScene.reset();
+		SetEditSceneIdentity(AssetHandle(0), {});
 		m_Project.reset();
 	}
 
@@ -100,6 +101,12 @@ namespace Basalt::Editor
 			return m_RuntimeScene.get();
 		}
 		return m_EditScene.get();
+	}
+
+	void EditorContext::SetEditSceneIdentity(AssetHandle handle, std::filesystem::path path)
+	{
+		m_EditSceneHandle = handle;
+		m_EditScenePath = std::move(path);
 	}
 
 	void EditorContext::StartFileWatcher(const IClock* clock)

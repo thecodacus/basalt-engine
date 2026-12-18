@@ -37,6 +37,7 @@ using Basalt::Result;
 using Basalt::Scene;
 using Basalt::TransformComponent;
 using Basalt::Editor::ViewportGridPass;
+using Basalt::Testing::CountChangedPixels;
 using Basalt::Testing::GpuTestContext;
 using Basalt::Testing::Image;
 
@@ -58,18 +59,6 @@ namespace
 	{
 		const std::filesystem::path executableDirectory = std::filesystem::path(BS_TEST_EXECUTABLE).parent_path();
 		return fileSystem.MountDirectory("engine", executableDirectory, false).IsOk();
-	}
-
-	size_t CountChanged(const Image& first, const Image& second)
-	{
-		size_t count = 0;
-		for (size_t pixel = 0; pixel < first.Width * first.Height; ++pixel)
-		{
-			const uint8_t* a = &first.Pixels[pixel * 4];
-			const uint8_t* b = &second.Pixels[pixel * 4];
-			count += (a[0] != b[0] || a[1] != b[1] || a[2] != b[2]) ? 1u : 0u;
-		}
-		return count;
 	}
 
 	// Whether a pixel is dominated by one channel, which is how the two axis colours of
@@ -160,10 +149,14 @@ TEST_CASE("Editor: viewport grid")
 		renderScene.PostProcess.Exposure = Basalt::ExposureMode::Manual;
 		renderer.Render(renderScene);
 	};
+	// Each state is captured until two captures of it agree exactly: a frame read back
+	// soon after a renderer is built can come back unread, and two frames captured apart
+	// then differ over the whole frame, which is the difference this test reads the grid
+	// from.
 	const auto capture = [&]()
 	{
-		return gpu.CaptureFrames(
-			2, renderFrame, [&] { return renderer.GetOutput(); }, FrameWidth, FrameHeight, nvrhi::ResourceStates::RenderTarget);
+		return gpu.CaptureSettledFrames(
+			renderFrame, [&] { return renderer.GetOutput(); }, FrameWidth, FrameHeight, 6, nvrhi::ResourceStates::RenderTarget);
 	};
 
 	grid.SetVisible(false);
@@ -173,7 +166,7 @@ TEST_CASE("Editor: viewport grid")
 
 	grid.SetVisible(true);
 	const Image withGrid = capture();
-	const size_t changed = CountChanged(withoutGrid, withGrid);
+	const size_t changed = CountChangedPixels(withoutGrid, withGrid);
 	SUBCASE("the two axes are coloured")
 	{
 		// Section 6.12.4 step 5. The camera sits on the z axis, so the z axis runs up
@@ -236,7 +229,7 @@ TEST_CASE("Editor: viewport grid")
 
 		// And the rest of the frame is still drawn, so the check above is not passing
 		// because the cube's arrival stopped the grid entirely.
-		CHECK_MESSAGE(CountChanged(beforeCube, afterCube) > 0u, "the cube hid the whole grid");
+		CHECK_MESSAGE(CountChangedPixels(beforeCube, afterCube) > 0u, "the cube hid the whole grid");
 	}
 
 	assets->Shutdown();

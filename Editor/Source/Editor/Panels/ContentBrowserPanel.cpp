@@ -6,6 +6,7 @@
 #include "../AssetPipeline/EditorAssetManager.h"
 #include "../AssetPipeline/ThumbnailCache.h"
 #include "../EditorContext.h"
+#include "../EditorLayer.h"
 #include "../ImGui/ImGuiLayer.h"
 #include "../ImGui/ImGuiRendererNvrhi.h"
 #include "Basalt/Asset/AssetTypes.h"
@@ -490,7 +491,7 @@ namespace Basalt::Editor
 			}
 			else if (item.Type == AssetType::Scene)
 			{
-				OpenScene(context, item.Path);
+				OpenScene(item);
 			}
 			else if (item.Type == AssetType::Script)
 			{
@@ -554,7 +555,7 @@ namespace Basalt::Editor
 			}
 		}
 
-		DrawItemMenu(context, item);
+		DrawItemMenu(item);
 
 		// A drag source, and a drop target when this is a folder.
 		if (hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 4.0f))
@@ -590,7 +591,7 @@ namespace Basalt::Editor
 		ImGui::EndPopup();
 	}
 
-	void ContentBrowserPanel::DrawItemMenu(EditorContext& context, const Item& item)
+	void ContentBrowserPanel::DrawItemMenu(const Item& item)
 	{
 		ImGui::PushID("itemMenu");
 		if (!ImGui::BeginPopupContextItem("##item"))
@@ -605,7 +606,7 @@ namespace Basalt::Editor
 		}
 		else if (item.Type == AssetType::Scene && ImGui::MenuItem("Open Scene"))
 		{
-			OpenScene(context, item.Path);
+			OpenScene(item);
 		}
 		if (ImGui::MenuItem("Rename", "F2")) BeginRename(item.Path);
 		if (ImGui::MenuItem("Delete", "Del")) m_DeleteTarget = item.Path;
@@ -826,24 +827,30 @@ namespace Basalt::Editor
 		return true;
 	}
 
-	void ContentBrowserPanel::OpenScene(EditorContext& context, const std::filesystem::path& path)
+	void ContentBrowserPanel::OpenScene(const Item& item)
 	{
-		const Result<Json::Document> document = Json::ParseFile(path);
-		if (document.IsError())
+		// Section 10.1.2 puts OpenScene on the layer, and it is the one implementation:
+		// it sets the edit scene, its handle and its path, and clears the selection and
+		// the undo stack. Reading the file here instead would leave the identity of the
+		// scene that is open pointing at the previous one.
+		if (Layer == nullptr)
 		{
-			BS_CORE_ERROR_TAG("Editor", "Could not open '{}': {}", FileSystem::ToUtf8(path), document.GetError().Message);
+			m_LastError = "the editor is not running";
 			return;
 		}
 
-		Ref<Scene> scene = CreateRef<Scene>(FileSystem::ToUtf8(path.stem()));
-		const Result<void> loaded = SceneSerializer::Deserialize(document.GetValue(), *scene);
-		if (loaded.IsError())
+		if (!item.Handle.IsValid())
 		{
-			BS_CORE_ERROR_TAG("Editor", "'{}' is not a scene: {}", FileSystem::ToUtf8(path), loaded.GetError().Message);
+			m_LastError = FileSystem::ToUtf8(item.Path) + " is not in the project yet";
 			return;
 		}
 
-		context.SetEditScene(scene);
-		BS_CORE_INFO_TAG("Editor", "Opened '{}' with {} entities", FileSystem::ToUtf8(path), scene->GetRootEntities().size());
+		// No Force: a scene with unsaved changes is the user's to lose (section 10.6.3).
+		// The modal that asks arrives with the panels; until then the refusal is the
+		// panel's error line.
+		const Result<void> opened = Layer->OpenScene(item.Handle);
+		m_LastError = opened.IsOk() ? std::string{} : opened.GetError().Message;
+		if (!opened.IsOk())
+			BS_CORE_ERROR_TAG("Editor", "Could not open '{}': {}", FileSystem::ToUtf8(item.Path), opened.GetError().Message);
 	}
 } // namespace Basalt::Editor

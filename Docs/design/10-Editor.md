@@ -162,6 +162,12 @@ The RPC command named in the last column calls the operation directly, so its pa
 - `Validate` runs once per frame, before panels draw.
 - Selection changes are not undoable.
 
+**Implementation notes (M9.8):**
+- `OpenProject` opens the project's `StartupScene` through `OpenScene`; when that handle is 0 or its file cannot be read it logs a warning and leaves an empty `Untitled` scene open, so §10.1.2's "non-null whenever a project is open" holds and a play session always has something to copy. `EditSceneHandle` and `EditScenePath` are set by `OpenScene` and cleared with the project.
+- `OpenScene` reads the scene file itself rather than going through the asset manager's loaded assets: a scene is a document, not an asset the runtime loads, and the editor needs the entities, not a handle.
+- `EditorPanel` carries a public `EditorLayer* Layer`, set when `EditorLayer` creates the panel, instead of one `SetLayer` per panel: §10.1.2 puts `OpenScene`, the play transport and the quit on the layer, and every panel that offers one of them needs the pointer. Everything else still reaches editor state through `EditorContext`.
+- The content browser's "open scene" is that one `OpenScene`: a scene file the registry does not know, or one that is refused because the open scene has unsaved changes, lands in the panel's error line instead of replacing the scene behind the editor's back.
+
 ### 10.1.3 Threading rules
 
 | Object | Owner thread | Other threads |
@@ -1139,10 +1145,10 @@ While not in `Edit`, these are refused with `InvalidState` ("stop play mode firs
 **`StepPlay(n)`:** if `Playing`, `PausePlay()` first. Then `PendingStepFrames += n`. Each following editor frame runs exactly one `OnUpdateRuntime(FixedDeltaTime)` while the counter is above 0. Stepping always uses `FixedDeltaTime`, deterministic or not, and audio stays paused.
 
 **Implementation notes (M9.7):**
-- The play scene is `Scene::Copy` of the edit scene, so what the game does cannot reach the scene the user is editing; §10.1.2's `EditScene` is non-null whenever a project is open, so a project with no startup scene yet opens an empty one and the copy always has something to copy. The startup scene replaces it when §10.2's scene files arrive.
+- The play scene is `Scene::Copy` of the edit scene, so what the game does cannot reach the scene the user is editing; §10.1.2's `EditScene` is non-null whenever a project is open, so a project whose startup scene cannot be read opens an empty one and the copy always has something to copy.
 - The frame's scene update is `EditorLayer::UpdateScene` (§10.1.1 step 5): `Edit` updates the edit scene with `OnUpdateEditor`, `Playing` updates the runtime scene with `OnUpdateRuntime`, and `Paused` runs one `OnUpdateRuntime(FixedDeltaTime)` per queued step. Steps run at 1/60 s, which is `TimeState::FixedDeltaTime`'s default, until `Settings.Physics.FixedRate` has a project to read it from.
 - `CloseProject` is refused while playing (§10.5.1's list), because the runtime scene was built from the project's assets.
-- The transport buttons of §10.3.1 are drawn by the viewport panel, which is the one panel that takes a pointer to `EditorLayer`: §10.1.2 puts the operations there and every other panel reaches editor state through the context.
+- The transport buttons of §10.3.1 are drawn by the viewport panel, which reaches `EditorLayer` through `EditorPanel::Layer`: §10.1.2 puts the operations there and every other panel reads editor state from the context.
 
 **Lua `Application.Quit()`** in the editor sets a flag. `StopPlay()` then runs at the end of that frame, after rendering.
 
@@ -1194,6 +1200,10 @@ While not in `Edit`, these are refused with `InvalidState` ("stop play mode firs
 - **Cancel:** abort the action.
 
 **RPC-initiated or headless:** no prompt. The command fails with `InvalidState` ("unsaved changes in `<path>`; call scene.save or pass Force: true") unless its `Force` param is true, in which case the changes are discarded.
+
+**Implementation notes (M9.8):**
+- `EditorLayer::RequestQuit(force)` returns `Result<void>` and holds the refusal: `!force && Undo.IsDirty()` is `InvalidState`, and only an accepted quit calls `Application::Close()`. The windowed modal arrives with §10.3's panel work and will call the same function with `Force` once the user answers it, so nothing else needs to know the rule.
+- `OpenScene` refuses a dirty scene the same way (§10.6.3 lists it among the actions that discard the open scene), and `OpenProject` passes `Force` for its startup scene because a project that was just opened has nothing to lose.
 
 ### 10.6.4 Long operations
 

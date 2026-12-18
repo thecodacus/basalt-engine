@@ -11,11 +11,18 @@
 namespace Basalt::Editor
 {
 	class EditorContext;
+	class EditorLayer;
 
 	class EditorPanel
 	{
 	public:
 		virtual ~EditorPanel() = default;
+
+		// The layer that owns this panel, and the operations of 10-Editor.md section
+		// 10.1.2 a panel cannot reach through the context -- opening a scene, the play
+		// transport. EditorLayer sets it when it creates the panel and it is never null
+		// while the panel draws; the panel does not own it.
+		EditorLayer* Layer = nullptr;
 
 		// Unique; also the ImGui window name and the View menu label.
 		[[nodiscard]] virtual const char* GetName() const = 0;

@@ -12,7 +12,9 @@
 #include "Basalt/Core/Application.h"
 #include "Basalt/Core/CommandLine.h"
 #include "Basalt/Core/EntryPoint.h"
+#include "Basalt/Core/Log.h"
 #include "Basalt/Core/Version.h"
+#include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Editor/EditorApplication.h"
 #include "Editor/EditorLayer.h"
@@ -38,6 +40,8 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 	Basalt::CommandLineParser parser("BasaltEditor", "the Basalt editor");
 	parser.AddOption(MakeOption("size", Basalt::OptionKind::Size, "<WxH>", "window size"));
 	parser.AddOption(MakeOption("project", Basalt::OptionKind::ExistingFile, "<file>", "project file to open"));
+	parser.AddOption(MakeOption("new-project", Basalt::OptionKind::NewPath, "<dir>", "create a project skeleton here and open it"));
+	parser.AddOption(MakeOption("name", Basalt::OptionKind::String, "<Name>", "project name for --new-project"));
 	parser.AddOption(MakeOption("headless", Basalt::OptionKind::Flag, "", "no window"));
 	parser.AddOption(MakeOption("null-gpu", Basalt::OptionKind::Flag, "", "run without a Vulkan device"));
 	parser.AddOption(MakeOption("vk-validation", Basalt::OptionKind::Flag, "", "enable the Vulkan validation layers"));
@@ -90,20 +94,58 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 		specification.Window.Height = specification.Headless ? 720 : 900;
 	}
 
+	// Section 10.1.4 and 01 section 1.9.1's cross-option rules: the two are mutually
+	// exclusive, and --name belongs to --new-project alone.
+	const bool hasProject = specification.CommandLine.Has("project");
+	const bool hasNewProject = specification.CommandLine.Has("new-project");
+	const bool hasName = specification.CommandLine.Has("name");
+	if (hasProject && hasNewProject)
+	{
+		std::fputs("error: --project and --new-project are mutually exclusive\n", stderr);
+		outExitCode = 2;
+		return nullptr;
+	}
+	if (hasName && !hasNewProject)
+	{
+		std::fputs("error: --name requires --new-project\n", stderr);
+		outExitCode = 2;
+		return nullptr;
+	}
+	if (hasNewProject && !hasName)
+	{
+		std::fputs("error: --new-project requires --name\n", stderr);
+		outExitCode = 2;
+		return nullptr;
+	}
+
 	Basalt::Scope<Basalt::Editor::EditorApplication> application = CreateScope<Basalt::Editor::EditorApplication>(specification);
 
-	// NOTE (M9.8): the project launcher, which windowed mode falls back to when
-	// this fails (01 section 1.6.1 step 16).
-	if (specification.CommandLine.Has("project"))
+	// Section 10.1.1 step 5: open the project the command line asks for, or create it.
+	// NOTE (M9.8): the project launcher, which windowed mode falls back to when this
+	// fails (01 section 1.6.1 step 16).
+	Basalt::Result<void> opened;
+	std::string openedDescription;
+	const bool creating = hasNewProject;
+	if (creating)
 	{
-		const std::string path = specification.CommandLine.GetString("project");
-		if (!application->GetEditorLayer().OpenProject(path).IsOk())
-		{
-			// A project that cannot be opened is fatal, exit 3 (01 section 1.9.3).
-			std::fprintf(stderr, "error: the project could not be opened: %s\n", path.c_str());
-			outExitCode = 3;
-			return nullptr;
-		}
+		openedDescription = FileSystem::ToUtf8(specification.CommandLine.GetPath("new-project"));
+		opened = application->GetEditorLayer().NewProject(openedDescription, specification.CommandLine.GetString("name"));
+	}
+	else if (hasProject)
+	{
+		openedDescription = specification.CommandLine.GetString("project");
+		opened = application->GetEditorLayer().OpenProject(openedDescription);
+	}
+	if (!opened.IsOk())
+	{
+		// 01 section 1.6.1 step 16: a project that cannot be created or opened is
+		// fatal, exit 3. The reason goes to stderr as well as to the log, because a
+		// caller that reads neither sees nothing at all.
+		const char* verb = creating ? "created" : "opened";
+		BS_CORE_CRITICAL("The project '{}' could not be {}: {}", openedDescription, verb, opened.GetError().Message);
+		std::fprintf(stderr, "error: the project could not be %s: %s\n", verb, opened.GetError().Message.c_str());
+		outExitCode = 3;
+		return nullptr;
 	}
 
 	return application;

@@ -87,6 +87,16 @@ namespace Basalt::Editor
 		// it. Scene::Copy takes the reference, not the scene.
 		[[nodiscard]] Ref<Scene> GetEditSceneRef() const { return m_EditScene; }
 
+		// Section 10.1.2's `EditSceneHandle` and `EditScenePath`: the asset the edit
+		// scene is, and its assets-relative path. Handle 0 and an empty path mean a
+		// scene that has never been saved. EditorLayer's scene operations are the only
+		// writers.
+		void SetEditSceneIdentity(AssetHandle handle, std::filesystem::path path);
+
+		[[nodiscard]] AssetHandle GetEditSceneHandle() const { return m_EditSceneHandle; }
+		// Assets-relative; empty when the scene has never been saved.
+		[[nodiscard]] const std::filesystem::path& GetEditScenePath() const { return m_EditScenePath; }
+
 		// Section 10.1.2's `Camera`: the editor camera of section 10.3.13, which the
 		// viewport renders with in Edit. Its pose is saved per scene with the editor
 		// state (section 10.7.2), which arrives with the projects.
@@ -168,6 +178,9 @@ namespace Basalt::Editor
 		Scope<EditorAssetManager> m_Assets;
 		std::unique_ptr<ThumbnailCache> m_Thumbnails;
 		Ref<Scene> m_EditScene;
+		// Section 10.1.2: which file the edit scene is.
+		AssetHandle m_EditSceneHandle = AssetHandle(0);
+		std::filesystem::path m_EditScenePath;
 		// Section 10.5.2 step 4: the copy of the edit scene that plays, and the state
 		// and step counter of section 10.5.1.
 		Ref<Scene> m_RuntimeScene;

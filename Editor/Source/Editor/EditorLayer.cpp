@@ -6,9 +6,12 @@
 #include "Basalt/Core/KeyCodes.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/ThreadPool.h"
+#include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Platform/FileWatcher.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Scene/Scene.h"
+#include "Basalt/Scene/SceneSerializer.h"
+#include "Basalt/Serialization/JsonUtils.h"
 #include "EditorContext.h"
 #include "ImGui/ImGuiLayer.h"
 #include "Panels/ContentBrowserPanel.h"
@@ -55,12 +58,12 @@ namespace Basalt::Editor
 		BS_RETURN_IF_ERROR(assets->Initialize(*opened.GetValue(), m_Pool, m_Device));
 		m_Context->SetActiveProject(std::move(opened).GetValue(), std::move(assets));
 
-		// Section 10.1.2: `EditScene` is non-null whenever a project is open, so a
-		// project with no startup scene opens with an empty one and the panels have a
-		// scene to draw and the play session a scene to copy.
-		// NOTE (M9.8): open and import the project's startup scene, which replaces
-		// this empty one, along with EditSceneHandle and EditScenePath.
+		// Section 10.1.2: `EditScene` is non-null whenever a project is open. It starts
+		// as the project's `StartupScene` (section 10.2.2), or as an empty scene when
+		// that handle is 0 or the file is gone -- a panel then has a scene to draw and a
+		// play session something to copy.
 		m_Context->SetEditScene(CreateRef<Scene>("Untitled"));
+		OpenStartupScene();
 
 		// A first scan imports whatever is already on disk.
 		m_Context->GetAssetManager()->Refresh();
@@ -99,11 +102,93 @@ namespace Basalt::Editor
 		return {};
 	}
 
-	void EditorLayer::RequestQuit(bool /*force*/)
+	void EditorLayer::OpenStartupScene()
 	{
+		const Project* project = m_Context->GetActiveProject();
+		if (project == nullptr) return;
+
+		const AssetHandle startup = project->GetFile().StartupScene;
+		if (!startup.IsValid()) return;
+
+		// A startup scene that cannot be opened leaves the empty scene open: a project
+		// with a bad reference is still a project the editor can open and fix.
+		const Result<void> opened = OpenScene(startup, true);
+		if (!opened.IsOk())
+		{
+			BS_CORE_WARN_TAG("Editor", "Startup scene {} could not be opened: {}", startup.ToString(), opened.GetError().Message);
+		}
+	}
+
+	Result<void> EditorLayer::OpenScene(AssetHandle handle, bool force)
+	{
+		EditorContext& context = *m_Context;
+		// Section 10.5.1 refuses this while playing: the runtime scene is a copy of the
+		// edit scene, and swapping the edit scene under it would leave the session
+		// looking at a scene nothing edits any more.
+		if (context.IsPlaying()) return MakeError(ErrorCode::InvalidState, "stop play mode first");
+
+		// Section 10.6.3: opening a scene is one of the actions that discard the open
+		// one, so a dirty scene refuses unless the caller forced it. The windowed modal
+		// asks; RPC and the startup scene pass Force.
+		if (!force && context.GetUndoStack().IsDirty())
+		{
+			return MakeError(ErrorCode::InvalidState, "unsaved changes; call scene.save or pass Force: true");
+		}
+
+		EditorAssetManager* assets = context.GetAssetManager();
+		if (assets == nullptr) return MakeError(ErrorCode::InvalidState, "no project open");
+
+		const AssetMetadata* metadata = assets->GetMetadata(handle);
+		if (metadata == nullptr)
+		{
+			return MakeError(ErrorCode::NotFound, "asset {} is not in this project", handle.ToString());
+		}
+		if (metadata->Type != AssetType::Scene)
+		{
+			return MakeError(ErrorCode::ValidationFailed, "'{}' is not a scene", metadata->Path);
+		}
+
+		const std::filesystem::path source = assets->GetAssetsDirectory() / FileSystem::FromUtf8(metadata->Path);
+		const Result<Json::Document> document = Json::ParseFile(source);
+		if (document.IsError())
+		{
+			return MakeError(ErrorCode::ParseError, "could not read '{}': {}", FileSystem::ToUtf8(source), document.GetError().Message);
+		}
+
+		Ref<Scene> scene = CreateRef<Scene>(FileSystem::ToUtf8(std::filesystem::path(metadata->Path).stem()));
+		const Result<void> loaded = SceneSerializer::Deserialize(document.GetValue(), *scene);
+		if (loaded.IsError())
+		{
+			return MakeError(ErrorCode::ValidationFailed, "'{}' is not a scene: {}", FileSystem::ToUtf8(source), loaded.GetError().Message);
+		}
+
+		// Counted here because the move below leaves the Ref empty.
+		const size_t entityCount = scene->GetRootEntities().size();
+
+		// Section 10.1.2: opening a scene clears the selection and the undo stack, which
+		// SetEditScene does -- the selection names entities of the scene that was open and
+		// the stack would undo into it.
+		context.SetEditScene(std::move(scene));
+		context.SetEditSceneIdentity(handle, FileSystem::FromUtf8(metadata->Path));
+
+		BS_CORE_INFO_TAG("Editor", "Opened '{}' with {} entities", metadata->Path, entityCount);
+		return {};
+	}
+
+	Result<void> EditorLayer::RequestQuit(bool force)
+	{
+		// Section 10.6.3: unsaved changes are the user's to lose, so a quit that would
+		// lose them is refused unless the caller forced it. RPC and command-line callers
+		// pass Force; a windowed quit asks through a modal (section 10.3, M9.8).
+		if (m_Context != nullptr && !force && m_Context->GetUndoStack().IsDirty())
+		{
+			return MakeError(ErrorCode::InvalidState, "unsaved changes; call scene.save or pass Force: true");
+		}
+
 		// Section 10.1.1 step 8: the exit happens at the end of the frame, and
 		// the shutdown order runs from this layer's destruction.
 		Application::Get().Close();
+		return {};
 	}
 
 	EditorContext& EditorLayer::GetContext()
@@ -135,11 +220,13 @@ namespace Basalt::Editor
 		m_Panels.push_back(std::make_unique<HierarchyPanel>());
 		m_Panels.push_back(std::make_unique<InspectorPanel>());
 		m_Panels.push_back(std::make_unique<ContentBrowserPanel>());
-		// The viewport's transport calls the play operations, which section 10.1.2 puts
-		// on this layer, so it takes the pointer the rest of the panels do not need.
-		auto viewportPanel = std::make_unique<ViewportPanel>();
-		viewportPanel->SetLayer(this);
-		m_Panels.push_back(std::move(viewportPanel));
+		// Section 10.1.2 puts some operations on this layer rather than on the context
+		// -- the play transport, opening a scene -- and a panel that offers one needs
+		// the pointer (EditorPanel::Layer).
+		for (const std::unique_ptr<EditorPanel>& panel : m_Panels)
+		{
+			if (panel != nullptr) panel->Layer = this;
+		}
 
 		// Section 10.1.1 step 7: the views render inside the GPU frame the ImGui layer
 		// owns. The layer opens it, so a panel cannot: BeginFrame acquires a swapchain

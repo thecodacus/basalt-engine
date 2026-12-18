@@ -160,6 +160,7 @@ add_executable(BasaltEditorTests
 	Editor/Panels/InspectorPanelTests.cpp
 	Editor/Panels/SelectionTests.cpp
 	Editor/PlayModeTests.cpp
+	Editor/ProjectTests.cpp
 	Editor/Commands/UndoStackTests.cpp
 	Editor/Common/HeadlessEditorFixture.cpp
 	Common/TestEnvironment.cpp)

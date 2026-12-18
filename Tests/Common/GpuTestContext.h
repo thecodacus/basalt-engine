@@ -138,6 +138,18 @@ namespace Basalt::Testing
 		Image CaptureFrames(int frame, const std::function<void()>& renderFrame, const std::function<nvrhi::ITexture*()>& textureOfFrame,
 			uint32_t width, uint32_t height, nvrhi::ResourceStates priorState = nvrhi::ResourceStates::ShaderResource);
 
+		// CaptureFrames until two captures of the same state agree exactly, and
+		// returns that image. A frame read back soon after a renderer is built can come
+		// back unread -- black, or the white of memory nothing has written -- and two
+		// captures taken apart then differ over the whole frame, which has nothing to do
+		// with what the test measures (06-Renderer.md section 6.12.2 step 3's readback
+		// lags the frame that wrote it). A state that never settles fails the test rather
+		// than being compared around.
+		//
+		// `maxAttempts` bounds the whole loop, readback included.
+		Image CaptureSettledFrames(const std::function<void()>& renderFrame, const std::function<nvrhi::ITexture*()>& textureOfFrame,
+			uint32_t width, uint32_t height, int maxAttempts = 6, nvrhi::ResourceStates priorState = nvrhi::ResourceStates::ShaderResource);
+
 		// Compares `image` with Tests/Goldens/<goldenName>.png using the
 		// current golden mode (13 sections 13.2.2 and 13.5.3). On a mismatch
 		// it writes <build>/test-results/Goldens/<goldenName>.actual.png and

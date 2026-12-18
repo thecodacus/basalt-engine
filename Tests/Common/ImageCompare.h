@@ -88,4 +88,11 @@ namespace Basalt::Testing
 	// Compares `expected` with `actual` exactly as 13 section 13.5.3 steps
 	// 1 to 5 specify. Alpha is ignored throughout.
 	ImageCompareResult CompareImages(const Image& expected, const Image& actual, const ImageCompareSettings& settings);
+
+	// How many pixels differ in RGB, with no threshold: 0 means the two images
+	// are the same picture. The frame-comparison tests of 13 section 13.2.3 use
+	// it to decide whether two captures of one state agree, which is how they
+	// wait for a frame to settle (6 section 6.12.2 step 3's readback lags the
+	// frame that wrote it). Two images of different sizes differ everywhere.
+	size_t CountChangedPixels(const Image& first, const Image& second);
 }

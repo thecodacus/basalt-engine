@@ -138,7 +138,7 @@ namespace Basalt::Testing
 		// The editor.quit path with Force: true (10-Editor.md section 10.1.1).
 		// The shutdown order runs from the layer's OnDetach as the application
 		// is destroyed.
-		m_Application->GetEditorLayer().RequestQuit(true);
+		static_cast<void>(m_Application->GetEditorLayer().RequestQuit(true));
 		m_Application.reset();
 		m_ProjectDirectory.clear();
 	}

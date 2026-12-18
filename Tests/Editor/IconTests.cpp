@@ -40,6 +40,7 @@ using Basalt::Scene;
 using Basalt::TransformComponent;
 using Basalt::Editor::EntityPicker;
 using Basalt::Editor::IconPass;
+using Basalt::Testing::CountChangedPixels;
 using Basalt::Testing::GpuTestContext;
 using Basalt::Testing::Image;
 
@@ -63,18 +64,6 @@ namespace
 	{
 		const std::filesystem::path executableDirectory = std::filesystem::path(BS_TEST_EXECUTABLE).parent_path();
 		return fileSystem.MountDirectory("engine", executableDirectory, false).IsOk();
-	}
-
-	size_t CountChanged(const Image& first, const Image& second)
-	{
-		size_t count = 0;
-		for (size_t pixel = 0; pixel < first.Width * first.Height; ++pixel)
-		{
-			const uint8_t* a = &first.Pixels[pixel * 4];
-			const uint8_t* b = &second.Pixels[pixel * 4];
-			count += (a[0] != b[0] || a[1] != b[1] || a[2] != b[2]) ? 1u : 0u;
-		}
-		return count;
 	}
 
 	// Whether a pixel is dominated by its red channel, which is how a red icon is told
@@ -177,12 +166,6 @@ TEST_CASE("Editor: viewport icons")
 		iconVisible.Update(*scene, renderScene);
 		renderer.Render(renderScene);
 	};
-	const auto capture = [&]()
-	{
-		return gpu.CaptureFrames(
-			2, renderFrame, [&] { return renderer.GetOutput(); }, FrameWidth, FrameHeight, nvrhi::ResourceStates::RenderTarget);
-	};
-
 	// The icon of the light, appended to the frame's pick-id table: extraction gives an id
 	// only to what it draws, and a light draws nothing. Index 0 is the table's placeholder
 	// for "not pickable" (section 6.4.3), so the light lands at 1.
@@ -202,22 +185,8 @@ TEST_CASE("Editor: viewport icons")
 	{
 		iconId.SetVisible(showIcon);
 		iconVisible.SetVisible(showIcon);
-		Image previous = capture();
-		for (int attempt = 0; attempt < 6 && previous.Width != FrameWidth; ++attempt)
-		{
-			previous = capture();
-		}
-		for (int attempt = 0; attempt < 6; ++attempt)
-		{
-			const Image current = capture();
-			if (CountChanged(previous, current) == 0u)
-			{
-				return current;
-			}
-			previous = current;
-		}
-		FAIL("two captures of one state never agreed: the frame does not settle");
-		return Image{};
+		return gpu.CaptureSettledFrames(
+			renderFrame, [&] { return renderer.GetOutput(); }, FrameWidth, FrameHeight, 6, nvrhi::ResourceStates::RenderTarget);
 	};
 
 	const Image withoutIcon = captureSettled(false);
@@ -225,7 +194,7 @@ TEST_CASE("Editor: viewport icons")
 	REQUIRE_MESSAGE(withoutIcon.Height == FrameHeight, "the frame did not come back at its own height");
 
 	const Image withIcon = captureSettled(true);
-	const size_t changed = CountChanged(withoutIcon, withIcon);
+	const size_t changed = CountChangedPixels(withoutIcon, withIcon);
 	CHECK_MESSAGE(changed > 0u, "the icon was not drawn at all");
 	// A 32-pixel square in a 200x120 frame is 1024 pixels, and the icon is smaller than
 	// that once its transparent corners are cut: a quarter of the frame is the most it

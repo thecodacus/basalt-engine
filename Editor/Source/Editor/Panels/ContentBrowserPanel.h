@@ -85,7 +85,7 @@ namespace Basalt::Editor
 		void DrawGrid(EditorContext& context, const std::vector<Item>& items);
 		void DrawItem(EditorContext& context, const Item& item, float cellSize);
 		void DrawBackgroundMenu(EditorContext& context);
-		void DrawItemMenu(EditorContext& context, const Item& item);
+		void DrawItemMenu(const Item& item);
 		void DrawDeleteModal(EditorContext& context, EditorAssetManager& assets);
 
 		// The drop of a dragged item onto `destinationFolder` (section 10.3.5).
@@ -106,7 +106,11 @@ namespace Basalt::Editor
 		bool ImportDropped(EditorAssetManager& assets, const std::filesystem::path& source);
 
 		// Section 10.3.5: a double click on a scene opens it as the edit scene.
-		static void OpenScene(EditorContext& context, const std::filesystem::path& path);
+		// Opens the scene `item` names through EditorLayer::OpenScene (section 10.1.2),
+		// which is the one implementation. A scene the project does not know, or one
+		// that refuses because the open scene has unsaved changes, lands in the error
+		// line instead.
+		void OpenScene(const Item& item);
 
 		// The entries of a folder, folders first and then by name, case-insensitive.
 		[[nodiscard]] std::vector<Item> ListFolder(EditorAssetManager& assets, const std::filesystem::path& folder) const;

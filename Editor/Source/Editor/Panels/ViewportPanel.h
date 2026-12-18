@@ -44,7 +44,6 @@ namespace Basalt
 
 namespace Basalt::Editor
 {
-	class EditorLayer;
 	class IconPass;
 	class SelectionOutlinePass;
 } // namespace Basalt::Editor
@@ -57,12 +56,6 @@ namespace Basalt::Editor
 		[[nodiscard]] const char* GetName() const override { return "Viewport"; }
 
 		void OnImGuiRender(EditorContext& context) override;
-
-		// The layer this panel's transport buttons call. Section 10.1.2 puts the play
-		// operations on EditorLayer and every other panel reaches editor state through
-		// the context, so the toolbar takes the one pointer it needs and EditorLayer
-		// sets it when it creates the panel. Null means the buttons do nothing.
-		void SetLayer(EditorLayer* layer) { m_Layer = layer; }
 
 		// Section 10.1.1 step 7: renders the active scene into the offscreen target.
 		// Called by the ImGui layer with the GPU frame of this frame open, and a no-op
@@ -131,8 +124,6 @@ namespace Basalt::Editor
 		// writes the answer to the selection. Called from RenderView, once per frame,
 		// right after the render the answer belongs to.
 		void PollPick(EditorContext& context);
-		// Non-owning, and outlives the panel: the layer stack owns both.
-		EditorLayer* m_Layer = nullptr;
 
 		// How the next answer combines with the selection: Replace, Add with Ctrl,
 		// Toggle with Shift (section 10.3.12).

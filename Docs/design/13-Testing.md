@@ -70,7 +70,7 @@ Implement the tests exactly as listed here. Adding tests beyond this list is enc
 
 ## 13.2 Test infrastructure (`Tests/Common/`)
 
-All test helpers live in `namespace Basalt::Testing`. Shared helpers are in `Tests/Common/` (`TestEnvironment`, `GpuTestContext`, `ImageCompare`, `TestUtils`, `FakeClock`). Editor-only helpers are in `Tests/Editor/Common/` (`HeadlessEditorFixture`, `RpcTestClient`).
+All test helpers live in `namespace Basalt::Testing`. Shared helpers are in `Tests/Common/` (`TestEnvironment`, `GpuTestContext`, `ImageCompare`, `TestUtils`, `FakeClock`); `ImageCompare` also owns `CountChangedPixels`, the exact-pixel count the frame-comparison tests use to decide whether two captures agree. Editor-only helpers are in `Tests/Editor/Common/` (`HeadlessEditorFixture`, `RpcTestClient`).
 
 The fixtures below are specified by responsibility and operations. Their exact C++ signatures are up to the implementer, as long as every operation exists with the stated behaviour.
 
@@ -105,6 +105,8 @@ Vulkan validation messages are logged under tag `Vulkan` at `Error` level ([03-C
 | device, renderer | Access to the device and to a `SceneRenderer`, created on first use. |
 | render and capture (render scene, width = 640, height = 360, frame = 60) | Renders frames 1 to `frame` of the given `RenderScene` at the given size and returns the final presented image: RGBA8, rows top to bottom, sRGB-encoded. |
 | check golden (image, golden name) | Compares the image with `Tests/Goldens/<GoldenName>.png` using the current golden mode (§13.5.3). On mismatch it writes `<build>/test-results/Goldens/<GoldenName>.actual.png` and `<GoldenName>.diff.png` and fails with the comparison statistics, plus the number of saturated tiles and the position of the densest one (§13.5.3 step 4) — a saturated tile is a defect in one place, which the whole-image fraction cannot say. With `--update-goldens <dir>` it writes `<dir>/<GoldenName>.png` and passes. |
+| capture frames (frames, render frame, texture of frame, width, height) | Renders `frames` frames of a routine the caller supplies -- the code under test owns its renderer and its camera, which a `RenderScene` cannot describe, so an editor viewport of [§10.3.1](10-Editor.md) belongs here -- and reads back what `texture of frame` returns once the last frame is presented. The texture is asked for *after* the last frame, because code under test creates its target on its first frame. |
+| capture settled frames (render frame, texture of frame, width, height, attempts = 6) | `Capture frames` until two captures of the same state agree exactly, and returns that image. A frame read back soon after a renderer is built can come back unread, so two frames captured apart differ over the whole frame and nothing the test measures can be read from them (§6.12.2 step 3's readback lags the frame that wrote it). A state that never settles fails the test with `two captures of one state never agreed: the frame does not settle` rather than being compared around. Every test that compares two frames of one renderer uses this. |
 | read back texture (texture, mip = 0, array slice = 0) | Copies one subresource of a GPU texture to CPU memory, blocking until done. Test-only. |
 
 ### 13.2.3 `HeadlessEditorFixture`
@@ -540,7 +542,8 @@ The following tests are added by this chapter:
 | `Editor: inspector draws and edits are undoable` | a scene with two tagged entities, one the other's parent, both panels over an ImGui frame | one frame is drawn; a field is edited on one entity, then on both through the selection | the frame reports no ImGui error; the single edit is one undoable entry that redoes, and the two-entity edit is one composite entry that undoes both |
 | `Editor: play stop leaves edit scene unchanged` | an edit scene with physics and scripts, serialized | play runs 120 frames, then stops | the edit scene's JSON is identical |
 | `Editor: autosave and recovery` | a dirty scene | the `FakeClock` advances 121 s; then a restart is simulated | the autosave file is written; recovery is offered and restores the scene |
-| `Editor: unsaved quit is refused without force` | a dirty scene | `editor.quit` is called without, then with `Force` | the first fails with `InvalidState`; the second quits |
+| `Editor: unsaved quit is refused without force` | a dirty scene | `editor.quit` is called without, then with `Force` | the first fails with `InvalidState` and the application is not asked to close; the second quits |
+| `Editor: opening a project opens its startup scene` | a running editor over the `project.new` skeleton | the project's startup scene, the edit scene's handle and path are read; an entity is created and selected; `OpenScene` runs on the startup scene again; a null handle and a scene opened while playing are tried | the startup scene is the edit scene and its path is `Scenes/Main.scene`, with the starter camera and light in it; reopening it without `Force` is refused `InvalidState` because the scene is dirty, and with `Force` it replaces the scene, drops the unsaved entity and clears the selection; a null handle fails `NotFound` and opening while playing fails `InvalidState`; the clean scene quits without `Force` |
 
 **Rpc** (`Tests/Editor/Rpc/`). All rows are [Editor]. There is one test file per command namespace: `<Namespace>CommandsTests.cpp` for `Engine`, `Editor`, `Project`, `Scene`, `Entity`, `Component`, `Asset`, `Prefab`, `Script`, `Play`, `Input`, `Viewport`, `Selection`, `Log`, `Lua`, `Shaders`, `Events`, `Stats`, `Test`, `Export`, `Job` and `Batch`.
 

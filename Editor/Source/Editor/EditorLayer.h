@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Clock.h"
 #include "Basalt/Core/Layer.h"
@@ -61,6 +62,14 @@ namespace Basalt::Editor
 
 		[[nodiscard]] Result<void> CloseProject(bool force = false);
 
+		// Section 10.1.2: replaces EditScene with the scene `handle` names, and clears
+		// the selection and the undo stack. Refused with InvalidState while playing --
+		// the runtime scene was copied from the edit scene -- and with NotFound when the
+		// handle is not in the project.
+		// NOTE (M9.8): the unsaved-changes prompt of section 10.6.3, which `force`
+		// waves through.
+		[[nodiscard]] Result<void> OpenScene(AssetHandle handle, bool force = false);
+
 		// The clock the project's file watcher runs on (04-AssetSystem.md section
 		// 4.7 step 1); null means the process steady clock. Set it before
 		// OpenProject: the watcher is built when a project opens. A test drives
@@ -93,10 +102,15 @@ namespace Basalt::Editor
 		// ValidationFailed for a count out of range.
 		[[nodiscard]] Result<void> StepPlay(uint32_t frames);
 
-		// RequestQuit: the application exits at the end of the current frame;
-		// the shutdown order of section 10.1.1 runs in the destructor.
+		// RequestQuit: the application exits at the end of the current frame, and the
+		// shutdown order of section 10.1.1 runs in the destructor.
+		//
+		// Section 10.6.3: a scene with unsaved changes is not discarded without being
+		// asked, and `force` is the "don't save" that RPC and the command line give.
+		// Windowed mode asks through a modal, which arrives with the panels of section
+		// 10.3; until then a dirty scene refuses the quit unless it is forced.
 		// NOTE (M9): the session lock and the exit code it writes.
-		void RequestQuit(bool force);
+		[[nodiscard]] Result<void> RequestQuit(bool force);
 
 		// The context this layer owns. Only valid while the layer is attached.
 		[[nodiscard]] EditorContext& GetContext();
@@ -119,6 +133,10 @@ namespace Basalt::Editor
 
 		// Section 10.1.1 step 5: the scene update, by play state.
 		void UpdateScene(Timestep ts);
+
+		// OpenProject's step: the project's `StartupScene` becomes the edit scene, or
+		// the empty scene OpenProject made stays.
+		void OpenStartupScene();
 
 		// Section 10.3's panels, owned here and drawn in order by OnImGuiRender.
 		std::vector<std::unique_ptr<EditorPanel>> m_Panels;
