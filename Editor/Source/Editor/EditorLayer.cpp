@@ -17,6 +17,7 @@
 #include "Commands/CommandUtils.h"
 #include "Commands/CompositeCommand.h"
 #include "Commands/HierarchyCommands.h"
+#include "EditorCamera.h"
 #include "EditorContext.h"
 #include "ImGui/ImGuiLayer.h"
 #include "Panels/ConsolePanel.h"
@@ -27,6 +28,7 @@
 #include "Panels/ProjectSettingsPanel.h"
 #include "Panels/RenderStatsPanel.h"
 #include "Panels/ViewportPanel.h"
+#include "Project/EditorState.h"
 #include "Project/Project.h"
 #include "Project/RecentProjects.h"
 
@@ -78,8 +80,14 @@ namespace Basalt::Editor
 		// as the project's `StartupScene` (section 10.2.2), or as an empty scene when
 		// that handle is 0 or the file is gone -- a panel then has a scene to draw and a
 		// play session something to copy.
+		// Section 10.7.2: the session state of the last time this project was open.
+		// A project that has never been closed has no file, and one whose file is
+		// unreadable is ignored -- either way the project's startup scene decides.
+		m_EditorState = LoadEditorStateOrDefaults(projectDirectory);
+
 		m_Context->SetEditScene(CreateRef<Scene>("Untitled"));
 		OpenStartupScene();
+		RestoreOpenPanels();
 
 		// Section 10.7.1: the editor's own preferences live in the project, so they
 		// are read when it opens and written when it closes.
@@ -137,6 +145,15 @@ namespace Basalt::Editor
 				{
 					BS_CORE_WARN_TAG("Editor", "EditorSettings.json could not be written: {}", saved.GetError().Message);
 				}
+
+				// Section 10.7.2: the session state goes with it, captured before the
+				// context drops the edit scene.
+				const EditorState state = CaptureEditorState();
+				const Result<void> stateSaved = SaveEditorState(project->GetDirectory(), state);
+				if (stateSaved.IsError())
+				{
+					BS_CORE_WARN_TAG("Editor", "EditorState.json could not be written: {}", stateSaved.GetError().Message);
+				}
 			}
 			m_Context->ClearActiveProject();
 		}
@@ -162,20 +179,104 @@ namespace Basalt::Editor
 		return settings.GetValue();
 	}
 
+	EditorState EditorLayer::LoadEditorStateOrDefaults(const std::filesystem::path& projectDirectory) const
+	{
+		// Section 10.7.2: an invalid file is ignored with a warning, and a project
+		// that has never been closed simply has no state.
+		Result<EditorState> state = LoadEditorState(projectDirectory);
+		if (state.IsError())
+		{
+			BS_CORE_WARN_TAG("Editor", "EditorState.json was ignored: {}", state.GetError().Message);
+			return EditorState{};
+		}
+		return std::move(state).GetValue();
+	}
+
+	bool EditorLayer::SceneExists(AssetHandle handle) const
+	{
+		if (!handle.IsValid() || m_Context == nullptr) return false;
+		const EditorAssetManager* assets = m_Context->GetAssetManager();
+		if (assets == nullptr) return false;
+		const AssetMetadata* metadata = assets->GetMetadata(handle);
+		// A scene the manager could not import is not a scene the editor can open.
+		return metadata != nullptr && metadata->Type == AssetType::Scene && metadata->State != AssetState::Missing &&
+			metadata->State != AssetState::Failed;
+	}
+
+	void EditorLayer::RestoreOpenPanels()
+	{
+		// Section 10.7.2's `OpenPanels`. A panel this build does not have is ignored,
+		// and a name the file does not mention keeps the default of section 10.3.
+		for (auto& panel : m_Panels)
+		{
+			if (panel == nullptr) continue;
+			const auto found = m_EditorState.OpenPanels.find(panel->GetName());
+			if (found != m_EditorState.OpenPanels.end()) panel->IsOpen = found->second;
+		}
+	}
+
+	EditorState EditorLayer::CaptureEditorState() const
+	{
+		EditorState state;
+		if (m_Context == nullptr) return state;
+
+		state.AgentActivityClosedByUser = m_EditorState.AgentActivityClosedByUser;
+		state.ContentBrowserFolder = m_EditorState.ContentBrowserFolder;
+		state.LastScene = m_Context->GetEditSceneHandle();
+
+		// The camera of the scene that is open now, so reopening it puts the view
+		// back where it was rather than at the default.
+		if (state.LastScene.IsValid())
+		{
+			const EditorCamera& camera = m_Context->GetCamera();
+			EditorCameraSnapshot snapshot;
+			snapshot.Position = camera.GetPosition();
+			snapshot.Pitch = camera.GetPitch();
+			snapshot.Yaw = camera.GetYaw();
+			snapshot.FocalDistance = camera.GetFocalDistance();
+			state.Cameras[state.LastScene] = snapshot;
+		}
+
+		for (const auto& panel : m_Panels)
+		{
+			if (panel == nullptr) continue;
+			state.OpenPanels[panel->GetName()] = panel->IsOpen;
+		}
+		return state;
+	}
+
 	void EditorLayer::OpenStartupScene()
 	{
 		const Project* project = m_Context->GetActiveProject();
 		if (project == nullptr) return;
 
-		const AssetHandle startup = project->GetFile().StartupScene;
-		if (!startup.IsValid()) return;
+		// Section 10.7.2: the scene that was open last time wins, as long as its file
+		// is still there; the project's startup scene is the fallback.
+		AssetHandle scene = m_EditorState.LastScene;
+		const bool fromState = scene.IsValid();
+		if (!SceneExists(scene))
+		{
+			scene = project->GetFile().StartupScene;
+		}
+		if (!scene.IsValid()) return;
 
-		// A startup scene that cannot be opened leaves the empty scene open: a project
-		// with a bad reference is still a project the editor can open and fix.
-		const Result<void> opened = OpenScene(startup, true);
+		// A scene that cannot be opened leaves the empty scene open: a project with a
+		// bad reference is still a project the editor can open and fix.
+		const Result<void> opened = OpenScene(scene, true);
 		if (!opened.IsOk())
 		{
-			BS_CORE_WARN_TAG("Editor", "Startup scene {} could not be opened: {}", startup.ToString(), opened.GetError().Message);
+			BS_CORE_WARN_TAG("Editor", "{} scene {} could not be opened: {}", fromState ? "Last" : "Startup", AssetHandleToString(scene),
+				opened.GetError().Message);
+			return;
+		}
+
+		// Section 10.7.2's `Cameras`: where the view was when the project closed. A
+		// scene the state has never seen keeps the camera's default pose.
+		const auto saved = m_EditorState.Cameras.find(scene);
+		if (saved != m_EditorState.Cameras.end())
+		{
+			const EditorCameraSnapshot& snapshot = saved->second;
+			m_Context->GetCamera().SetPose(snapshot.Position, snapshot.Pitch, snapshot.Yaw, snapshot.FocalDistance);
 		}
 	}
 

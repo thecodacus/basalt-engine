@@ -19,6 +19,7 @@
 #include "EditorChrome.h"
 #include "EditorSettings.h"
 #include "PlaySession.h"
+#include "Project/EditorState.h"
 #include "SceneTemplate.h"
 
 #include <filesystem>
@@ -196,6 +197,17 @@ namespace Basalt::Editor
 		// OpenProject's step: the project's `StartupScene` becomes the edit scene, or
 		// the empty scene OpenProject made stays.
 		void OpenStartupScene();
+
+		// Section 10.7.2's `.basalt/EditorState.json`: what the last session left
+		// behind, read when the project opens and written when it closes.
+		[[nodiscard]] EditorState LoadEditorStateOrDefaults(const std::filesystem::path& projectDirectory) const;
+		[[nodiscard]] EditorState CaptureEditorState() const;
+		// Whether the asset manager knows a scene file behind the handle.
+		[[nodiscard]] bool SceneExists(AssetHandle handle) const;
+		// Applies the state's `OpenPanels` to the panels this build has.
+		void RestoreOpenPanels();
+
+		EditorState m_EditorState;
 
 		// Section 10.7.1: the project's `.basalt/EditorSettings.json`, or the defaults,
 		// with the camera subset applied to the context's camera.

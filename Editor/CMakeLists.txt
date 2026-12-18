@@ -46,6 +46,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/ImGui/ImGuiLayer.cpp
 	Source/Editor/ImGui/ImGuiRendererNvrhi.cpp
 	Source/Editor/Project/Project.cpp
+	Source/Editor/Project/EditorState.cpp
 	Source/Editor/Project/RecentProjects.cpp
 	Source/Editor/EditorChrome.cpp
 	Source/Editor/EditorSettings.cpp

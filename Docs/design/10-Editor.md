@@ -1337,6 +1337,15 @@ An invalid file is renamed to `EditorSettings.json.bad` and defaults are used, w
 - `OpenProject` opens `LastScene` if it still exists, else the project's `StartupScene`. If that is also missing, it creates a new untitled scene from the `Default3D` template.
 - An invalid file is ignored, with `Warn`.
 
+**Implementation notes (M9.8):** `Editor/Source/Editor/Project/EditorState.h` is the whole store: `EditorState` and
+`EditorCameraSnapshot`, their `ToJson`/`FromJson`, and `LoadEditorState`/`SaveEditorState` beside `.basalt/EditorSettings.json`. Like
+section 10.7.1's file it is read key by key, so a state an older editor wrote opens, and unlike it an invalid file is only ignored — the
+session state is a convenience and is never worth refusing a project over. `CloseProject` captures it (the open scene, the camera of that
+scene, and every panel's `IsOpen`) before the context drops the edit scene; `OpenProject` reads it before opening a scene, so
+`OpenStartupScene` prefers `LastScene` and puts the camera's saved pose back. `ContentBrowserFolder` and
+`AgentActivityClosedByUser` are stored and not yet read: the content browser has no folder navigation and the Agent Activity panel of
+section 10.3.9 does not exist.
+
 ### 10.7.3 `RecentProjects.json` (per user)
 
 Location: `<UserConfigDir>/BasaltEditor/RecentProjects.json`.
