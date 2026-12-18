@@ -597,7 +597,7 @@ A binding object has exactly the fields of the binding JSON schema in [§3.6.4](
       "Components": {
         "Transform": { "Translation": [0, 2, 8], "Rotation": [-0.0871557, 0, 0, 0.9961947] },
         "Camera": {},
-        "PostProcess": { "ExposureCompensation": 1 }
+        "PostProcess": { "ExposureCompensation": 1.5, "Tonemapper": "KhronosNeutral" }
       }
     },
     {
@@ -624,17 +624,23 @@ A binding object has exactly the fields of the binding JSON schema in [§3.6.4](
    - The camera is pitched −10° (looking slightly down at the origin), with default perspective settings: FOV 60°, near 0.1, far 1000, `Primary`.
    - The light is yaw 30° then pitch −50°, intensity 3, with shadows.
    - `000000000000000f` is `DefaultSky`'s fixed built-in handle ([§4.2](04-AssetSystem.md)).
-   - `SkyLight.Intensity` is 1.33 and `PostProcess.ExposureCompensation` is 1, both above
-     the component defaults of §6.4.3. The built-in sky is a photograph, and a
-     photograph of a sky measures near middle grey at its zenith, so a frame metered to
-     0.18 ([06-Renderer.md §6.10.3](06-Renderer.md)) renders the first thing a new
-     project sees at 40 % and reads as flat; the third of a stop the sky is worth next
-     to the sun's default 3, and the half stop of exposure compensation, are what make
-     it look like daylight. The exposure is the lever that shows, because auto exposure
-     follows a change in the sky's own radiance straight back down; the intensity is what
-     makes the sky worth more next to the sun. Both are scene values in the template, so
-     a project edits or removes them like any other setting, and neither is an engine
-     default.
+   - `SkyLight.Intensity` is 1.33, and `PostProcess` carries `ExposureCompensation` 1.5
+     and `Tonemapper` `KhronosNeutral` rather than the component defaults of §6.4.3 and
+     [06-Renderer.md §6.10.4](06-Renderer.md). The built-in sky is a photograph, and a
+     partly cloudy sky photographs at close to middle grey already, so a frame metered to
+     0.18 ([06-Renderer.md §6.10.3](06-Renderer.md)) reads a bright sky, treats it as over
+     exposed and pulls the whole world down to grey — the first thing a new project sees
+     looks dull through no fault of the renderer. The tone curve is the other half of it:
+     ACES rolls a bright sky off toward white, so over the viewport's sky band the same
+     radiance measures 0.098 saturation under ACES and 0.160 under Khronos PBR Neutral,
+     with a wider spread of luma too; AgX is worse still at 0.074. It is the right curve
+     for a frame with a sun in it and the wrong one for a sky, which is why the component
+     default stays ACES and only the template changes. The stop and a half is what the sky
+     is worth on top of the meter. Exposure is the lever that shows, because auto exposure
+     follows a change in the sky's own radiance straight back down; the third of a stop of
+     sky intensity is what the sky is worth next to the sun's default 3. All three are
+     scene values in the template, so a project edits or removes them like any other
+     setting, and none is an engine default.
    - The `Empty` template has `"Entities": []`.
 
 3. `Assets/Scenes/Main.scene.meta`: `{ "Format": "AssetMeta", "Version": 1, "Handle": "<new>", "Type": "Scene", "ImporterVersion": 1, "Settings": {} }`.

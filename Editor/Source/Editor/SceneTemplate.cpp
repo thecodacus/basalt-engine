@@ -38,16 +38,25 @@ namespace Basalt
 			Json::Document cameraComponents = Json::Document::object();
 			cameraComponents["Transform"] = TransformOf({ 0.0F, 2.0F, 8.0F }, glm::angleAxis(glm::radians(-10.0F), glm::vec3(1, 0, 0)));
 			cameraComponents["Camera"] = Json::Document::object();
-			// A full stop over the metered exposure. Auto exposure of 06-Renderer.md section
-			// 6.10.3 puts the average of a frame on middle grey, which is the right answer for a
-			// photograph and a dull one for a first look at an empty scene: an outdoor sky measures
-			// near middle grey itself, so a metered frame renders the whole world at 40% and reads
-			// as flat. A stop of compensation lifts it without touching the tone curve, and it is
-			// a scene value rather than an engine one, so a game that wants its own look edits or
-			// removes it. Exposure and not SkyLight.Intensity is the lever, because auto exposure
-			// follows a change in the sky's own radiance straight back down.
+			// Khronos PBR Neutral and not the ACES default of 06-Renderer.md section 6.10.4,
+			// because ACES desaturates a bright sky: its highlight roll-off pulls a blue sky
+			// toward white, and the first thing a new project sees is a grey haze. Over the
+			// viewport's sky band the same radiance measures 0.098 saturation under ACES and
+			// 0.160 under Khronos Neutral, with a wider spread of luma as well. AgX is worse
+			// still (0.074); it is the right curve for a frame with a sun in it and the wrong
+			// one for a sky.
+			//
+			// A stop and a half over the metered exposure on top of that. Auto exposure of
+			// 06-Renderer.md section 6.10.3 puts the average of a frame on middle grey, and a
+			// partly cloudy sky photographs at close to that value already, so the meter reads
+			// a bright sky, decides the frame is over exposed and pulls it down to grey. The
+			// tone curve above keeps the contrast of the photograph, so what is left to choose
+			// is only how bright the sky is: a stop and a half reads as an overcast-free day
+			// without the clouds closing on white. Both are scene values rather than engine
+			// defaults, so a game that wants its own look edits or removes them.
 			Json::Document postProcess = Json::Document::object();
-			postProcess["ExposureCompensation"] = 1.0F;
+			postProcess["ExposureCompensation"] = 1.5F;
+			postProcess["Tonemapper"] = "KhronosNeutral";
 			cameraComponents["PostProcess"] = std::move(postProcess);
 
 			const glm::quat lightRotation =
