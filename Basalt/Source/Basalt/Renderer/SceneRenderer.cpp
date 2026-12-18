@@ -1761,7 +1761,9 @@ namespace Basalt
 			++constants.PointShadowCount;
 		}
 
-		for (const uint32_t lightIndex : m_PointShadowLayout.Unshadowed)
+		// The attribute is what keeps the dist preset building: its trace macros
+		// expand to nothing, and an unused loop variable is an error under -Werror.
+		for ([[maybe_unused]] const uint32_t lightIndex : m_PointShadowLayout.Unshadowed)
 		{
 			BS_CORE_TRACE_TAG("Renderer", "point light {} has no shadow cube: the cap of {} was reached", lightIndex, cap);
 		}

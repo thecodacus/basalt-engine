@@ -84,6 +84,8 @@ This chapter is the build contract. A developer who follows it exactly gets a tr
 │       ├── vulkan-sdk.sha256  # Checksums of the Vulkan SDK installers
 │       ├── install_vulkan_sdk.sh   # SDK install for macOS/Linux
 │       ├── install_vulkan_sdk.ps1  # SDK install for Windows
+│       ├── show_test_failures.py   # Prints the JUnit report of a failing test (13 §13.8)
+│       ├── show_build_errors.py    # Annotates a failed build's log lines on the run (13 §13.8)
 │       └── compare_perf.py    # Nightly performance comparison
 ├── Tests/
 │   ├── Common/                # Shared test helpers: TestEnvironment, GpuTestContext, ImageCompare, TestUtils, FakeClock
@@ -256,6 +258,8 @@ The function does three things:
 | `BS_PLATFORM_MACOS=1` | macOS |
 | `BS_PLATFORM_LINUX=1` | Linux |
 | `BS_ENABLE_PROFILING=1` | option `BS_ENABLE_PROFILING` is on |
+
+NOTE: in Dist the `*_TRACE` and `*_TRACE_TAG` logging macros expand to nothing ([03-CoreSystems.md §3.2.2](03-CoreSystems.md)), so a local a statement only mentions inside one of them is unused, and `-Werror` — plus `/W4 /WX` on MSVC, which reports the same shape as C4189 — stops the build. That only shows up in the Dist preset, which no Linux job builds, so the variable takes `[[maybe_unused]]`. The Dist job of §13.8.2 is the only place the preset is built on all three OSes.
 
 **Compiler and linker flags** (PRIVATE):
 
