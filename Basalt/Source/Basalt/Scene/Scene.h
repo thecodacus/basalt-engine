@@ -115,6 +115,10 @@ namespace Basalt
 		// parenting under one's own descendant return ValidationFailed.
 		Result<void> SetParent(Entity child, Entity newParent, bool keepWorldTransform = true);
 
+		// Moves `entity` within its parent's Children, or within the root list,
+		// to `index` (section 5.3.2). An index past the end means last.
+		Result<void> SetSiblingIndex(Entity entity, uint32_t index);
+
 		// The world matrix, multiplying the local matrices up the parent chain
 		// (section 5.3.4); always current between TransformSystem::Update passes.
 		// Asserts the entity belongs to this scene.
@@ -271,6 +275,11 @@ namespace Basalt
 		// that it sits directly after `after` (section 5.4.2 step 5). Does
 		// nothing when `after` is no longer a sibling.
 		void PlaceAfter(Entity duplicate, Entity after);
+
+		// Section 5.5.1's child order: removes `uuid` from `order` and puts it at
+		// `index`, clamped to the end. `order` is the parent's Children or the
+		// root list.
+		Result<void> ReorderSibling(std::vector<UUID>& order, UUID uuid, uint32_t index);
 
 		// The section 5.4.2 step 6 name for a copy of `original`: its own name
 		// with a trailing " (<n>)" stripped, plus the smallest " (<k>)", k >= 2,

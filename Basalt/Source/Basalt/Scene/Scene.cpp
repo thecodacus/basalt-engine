@@ -308,6 +308,47 @@ namespace Basalt
 		return {};
 	}
 
+	Result<void> Scene::SetSiblingIndex(Entity entity, uint32_t index)
+	{
+		BS_CORE_ASSERT(entity.IsValid(), "SetSiblingIndex on an invalid entity");
+		BS_CORE_ASSERT(entity.GetScene() == this, "SetSiblingIndex: the entity belongs to another scene");
+
+		const UUID uuid = entity.GetUUID();
+		const UUID parentUuid = m_Registry.get<RelationshipComponent>(entity.GetHandle()).Parent;
+
+		// Section 5.5.1: the parent's Children and the root list are in child
+		// order, and the serializer writes entities in that order, so the index is
+		// the position in the list the entity is already in.
+		if (parentUuid.IsValid())
+		{
+			const auto it = m_UUIDMap.find(parentUuid);
+			if (it == m_UUIDMap.end() || !m_Registry.valid(it->second))
+			{
+				return MakeError(ErrorCode::InvalidState, "SetSiblingIndex: the parent of '{}' is gone", entity.GetName());
+			}
+			std::vector<UUID>& siblings = m_Registry.get<RelationshipComponent>(it->second).Children;
+			return ReorderSibling(siblings, uuid, index);
+		}
+		return ReorderSibling(m_RootOrder, uuid, index);
+	}
+
+	Result<void> Scene::ReorderSibling(std::vector<UUID>& order, UUID uuid, uint32_t index)
+	{
+		const auto current = std::find(order.begin(), order.end(), uuid);
+		if (current == order.end())
+		{
+			return MakeError(ErrorCode::InvalidState, "SetSiblingIndex: the entity is not in its sibling list");
+		}
+
+		// Take it out first: an index past the end means last, and clamping it to
+		// size - 1 of the list *without* the entity would place it before the
+		// siblings that follow it.
+		order.erase(current);
+		const size_t clamped = std::min<size_t>(index, order.size());
+		order.insert(order.begin() + static_cast<ptrdiff_t>(clamped), uuid);
+		return {};
+	}
+
 	glm::mat4 Scene::GetWorldTransform(Entity entity)
 	{
 		BS_CORE_ASSERT(entity.IsValid(), "GetWorldTransform on an invalid entity");

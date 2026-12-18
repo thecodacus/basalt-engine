@@ -439,4 +439,84 @@ TEST_SUITE("Unit")
 
 		ComponentRegistry::Shutdown();
 	}
+
+	TEST_CASE("Scene: set sibling index reorders roots and children")
+	{
+		Basalt::Testing::TestEnvironment env;
+
+		Basalt::Scene scene("SiblingScene");
+
+		// Three roots and three children of the middle one, so the same call has
+		// to work on both lists (05-ECS-Scene.md section 5.3.2).
+		Basalt::Entity first = scene.CreateEntity("First");
+		Basalt::Entity second = scene.CreateEntity("Second");
+		Basalt::Entity third = scene.CreateEntity("Third");
+		scene.CreateEntity("A", second);
+		scene.CreateEntity("B", second);
+		Basalt::Entity childC = scene.CreateEntity("C", second);
+
+		std::vector<Basalt::UUID> roots = scene.GetRootEntities();
+		std::vector<Basalt::UUID> expectedRoots{ third.GetUUID(), first.GetUUID(), second.GetUUID() };
+		Result<void> moved = scene.SetSiblingIndex(third, 0);
+		REQUIRE(moved.IsOk());
+		CHECK(scene.GetRootEntities() == expectedRoots);
+
+		// The first root is now in the middle.
+		moved = scene.SetSiblingIndex(first, 1);
+		REQUIRE(moved.IsOk());
+		expectedRoots = { third.GetUUID(), first.GetUUID(), second.GetUUID() };
+		CHECK(scene.GetRootEntities() == expectedRoots);
+
+		// An index past the end means last, not an error and not a position before
+		// the siblings that follow (05-ECS-Scene.md section 5.3.2).
+		moved = scene.SetSiblingIndex(third, 99);
+		REQUIRE(moved.IsOk());
+		expectedRoots = { first.GetUUID(), second.GetUUID(), third.GetUUID() };
+		CHECK(scene.GetRootEntities() == expectedRoots);
+
+		// Moving an entity onto its own index changes nothing.
+		moved = scene.SetSiblingIndex(second, 1);
+		REQUIRE(moved.IsOk());
+		CHECK(scene.GetRootEntities() == expectedRoots);
+
+		moved = scene.SetSiblingIndex(childC, 0);
+		REQUIRE(moved.IsOk());
+		std::vector<Basalt::Entity> children = second.GetChildren();
+		REQUIRE_MESSAGE(children.size() == 3, "the parent has " << children.size() << " children");
+		CHECK(children[0].GetName() == "C");
+		CHECK(children[1].GetName() == "A");
+		CHECK(children[2].GetName() == "B");
+
+		// The child order is the order the serializer writes entities in
+		// (05-ECS-Scene.md section 5.5.1).
+		const Json::Document document = Basalt::SceneSerializer::Serialize(scene);
+		const Json::Document* entities = Json::FindMember(document, "Entities");
+		REQUIRE_MESSAGE(entities != nullptr, "the scene document has no Entities");
+		const bool sixEntities = entities->is_array() && entities->size() == 6;
+		REQUIRE_MESSAGE(sixEntities, "the scene document holds " << (*entities).size() << " entities");
+		std::vector<std::string> names;
+		for (const Json::Document& entity : *entities)
+		{
+			const Json::Document* name = Json::FindMember(entity, "Name");
+			REQUIRE_MESSAGE(name != nullptr, "an entity has no Name");
+			const Result<std::string> decoded = Json::ToString(*name, "test");
+			REQUIRE(decoded.IsOk());
+			names.push_back(decoded.GetValue());
+		}
+		// Pre-order: First, Second with its reordered children, Third.
+		const std::vector<std::string> expectedNames{ "First", "Second", "C", "A", "B", "Third" };
+		REQUIRE_MESSAGE(names.size() == expectedNames.size(), "the document holds " << names.size() << " entity names");
+		for (size_t index = 0; index < expectedNames.size(); ++index)
+		{
+			CHECK(names[index] == expectedNames[index]);
+		}
+
+		// A new root goes to the end of the root list, and the index of an existing
+		// root counts the roots alone: not the entities the serializer writes.
+		Basalt::Entity stranger = scene.CreateEntity("Stranger");
+		moved = scene.SetSiblingIndex(stranger, 0);
+		REQUIRE(moved.IsOk());
+		expectedRoots = { stranger.GetUUID(), first.GetUUID(), second.GetUUID(), third.GetUUID() };
+		CHECK(scene.GetRootEntities() == expectedRoots);
+	}
 }
