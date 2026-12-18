@@ -251,18 +251,37 @@ jobs:
           key: deps-windows-${{ hashFiles('cmake/Dependencies.cmake') }}
 
       - name: Configure and build
+        # tee, so the errors are in a file the next step can annotate; a step's
+        # own output is only reachable through a log download that needs admin
+        # rights, which makes a red build here unreadable from the API.
+        shell: pwsh
         run: |
-          cmake --preset ci-windows
-          cmake --build --preset ci-windows
+          cmake --preset ci-windows 2>&1 | Tee-Object -FilePath build-configure.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build --preset ci-windows 2>&1 | Tee-Object -FilePath build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Show the build errors
+        if: failure()
+        run: python Tools/ci/show_build_errors.py .
 
       - name: CTest Unit
         run: ctest --test-dir build/ci-windows -L Unit --output-on-failure
 
       - name: Dist symbol check
+        shell: pwsh
         run: |
-          cmake --preset dist
-          cmake --build --preset dist --target BasaltRuntime
-          python Tools/check_dist_symbols.py build/dist/bin/BasaltRuntime.map
+          cmake --preset dist 2>&1 | Tee-Object -FilePath dist-configure.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build --preset dist --target BasaltRuntime 2>&1 | Tee-Object -FilePath dist-build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python Tools/check_dist_symbols.py build/dist/bin/BasaltRuntime.map 2>&1 |
+            Tee-Object -FilePath dist-symbols.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Show the build errors
+        if: failure()
+        run: python Tools/ci/show_build_errors.py .
 
       - name: Show failing test reports
         # doctest writes its report to the JUnit XML (doctest_discover_tests
@@ -309,8 +328,13 @@ jobs:
 
       - name: Configure and build
         run: |
-          cmake --preset ci-macos
-          cmake --build --preset ci-macos
+          set -o pipefail
+          cmake --preset ci-macos 2>&1 | tee build-configure.log
+          cmake --build --preset ci-macos 2>&1 | tee build.log
+
+      - name: Show the build errors
+        if: failure()
+        run: python3 Tools/ci/show_build_errors.py .
 
       - name: CTest Unit
         run: ctest --test-dir build/ci-macos -L Unit --output-on-failure
@@ -325,9 +349,15 @@ jobs:
 
       - name: Dist symbol check
         run: |
-          cmake --preset dist
-          cmake --build --preset dist --target BasaltRuntime
-          python3 Tools/check_dist_symbols.py build/dist/bin/BasaltRuntime.map
+          set -o pipefail
+          cmake --preset dist 2>&1 | tee dist-configure.log
+          cmake --build --preset dist --target BasaltRuntime 2>&1 | tee dist-build.log
+          python3 Tools/check_dist_symbols.py build/dist/bin/BasaltRuntime.map 2>&1 |
+            tee dist-symbols.log
+
+      - name: Show the build errors
+        if: failure()
+        run: python3 Tools/ci/show_build_errors.py .
 
       - name: Show failing test reports
         # doctest writes its report to the JUnit XML (doctest_discover_tests
