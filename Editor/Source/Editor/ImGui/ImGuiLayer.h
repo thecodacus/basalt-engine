@@ -25,7 +25,9 @@
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Layer.h"
 
+#include <filesystem>
 #include <functional>
+#include <string_view>
 
 namespace Basalt
 {
@@ -86,6 +88,20 @@ namespace Basalt::Editor
 		// The base font size the theme is using, for the preferences panel's field.
 		[[nodiscard]] int GetFontSize() const { return m_FontSize; }
 
+		// Section 10.3.11's folder picker, the platform's own half of it: nfd's folder
+		// dialog, opened over `start` and titled `title`. False when there is no native
+		// dialog to open -- a Linux run with no toolkit or portal, a headless run -- and
+		// the caller falls back to `FolderBrowser`. True means `out` holds the folder
+		// that was chosen; it is not touched when the person cancels.
+		//
+		// Blocking: it returns when the dialog closes, so nothing else may be drawn
+		// between the call and its return.
+		bool TryPickNativeFolder(std::string_view title, const std::filesystem::path& start, std::filesystem::path& out);
+		// StyleColorsDark plus the editor's accent, rounding and font sizes (10-Editor.md
+		// section 10.1.5). Static so a test can check the palette without a window: it
+		// only writes ImGui globals.
+		static void ApplyTheme(int fontSize);
+
 		void OnAttach() override;
 		void OnDetach() override;
 
@@ -94,8 +110,9 @@ namespace Basalt::Editor
 		// their resolved paths on disk.
 		void LoadFonts();
 
-		// StyleColorsDark plus the editor's accent, rounding and font sizes.
-		void ApplyTheme();
+		// The drop shadow of every panel, drawn into the dockspace host's draw list at
+		// the start of the dock frame (10-Editor.md section 10.1.5).
+		void DrawPanelShadows();
 
 		// Splits the viewport into 10 section 10.3's four regions.
 		// Docks the four panels into 10 section 10.3's regions. False while a panel

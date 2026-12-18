@@ -2,6 +2,7 @@
 
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/Window.h"
+#include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Renderer/ShaderLibrary.h"
@@ -12,6 +13,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <utility>
 // The dock builder of 10 section 10.3's default layout lives in ImGui's internal
 // header: ImGui exposes no public way to ask for a dock node id.
 #include <imgui_internal.h>
@@ -33,6 +35,13 @@ namespace Basalt::Editor
 		// under Resources/ next to the shaders (02 section 2.3.4).
 		constexpr std::string_view RegularFont = "engine://Resources/Fonts/Inter-Regular.ttf";
 		constexpr std::string_view BoldFont = "engine://Resources/Fonts/Inter-Bold.ttf";
+
+		// The drop shadow of a panel: how far it reaches and how dark its darkest ring is
+		// (10 section 10.1.5). Five rings of falling alpha read as a soft edge; one rect
+		// of one alpha reads as a drawn box.
+		constexpr int ShadowRings = 5;
+		constexpr float ShadowRingSpread = 1.6f;
+		constexpr float ShadowOffset = 2.0f;
 
 		// The accent of the theme, #E8A33D (10 section 10.1.5).
 		constexpr float AccentR = 0.9098f;
@@ -78,7 +87,7 @@ namespace Basalt::Editor
 		}
 
 		LoadFonts();
-		ApplyTheme();
+		ApplyTheme(m_FontSize);
 
 		// Native file dialogs (10 section 10.1.5). The panels that open them are
 		// M9.3; the initialisation is here so a dialog never has to pay for a lazy
@@ -143,21 +152,129 @@ namespace Basalt::Editor
 		const int clamped = std::clamp(fontSize, 10, 24);
 		if (clamped == m_FontSize) return;
 		m_FontSize = clamped;
-		if (ImGui::GetCurrentContext() != nullptr) ApplyTheme();
+		if (ImGui::GetCurrentContext() != nullptr) ApplyTheme(clamped);
 	}
 
-	void ImGuiLayer::ApplyTheme()
+	void ImGuiLayer::ApplyTheme(const int fontSize)
 	{
-		ImGui::StyleColorsDark();
 		ImGuiStyle& style = ImGui::GetStyle();
+		style.FontSizeBase = static_cast<float>(fontSize);
+
+		// The palette of 10-Editor.md section 10.1.5. It starts from ImGui's own dark
+		// theme so that a colour this table does not name is still a sensible one, and then
+		// replaces the surfaces: the engine's panels sit side by side over a dark viewport,
+		// and the flat grey ImGui ships reads as a debug overlay rather than as a product.
+		ImGui::StyleColorsDark();
+
 		const ImVec4 accent(AccentR, AccentG, AccentB, 1.0f);
-		style.FontSizeBase = static_cast<float>(m_FontSize);
-		style.Colors[ImGuiCol_TabSelected] = accent;
-		style.Colors[ImGuiCol_CheckMark] = accent;
-		style.Colors[ImGuiCol_SliderGrab] = accent;
-		style.Colors[ImGuiCol_Header] = accent;
-		style.WindowRounding = 2.0f;
-		style.FrameRounding = 2.0f;
+		const ImVec4 accentDim(AccentR, AccentG, AccentB, 0.28f);
+		// Four greys and a line: the deepest is what shows between the panels, the next is
+		// a panel's own surface, the third a control on it, and the fourth a control under
+		// the cursor. The line is the only edge anything gets.
+		const ImVec4 deepest(0.055f, 0.063f, 0.075f, 1.0f);
+		const ImVec4 surface(0.086f, 0.098f, 0.114f, 1.0f);
+		const ImVec4 raised(0.129f, 0.145f, 0.169f, 1.0f);
+		const ImVec4 lifted(0.180f, 0.200f, 0.231f, 1.0f);
+		const ImVec4 line(0.180f, 0.200f, 0.231f, 1.0f);
+
+		const std::pair<ImGuiCol, ImVec4> surfaces[] = {
+			{ ImGuiCol_WindowBg, surface },
+			{ ImGuiCol_ChildBg, surface },
+			{ ImGuiCol_PopupBg, ImVec4(0.106f, 0.118f, 0.137f, 0.98f) },
+			{ ImGuiCol_MenuBarBg, ImVec4(0.070f, 0.078f, 0.094f, 1.0f) },
+			{ ImGuiCol_TitleBg, ImVec4(0.070f, 0.078f, 0.094f, 1.0f) },
+			{ ImGuiCol_TitleBgActive, surface },
+			{ ImGuiCol_TitleBgCollapsed, ImVec4(0.070f, 0.078f, 0.094f, 0.75f) },
+			{ ImGuiCol_Border, line },
+			{ ImGuiCol_BorderShadow, ImVec4(0.0f, 0.0f, 0.0f, 0.0f) },
+			{ ImGuiCol_Separator, line },
+			{ ImGuiCol_SeparatorHovered, accentDim },
+			{ ImGuiCol_SeparatorActive, accent },
+			{ ImGuiCol_ResizeGrip, ImVec4(0.35f, 0.38f, 0.43f, 0.25f) },
+			{ ImGuiCol_ResizeGripHovered, accentDim },
+			{ ImGuiCol_ResizeGripActive, accent },
+			{ ImGuiCol_FrameBg, raised },
+			{ ImGuiCol_FrameBgHovered, lifted },
+			{ ImGuiCol_FrameBgActive, lifted },
+			// A checked box is a box with a tick in it, not a second kind of box: ImGui
+			// gives checked checkboxes a background of their own, and leaving it at the
+			// default makes every ticked control in the editor look selected.
+			{ ImGuiCol_CheckboxSelectedBg, raised },
+			{ ImGuiCol_Button, raised },
+			{ ImGuiCol_ButtonHovered, lifted },
+			{ ImGuiCol_ButtonActive, ImVec4(AccentR, AccentG, AccentB, 0.45f) },
+			{ ImGuiCol_Header, lifted },
+			{ ImGuiCol_HeaderHovered, ImVec4(0.235f, 0.259f, 0.298f, 1.0f) },
+			// The selected row of a list: a wash of the accent rather than a solid block of
+			// it, so the name stays readable and the accent still says "selected".
+			{ ImGuiCol_HeaderActive, accentDim },
+			{ ImGuiCol_CheckMark, accent },
+			{ ImGuiCol_SliderGrab, ImVec4(AccentR, AccentG, AccentB, 0.75f) },
+			{ ImGuiCol_SliderGrabActive, accent },
+			{ ImGuiCol_ScrollbarBg, deepest },
+			{ ImGuiCol_ScrollbarGrab, ImVec4(0.255f, 0.282f, 0.325f, 1.0f) },
+			{ ImGuiCol_ScrollbarGrabHovered, ImVec4(0.325f, 0.357f, 0.408f, 1.0f) },
+			{ ImGuiCol_ScrollbarGrabActive, ImVec4(0.400f, 0.439f, 0.502f, 1.0f) },
+			{ ImGuiCol_Tab, ImVec4(0.070f, 0.078f, 0.094f, 1.0f) },
+			{ ImGuiCol_TabHovered, lifted },
+			// The selected tab is marked by the overline below, not by filling it: a solid
+			// accent tab is the loudest thing on the screen and the wrong thing to be.
+			{ ImGuiCol_TabSelected, surface },
+			{ ImGuiCol_TabSelectedOverline, accent },
+			{ ImGuiCol_TabDimmed, ImVec4(0.070f, 0.078f, 0.094f, 1.0f) },
+			{ ImGuiCol_TabDimmedSelected, surface },
+			{ ImGuiCol_TabDimmedSelectedOverline, ImVec4(AccentR, AccentG, AccentB, 0.45f) },
+			{ ImGuiCol_NavCursor, accent },
+			{ ImGuiCol_Text, ImVec4(0.878f, 0.890f, 0.910f, 1.0f) },
+			{ ImGuiCol_TextDisabled, ImVec4(0.545f, 0.569f, 0.608f, 1.0f) },
+			{ ImGuiCol_TextSelectedBg, accentDim },
+		};
+		for (const auto& [colour, value] : surfaces)
+			style.Colors[colour] = value;
+
+		// The shapes. Four-pixel corners read as a considered interface where two read as
+		// a wireframe, and a window border of one pixel is what separates two panels of the
+		// same grey without drawing a box around everything.
+		style.WindowRounding = 6.0f;
+		style.ChildRounding = 4.0f;
+		style.FrameRounding = 4.0f;
+		style.PopupRounding = 6.0f;
+		style.ScrollbarSize = 12.0f;
+		style.GrabRounding = 4.0f;
+		style.GrabMinSize = 12.0f;
+		style.WindowBorderSize = 1.0f;
+		style.ChildBorderSize = 0.0f;
+		style.PopupBorderSize = 1.0f;
+		style.FrameBorderSize = 0.0f;
+		style.TabBorderSize = 0.0f;
+		style.WindowPadding = ImVec2(10.0f, 10.0f);
+		style.FramePadding = ImVec2(6.0f, 4.0f);
+		style.ItemSpacing = ImVec2(8.0f, 5.0f);
+		style.ItemInnerSpacing = ImVec2(6.0f, 4.0f);
+		style.IndentSpacing = 18.0f;
+		style.WindowTitleAlign = ImVec2(0.0f, 0.5f);
+	}
+
+	bool ImGuiLayer::TryPickNativeFolder(std::string_view title, const std::filesystem::path& start, std::filesystem::path& out)
+	{
+		if (!m_NfdInitialized) return false;
+		static_cast<void>(title); // nfd's folder dialog takes no title; the window titles itself
+
+		const std::string startUtf8 = FileSystem::ToUtf8(start);
+		nfdchar_t* picked = nullptr;
+		if (NFD_PickFolder(&picked, startUtf8.empty() ? nullptr : startUtf8.c_str()) != NFD_OKAY)
+		{
+			// Not an error worth a warning: a person who cancels, and a desktop with no
+			// dialog to cancel, look the same from here.
+			return false;
+		}
+#if defined(NFD_NATIVE)
+		out = std::filesystem::path{ picked };
+#else
+		out = FileSystem::FromUtf8(picked);
+#endif
+		NFD_FreePath(picked);
+		return true;
 	}
 
 	void ImGuiLayer::Begin()
@@ -224,6 +341,37 @@ namespace Basalt::Editor
 		return true;
 	}
 
+	void ImGuiLayer::DrawPanelShadows()
+	{
+		// ImGui has no window shadow of its own, and a shadow has to be *under* the
+		// window that casts it, so it cannot be drawn by the window. It goes into the
+		// dockspace host's draw list instead: the host is submitted first, so what is
+		// added to it here lands over the host's own background and under every panel,
+		// and only the ring around a panel survives -- the panel itself covers the rest.
+		ImGuiContext* context = ImGui::GetCurrentContext();
+		ImGuiWindow* host = ImGui::GetCurrentWindowRead();
+		if (context == nullptr || host == nullptr || host->DrawList == nullptr) return;
+
+		for (ImGuiWindow* window : context->Windows)
+		{
+			// The host is the surface the shadows fall on; a hidden or skipped window
+			// draws nothing and must not cast anything.
+			if (window == host || window->Hidden || window->SkipItems) continue;
+
+			for (int ring = ShadowRings; ring >= 1; --ring)
+			{
+				const float reach = static_cast<float>(ring) * ShadowRingSpread;
+				// Down and to the right, so the shadow has a direction instead of being a
+				// halo: a light from the top left is the convention every desktop uses.
+				const ImVec2 minimum = window->Pos + ImVec2(-reach, -reach + ShadowOffset);
+				const ImVec2 maximum = window->Pos + window->Size + ImVec2(reach, reach + ShadowOffset);
+				const float alpha = 0.055f + 0.035f * static_cast<float>(ShadowRings - ring);
+				host->DrawList->AddRectFilled(
+					minimum, maximum, IM_COL32(0, 0, 0, static_cast<ImU32>(alpha * 255.0f)), ImGui::GetStyle().WindowRounding);
+			}
+		}
+	}
+
 	void ImGuiLayer::BeginDockFrame()
 	{
 		ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -244,6 +392,8 @@ namespace Basalt::Editor
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0F, 0.0F));
 		ImGui::Begin("EditorDockSpace", nullptr, hostFlags);
 		ImGui::PopStyleVar(3);
+		// Before the panels are submitted, so the rings land under them.
+		DrawPanelShadows();
 
 		const unsigned int dockSpaceId = ImGui::GetID("EditorDockSpace");
 		// Built once, on the first frame and before any panel is drawn: ImGui applies a

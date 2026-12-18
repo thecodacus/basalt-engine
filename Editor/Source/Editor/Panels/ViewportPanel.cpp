@@ -65,6 +65,11 @@ namespace Basalt::Editor
 		constexpr float MinFlySpeed = 0.1f;
 		constexpr float MaxFlySpeed = 200.0f;
 
+		// The glyph size of the toolbar's buttons. Sixteen pixels is the size a glyph
+		// holds its detail at once when it is drawn from a 32-pixel master; smaller and
+		// the arrow of the rotate gizmo closes up.
+		constexpr float ToolbarIconSize = 16.0f;
+
 		// Section 10.3.1 shows AmbientOcclusion as "AO" and the other names as they are.
 		const char* DebugViewLabel(DebugViewMode mode)
 		{
@@ -290,20 +295,27 @@ namespace Basalt::Editor
 	void ViewportPanel::DrawPlayControls(EditorContext& context)
 	{
 		// Section 10.3.1's transport: the left end of the toolbar row. Play/Stop is one
-		// button whose label follows the state; Pause and Resume are one button for the
-		// same reason; Step is only offered while Paused.
+		// button whose glyph follows the state; Pause and Resume are one button for the
+		// same reason; Step is only offered while Paused. Every one of them is a glyph and
+		// a tooltip: three words in a toolbar push the rest of the row off a narrow panel,
+		// and the tooltip carries the shortcut instead.
 		const PlayState state = context.GetPlayState();
 		const bool playing = state == PlayState::Playing;
 
-		if (ImGui::Button(state == PlayState::Edit ? "Play" : "Stop") && Layer != nullptr)
+		const bool editMode = state == PlayState::Edit;
+		if (ToolButton(context, "##play", editMode ? UiIcon::Play : UiIcon::Stop, editMode ? "Play" : "Stop",
+				editMode ? "Play (Ctrl+P)" : "Stop (Ctrl+P)", EditorIcons::ButtonState::Accent) &&
+			Layer != nullptr)
 		{
-			const Result<void> done = state == PlayState::Edit ? Layer->StartPlay() : Layer->StopPlay();
-			ReportPlayFailure(state == PlayState::Edit ? "StartPlay" : "StopPlay", done);
+			const Result<void> done = editMode ? Layer->StartPlay() : Layer->StopPlay();
+			ReportPlayFailure(editMode ? "StartPlay" : "StopPlay", done);
 		}
 		ImGui::SameLine();
 
 		ImGui::BeginDisabled(!context.IsPlaying());
-		if (ImGui::Button(playing ? "Pause" : "Resume") && Layer != nullptr)
+		if (ToolButton(context, "##pause", playing ? UiIcon::Pause : UiIcon::Play, playing ? "Pause" : "Resume",
+				playing ? "Pause (Ctrl+Shift+P)" : "Resume (Ctrl+Shift+P)") &&
+			Layer != nullptr)
 		{
 			const Result<void> done = playing ? Layer->PausePlay() : Layer->ResumePlay();
 			ReportPlayFailure(playing ? "PausePlay" : "ResumePlay", done);
@@ -312,38 +324,65 @@ namespace Basalt::Editor
 		ImGui::SameLine();
 
 		ImGui::BeginDisabled(state != PlayState::Paused);
-		if (ImGui::Button("Step") && Layer != nullptr) ReportPlayFailure("StepPlay", Layer->StepPlay(1));
+		if (ToolButton(context, "##step", UiIcon::Step, "Step", "Step one frame (F6)") && Layer != nullptr)
+			ReportPlayFailure("StepPlay", Layer->StepPlay(1));
 		ImGui::EndDisabled();
 		ImGui::SameLine();
+	}
+
+	// One icon button of the viewport toolbar, with the word as the fallback for a run
+	// with no icon atlas (--null-gpu, where the viewport does not render either).
+	// Both paths return the same click, so nothing below has to care which one ran.
+	bool ViewportPanel::ToolButton(
+		EditorContext& context, const char* id, UiIcon icon, const char* word, const char* tooltip, EditorIcons::ButtonState state)
+	{
+		EditorIcons& icons = context.GetIcons();
+		if (icons.IsReady()) return icons.Button(id, icon, tooltip, ToolbarIconSize, state);
+		ImGui::PushID(id);
+		const bool pressed = ImGui::Button(word);
+		if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tooltip);
+		ImGui::PopID();
+		return pressed;
 	}
 
 	void ViewportPanel::DrawToolbar(EditorContext& context)
 	{
 		DrawPlayControls(context);
 
-		if (ImGui::RadioButton("None", context.GetGizmo().Mode == GizmoMode::None)) context.GetGizmo().Mode = GizmoMode::None;
-		if (ImGui::IsItemHovered())
+		// Section 10.3.1's gizmo modes: one glyph button each, the selected one filled.
+		// They were four radio buttons, which is four words and four circles for a choice
+		// the glyph already states.
+		struct GizmoButton
 		{
-			if (ImGui::BeginTooltip())
+			const char* Id;
+			UiIcon Icon;
+			const char* Word;
+			const char* Tooltip;
+			GizmoMode Mode;
+		};
+		static const GizmoButton kGizmos[] = {
+			{ "##gizmo-none",      UiIcon::Close,     "None",      "No gizmo (Q)",  GizmoMode::None      },
+			{ "##gizmo-translate", UiIcon::Translate, "Translate", "Translate (W)", GizmoMode::Translate },
+			{ "##gizmo-rotate",    UiIcon::Rotate,    "Rotate",    "Rotate (E)",    GizmoMode::Rotate    },
+			{ "##gizmo-scale",     UiIcon::Scale,     "Scale",     "Scale (R)",     GizmoMode::Scale     },
+		};
+		for (const GizmoButton& button : kGizmos)
+		{
+			if (ToolButton(context, button.Id, button.Icon, button.Word, button.Tooltip,
+					context.GetGizmo().Mode == button.Mode ? EditorIcons::ButtonState::On : EditorIcons::ButtonState::Normal))
 			{
-				ImGui::TextUnformatted("No gizmo (Q)");
-				ImGui::EndTooltip();
+				context.GetGizmo().Mode = button.Mode;
 			}
+			ImGui::SameLine();
 		}
-		ImGui::SameLine();
-		if (ImGui::RadioButton("Translate", context.GetGizmo().Mode == GizmoMode::Translate))
-			context.GetGizmo().Mode = GizmoMode::Translate;
-		ImGui::SameLine();
-		if (ImGui::RadioButton("Rotate", context.GetGizmo().Mode == GizmoMode::Rotate)) context.GetGizmo().Mode = GizmoMode::Rotate;
-		ImGui::SameLine();
-		if (ImGui::RadioButton("Scale", context.GetGizmo().Mode == GizmoMode::Scale)) context.GetGizmo().Mode = GizmoMode::Scale;
-		ImGui::SameLine();
 
 		if (ImGui::RadioButton("Local", context.GetGizmo().LocalSpace)) context.GetGizmo().LocalSpace = true;
 		ImGui::SameLine();
 		if (ImGui::RadioButton("World", !context.GetGizmo().LocalSpace)) context.GetGizmo().LocalSpace = false;
 		ImGui::SameLine();
 
+		// Snap keeps its checkbox: it owns three number fields and reads as a group with
+		// them, not as a mode.
 		ImGui::Checkbox("Snap", &context.GetGizmo().SnapEnabled);
 		if (context.GetGizmo().SnapEnabled)
 		{
@@ -395,7 +434,11 @@ namespace Basalt::Editor
 		}
 
 		ImGui::SameLine();
-		ImGui::Checkbox("Stats", &m_ShowStats);
+		if (ToolButton(context, "##stats", UiIcon::Chart, "Stats", "Renderer stats overlay",
+				m_ShowStats ? EditorIcons::ButtonState::On : EditorIcons::ButtonState::Normal))
+		{
+			m_ShowStats = !m_ShowStats;
+		}
 		// NOTE (M9.5 gizmo): the overlay itself -- triangles, batches and the frame
 		// time of section 10.3.1 -- arrives with the stats of RendererStats.
 	}

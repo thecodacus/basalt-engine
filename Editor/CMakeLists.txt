@@ -44,6 +44,9 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Selection.cpp
 	Source/Editor/EditorLayer.cpp
 	Source/Editor/EditorVersion.cpp
+	Source/Editor/ImGui/EditorIcons.cpp
+	Source/Editor/ImGui/FolderBrowser.cpp
+	Source/Editor/ImGui/TreeRows.cpp
 	Source/Editor/ImGui/ImGuiLayer.cpp
 	Source/Editor/ImGui/ImGuiRendererNvrhi.cpp
 	Source/Editor/Project/Project.cpp

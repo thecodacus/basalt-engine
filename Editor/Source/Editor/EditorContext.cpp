@@ -2,6 +2,9 @@
 
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Scene/Scene.h"
+#include "ImGui/EditorIcons.h"
+#include "ImGui/ImGuiLayer.h"
+#include "ImGui/ImGuiRendererNvrhi.h"
 
 #include <chrono>
 
@@ -14,6 +17,16 @@ namespace Basalt::Editor
 		  m_FileSystem(fileSystem)
 	{
 		m_Thumbnails = std::make_unique<ThumbnailCache>(device);
+
+		// The chrome's glyphs are engine content on `engine://`, read once here rather
+		// than per panel: a panel that loaded an icon on demand would load it again the
+		// next time it was opened. Under --null-gpu there is no device, and the panels
+		// draw without glyphs rather than failing.
+		m_Icons = std::make_unique<EditorIcons>();
+		if (device != nullptr && fileSystem != nullptr)
+		{
+			m_Icons->Load(device->GetDevice(), *fileSystem, m_ImGuiLayer != nullptr ? m_ImGuiLayer->GetRenderer() : nullptr);
+		}
 	}
 
 	EditorContext::~EditorContext()

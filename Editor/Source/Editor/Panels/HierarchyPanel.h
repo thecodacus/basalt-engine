@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include "../ImGui/TreeRows.h"
 #include "Basalt/Core/UUID.h"
 #include "EditorPanel.h"
 
@@ -38,6 +39,13 @@ namespace Basalt::Editor
 		// The row while its name is being edited (section 10.3.3: F2 or a slow second
 		// click; Enter commits, Escape cancels).
 		void DrawRenameRow(EditorContext& context, Scene& scene, Entity& entity);
+
+		// The tree's guide lines, drawn once every row is known (section 10.3.3).
+		void DrawTreeLines();
+
+		// Every row's share of the tree's lines, recorded while the rows are drawn and
+		// drawn once the whole hierarchy is known.
+		std::vector<TreeRows::GuideRow> m_GuideRows;
 
 		// The right-click menu of one row, and the "+" button's create menu.
 		void DrawRowMenu(EditorContext& context, Scene& scene, Entity& entity);

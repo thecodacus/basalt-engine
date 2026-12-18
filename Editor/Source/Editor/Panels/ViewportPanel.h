@@ -25,6 +25,7 @@
 #pragma once
 
 #include "../Gizmos/EntityPicker.h"
+#include "../ImGui/EditorIcons.h"
 #include "../Selection.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Renderer/RenderScene.h"
@@ -87,6 +88,10 @@ namespace Basalt::Editor
 		// Section 10.3.1's transport: Play/Stop, Pause/Resume and Step, at the left of
 		// the toolbar row.
 		void DrawPlayControls(EditorContext& context);
+		// One button of the toolbar row: a glyph with a tooltip, and the word when there
+		// is no icon atlas at all. Both paths return the same click.
+		bool ToolButton(EditorContext& context, const char* id, UiIcon icon, const char* word, const char* tooltip,
+			EditorIcons::ButtonState state = EditorIcons::ButtonState::Normal);
 		void DrawImage(EditorContext& context);
 		// Section 10.3.1's gizmo: ImGuizmo over the image's rectangle, editing the
 		// active entity's world matrix, and the undoable write back to its Transform.

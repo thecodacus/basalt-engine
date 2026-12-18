@@ -21,6 +21,7 @@
 #include "Commands/UndoStack.h"
 #include "EditorCamera.h"
 #include "EditorSettings.h"
+#include "ImGui/EditorIcons.h"
 #include "PlaySession.h"
 #include "Selection.h"
 
@@ -181,6 +182,11 @@ namespace Basalt::Editor
 		// `Cache/Thumbnails` and ClearActiveProject empties it.
 		ThumbnailCache& GetThumbnails() { return *m_Thumbnails; }
 
+		// The glyphs the panels and the toolbar draw (10-Editor.md sections 10.3.3,
+		// 10.3.5 and 10.3.11). Never null; `IsReady` is false under --null-gpu and every
+		// call then draws nothing.
+		EditorIcons& GetIcons() { return *m_Icons; }
+
 	private:
 		ThreadPool& m_Pool;
 		GraphicsDevice* m_Device;
@@ -190,6 +196,7 @@ namespace Basalt::Editor
 		Ref<Project> m_Project;
 		Scope<EditorAssetManager> m_Assets;
 		std::unique_ptr<ThumbnailCache> m_Thumbnails;
+		std::unique_ptr<EditorIcons> m_Icons;
 		Ref<Scene> m_EditScene;
 		// Section 10.1.2: which file the edit scene is.
 		AssetHandle m_EditSceneHandle = AssetHandle(0);

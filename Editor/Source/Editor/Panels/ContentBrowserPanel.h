@@ -23,6 +23,7 @@
 #include "Basalt/Core/Result.h"
 #include "Basalt/Core/UUID.h"
 #include "EditorPanel.h"
+#include "../ImGui/TreeRows.h"
 
 #include <filesystem>
 #include <set>
@@ -81,7 +82,10 @@ namespace Basalt::Editor
 	private:
 		void DrawToolbar(EditorContext& context);
 		void DrawFolderTree(EditorContext& context);
-		void DrawTreeFolder(EditorContext& context, EditorAssetManager& assets, const std::filesystem::path& folder, int depth);
+		// One folder of the tree, and its folders below it. `isRoot` is the assets
+		// directory itself: it is drawn as the "Assets" row whatever it is called on disk.
+		void DrawTreeFolder(
+			EditorContext& context, EditorAssetManager& assets, const std::filesystem::path& folder, int depth, bool isRoot);
 		void DrawGrid(EditorContext& context, const std::vector<Item>& items);
 		void DrawItem(EditorContext& context, const Item& item, float cellSize);
 		void DrawBackgroundMenu(EditorContext& context);
@@ -121,7 +125,9 @@ namespace Basalt::Editor
 		std::filesystem::path m_Folder;
 		std::filesystem::path m_TreeFolder;
 		std::filesystem::path m_Selection;
-		std::set<std::string> m_ExpandedFolders;
+		// Every row's share of the tree's guide lines, recorded while the folders are drawn
+		// and drawn once the whole tree is known.
+		std::vector<TreeRows::GuideRow> m_GuideRows;
 		std::string m_SearchText;
 		float m_ThumbnailSize = 96.0f;
 

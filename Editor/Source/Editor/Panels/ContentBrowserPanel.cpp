@@ -9,6 +9,7 @@
 #include "../EditorLayer.h"
 #include "../ImGui/ImGuiLayer.h"
 #include "../ImGui/ImGuiRendererNvrhi.h"
+#include "../ImGui/TreeRows.h"
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Events/WindowEvents.h"
 #include "Basalt/Core/Log.h"
@@ -113,6 +114,39 @@ namespace Basalt::Editor
 				candidate = std::string(base) + " " + std::to_string(suffix);
 			}
 			return candidate;
+		}
+
+		// The glyph of one asset type: 10-Editor.md section 10.3.5 asks for "the icon of
+		// its type" for an asset with nothing to draw, and the tints above are what those
+		// glyphs are drawn in.
+		UiIcon TypeIcon(Basalt::AssetType type)
+		{
+			switch (type)
+			{
+				case Basalt::AssetType::Scene:
+					return UiIcon::Scene;
+				case Basalt::AssetType::Prefab:
+					return UiIcon::Prefab;
+				// A model file resolves to a prefab whose contents are meshes (§4.4.4), so
+				// both of them are the mesh glyph.
+				case Basalt::AssetType::Model:
+				case Basalt::AssetType::Mesh:
+					return UiIcon::Mesh;
+				case Basalt::AssetType::Material:
+					return UiIcon::Material;
+				case Basalt::AssetType::Texture2D:
+					return UiIcon::Texture;
+				case Basalt::AssetType::EnvironmentMap:
+					return UiIcon::EnvironmentMap;
+				case Basalt::AssetType::AudioClip:
+					return UiIcon::AudioClip;
+				case Basalt::AssetType::Font:
+					return UiIcon::Font;
+				case Basalt::AssetType::Script:
+					return UiIcon::Script;
+				default:
+					return UiIcon::Asset;
+			}
 		}
 
 		// One colour per asset type, so an icon reads at a glance. The types section
@@ -384,43 +418,85 @@ namespace Basalt::Editor
 	{
 		EditorAssetManager* assets = context.GetAssetManager();
 		if (assets == nullptr) return;
-		const std::filesystem::path assetsDirectory = assets->GetAssetsDirectory();
 
-		// The root row is the assets directory itself.
-		ImGui::PushID("Assets");
-		ImGui::Selectable("Assets", m_Folder == assetsDirectory, ImGuiSelectableFlags_SpanAllColumns);
-		if (ImGui::IsItemClicked()) NavigateTo(assetsDirectory);
-		if (ImGui::BeginDragDropTarget())
-		{
-			if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(DragPayloadType))
-			{
-				ApplyDrop(context, PayloadPath(payload), assetsDirectory);
-			}
-			ImGui::EndDragDropTarget();
-		}
-		ImGui::PopID();
-
-		// The children of the assets directory. The directory itself is the root row above,
-		// so entering it here would draw the same folder twice, nested inside itself.
-		for (const Item& item : ListFolder(*assets, assetsDirectory))
-		{
-			if (!item.IsDirectory) continue;
-			DrawTreeFolder(context, *assets, item.Path, 1);
-		}
+		// The tree's lines are drawn once every folder row is recorded, because a rule can
+		// only be settled once the rows below it are known.
+		m_GuideRows.clear();
+		DrawTreeFolder(context, *assets, m_TreeFolder, 0, true);
+		TreeRows::DrawLines(ImGui::GetWindowDrawList(), m_GuideRows);
 	}
 
 	void ContentBrowserPanel::DrawTreeFolder(
-		EditorContext& context, EditorAssetManager& assets, const std::filesystem::path& folder, int depth)
+		EditorContext& context, EditorAssetManager& assets, const std::filesystem::path& folder, int depth, bool isRoot)
 	{
-		const std::string label = FileSystem::ToUtf8(folder.filename());
+		// The root row is the assets directory itself, and its children are the folders
+		// below it: the directory is one row either way, so entering it here would draw the
+		// same folder twice, nested inside itself.
+		std::vector<Item> children;
+		if (!isRoot)
+		{
+			for (const Item& item : ListFolder(assets, folder))
+			{
+				if (item.IsDirectory) children.push_back(item);
+			}
+		}
+		const bool hasChildren = isRoot || !children.empty();
+
+		const std::string label = isRoot ? "Assets" : FileSystem::ToUtf8(folder.filename());
 		const std::string key = FileSystem::ToUtf8(folder);
+		const bool isCurrent = m_Folder == folder || (isRoot && m_Folder == assets.GetAssetsDirectory());
+		const float rowHeight = ImGui::GetFrameHeightWithSpacing();
+		const float rowWidth = ImGui::GetContentRegionAvail().x;
+		const ImVec2 rowStart = ImGui::GetCursorScreenPos();
 
 		ImGui::PushID(key.c_str());
-		ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
-		if (m_ExpandedFolders.contains(key)) flags |= ImGuiTreeNodeFlags_DefaultOpen;
-		const bool open = ImGui::TreeNodeEx(label.c_str(), flags);
-		const bool clicked = ImGui::IsItemClicked();
 
+		// The folder the tree is showing is filled the way every selected row in the editor
+		// is, and the fill goes in before the label so the text stays on top of it.
+		if (isCurrent)
+		{
+			ImGui::GetWindowDrawList()->AddRectFilled(rowStart, ImVec2(rowStart.x + rowWidth, rowStart.y + rowHeight),
+				ImGui::GetColorU32(ImGuiCol_HeaderActive), ImGui::GetStyle().FrameRounding);
+		}
+
+		// The same row the hierarchy draws (ImGui/TreeRows.h): the arrow, the glyph
+		// immediately in front of the label, then the label, on a tree node submitted with
+		// no label of its own.
+		const TreeRows::Layout layout = TreeRows::LayoutRow(rowStart, depth);
+		const ImVec2 labelPosition = TreeRows::LabelPosition(rowStart, layout.LabelX);
+		const float labelCentre = TreeRows::TextCentreY(labelPosition.y);
+
+		EditorIcons& icons = context.GetIcons();
+		if (icons.IsReady())
+		{
+			// The folder being shown takes the text colour and the open glyph; the others
+			// sit back a little, because the tree is a way of getting somewhere and not the
+			// place to look.
+			const ImVec4 folderTint = isCurrent ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : ImVec4(0.63f, 0.63f, 0.63f, 1.0f);
+			const UiIcon icon = isCurrent ? UiIcon::FolderOpen : UiIcon::Folder;
+			const float glyph = std::max(10.0F, ImGui::GetFrameHeight() - 4.0F);
+			icons.DrawAt(ImVec2(layout.GlyphX, TreeRows::GlyphTop(labelCentre, glyph)), icon, glyph, folderTint);
+		}
+
+		TreeRows::Record(m_GuideRows, layout, depth, rowStart.y, rowStart.y + rowHeight, labelCentre,
+			hasChildren ? layout.NodeX - TreeRows::ArrowGap : layout.GlyphX - TreeRows::IconGap);
+
+		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, TreeRows::ArrowStyle());
+		// Open by default, the way the hierarchy's rows are: a folder tree that arrives
+		// collapsed is a tree nobody can read without clicking through it. DefaultOpen only
+		// decides the first frame a node is seen, so collapsing one stays collapsed.
+		const ImGuiTreeNodeFlags flags = TreeRows::NodeFlags(hasChildren, true);
+		TreeRows::PlaceNode(rowStart, layout);
+		const bool open = ImGui::TreeNodeEx("##row", flags);
+		ImGui::PopStyleVar();
+
+		const bool rowClicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+		if (rowClicked) NavigateTo(folder);
+
+		ImGui::SetCursorScreenPos(labelPosition);
+		ImGui::TextUnformatted(label.c_str());
+
+		// A folder is a drop target for assets and for other folders (section 10.3.5).
 		if (ImGui::BeginDragDropTarget())
 		{
 			if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(DragPayloadType))
@@ -430,20 +506,25 @@ namespace Basalt::Editor
 			ImGui::EndDragDropTarget();
 		}
 
-		if (clicked) NavigateTo(folder);
-
-		if (!open)
+		if (open)
 		{
-			ImGui::PopID();
-			return;
+			if (isRoot)
+			{
+				for (const Item& item : ListFolder(assets, assets.GetAssetsDirectory()))
+				{
+					if (!item.IsDirectory) continue;
+					DrawTreeFolder(context, assets, item.Path, depth + 1, false);
+				}
+			}
+			else
+			{
+				for (const Item& item : children)
+				{
+					DrawTreeFolder(context, assets, item.Path, depth + 1, false);
+				}
+			}
 		}
 
-		for (const Item& item : ListFolder(assets, folder))
-		{
-			if (!item.IsDirectory) continue;
-			DrawTreeFolder(context, assets, item.Path, depth + 1);
-		}
-		ImGui::TreePop();
 		ImGui::PopID();
 	}
 
@@ -507,10 +588,11 @@ namespace Basalt::Editor
 			}
 		}
 
-		// Section 10.3.5: a thumbnail when the cache has one for this asset, and the
-		// tinted square with the item's first letter otherwise -- which is what a type
-		// with no thumbnail of its own draws, and what a rendered type draws in the two
-		// frames before its render comes back.
+		// Section 10.3.5: a thumbnail when the cache has one for this asset, the icon of
+		// the asset's type when it does not, and the folder glyph for a folder. The letter
+		// that used to stand in for all three is gone: a first letter is not a picture of a
+		// mesh, and over a thumbnail that had just arrived it was a letter on top of the
+		// picture.
 		nvrhi::ITexture* thumbnail = nullptr;
 		if (const Basalt::AssetMetadata* metadata = MetadataOf(context, item))
 		{
@@ -527,6 +609,7 @@ namespace Basalt::Editor
 		if (selected) drawList->AddRect(cellStart, cellEnd, ImGui::GetColorU32(ImGuiCol_ButtonActive), 4.0f, 2.0f);
 		drawList->AddRect(cellStart, cellEnd, border, 4.0f, 1.0f);
 
+		EditorIcons& icons = context.GetIcons();
 		if (thumbnailId != static_cast<ImTextureID>(0))
 		{
 			// The whole cell, so a wide or tall texture keeps its aspect ratio inside
@@ -534,11 +617,28 @@ namespace Basalt::Editor
 			ImGui::SetCursorScreenPos(cellStart);
 			ImGui::Image(thumbnailId, ImVec2(cellSize, cellSize), ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f));
 		}
-
-		const std::string initial = item.Name.empty() ? std::string("?") : item.Name.substr(0, 1);
-		const ImVec2 textSize = ImGui::CalcTextSize(initial.c_str());
-		drawList->AddText(
-			ImVec2(cellStart.x + (cellSize - textSize.x) * 0.5f, cellStart.y + (cellSize - textSize.y) * 0.5f), border, initial.c_str());
+		else if (icons.IsReady())
+		{
+			// A folder is drawn at three quarters of the cell and an asset's type glyph at
+			// two thirds, so a folder reads as a container and an asset as its contents.
+			const float glyphSize = item.IsDirectory ? cellSize * 0.62F : cellSize * 0.55F;
+			// The folder the browser is standing in is drawn open, so the tree and the grid
+			// agree on where the person is.
+			const EditorAssetManager* assets = context.GetAssetManager();
+			const bool isCurrentFolder = item.IsDirectory && assets != nullptr && item.Path == assets->GetAssetsDirectory();
+			const UiIcon glyph = item.IsDirectory ? (isCurrentFolder ? UiIcon::FolderOpen : UiIcon::Folder) : TypeIcon(item.Type);
+			icons.DrawAt(ImVec2(cellStart.x + (cellSize - glyphSize) * 0.5F, cellStart.y + (cellSize - glyphSize) * 0.5F), glyph, glyphSize,
+				item.IsDirectory ? tint : ImVec4(tint.x, tint.y, tint.z, 0.95F));
+		}
+		else if (!item.Name.empty())
+		{
+			// No atlas at all -- a fixture with no device -- and the last resort is the
+			// letter.
+			const std::string initial = item.Name.substr(0, 1);
+			const ImVec2 textSize = ImGui::CalcTextSize(initial.c_str());
+			drawList->AddText(ImVec2(cellStart.x + (cellSize - textSize.x) * 0.5F, cellStart.y + (cellSize - textSize.y) * 0.5F), border,
+				initial.c_str());
+		}
 
 		// The name, centred under the thumbnail and clipped to the cell; the tooltip carries
 		// the whole path.
