@@ -76,9 +76,9 @@ namespace
 		}
 	};
 
-	// One cube mesh stretched into a plane and one material that emits 0.18 grey and
-	// reflects nothing.
-	void BuildFixture(TestAssetManager& assets, GpuTestContext& context)
+	// One cube mesh stretched into a plane and one material that emits `emissive` grey
+	// and reflects nothing.
+	void BuildFixture(TestAssetManager& assets, GpuTestContext& context, float emissive = 0.18f)
 	{
 		BuiltinAssets::Register(assets, &context.GetGraphicsDevice());
 
@@ -95,7 +95,7 @@ namespace
 		parameters.Roughness = 1.0f;
 		// 0.18 is the key value section 6.10.3 adapts towards, so the converged
 		// exposure is 1 and the frame it exposes is the frame the scene is.
-		parameters.Emissive = glm::vec3(0.18f);
+		parameters.Emissive = glm::vec3(emissive);
 		grey->SetParameters(parameters);
 		assets.Register(grey, AssetType::Material, "Materials/ExposureGrey", GreyMaterialHandle);
 	}
@@ -250,6 +250,78 @@ TEST_SUITE("Gpu")
 		// exp2(-1) is exactly 0.5 in binary floating point, so this is exact rather
 		// than close: a manual exposure that is not exact has a bug in the mode.
 		CHECK(manual == 0.5f);
+
+		context.GetGraphicsDevice().WaitIdle();
+		Renderer::Shutdown();
+	}
+
+	// The case above cannot see an adaptation that never ran: a frame of exactly the
+	// key value is the one frame whose correct exposure *is* 1, so "converged to the
+	// histogram" and "stuck on the buffer's initial {1, 0, 0, 0}" are the same number.
+	// This one emits 1.0 instead, where the two answers are 0.18 and 1.0, so a pass
+	// that writes nothing at all fails here.
+	TEST_CASE("Exposure: a frame brighter than the key value is exposed down")
+	{
+		GpuTestContext context;
+		REQUIRE(context.GetDevice() != nullptr);
+
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+
+		TestAssetManager assets;
+		const Result<void> initialized = Renderer::Initialize(context.GetGraphicsDevice(), fileSystem);
+		REQUIRE(initialized.IsOk());
+		BuildFixture(assets, context, /*emissive =*/1.0f);
+
+		constexpr uint32_t width = 320;
+		constexpr uint32_t height = 180;
+
+		Scene scene;
+		Entity plane = scene.CreateEntity("Plane");
+		TransformComponent& planeTransform = plane.GetOrAddComponent<TransformComponent>();
+		planeTransform.Translation = glm::vec3(0.0f, 0.0f, 0.0f);
+		planeTransform.Scale = glm::vec3(40.0f, 40.0f, 0.2f);
+		scene.NotifyTransformChanged(plane);
+		MeshComponent& planeMesh = plane.AddComponent<MeshComponent>();
+		planeMesh.Mesh = PlaneHandle;
+		planeMesh.Materials = { GreyMaterialHandle };
+		AddCamera(scene, glm::vec3(0.0f, 0.0f, 4.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+
+		SceneRendererSpecification specification;
+		specification.DebugName = "ExposureDown";
+		specification.OutputWidth = width;
+		specification.OutputHeight = height;
+		SceneRenderer sceneRenderer(context.GetGraphicsDevice(), assets, specification);
+
+		const auto buildScene = [&](uint32_t frame)
+		{
+			RenderScene renderScene;
+			Basalt::TransformSystem::Update(scene);
+			scene.BuildRenderScene(renderScene, &assets, width, height);
+			renderScene.DeltaTime = 1.0f / 60.0f;
+			renderScene.PostProcess.Exposure = ExposureMode::Auto;
+			renderScene.PostProcess.AdaptationSpeed = 1.5f;
+			renderScene.ResetTemporalState = frame == 1;
+			return renderScene;
+		};
+
+		context.CaptureScene(sceneRenderer, buildScene, width, height, 300);
+
+		const float adapted = ExposureOf(sceneRenderer);
+		printf("exposure of a 1.0 frame: %f\n", static_cast<double>(adapted));
+		fflush(stdout);
+
+		// One constant luminance fills one bin, and the adaptation settles on that
+		// bin's centre: exp2(log2(0.18) - centre(1.0)) = 0.183.
+		const float binCentre = -10.0f + ((ExpectedBin(1.0f) - 1.0f + 0.5f) / 254.0f) * 30.0f;
+		const float expected = std::exp2(std::log2(0.18f) - binCentre);
+		printf("expected: %f\n", static_cast<double>(expected));
+		fflush(stdout);
+
+		CHECK_MESSAGE(adapted < 0.5f,
+			"the exposure of a frame 5.5x brighter than the key value is " << adapted << ", so the adaptation never left the initial 1");
+		CHECK_MESSAGE(
+			std::abs(adapted - expected) < 0.01f, "the exposure is " << adapted << ", not the " << expected << " of the histogram");
 
 		context.GetGraphicsDevice().WaitIdle();
 		Renderer::Shutdown();

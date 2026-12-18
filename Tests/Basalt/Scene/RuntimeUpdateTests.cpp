@@ -9,6 +9,7 @@
 // these tests -- real callbacks and OnEnable -- lands with M11
 // (16-ImplementationPlan.md, M3.8 row).
 
+#include "Basalt/Renderer/RenderScene.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/Scene.h"
 #include "Common/TestEnvironment.h"
@@ -338,9 +339,42 @@ TEST_SUITE("Unit")
 		scene.OnUpdateEditor(Basalt::Timestep(1.0f / 60.0f));
 		CHECK(doctest::Approx(scene.GetWorldTransform(moved)[3].x).epsilon(1e-5) == 2.0f);
 
-		// An Edit scene ignores runtime frames: no clock, no stages.
+		// An Edit scene ignores runtime frames: no clock, no stages. The count is read
+		// after the editor's own frame rather than compared against zero, because the
+		// editor's frame does advance the clock -- that is what 06-Renderer.md section
+		// 6.10.3's adaptation integrates over -- so what this checks is that
+		// OnUpdateRuntime adds nothing of its own.
+		const uint64_t framesBeforeRuntimeFrame = scene.GetTime().FrameCount;
+		CHECK(framesBeforeRuntimeFrame == 1u);
 		scene.OnUpdateRuntime(Basalt::Timestep(1.0f / 60.0f));
-		CHECK(scene.GetTime().FrameCount == 0u);
+		CHECK(scene.GetTime().FrameCount == framesBeforeRuntimeFrame);
 		CHECK(scene.GetRuntimeContext().Scripts == nullptr);
+	}
+
+	// 06-Renderer.md section 6.10.3's adaptation is driven by RenderScene::DeltaTime,
+	// and BuildRenderScene publishes the scene's clock as that delta. An edit scene
+	// whose clock never moved would therefore hold the exposure at the initial 1 for
+	// the whole session, so OnUpdateEditor advances it even though it runs no stage.
+	TEST_CASE("Scene: the editor's frame advances the clock the renderer reads")
+	{
+		Basalt::Testing::TestEnvironment env;
+
+		Basalt::Scene scene("TestScene");
+		Basalt::RenderScene renderScene;
+		scene.BuildRenderScene(renderScene, nullptr, 320, 180);
+		CHECK(renderScene.DeltaTime == 0.0f);
+
+		for (int frame = 0; frame < 10; ++frame)
+		{
+			scene.OnUpdateEditor(Basalt::Timestep(1.0f / 60.0f));
+		}
+
+		CHECK(doctest::Approx(scene.GetTime().UnscaledDeltaTime).epsilon(1e-6) == 1.0f / 60.0f);
+		CHECK(scene.GetTime().FrameCount == 10u);
+		CHECK(doctest::Approx(scene.GetTime().UnscaledTimeSinceStart).epsilon(1e-5) == 10.0f / 60.0f);
+
+		scene.BuildRenderScene(renderScene, nullptr, 320, 180);
+		CHECK_MESSAGE(doctest::Approx(renderScene.DeltaTime).epsilon(1e-6) == 1.0f / 60.0f,
+			"BuildRenderScene published a DeltaTime of " << renderScene.DeltaTime << ", so the exposure adaptation cannot move");
 	}
 }

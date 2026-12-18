@@ -117,7 +117,7 @@ Transform helpers. Each **setter** writes `TransformComponent` and then calls `S
 | Runtime | `OnRuntimeStart(const RuntimeContext&) → Result<void>` | §5.7.4 |
 | | `OnRuntimeStop()` | §5.7.5 |
 | | `OnUpdateRuntime(Timestep)` | §5.8 |
-| | `OnUpdateEditor(Timestep)` | runs `TransformSystem::Update` only |
+| | `OnUpdateEditor(Timestep)` | advances the scene's `TimeState` with `ts` and runs `TransformSystem::Update`, and no simulation stage. The clock is not a stage: §6.4.4 publishes `TimeState::UnscaledDeltaTime` as `RenderScene::DeltaTime`, §6.10.3's exposure adaptation is driven by it, and an edit scene whose clock never moved would hold the exposure at its initial 1 for the whole session |
 | | `SetPaused(bool)` | `Running` ↔ `Paused` |
 | | `Step(uint32_t frames = 1)` | `Paused` only: runs exactly `frames` runtime updates with `dt` = the fixed delta time |
 | | `RequestLoadScene(AssetHandle)`, `ConsumePendingSceneLoad() → AssetHandle` | the request is consumed by the play session after the frame (§5.8); `Consume` returns 0 if none |

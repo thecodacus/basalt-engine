@@ -906,11 +906,16 @@ namespace Basalt
 
 	void Scene::OnUpdateEditor(Timestep ts)
 	{
-		// Section 5.1.2: the editor's per-frame call runs the transform pass
-		// and nothing else, so the viewport is current without simulating the
-		// game. The timestep belongs to the input and animation stages that
-		// follow the editor milestones.
-		(void)ts;
+		// Section 5.1.2: the editor's per-frame call runs the transform pass and no
+		// simulation stage, so the viewport is current without simulating the game. The
+		// input and animation stages that follow the editor milestones take the
+		// timestep too; until they exist the clock is the only thing it is for, and it
+		// matters: BuildRenderScene publishes TimeState::UnscaledDeltaTime as
+		// RenderScene::DeltaTime (section 6.4.4), section 6.10.3's exposure adaptation
+		// is driven by it, and an edit scene whose clock never moved would hold the
+		// exposure at the buffer's initial 1 for the whole session -- which is a sky
+		// that never comes up out of the wash.
+		m_Time.Update(ts);
 		TransformSystem::Update(*this);
 	}
 
