@@ -372,6 +372,30 @@ namespace
 		return device->createBindingLayout(desc);
 	}
 
+	// Section 6.10.3's two dispatches. The histogram reads the scene and writes the
+	// histogram; the adaptation reads and writes both.
+	nvrhi::BindingLayoutHandle CreateExposureHistogramLayout(nvrhi::IDevice* device)
+	{
+		nvrhi::BindingLayoutDesc desc;
+		desc.setVisibility(nvrhi::ShaderType::Compute);
+		desc.setRegisterSpaceAndDescriptorSet(0);
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::ConstantBuffer));       // b0 ExposureConstants
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Texture_SRV));          // t0 the scene colour
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::StructuredBuffer_UAV)); // u0 Histogram
+		return device->createBindingLayout(desc);
+	}
+
+	nvrhi::BindingLayoutHandle CreateExposureAdaptLayout(nvrhi::IDevice* device)
+	{
+		nvrhi::BindingLayoutDesc desc;
+		desc.setVisibility(nvrhi::ShaderType::Compute);
+		desc.setRegisterSpaceAndDescriptorSet(0);
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::ConstantBuffer));       // b0 ExposureConstants
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::StructuredBuffer_UAV)); // u0 ExposureBuffer
+		desc.addItem(MakeLayoutItem(1, nvrhi::ResourceType::StructuredBuffer_UAV)); // u1 Histogram
+		return device->createBindingLayout(desc);
+	}
+
 	nvrhi::BindingLayoutHandle CreateShProjectLayout(nvrhi::IDevice* device)
 	{
 		nvrhi::BindingLayoutDesc desc;
@@ -450,6 +474,8 @@ namespace
 		nvrhi::BindingLayoutHandle gtaoResolveLayout = CreateGtaoResolveLayout(device);
 		nvrhi::BindingLayoutHandle bloomDownsampleLayout = CreateBloomDownsampleLayout(device);
 		nvrhi::BindingLayoutHandle bloomUpsampleLayout = CreateBloomUpsampleLayout(device);
+		nvrhi::BindingLayoutHandle exposureHistogramLayout = CreateExposureHistogramLayout(device);
+		nvrhi::BindingLayoutHandle exposureAdaptLayout = CreateExposureAdaptLayout(device);
 		nvrhi::InputLayoutHandle meshInputLayout = CreateMeshInputLayout(device);
 
 		// The shared fullscreen vertex shader, paired with every post-processing
@@ -507,6 +533,14 @@ namespace
 					else if (entry.Entry == "BloomUpsampleCS")
 					{
 						desc.bindingLayouts.push_back(bloomUpsampleLayout);
+					}
+					else if (entry.Entry == "HistogramCS")
+					{
+						desc.bindingLayouts.push_back(exposureHistogramLayout);
+					}
+					else if (entry.Entry == "ExposureAdaptCS")
+					{
+						desc.bindingLayouts.push_back(exposureAdaptLayout);
 					}
 					else if (entry.Entry == "ShProjectCS")
 					{

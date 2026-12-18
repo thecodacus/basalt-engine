@@ -23,6 +23,7 @@ add_executable(BasaltTests
 	Basalt/Renderer/BloomTests.cpp
 	Basalt/Renderer/ClusterTests.cpp
 	Basalt/Renderer/CubeMapTests.cpp
+	Basalt/Renderer/ExposureTests.cpp
 	Basalt/Renderer/ForwardLightingTests.cpp
 	Basalt/Renderer/GraphicsDeviceTests.cpp
 	Basalt/Renderer/GpuResourceTests.cpp

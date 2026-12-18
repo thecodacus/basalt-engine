@@ -46,6 +46,13 @@ float4 TonemapPS(TonemapPSInput input) : SV_Target0
 		hdr = lerp(hdr, bloom, saturate(BloomIntensity));
 	}
 
+	// Step 3: the exposure of section 6.10.3, applied before the curve so the curve
+	// sees the frame's real HDR range. ExposureBuffer[0] is the multiplier the
+	// adaptation wrote this frame; the forward pass reads the same buffer at the same
+	// register, so a frame with no exposure pass reads the renderer's neutral
+	// substitute of 1.
+	hdr *= ExposureBuffer[0];
+
 	// Step 4. The temporary tonemapper is the linear clamp; M8.4 replaces the
 	// three non-linear branches below with ACES, AgX and Khronos PBR Neutral.
 #if TONEMAPPER == TONEMAPPER_LINEAR

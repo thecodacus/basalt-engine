@@ -11,3 +11,8 @@ SamplerState LinearClamp : register(s0, space0);
 SamplerState PointClamp : register(s2, space0);
 
 Texture2D<float4> PostInput : register(t0, space1);
+
+// The tonemap's other set-0 input (section 6.10.4 step 3): the four floats of
+// section 6.10.3, whose [0] is the exposure multiplier. Every post pass includes
+// this file, so the declaration is here and the binding set binds it every frame.
+StructuredBuffer<float> ExposureBuffer : register(t11, space0); // 4 entries

@@ -385,6 +385,39 @@ namespace Basalt
 	static_assert(offsetof(TonemapConstants, BloomEnabled) == 0);
 	static_assert(offsetof(TonemapConstants, BloomIntensity) == 4);
 
+	// cbuffer b0, space0, 48 bytes. Section 6.10.3's two dispatches share it: the
+	// histogram reads the luminance range, the adaptation reads the percentile
+	// cuts, the adaptation parameters and the mode. Both are written once a frame
+	// each, from one CPU-side struct filled by RenderExposure.
+	struct alignas(16) ExposureConstants
+	{
+		float MinLog2Luminance;     // 0: -10, the log2 of the darkest luminance binned
+		float Log2LuminanceRange;   // 4: 30
+		float LowPercentile;        // 8: 0.5
+		float HighPercentile;       // 12: 0.95
+		float DeltaTime;            // 16: unscaled frame time, seconds
+		float AdaptationSpeed;      // 20: 1/s, PostProcess.AdaptationSpeed
+		float ExposureCompensation; // 24: EV
+		uint32_t Mode;              // 28: 0 auto, 1 manual (ExposureMode)
+		float ManualExposure;       // 32: EV
+		uint32_t SampleCount;       // 36: informational, the histogram's sample count
+		uint32_t Reset;             // 40: 1 snaps the exposure to its target
+		float Padding;              // 44
+	};
+	static_assert(sizeof(ExposureConstants) == 48);
+	static_assert(offsetof(ExposureConstants, MinLog2Luminance) == 0);
+	static_assert(offsetof(ExposureConstants, Log2LuminanceRange) == 4);
+	static_assert(offsetof(ExposureConstants, LowPercentile) == 8);
+	static_assert(offsetof(ExposureConstants, HighPercentile) == 12);
+	static_assert(offsetof(ExposureConstants, DeltaTime) == 16);
+	static_assert(offsetof(ExposureConstants, AdaptationSpeed) == 20);
+	static_assert(offsetof(ExposureConstants, ExposureCompensation) == 24);
+	static_assert(offsetof(ExposureConstants, Mode) == 28);
+	static_assert(offsetof(ExposureConstants, ManualExposure) == 32);
+	static_assert(offsetof(ExposureConstants, SampleCount) == 36);
+	static_assert(offsetof(ExposureConstants, Reset) == 40);
+	static_assert(offsetof(ExposureConstants, Padding) == 44);
+
 	// 32 bytes.
 	struct alignas(16) ClusterAABB
 	{

@@ -135,6 +135,10 @@ namespace Basalt
 		// one source, the upsample two.
 		[[nodiscard]] static nvrhi::BindingLayoutHandle GetBloomDownsampleLayout();
 		[[nodiscard]] static nvrhi::BindingLayoutHandle GetBloomUpsampleLayout();
+		// Pass 10's two layouts (06-Renderer.md section 6.10.3): the histogram reads
+		// the scene and writes the histogram, the adaptation reads and writes both.
+		[[nodiscard]] static nvrhi::BindingLayoutHandle GetExposureHistogramLayout();
+		[[nodiscard]] static nvrhi::BindingLayoutHandle GetExposureAdaptLayout();
 		// Set 1 of a post pass: its constants at b0 and the texture it reads at t0.
 		[[nodiscard]] static nvrhi::BindingLayoutHandle GetPostSetLayout();
 		// Pass 14's layout (06-Renderer.md section 6.6.9): Present.hlsl declares one

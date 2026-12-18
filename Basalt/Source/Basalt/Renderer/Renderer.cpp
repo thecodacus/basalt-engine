@@ -54,6 +54,8 @@ namespace Basalt
 		nvrhi::BindingLayoutHandle GtaoSet;
 		nvrhi::BindingLayoutHandle BloomDownsampleSet;
 		nvrhi::BindingLayoutHandle BloomUpsampleSet;
+		nvrhi::BindingLayoutHandle ExposureHistogramSet;
+		nvrhi::BindingLayoutHandle ExposureAdaptSet;
 		nvrhi::BindingLayoutHandle PostSet;
 		nvrhi::BindingLayoutHandle PresentSet;
 		nvrhi::InputLayoutHandle PositionOnly;
@@ -243,6 +245,31 @@ namespace Basalt
 			bloomUpsampleDesc.registerSpaceIsDescriptorSet = true;
 			bloomUpsampleDesc.bindings = std::move(bloomUpsample);
 			BloomUpsampleSet = device->createBindingLayout(bloomUpsampleDesc);
+
+			// Section 6.10.3's two dispatches. HistogramCS reads SceneColor and
+			// writes the histogram; ExposureAdaptCS reads and writes both. Neither
+			// needs a sampler, and neither reads the view.
+			std::vector<nvrhi::BindingLayoutItem> exposureHistogram;
+			exposureHistogram.push_back(makeItem(0, nvrhi::ResourceType::VolatileConstantBuffer)); // b0 ExposureConstants
+			exposureHistogram.push_back(makeItem(0, nvrhi::ResourceType::Texture_SRV));            // t0 SceneColor
+			exposureHistogram.push_back(makeItem(0, nvrhi::ResourceType::StructuredBuffer_UAV));   // u0 Histogram
+			nvrhi::BindingLayoutDesc exposureHistogramDesc;
+			exposureHistogramDesc.visibility = nvrhi::ShaderType::Compute;
+			exposureHistogramDesc.registerSpace = 0;
+			exposureHistogramDesc.registerSpaceIsDescriptorSet = true;
+			exposureHistogramDesc.bindings = std::move(exposureHistogram);
+			ExposureHistogramSet = device->createBindingLayout(exposureHistogramDesc);
+
+			std::vector<nvrhi::BindingLayoutItem> exposureAdapt;
+			exposureAdapt.push_back(makeItem(0, nvrhi::ResourceType::VolatileConstantBuffer)); // b0 ExposureConstants
+			exposureAdapt.push_back(makeItem(0, nvrhi::ResourceType::StructuredBuffer_UAV));   // u0 ExposureBuffer
+			exposureAdapt.push_back(makeItem(1, nvrhi::ResourceType::StructuredBuffer_UAV));   // u1 Histogram
+			nvrhi::BindingLayoutDesc exposureAdaptDesc;
+			exposureAdaptDesc.visibility = nvrhi::ShaderType::Compute;
+			exposureAdaptDesc.registerSpace = 0;
+			exposureAdaptDesc.registerSpaceIsDescriptorSet = true;
+			exposureAdaptDesc.bindings = std::move(exposureAdapt);
+			ExposureAdaptSet = device->createBindingLayout(exposureAdaptDesc);
 
 			// Set 1 of a post pass (sections 6.3.6 and 6.10.4): the pass's own
 			// constants at b0 and the one texture it reads at t0. It is not the
@@ -434,7 +461,18 @@ namespace Basalt
 			Dummies.Lights = MakeDummyBuffer(device, "Lights");
 			Dummies.ClusterLightCounts = MakeDummyBuffer(device, "ClusterLightCounts");
 			Dummies.ClusterLightIndices = MakeDummyBuffer(device, "ClusterLightIndices");
-			Dummies.ExposureBuffer = MakeDummyBuffer(device, "ExposureBuffer");
+			// Four floats, section 6.10.3: the substitute has to read as an
+			// exposure multiplier of one, because the tonemap multiplies the
+			// frame's HDR by it and a substitute of zero would black the frame
+			// out instead of standing in for a pass that did not run.
+			{
+				nvrhi::BufferDesc description;
+				description.byteSize = 4 * sizeof(float);
+				description.structStride = sizeof(float);
+				description.canHaveTypedViews = true;
+				description.debugName = "Renderer/Dummy/ExposureBuffer";
+				Dummies.ExposureBuffer = device->createBuffer(description);
+			}
 
 			// A dummy is bound every frame and read by the shader, so its content
 			// has to be defined: an uninitialized image reads as whatever the
@@ -498,14 +536,20 @@ namespace Basalt
 				}
 				states->setPermanentTextureState(fill.Texture, nvrhi::ResourceStates::ShaderResource);
 			}
-			for (nvrhi::IBuffer* buffer :
-				{ Dummies.Lights.Get(), Dummies.ClusterLightCounts.Get(), Dummies.ClusterLightIndices.Get(), Dummies.ExposureBuffer.Get() })
+			for (nvrhi::IBuffer* buffer : { Dummies.Lights.Get(), Dummies.ClusterLightCounts.Get(), Dummies.ClusterLightIndices.Get() })
 			{
 				if (buffer != nullptr)
 				{
 					states->beginTrackingBufferState(buffer, nvrhi::ResourceStates::Common);
 					states->setPermanentBufferState(buffer, nvrhi::ResourceStates::ShaderResource);
 				}
+			}
+			if (nvrhi::IBuffer* exposure = Dummies.ExposureBuffer.Get())
+			{
+				const float neutralExposure[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
+				states->beginTrackingBufferState(exposure, nvrhi::ResourceStates::Common);
+				states->writeBuffer(exposure, neutralExposure, sizeof(neutralExposure));
+				states->setPermanentBufferState(exposure, nvrhi::ResourceStates::ShaderResource);
 			}
 			states->close();
 			device->executeCommandList(states);
@@ -942,6 +986,16 @@ namespace Basalt
 	nvrhi::BindingLayoutHandle Renderer::GetBloomUpsampleLayout()
 	{
 		return s_Impl != nullptr ? s_Impl->BloomUpsampleSet : nullptr;
+	}
+
+	nvrhi::BindingLayoutHandle Renderer::GetExposureHistogramLayout()
+	{
+		return s_Impl != nullptr ? s_Impl->ExposureHistogramSet : nullptr;
+	}
+
+	nvrhi::BindingLayoutHandle Renderer::GetExposureAdaptLayout()
+	{
+		return s_Impl != nullptr ? s_Impl->ExposureAdaptSet : nullptr;
 	}
 
 	nvrhi::BindingLayoutHandle Renderer::GetPostSetLayout()

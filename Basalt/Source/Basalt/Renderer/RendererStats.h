@@ -42,6 +42,11 @@ namespace Basalt
 		uint32_t OverflowingClusters = 0;
 		// Cascades plus spot tiles plus cube faces rendered.
 		uint32_t ShadowViews = 0;
+		// ExposureBuffer[0] of two frames ago (06-Renderer.md section 6.10.3): the
+		// exposure multiplier the tonemap applied. Read from the staging copy, so
+		// it lags two frames like every other read-back value, and starts at the
+		// neutral 1 rather than at 0.
+		float Exposure = 1.0f;
 
 		float GpuFrameMs = 0.0f;
 		// One entry per pass that ran this frame, in pass order, hooks
@@ -66,6 +71,7 @@ namespace Basalt
 			Lights = 0;
 			OverflowingClusters = 0;
 			ShadowViews = 0;
+			Exposure = 1.0f;
 			GpuFrameMs = 0.0f;
 			PassGpuMs.clear();
 			GpuMemoryBytes = 0;

@@ -26,6 +26,14 @@ namespace Basalt
 		constexpr uint32_t LinearClampSampler = 0;
 		constexpr uint32_t PointClampSampler = 2;
 
+		// Section 6.10.3's fixed luminance range and percentile cuts. They are not
+		// settings: they are the constants the histogram's bin edges and the
+		// adaptation's cuts are defined against, and a scene cannot change them.
+		constexpr float MinLog2LuminanceFloor = -10.0f;
+		constexpr float LuminanceRangeLog2 = 30.0f;
+		constexpr float PercentileLow = 0.5f;
+		constexpr float PercentileHigh = 0.95f;
+
 		// Section 6.4.7: the instance buffer starts at 16384 instances and doubles
 		// up to a million.
 		constexpr uint64_t InitialInstanceBytes = 16384ull * sizeof(InstanceData);
@@ -425,6 +433,11 @@ namespace Basalt
 		m_DesiredInternalWidth = width;
 		m_DesiredInternalHeight = height;
 		m_ResourcesQuality = m_Specification.Quality;
+		// Section 6.10.3: the exposure snaps after a resize. The buffers survive one
+		// -- they do not depend on the resolution -- but a frame's histogram is of
+		// the old resolution's sample count, and a scene that just changed size
+		// deserves the new one's exposure at once rather than an adaptation to it.
+		m_ExposureResetPending = true;
 	}
 
 	void SceneRenderer::CreatePerFrameBuffers()
@@ -2299,16 +2312,34 @@ namespace Basalt
 
 		commandList->beginMarker("ForwardOpaque");
 
-		// Section 6.6.2: SceneColor is cleared to the camera's clear colour,
-		// because the skybox pass that would cover it does not exist yet. No
-		// beginTracking here: the frame resources are created with the state they
+		// Section 6.6.2: SceneColor is cleared to the camera's clear colour divided
+		// by the frame's exposure, so a sky-less frame displays its clear colour at
+		// its nominal value however the exposure adapted -- the tonemap multiplies
+		// the frame by the same number the clear was divided by. When the sky draws
+		// over every far-plane pixel there is nothing to see behind it, so the clear
+		// is black and the sky's own cost is the only one paid.
+		//
+		// The exposure is the CPU copy of the previous frames' result, two frames
+		// behind the GPU's (section 6.15's read-back lag); the clear is one number
+		// out of the frame's whole HDR range and a two-frame-old multiplier is
+		// indistinguishable from a current one at any adaptation speed.
+		//
+		// No beginTracking here: the frame resources are created with the state they
 		// live in between frames (section 6.3.6.1), so NVRHI's tracker already knows
 		// what the clear has to transition from.
-		// NOTE (M8.3): the clear value is the clear colour divided by the current
-		// exposure, so it displays at its nominal value, and it is (0, 0, 0, 1)
-		// once a skybox is shown.
 		const nvrhi::TextureSubresourceSet entire{};
-		const glm::vec4 clear = scene.Camera.ClearColor;
+		glm::vec4 clear{ 0.0f, 0.0f, 0.0f, 1.0f };
+		if (scene.Environment.Map == nullptr || !scene.Environment.ShowSkybox)
+		{
+			float exposure = m_Exposure;
+			const bool usable = std::isfinite(exposure) && exposure > 0.0f;
+			if (!usable)
+			{
+				exposure = 1.0f;
+			}
+			const glm::vec4 colour = scene.Camera.ClearColor;
+			clear = glm::vec4(colour.x / exposure, colour.y / exposure, colour.z / exposure, colour.w);
+		}
 		commandList->clearTextureFloat(m_Resources.GetSceneColor(), entire, nvrhi::Color(clear.x, clear.y, clear.z, clear.w));
 
 		uint32_t draws = 0;
@@ -3201,6 +3232,255 @@ namespace Basalt
 		}
 	}
 
+	void SceneRenderer::CreateExposureBuffers()
+	{
+		if (m_Device == nullptr)
+		{
+			return;
+		}
+		nvrhi::IDevice* device = m_Device->GetDevice();
+
+		// Section 6.10.3: ExposureBuffer is four floats and the tonemap reads it as a
+		// typed SRV at t11, so it needs a typed view as well as the UAV the adaptation
+		// writes through. It starts Common rather than UnorderedAccess: the first thing
+		// to happen to it is the view set reading it, on the frame it is created.
+		{
+			nvrhi::BufferDesc description;
+			description.byteSize = 4 * sizeof(float);
+			description.structStride = sizeof(float);
+			description.canHaveTypedViews = true;
+			description.canHaveUAVs = true;
+			description.initialState = nvrhi::ResourceStates::Common;
+			description.keepInitialState = true;
+			description.debugName = std::format("{}/ExposureBuffer", m_Specification.DebugName);
+			m_ExposureBuffer = device->createBuffer(description);
+			if (m_ExposureBuffer == nullptr)
+			{
+				BS_CORE_ERROR_TAG("Renderer", "the exposure buffer of '{}' could not be created", m_Specification.DebugName);
+			}
+			else if (nvrhi::ICommandList* uploads = m_Device->GetUploadCommandList())
+			{
+				// Section 6.10.3: "initialised to {1, 0, 0, 0}". Nothing reads it before
+				// the first pass 10 writes it, but a buffer whose first read is of
+				// whatever the allocator left behind is one step away from a black
+				// frame, and the value it starts at is the neutral exposure anyway.
+				const float initial[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
+				uploads->beginTrackingBufferState(m_ExposureBuffer.Get(), nvrhi::ResourceStates::Common);
+				uploads->writeBuffer(m_ExposureBuffer.Get(), initial, sizeof(initial));
+			}
+		}
+
+		// The histogram is only ever a UAV: one dispatch clears it, one fills it and one
+		// reads it, so it never needs a typed view.
+		{
+			nvrhi::BufferDesc description;
+			description.byteSize = 256 * sizeof(uint32_t);
+			description.structStride = sizeof(uint32_t);
+			description.canHaveUAVs = true;
+			description.initialState = nvrhi::ResourceStates::UnorderedAccess;
+			description.keepInitialState = true;
+			description.debugName = std::format("{}/ExposureHistogram", m_Specification.DebugName);
+			m_ExposureHistogram = device->createBuffer(description);
+			if (m_ExposureHistogram == nullptr)
+			{
+				BS_CORE_ERROR_TAG("Renderer", "the exposure histogram of '{}' could not be created", m_Specification.DebugName);
+			}
+		}
+
+		// Section 6.10.3's constants, one write per dispatch. Section 6.4.7's 16 versions
+		// cover two frames in flight of both dispatches with room to spare.
+		nvrhi::BufferDesc constants;
+		constants.byteSize = sizeof(ExposureConstants);
+		constants.isConstantBuffer = true;
+		constants.isVolatile = true;
+		constants.maxVersions = 16;
+		constants.debugName = std::format("{}/ExposureConstants", m_Specification.DebugName);
+		m_ExposureConstants = device->createBuffer(constants);
+		if (m_ExposureConstants == nullptr)
+		{
+			BS_CORE_ERROR_TAG("Renderer", "the exposure constants of '{}' could not be created", m_Specification.DebugName);
+		}
+
+		// The same host-visible staging the cluster counters use, so RendererStats can
+		// report the exposure without a fence. As there, freshly allocated host memory is
+		// not zero, so the copies start at the neutral exposure of section 6.10.3 rather
+		// than at whatever the allocator left behind.
+		for (uint32_t index = 0; index < GraphicsDevice::FramesInFlight; ++index)
+		{
+			nvrhi::BufferDesc description;
+			description.byteSize = 4 * sizeof(float);
+			description.cpuAccess = nvrhi::CpuAccessMode::Read;
+			description.initialState = nvrhi::ResourceStates::CopyDest;
+			description.keepInitialState = true;
+			description.debugName = std::format("{}/ExposureStaging{}", m_Specification.DebugName, index);
+			m_ExposureStaging[index] = device->createBuffer(description);
+			if (m_ExposureStaging[index] == nullptr)
+			{
+				BS_CORE_ERROR_TAG(
+					"Renderer", "the exposure staging buffer {} of '{}' could not be created", index, m_Specification.DebugName);
+			}
+		}
+		if (nvrhi::ICommandList* uploads = m_Device->GetUploadCommandList())
+		{
+			const float neutral[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
+			for (const nvrhi::BufferHandle& staging : m_ExposureStaging)
+			{
+				if (staging != nullptr)
+				{
+					uploads->beginTrackingBufferState(staging.Get(), nvrhi::ResourceStates::CopyDest);
+					uploads->writeBuffer(staging.Get(), neutral, sizeof(neutral));
+				}
+			}
+			m_Device->SubmitUploadCommandList();
+		}
+
+		// The two compute pipelines of section 6.10.3. Neither resolves a permutation.
+		ShaderLibrary* shaders = Renderer::GetShaderLibrary();
+		if (shaders == nullptr)
+		{
+			return;
+		}
+		nvrhi::BindingLayoutHandle histogramLayout = Renderer::GetExposureHistogramLayout();
+		nvrhi::BindingLayoutHandle adaptLayout = Renderer::GetExposureAdaptLayout();
+		if (nvrhi::ShaderHandle histogram = shaders->Get("Exposure", "HistogramCS", nvrhi::ShaderType::Compute))
+		{
+			nvrhi::ComputePipelineDesc description;
+			description.CS = histogram.Get();
+			description.addBindingLayout(histogramLayout.Get());
+			m_ExposureHistogramPipeline = device->createComputePipeline(description);
+			if (m_ExposureHistogramPipeline == nullptr)
+			{
+				BS_CORE_ERROR_TAG("Renderer", "the exposure histogram pipeline of '{}' could not be created", m_Specification.DebugName);
+			}
+		}
+		if (nvrhi::ShaderHandle adapt = shaders->Get("Exposure", "ExposureAdaptCS", nvrhi::ShaderType::Compute))
+		{
+			nvrhi::ComputePipelineDesc description;
+			description.CS = adapt.Get();
+			description.addBindingLayout(adaptLayout.Get());
+			m_ExposureAdaptPipeline = device->createComputePipeline(description);
+			if (m_ExposureAdaptPipeline == nullptr)
+			{
+				BS_CORE_ERROR_TAG("Renderer", "the exposure adaptation pipeline of '{}' could not be created", m_Specification.DebugName);
+			}
+		}
+	}
+
+	void SceneRenderer::RenderExposure(nvrhi::ICommandList* commandList, const RenderScene& scene)
+	{
+		nvrhi::IDevice* device = m_Device->GetDevice();
+		nvrhi::ITexture* source = m_Resources.GetSceneColor();
+		if (m_ExposureBuffer == nullptr || m_ExposureHistogram == nullptr || m_ExposureConstants == nullptr ||
+			m_ExposureHistogramPipeline == nullptr || m_ExposureAdaptPipeline == nullptr || source == nullptr)
+		{
+			return;
+		}
+		nvrhi::BindingLayoutHandle histogramLayout = Renderer::GetExposureHistogramLayout();
+		nvrhi::BindingLayoutHandle adaptLayout = Renderer::GetExposureAdaptLayout();
+		if (histogramLayout == nullptr || adaptLayout == nullptr)
+		{
+			return;
+		}
+
+		commandList->beginMarker("AutoExposure");
+
+		// Section 6.10.3: the histogram is cleared every frame, so a frame's bins are
+		// that frame's samples alone.
+		commandList->clearBufferUInt(m_ExposureHistogram.Get(), 0);
+
+		m_ExposureConstantData.MinLog2Luminance = MinLog2LuminanceFloor;
+		m_ExposureConstantData.Log2LuminanceRange = LuminanceRangeLog2;
+		m_ExposureConstantData.LowPercentile = PercentileLow;
+		m_ExposureConstantData.HighPercentile = PercentileHigh;
+		m_ExposureConstantData.DeltaTime = scene.DeltaTime;
+		m_ExposureConstantData.AdaptationSpeed = scene.PostProcess.AdaptationSpeed;
+		m_ExposureConstantData.ExposureCompensation = scene.PostProcess.ExposureCompensation;
+		m_ExposureConstantData.Mode = static_cast<uint32_t>(scene.PostProcess.Exposure);
+		m_ExposureConstantData.ManualExposure = scene.PostProcess.ManualExposure;
+		// The histogram's grid is half the source's, so that is how many samples it
+		// takes. Informational, as section 6.10.3 says: the adaptation reads the
+		// histogram's total, not this.
+		m_ExposureConstantData.SampleCount = ((source->getDesc().width + 1u) / 2u) * ((source->getDesc().height + 1u) / 2u);
+		m_ExposureConstantData.Reset = (m_ExposureResetPending || scene.ResetTemporalState) ? 1u : 0u;
+		m_ExposureConstantData.Padding = 0.0f;
+		commandList->writeBuffer(m_ExposureConstants.Get(), &m_ExposureConstantData, sizeof(ExposureConstants));
+
+		{
+			nvrhi::BindingSetDesc description;
+			description.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, m_ExposureConstants.Get()));
+			description.addItem(nvrhi::BindingSetItem::Texture_SRV(0, source, source->getDesc().format));
+			description.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(0, m_ExposureHistogram.Get()));
+			const nvrhi::BindingSetHandle set = device->createBindingSet(description, histogramLayout);
+			if (set != nullptr)
+			{
+				nvrhi::ComputeState state;
+				state.setPipeline(m_ExposureHistogramPipeline.Get());
+				state.addBindingSet(set.Get());
+				commandList->setComputeState(state);
+				// Groups of 16 x 16 over the half-resolution grid.
+				const uint32_t gridWidth = (source->getDesc().width + 1u) / 2u;
+				const uint32_t gridHeight = (source->getDesc().height + 1u) / 2u;
+				commandList->dispatch((gridWidth + 15u) / 16u, (gridHeight + 15u) / 16u, 1);
+			}
+		}
+
+		{
+			nvrhi::BindingSetDesc description;
+			description.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, m_ExposureConstants.Get()));
+			description.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(0, m_ExposureBuffer.Get()));
+			description.addItem(nvrhi::BindingSetItem::StructuredBuffer_UAV(1, m_ExposureHistogram.Get()));
+			const nvrhi::BindingSetHandle set = device->createBindingSet(description, adaptLayout);
+			if (set != nullptr)
+			{
+				nvrhi::ComputeState state;
+				state.setPipeline(m_ExposureAdaptPipeline.Get());
+				state.addBindingSet(set.Get());
+				commandList->setComputeState(state);
+				// One group of 256 threads (section 6.10.3).
+				commandList->dispatch(1, 1, 1);
+			}
+		}
+
+		// The copy the statistics read, on the frame in flight's staging slot.
+		const uint32_t slot = m_Device->GetFrameInFlightIndex();
+		if (slot < m_ExposureStaging.size() && m_ExposureStaging[slot] != nullptr)
+		{
+			commandList->copyBuffer(m_ExposureStaging[slot].Get(), 0, m_ExposureBuffer.Get(), 0, 4 * sizeof(float));
+		}
+
+		// Both of the reset's causes are spent: the next frame adapts from the exposure
+		// this one just wrote.
+		m_ExposureResetPending = false;
+
+		commandList->endMarker();
+	}
+
+	void SceneRenderer::UpdateExposureStats()
+	{
+		if (m_Device == nullptr)
+		{
+			return;
+		}
+		const uint32_t slot = m_Device->GetFrameInFlightIndex();
+		if (slot >= m_ExposureStaging.size() || m_ExposureStaging[slot] == nullptr)
+		{
+			return;
+		}
+
+		// Two frames behind the write, as the cluster counters are: the frame in flight
+		// has already fenced the copy being read.
+		const uint32_t readSlot = (slot + GraphicsDevice::FramesInFlight - m_ExposureReadBack) % GraphicsDevice::FramesInFlight;
+		void* mapped = m_Device->GetDevice()->mapBuffer(m_ExposureStaging[readSlot].Get(), nvrhi::CpuAccessMode::Read);
+		if (mapped != nullptr)
+		{
+			const float* values = static_cast<const float*>(mapped);
+			m_Stats.Exposure = values[0];
+			m_Exposure = values[0];
+			m_Device->GetDevice()->unmapBuffer(m_ExposureStaging[readSlot].Get());
+		}
+		++m_ExposureReadBack;
+	}
+
 	void SceneRenderer::UpdateClusterGrid(const RenderScene& scene)
 	{
 		const uint32_t width = GetInternalWidth();
@@ -3322,6 +3602,10 @@ namespace Basalt
 		if (m_LightBuffer == nullptr)
 		{
 			CreateClusterBuffers();
+		}
+		if (m_ExposureBuffer == nullptr)
+		{
+			CreateExposureBuffers();
 		}
 
 		// Prepare clears the statistics, so the read-back of two frames ago
@@ -3460,9 +3744,13 @@ namespace Basalt
 		// Pass 9: the bloom chain (section 6.10.2). It reads SceneColor, which the
 		// transparent pass has just finished writing.
 		RenderBloom(commandList, scene);
+		UpdateExposureStats();
 
-		// Pass 11 and pass 12: the tonemap and the resolve into Output. Pass 10
-		// (exposure) arrives in M8.3, so the tonemap runs on SceneColor as it is.
+		// Pass 10: the exposure (section 6.10.3). It reads the same SceneColor the
+		// bloom did, and the tonemap reads its result at t11.
+		RenderExposure(commandList, scene);
+
+		// Pass 11 and pass 12: the tonemap and the resolve into Output.
 		RenderTonemap(commandList, scene);
 		RenderAntiAliasing(commandList);
 

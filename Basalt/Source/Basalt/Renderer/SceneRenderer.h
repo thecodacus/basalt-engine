@@ -259,6 +259,13 @@ namespace Basalt
 		// the feedback buffer with its per-frame-in-flight staging copy.
 		void CreateClusterBuffers();
 
+		// Section 6.10.3's three GPU buffers: the exposure the adaptation writes and
+		// the tonemap reads, the 256-bin histogram, and the host-visible copy the
+		// statistics read. None of them depends on the resolution, so they are
+		// created once and survive a resize -- which is why a resize sets the reset
+		// flag rather than recreating them.
+		void CreateExposureBuffers();
+
 		// Marks the cluster AABBs stale when the projection or the internal size
 		// changed, since the AABBs depend on nothing else (section 6.6.1, pass 3).
 		void UpdateClusterGrid(const RenderScene& scene);
@@ -435,6 +442,15 @@ namespace Basalt
 		// Pass 9, the dual-filter bloom of section 6.10.2.
 		void RenderBloom(nvrhi::ICommandList* commandList, const RenderScene& scene);
 
+		// Pass 10, the histogram and the adaptation of section 6.10.3. Two
+		// dispatches under one marker, and a copy of the result into a host-visible
+		// staging buffer so RendererStats can report the exposure two frames later.
+		void RenderExposure(nvrhi::ICommandList* commandList, const RenderScene& scene);
+
+		// Reads the staging copy the previous frames recorded into
+		// RendererStats::Exposure. Same two-frame lag as the cluster counter.
+		void UpdateExposureStats();
+
 		// Pass 4 (section 6.9): the depth prefilter, the horizon search, the two
 		// denoise passes and the upsample. One marker covers all of them, and the
 		// whole pass is skipped when the preset has no GTAO or the scene turned it
@@ -584,6 +600,31 @@ namespace Basalt
 		// Counts frames since the renderer started, so the staging slot to read
 		// is two frames behind the one being written.
 		uint32_t m_FeedbackReadBack = 0;
+		// Section 6.10.3: the exposure multiplier and its log2 and average log
+		// luminance, four floats, written by ExposureAdaptCS and read by the
+		// tonemap at t11 of set 0.
+		nvrhi::BufferHandle m_ExposureBuffer;
+		// The 256-bin log-luminance histogram, cleared to zero at the start of
+		// every frame.
+		nvrhi::BufferHandle m_ExposureHistogram;
+		// One host-visible copy of the exposure per frame in flight, as above.
+		std::array<nvrhi::BufferHandle, GraphicsDevice::FramesInFlight> m_ExposureStaging{};
+		// The pass's constants, one write per dispatch and two frames in flight.
+		nvrhi::BufferHandle m_ExposureConstants;
+		nvrhi::ComputePipelineHandle m_ExposureHistogramPipeline;
+		nvrhi::ComputePipelineHandle m_ExposureAdaptPipeline;
+		ExposureConstants m_ExposureConstantData{};
+		// Section 6.10.3: the exposure snaps to its target on the first frame, on a
+		// scene reset and after a resize. Set here, cleared by the dispatch that
+		// consumes it.
+		bool m_ExposureResetPending = true;
+		// The exposure read-back counter, as m_FeedbackReadBack is for the clusters.
+		uint32_t m_ExposureReadBack = 0;
+		// The CPU copy of ExposureBuffer[0] the pass-5 clear divides by (section
+		// 6.6.2). RendererStats::Exposure mirrors it for the UI and the tests; this
+		// is the one the renderer itself uses, and it is never the stats' cleared
+		// value. Neutral until the first read-back.
+		float m_Exposure = 1.0f;
 		// The last internal size the frame textures were built for, so a resize
 		// is detected without asking FrameResources.
 		uint32_t m_DesiredInternalWidth = 0;

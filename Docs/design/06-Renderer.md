@@ -1197,6 +1197,8 @@ The internal resolution is `round(outputSize × RenderScale)`, min 64×64. Passe
 | `RendererFeedback` | 0 (`clearBufferUInt`) | start of pass 3 |
 | histogram | 0 (`clearBufferUInt`) | start of pass 10 |
 
+The clear colour's division by the exposure is a feedback the reader should know about: pass 10's histogram reads `SceneColor`, where a sky-less background now holds `ClearColor / exposure`, so the darker the exposure goes the darker the background it measures. Geometry is not divided, so a frame with geometry has a fixed point -- but its exposure is amplified by how much of the frame is background, and a frame that is *entirely* background has none: every frame the target sits `0.18 / ClearColor` above the current exposure and the adaptation runs to the clamp of step 4. That is what the table says, and it is only visible in a sky-less frame, which is also the only case where the division matters at all.
+
 ### 6.6.3 Depth/normal prepass
 
 | | |
@@ -1911,6 +1913,12 @@ It is initialised to `{1, 0, 0, 0}`. `Histogram` is a `RWStructuredBuffer<uint>`
 
 `Reset = 1` on the first frame of a `SceneRenderer`, when `RenderScene::ResetTemporalState` is set (scene start, play start, `Scene.Load`), and after a resize.
 
+**How the three buffers are held.** `ExposureBuffer`, `Histogram` and the volatile `ExposureConstants` are created by `SceneRenderer::CreateExposureBuffers` and are *not* part of `FrameResources`: none of them depends on the resolution, so a resize does not recreate them and sets the reset flag instead. `ExposureBuffer` needs a typed view and a UAV (`initialState` Common, because the frame's view set reads it at `t11` before anything writes it); `Histogram` is a UAV only. Both are written through the upload command list once at creation, with the initial values above.
+
+The two dispatches bind their own set-0 layouts (`Renderer::GetExposureHistogramLayout`, `Renderer::GetExposureAdaptLayout`) because a compute pass binds nothing of the view (§6.3.6): `HistogramCS` declares `ExposureInput` at `t0` and the histogram at `u0`, `ExposureAdaptCS` the exposure buffer at `u0` and the histogram at `u1`.
+
+**Read-back.** Pass 10 copies `ExposureBuffer` into a host-visible staging buffer, one per frame in flight, and `RendererStats::Exposure` reads the copy two frames later exactly as `OverflowingClusters` does (§6.15). The renderer's own use of the exposure -- the pass-5 clear of §6.6.2 -- reads the same value, so the clear divides by an exposure two frames old; at any adaptation speed in §6.4.3's range that is indistinguishable from the current one.
+
 ### 6.10.4 Tonemap and composite (`TonemapPS`, fullscreen → `Ldr`)
 
 **`TonemapConstants`** (16 B):
@@ -2260,6 +2268,7 @@ PNG encoding (`stb_image_write`) happens on a worker thread (chapter 11 `viewpor
 | `Lights` | uint32 | `LightCount` uploaded |
 | `OverflowingClusters` | uint32 | `RendererFeedback[0]` of two frames ago: how many clusters hit the 128-light cap (section 6.6.4) |
 | `ShadowViews` | uint32 | cascades + spot tiles + cube faces rendered |
+| `Exposure` | float | `ExposureBuffer[0]` of two frames ago: the exposure multiplier the tonemap applied (§6.10.3) |
 | `GpuFrameMs` | float | sum of the pass timers |
 | `PassGpuMs` | vector of (string name, float ms) | in pass order, hooks included; names per §6.6.1 |
 | `GpuMemoryBytes` | uint64 | `GpuMemoryTracker` estimate (below) |
