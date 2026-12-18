@@ -11,6 +11,7 @@
 #pragma once
 
 #include "Basalt/Core/Base.h"
+#include "UnsavedChangesPrompt.h"
 
 namespace Basalt::Editor
 {
@@ -41,6 +42,17 @@ namespace Basalt::Editor
 		// panels: a modal has to be on top of the windows behind it.
 		void DrawStatusBar(EditorLayer& layer, float deltaTime);
 
+		// Section 10.6.3's windowed prompt, drawn while `UnsavedChangesPrompt` is
+		// showing. It is a window rather than a popup because the event that raises it
+		// does not come from a menu: a popup id belongs to the window that opens it.
+		void DrawUnsavedChanges(EditorLayer& layer);
+
+		// What the close request of section 10.6.3 raises. The layer calls these from
+		// its event handler, which has no ImGui window to open a popup from.
+		void RequestQuitWithUnsavedChanges(std::string sceneName) { m_Unsaved.Request(std::move(sceneName)); }
+		[[nodiscard]] bool IsUnsavedPromptShowing() const { return m_Unsaved.IsShowing(); }
+		void DismissUnsavedPrompt() { m_Unsaved.Dismiss(); }
+
 	private:
 		// --- the File menu and its dialogs ---
 		void DrawFileMenu(EditorLayer& layer);
@@ -55,6 +67,8 @@ namespace Basalt::Editor
 		void DrawPlayMenu(EditorLayer& layer);
 		void DrawHelpMenu();
 		void DrawAboutDialog();
+
+		UnsavedChangesPrompt m_Unsaved;
 
 		// The text fields of the four dialogs, seeded when the dialog opens. ImGui's
 		// text widgets want a buffer, so the dialogs keep theirs here rather than in a

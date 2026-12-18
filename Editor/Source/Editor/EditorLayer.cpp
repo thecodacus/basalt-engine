@@ -245,6 +245,22 @@ namespace Basalt::Editor
 		return state;
 	}
 
+	void EditorLayer::AskBeforeClosing()
+	{
+		// Section 10.6.3: only a windowed editor asks. A headless editor, an RPC
+		// caller and the tests never see a close button, and `RequestQuit` already
+		// refuses an unsaved scene without Force.
+		if (GetImGuiLayer() == nullptr || m_Context == nullptr) return;
+		if (!m_Context->GetUndoStack().IsDirty()) return;
+
+		std::string sceneName = m_Context->GetEditScene() != nullptr ? m_Context->GetEditScene()->GetName() : std::string("the scene");
+		if (!m_Context->GetEditScenePath().empty())
+		{
+			sceneName = FileSystem::ToUtf8(m_Context->GetEditScenePath().filename());
+		}
+		m_Chrome.RequestQuitWithUnsavedChanges(std::move(sceneName));
+	}
+
 	void EditorLayer::OpenStartupScene()
 	{
 		const Project* project = m_Context->GetActiveProject();
@@ -858,6 +874,8 @@ namespace Basalt::Editor
 		// workspace. It is submitted before the dockspace so it floats over the editor
 		// instead of docking into it, and it draws nothing once a project is open.
 		m_Chrome.DrawLauncher(*this);
+		// Section 10.6.3's prompt floats over everything, including the launcher.
+		m_Chrome.DrawUnsavedChanges(*this);
 
 		m_Chrome.ReserveStatusBarSpace();
 
@@ -1002,8 +1020,24 @@ namespace Basalt::Editor
 		{
 			if (panel != nullptr) panel->OnEvent(*m_Context, event);
 		}
+		if (event.GetEventType() == EventType::WindowClose)
+		{
+			AskBeforeClosing();
+			// Handled only when the prompt took the close: without unsaved changes the
+			// application closes the editor, which is what a clean exit does.
+			event.Handled = m_Chrome.IsUnsavedPromptShowing();
+			return;
+		}
 		if (event.GetEventType() == EventType::KeyPressed)
 		{
+			// Section 10.6.3: Escape while the prompt is up cancels it, which is what
+			// the window's own close button means here.
+			if (m_Chrome.IsUnsavedPromptShowing() && static_cast<const KeyPressedEvent&>(event).GetKey() == KeyCode::Escape)
+			{
+				m_Chrome.DismissUnsavedPrompt();
+				event.Handled = true;
+				return;
+			}
 			// Section 10.4.1's undo and redo. The text a field is being typed into owns
 			// Ctrl+Z while it has focus, so the shortcut is skipped while a text field
 			// is active.

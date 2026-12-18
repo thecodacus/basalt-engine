@@ -43,6 +43,7 @@ namespace Basalt::Editor
 		constexpr const char* SaveSceneAsDialog = "BasaltSaveSceneAs";
 		constexpr const char* AboutDialog = "BasaltAbout";
 		constexpr const char* LauncherWindow = "Basalt Launcher";
+		constexpr const char* UnsavedDialog = "Unsaved changes";
 
 		std::string PlayStateName(PlayState state)
 		{
@@ -589,6 +590,64 @@ namespace Basalt::Editor
 		if (ImGui::Button("Cancel", ImVec2(120.0F, 0.0F))) ImGui::CloseCurrentPopup();
 
 		ImGui::EndPopup();
+	}
+
+	void EditorChrome::DrawUnsavedChanges(EditorLayer& layer)
+	{
+		if (!m_Unsaved.IsShowing()) return;
+
+		// A window rather than one of the menu's popups: the event that raises this
+		// prompt does not come from a menu, and a popup belongs to the window that
+		// opens it. It is centred, unfocused-around and cannot be collapsed.
+		ImGui::SetNextWindowPos(
+			ImVec2(ImGui::GetIO().DisplaySize.x * 0.5F, ImGui::GetIO().DisplaySize.y * 0.45F), ImGuiCond_FirstUseEver, ImVec2(0.5F, 0.5F));
+		if (!ImGui::Begin(UnsavedDialog, nullptr,
+				ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
+					ImGuiWindowFlags_NoFocusOnAppearing))
+		{
+			ImGui::End();
+			return;
+		}
+
+		const std::string question = "Save changes to '" + m_Unsaved.SceneName() + "'?";
+		ImGui::TextUnformatted(question.c_str());
+		ImGui::Spacing();
+
+		const bool save = ImGui::Button("Save", ImVec2(120.0F, 0.0F));
+		ImGui::SameLine();
+		const bool discard = ImGui::Button("Don't Save", ImVec2(120.0F, 0.0F));
+		ImGui::SameLine();
+		const bool cancel = ImGui::Button("Cancel", ImVec2(120.0F, 0.0F));
+
+		if (save)
+		{
+			const Result<AssetHandle> saved = layer.SaveScene();
+			if (saved.IsOk())
+			{
+				m_Unsaved.AnswerWith(UnsavedAnswer::Save);
+				const Result<void> quit = layer.RequestQuit(true);
+				if (quit.IsError()) BS_CORE_WARN_TAG("Editor", "{}", quit.GetError().Message);
+			}
+			else
+			{
+				// Section 10.6.3: a save that fails shows its error and cancels the
+				// action, so the work is still here when the user tries again.
+				BS_CORE_WARN_TAG("Editor", "{}", saved.GetError().Message);
+				m_Unsaved.Dismiss();
+			}
+		}
+		else if (discard)
+		{
+			m_Unsaved.AnswerWith(UnsavedAnswer::DontSave);
+			const Result<void> quit = layer.RequestQuit(true);
+			if (quit.IsError()) BS_CORE_WARN_TAG("Editor", "{}", quit.GetError().Message);
+		}
+		else if (cancel)
+		{
+			m_Unsaved.Dismiss();
+		}
+
+		ImGui::End();
 	}
 
 	void EditorChrome::DrawAboutDialog()

@@ -14,6 +14,7 @@
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
+#include "Editor/UnsavedChangesPrompt.h"
 
 #include <doctest.h>
 
@@ -116,4 +117,35 @@ TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the keyboard shortcuts select,
 		press(KeyCode::F, KeyModifiers::None);
 		CHECK_MESSAGE(context.GetCamera().IsFocusing(), "the camera starts its focus animation");
 	}
+}
+
+using Basalt::Editor::UnsavedAnswer;
+using Basalt::Editor::UnsavedChangesPrompt;
+
+TEST_CASE("Editor: the unsaved-changes prompt answers once and is then gone")
+{
+	UnsavedChangesPrompt prompt;
+	CHECK_FALSE(prompt.IsShowing());
+
+	prompt.Request("Main.scene");
+	CHECK(prompt.IsShowing());
+	CHECK(prompt.SceneName() == "Main.scene");
+	CHECK(prompt.Answer() == UnsavedAnswer::Pending);
+
+	// A second request while it is up does not restart it: the user is answering
+	// about the scene the prompt already names.
+	prompt.Request("Other.scene");
+	CHECK(prompt.SceneName() == "Main.scene");
+
+	prompt.AnswerWith(UnsavedAnswer::Save);
+	CHECK_FALSE(prompt.IsShowing());
+	CHECK(prompt.Answer() == UnsavedAnswer::Save);
+
+	// A new question starts clean again.
+	prompt.Request("Third.scene");
+	CHECK(prompt.Answer() == UnsavedAnswer::Pending);
+	prompt.Dismiss();
+	CHECK_FALSE(prompt.IsShowing());
+	CHECK(prompt.Answer() == UnsavedAnswer::Cancel);
+	CHECK(prompt.SceneName().empty());
 }

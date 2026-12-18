@@ -325,15 +325,23 @@ namespace Basalt
 		// Window events feed the input collector (03 section 3.6.3).
 		Input::OnEvent(event);
 
+		// 03-CoreSystems.md section 3.5.3: the layers see an event before the
+		// application does, so the editor can mark WindowClose Handled to show its
+		// unsaved-changes prompt (10-Editor.md section 10.6.3) instead of closing.
+		// Input::OnEvent above still collects every event, handled or not.
+		auto layer = m_LayerStack.rbegin();
+		while (layer != m_LayerStack.rend())
+		{
+			(*layer)->OnEvent(event);
+			if (event.Handled) return;
+			++layer;
+		}
+
 		EventDispatcher dispatcher(event);
 
 		dispatcher.Dispatch<WindowCloseEvent>(
 			[this](WindowCloseEvent&)
 			{
-				// 03 section 3.5.3: the editor may mark the event Handled
-				// first (unsaved-changes prompt) by overriding OnEvent; the
-				// base implementation closes. NOTE: the editor arrives with
-				// M10.
 				Close();
 				return true;
 			});
@@ -355,18 +363,6 @@ namespace Basalt
 				m_IsRenderingEnabled = !m_Specification.NullGpu && !minimizeEvent.GetMinimized();
 				return true;
 			});
-
-		// Forward to the layer stack, top (last overlay) first; propagation
-		// stops when an event is handled (03 section 3.5.2). A while loop,
-		// not a for: reverse iteration is not expressible as a range-for
-		// (modernize-loop-convert).
-		auto it = m_LayerStack.rbegin();
-		while (it != m_LayerStack.rend())
-		{
-			(*it)->OnEvent(event);
-			if (event.Handled) break;
-			++it;
-		}
 	}
 
 	Application& Application::Get()

@@ -204,6 +204,10 @@ namespace Basalt::Editor
 		[[nodiscard]] EditorState CaptureEditorState() const;
 		// Whether the asset manager knows a scene file behind the handle.
 		[[nodiscard]] bool SceneExists(AssetHandle handle) const;
+		// Section 10.6.3: raises the unsaved-changes prompt instead of letting a close
+		// request through. Nothing happens in a headless editor, which has no one to ask.
+		void AskBeforeClosing();
+
 		// Applies the state's `OpenPanels` to the panels this build has.
 		void RestoreOpenPanels();
 
