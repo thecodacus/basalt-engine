@@ -5,6 +5,7 @@
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
+#include "Basalt/Renderer/Renderer.h"
 #include "EditorContext.h"
 #include "EditorLayer.h"
 #include "ImGui/ImGuiLayer.h"
@@ -33,6 +34,17 @@ namespace Basalt::Editor
 			BS_CORE_VERIFY(
 				device.IsOk(), "Could not create the graphics device: {}", device.IsError() ? device.GetError().Message : "unknown error");
 			m_Device = std::move(device).GetValue();
+		}
+
+		// Section 6.1.7 step 2: the shader library, the pipeline cache and the
+		// built-in textures. The viewport of section 10.3.1 renders through a
+		// SceneRenderer, and that is what these are for. A null GPU has no device to
+		// initialise them with, and a headless editor renders nothing at all.
+		if (m_Device != nullptr)
+		{
+			const Result<void> renderer = Renderer::Initialize(*m_Device, m_FileSystem);
+			BS_CORE_VERIFY(renderer.IsOk(), "Could not initialise the renderer: {}",
+				renderer.IsError() ? renderer.GetError().Message : "unknown error");
 		}
 
 		// Section 10.1.2: the worker pool lives as long as the editor context
@@ -77,6 +89,8 @@ namespace Basalt::Editor
 			BS_CORE_ASSERT(popped.get() == m_EditorLayer, "PopLayer refused to remove the editor layer");
 			m_EditorLayer = nullptr;
 		}
+		// The renderer goes before the device it borrowed (section 6.1.7).
+		Renderer::Shutdown();
 		m_Device.reset();
 		m_Pool.reset();
 	}

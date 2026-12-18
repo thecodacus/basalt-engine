@@ -160,17 +160,25 @@ namespace Basalt::Editor
 		// this layer, not to a panel: it exists whether or not any window is open.
 		ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_None);
 
-		ImGui::Render();
-		ImDrawData* drawData = ImGui::GetDrawData();
-		if (drawData == nullptr || !drawData->Valid)
-		{
-			return;
-		}
-
 		if (!m_Device.BeginFrame())
 		{
 			// A minimised window: no swapchain image, so nothing is drawn or
 			// presented (06 section 6.2.7).
+			return;
+		}
+
+		// Section 10.1.1 step 7: the views render inside this frame, before the UI
+		// draw list goes down, so a panel shows the image this frame produced rather
+		// than the one a frame ago. ImGui::Render is CPU-only and does not care that
+		// the frame is open.
+		if (m_FrameRender) m_FrameRender();
+
+		ImGui::Render();
+		ImDrawData* drawData = ImGui::GetDrawData();
+		if (drawData == nullptr || !drawData->Valid)
+		{
+			m_Renderer->EndFrame();
+			m_Device.EndFrame();
 			return;
 		}
 

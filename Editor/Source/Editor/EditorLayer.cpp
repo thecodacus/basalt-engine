@@ -13,6 +13,7 @@
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/HierarchyPanel.h"
 #include "Panels/InspectorPanel.h"
+#include "Panels/ViewportPanel.h"
 #include "Project/Project.h"
 
 #include <imgui.h>
@@ -111,6 +112,16 @@ namespace Basalt::Editor
 		m_Panels.push_back(std::make_unique<HierarchyPanel>());
 		m_Panels.push_back(std::make_unique<InspectorPanel>());
 		m_Panels.push_back(std::make_unique<ContentBrowserPanel>());
+		m_Panels.push_back(std::make_unique<ViewportPanel>());
+
+		// Section 10.1.1 step 7: the views render inside the GPU frame the ImGui layer
+		// owns. The layer opens it, so a panel cannot: BeginFrame acquires a swapchain
+		// image and two per frame would acquire two.
+		if (m_ImGuiLayer != nullptr)
+		{
+			ViewportPanel* viewport = static_cast<ViewportPanel*>(m_Panels.back().get());
+			m_ImGuiLayer->SetFrameRenderCallback([this, viewport] { viewport->RenderView(*m_Context); });
+		}
 
 		// NOTE (M10): parse the command line (section 10.4), start the RPC
 		// server and the jobs.

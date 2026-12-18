@@ -1,0 +1,198 @@
+// The viewport panel's render, docs/design/10-Editor.md section 10.3.1: the panel
+// renders the edit scene through a SceneRenderer of its own with
+// `PresentToBackbuffer = false`, with the editor camera of section 10.3.13 rather
+// than the scene's own camera entity.
+//
+// What is asserted here is what the panel contributes. The renderer and the passes
+// below it have their own tests; this one checks that a frame reaches them, that the
+// target is the size the panel measured, and that moving the camera moves the image
+// -- which is the only thing a screenshot of a black window cannot tell you.
+
+#include "Editor/Panels/ViewportPanel.h"
+
+#include "Basalt/Asset/AssetMetadata.h"
+#include "Basalt/Asset/BuiltinAssets.h"
+#include "Basalt/Asset/BuiltinMeshes.h"
+#include "Basalt/Core/ThreadPool.h"
+#include "Basalt/FileSystem/VirtualFileSystem.h"
+#include "Basalt/Renderer/Renderer.h"
+#include "Basalt/Scene/Components.h"
+#include "Basalt/Scene/Scene.h"
+#include "Basalt/Scene/TransformSystem.h"
+#include "Common/GpuTestContext.h"
+#include "Editor/AssetPipeline/EditorAssetManager.h"
+#include "Editor/EditorContext.h"
+#include "Editor/Project/Project.h"
+
+#include <doctest.h>
+#include <nvrhi/nvrhi.h>
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+
+using Basalt::AssetHandle;
+using Basalt::AssetType;
+using Basalt::Entity;
+using Basalt::MeshComponent;
+using Basalt::Ref;
+using Basalt::Result;
+using Basalt::Scene;
+using Basalt::TransformComponent;
+using Basalt::Editor::EditorAssetManager;
+using Basalt::Editor::EditorContext;
+using Basalt::Editor::ViewportPanel;
+using Basalt::Testing::GpuTestContext;
+using Basalt::Testing::Image;
+
+namespace
+{
+	constexpr uint32_t ImageWidth = 160;
+	constexpr uint32_t ImageHeight = 90;
+
+	// The engine scheme is mounted at the executable directory (03 section 3.8.3,
+	// X79), which is where the shader blobs of the viewport's renderer live.
+	bool MountEngineDirectory(Basalt::VirtualFileSystem& fileSystem)
+	{
+		const std::filesystem::path executableDirectory = std::filesystem::path(BS_TEST_EXECUTABLE).parent_path();
+		return fileSystem.MountDirectory("engine", executableDirectory, false).IsOk();
+	}
+
+	// One editor frame: the transform system first, because section 6.4.4 extracts
+	// world matrices that TransformSystem::Update wrote, and the panel after it.
+	void RenderOneFrame(ViewportPanel& panel, EditorContext& context)
+	{
+		if (Scene* scene = context.GetEditScene()) Basalt::TransformSystem::Update(*scene);
+		panel.RenderView(context);
+	}
+
+	// The mean absolute difference per channel between two same-sized images, in
+	// 0-255 units.
+	double MeanAbsDifference(const Image& first, const Image& second)
+	{
+		if (first.Width != second.Width || first.Height != second.Height || first.Pixels.size() != second.Pixels.size()) return 255.0;
+		uint64_t total = 0;
+		for (size_t index = 0; index < first.Pixels.size(); ++index)
+		{
+			total += first.Pixels[index] > second.Pixels[index] ? first.Pixels[index] - second.Pixels[index]
+																: second.Pixels[index] - first.Pixels[index];
+		}
+		return first.Pixels.empty() ? 0.0 : static_cast<double>(total) / static_cast<double>(first.Pixels.size());
+	}
+
+	// The number of pixels that are not black, which tells a drawn frame from a clear.
+	size_t NonBlackPixels(const Image& image)
+	{
+		size_t count = 0;
+		for (uint32_t row = 0; row < image.Height; ++row)
+		{
+			for (uint32_t column = 0; column < image.Width; ++column)
+			{
+				const size_t offset = (static_cast<size_t>(row) * image.Width + column) * 4;
+				if (image.Pixels[offset + 3] != 0 || image.Pixels[offset] != 0 || image.Pixels[offset + 1] != 0 ||
+					image.Pixels[offset + 2] != 0)
+					++count;
+			}
+		}
+		return count;
+	}
+} // namespace
+
+TEST_SUITE("Editor")
+{
+	TEST_CASE("Editor: the viewport renders the edit scene with the editor camera")
+	{
+		GpuTestContext gpu;
+		REQUIRE_MESSAGE(gpu.GetDevice() != nullptr, "no GPU");
+
+		Basalt::VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+		const Result<void> initialized = Basalt::Renderer::Initialize(gpu.GetGraphicsDevice(), fileSystem);
+		if (initialized.IsError()) FAIL(initialized.GetError().Message);
+		REQUIRE(initialized.IsOk());
+
+		Basalt::ThreadPool pool(2);
+		EditorContext context(pool, &gpu.GetGraphicsDevice());
+
+		// The viewport needs a project: its asset manager resolves the meshes and
+		// materials of the scene, and an editor manager only works once it has been
+		// initialised against a project (04-AssetSystem.md section 4.3.1).
+		const Result<Basalt::Ref<Basalt::Editor::Project>> project =
+			Basalt::Editor::Project::New(gpu.GetTempDirectory() / "Project", "ViewportProject");
+		if (project.IsError()) FAIL(project.GetError().Message);
+		REQUIRE(project.IsOk());
+
+		auto assets = std::make_unique<Basalt::Editor::EditorAssetManager>();
+		const Result<void> initialised = assets->Initialize(*project.GetValue(), pool, &gpu.GetGraphicsDevice());
+		if (initialised.IsError()) FAIL(initialised.GetError().Message);
+		REQUIRE(initialised.IsOk());
+		// The built-ins carry a cube and a lit material, which is all the frame needs;
+		// registering them uploads them to the device.
+		Basalt::BuiltinAssets::Register(*assets, &gpu.GetGraphicsDevice());
+		context.SetActiveProject(project.GetValue(), std::move(assets));
+
+		Ref<Scene> scene = Basalt::CreateRef<Scene>("Viewport");
+		Entity cubeEntity = scene->CreateEntity("Cube");
+		auto& transform = cubeEntity.GetOrAddComponent<TransformComponent>();
+		transform.Translation = glm::vec3(0.0f, 0.0f, 0.0f);
+		scene->NotifyTransformChanged(cubeEntity);
+		// A sun, so the cube is lit rather than ambient: the frame then has an edge and
+		// a shaded face to tell apart.
+		Entity sun = scene->CreateEntity("Sun");
+		sun.GetOrAddComponent<TransformComponent>();
+		sun.AddComponent<Basalt::DirectionalLightComponent>();
+		scene->NotifyTransformChanged(sun);
+
+		MeshComponent& meshComponent = cubeEntity.AddComponent<MeshComponent>();
+		meshComponent.Mesh = AssetHandle(Basalt::BuiltinAssets::MeshCube);
+		meshComponent.Materials = { AssetHandle(Basalt::BuiltinAssets::MaterialDefaultLit) };
+		context.SetEditScene(scene);
+
+		ViewportPanel panel;
+
+		SUBCASE("with no scene open the viewport has no image")
+		{
+			context.SetEditScene(nullptr);
+			panel.SetImageSize(ImageWidth, ImageHeight);
+			panel.RenderView(context);
+			// The panel still owns its renderer -- it was built when the first frame
+			// asked for one -- but it has nothing to draw into it.
+			CHECK(panel.GetImage() == nullptr);
+		}
+
+		SUBCASE("the image is the size the panel measured")
+		{
+			panel.SetImageSize(ImageWidth, ImageHeight);
+			const Image image = gpu.CaptureFrames(
+				3, [&] { RenderOneFrame(panel, context); }, [&] { return panel.GetImage(); }, ImageWidth, ImageHeight,
+				nvrhi::ResourceStates::RenderTarget);
+
+			CHECK(image.Width == ImageWidth);
+			CHECK(image.Height == ImageHeight);
+			// A frame that only cleared would be uniform: the sky and the cube are not.
+			CHECK_MESSAGE(NonBlackPixels(image) > image.Width * image.Height / 4, "the viewport drew almost nothing");
+			REQUIRE(panel.GetSceneRenderer() != nullptr);
+		}
+
+		SUBCASE("moving the editor camera moves the image")
+		{
+			panel.SetImageSize(ImageWidth, ImageHeight);
+			context.GetCamera().SetPose(glm::vec3(0.0f, 1.0f, 6.0f), -10.0f, 0.0f, 6.0f);
+			const Image first = gpu.CaptureFrames(
+				3, [&] { RenderOneFrame(panel, context); }, [&] { return panel.GetImage(); }, ImageWidth, ImageHeight,
+				nvrhi::ResourceStates::RenderTarget);
+
+			// The same direction from four times as far back: a cube seen from further
+			// away is smaller, which is what the frame has to show.
+			context.GetCamera().SetPose(glm::vec3(0.0f, 1.0f, 26.0f), -10.0f, 0.0f, 26.0f);
+			const Image second = gpu.CaptureFrames(
+				3, [&] { RenderOneFrame(panel, context); }, [&] { return panel.GetImage(); }, ImageWidth, ImageHeight,
+				nvrhi::ResourceStates::RenderTarget);
+
+			CHECK(MeanAbsDifference(first, second) > 0.5);
+		}
+
+		if (Basalt::Editor::EditorAssetManager* openAssets = context.GetAssetManager()) openAssets->Shutdown();
+		Basalt::Renderer::Shutdown();
+	}
+}

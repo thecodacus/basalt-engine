@@ -25,6 +25,8 @@
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Layer.h"
 
+#include <functional>
+
 namespace Basalt
 {
 	class GraphicsDevice;
@@ -49,6 +51,13 @@ namespace Basalt::Editor
 		// while the layer is attached.
 		[[nodiscard]] ImGuiRendererNvrhi* GetRenderer() const { return m_Renderer.get(); }
 
+		// Section 10.1.1 step 7: the views render their scenes into offscreen targets
+		// inside the one GPU frame this layer owns, just after it opens and before the
+		// UI draw list goes down. A panel cannot open a frame of its own: BeginFrame
+		// acquires a swapchain image, and calling it twice per frame would acquire two.
+		// Null clears the hook; --headless and --null-gpu never set it.
+		void SetFrameRenderCallback(std::function<void()> callback) { m_FrameRender = std::move(callback); }
+
 		// Starts the ImGui frame. Call before any ImGui call of the frame.
 		void Begin();
 
@@ -72,6 +81,8 @@ namespace Basalt::Editor
 		VirtualFileSystem& m_FileSystem;
 		Scope<ShaderLibrary> m_Shaders;
 		Scope<ImGuiRendererNvrhi> m_Renderer;
+		// Section 10.1.1 step 7's view rendering.
+		std::function<void()> m_FrameRender;
 		bool m_BackendInstalled = false;
 		bool m_NfdInitialized = false;
 	};

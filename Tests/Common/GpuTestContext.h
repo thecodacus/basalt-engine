@@ -124,6 +124,20 @@ namespace Basalt::Testing
 		Image CaptureRendererTexture(SceneRenderer& renderer, const SceneRendererFrame& sceneOfFrame, nvrhi::ITexture* texture,
 			uint32_t width, uint32_t height, int frame = 60, nvrhi::ResourceStates priorState = nvrhi::ResourceStates::ShaderResource);
 
+		// Renders `frame` frames of work that drives a SceneRenderer of its own, and
+		// reads back what `textureOfFrame` returns. It exists for the code that owns
+		// both its renderer and its camera -- an editor viewport (10-Editor.md section
+		// 10.3.1) -- whose scene a per-frame routine cannot describe, because building
+		// that scene is the work being tested.
+		//
+		// The texture is asked for *after* the last frame: the code under test creates
+		// its target on its first frame, so there is nothing to name before them.
+		//
+		// `priorState` is the layout the last frame leaves the texture in, for the same
+		// reason CaptureRendererTexture takes it.
+		Image CaptureFrames(int frame, const std::function<void()>& renderFrame, const std::function<nvrhi::ITexture*()>& textureOfFrame,
+			uint32_t width, uint32_t height, nvrhi::ResourceStates priorState = nvrhi::ResourceStates::ShaderResource);
+
 		// Compares `image` with Tests/Goldens/<goldenName>.png using the
 		// current golden mode (13 sections 13.2.2 and 13.5.3). On a mismatch
 		// it writes <build>/test-results/Goldens/<goldenName>.actual.png and
@@ -134,6 +148,10 @@ namespace Basalt::Testing
 		void CheckGolden(const Image& image, std::string_view goldenName);
 
 	private:
+		// The readback half of CaptureRendererTexture and CaptureFrames: copies
+		// `texture` into a staging texture and converts it to an RGBA8 image.
+		Image ReadbackTexture(nvrhi::ITexture* texture, uint32_t width, uint32_t height, nvrhi::ResourceStates priorState);
+
 		// Declaration order matters: the device borrows the window and must
 		// not outlive it (06-Renderer.md section 6.2.1), and members are
 		// destroyed in reverse declaration order, device first.

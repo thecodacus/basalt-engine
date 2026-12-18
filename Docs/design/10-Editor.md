@@ -318,6 +318,7 @@ API verified against: NVRHI `main` (`648f745`) — `include/nvrhi/nvrhi.h`.
 | `Shutdown` | — | — | For every `ImTextureData*` in `ImGui::GetPlatformIO().Textures` with `RefCount == 1`: destroys its texture (below). Clears the texture cache, calls `ImGui::GetPlatformIO().ClearRendererHandlers()`, clears both backend flags and `io.BackendRendererName`. |
 | `Render` | `nvrhi::ICommandList*` (open), target `nvrhi::IFramebuffer*`, `ImDrawData*` | — | Steps below. Does nothing when `DisplaySize × FramebufferScale` is 0 in either axis (minimized window). |
 | `GetTextureID` | `nvrhi::ITexture*` | `ImTextureID` | For engine textures shown with `ImGui::Image` (`ImTextureRef` is constructible from `ImTextureID`). Inserts or refreshes the cache entry with `LastUsedFrame = FrameIndex`. |
+| `DeclareTextureState` | `nvrhi::ITexture*`, `nvrhi::ResourceStates` | — | The prior state of a texture the backend did not create (below). Recorded per texture; `Render` applies every declaration of the frame to the command list before it samples anything, and `EndFrame` drops them. |
 | `EndFrame` | — | — | Increments `FrameIndex`; erases unpinned cache entries unused for more than 3 frames. |
 
 **Resources** (all owned by the backend, created in `Initialize` unless noted):
@@ -359,6 +360,8 @@ API verified against: NVRHI `main` (`648f745`) — `include/nvrhi/nvrhi.h`.
 | `ImTextureStatus_WantDestroy` | Only when `tex->UnusedFrames ≥ 2` (frames in flight): erase the cache entry, `tex->SetTexID(ImTextureID_Invalid)`, `tex->SetStatus(ImTextureStatus_Destroyed)`. Otherwise wait for a later frame. |
 
 **Basalt textures** shown through `GetTextureID`: the Viewport and Game View `Output` targets (RGBA8_UNORM, already sRGB-encoded), thumbnails (RGBA8_UNORM) and editor icons (RGBA8_UNORM). Because a cache entry holds a `TextureHandle`, a texture shown by a panel stays alive for at least 3 frames after its last use.
+
+An engine texture has no history in the backend's command list, and NVRHI refuses to bind one whose prior state it does not know, so the code that wrote it declares the state its last pass left it in with `DeclareTextureState` before the panel draws it: `RenderTarget` for a Viewport `Output` (the editor never presents it, so the post chain leaves it as a colour attachment) and `ShaderResource` for a texture the asset pipeline uploaded. Without the declaration the frame logs one Error per texture and the image is not drawn.
 
 **`Render` steps:**
 1. Process ImGui-owned texture requests (table above).
@@ -685,6 +688,8 @@ Game View, Project Settings, Render Stats, Agent Activity and Editor Preferences
   - a Debug View combo (`Lit`, `Normals`, `AmbientOcclusion`, `ShadowCascades`, `Overdraw`, `Wireframe`: the `DebugViewMode` names of [§6.17](06-Renderer.md); the combo shows "AO" as the label for `AmbientOcclusion`);
   - Stats overlay toggle.
 - The scene image fills the rest of the panel. The render target is resized to the panel's content size × content scale when that size changes; recreation is deferred to the next frame.
+
+**NOTE (implementation, M9.5):** the panel does not render inside `OnImGuiRender`. `ImGuiLayer::End` owns the one GPU frame of an editor frame — `GraphicsDevice::BeginFrame` acquires a swapchain image and calling it twice per frame would acquire two — so the layer takes a frame-render callback, `EditorLayer` registers the viewport's `RenderView` on it, and it runs after the frame opens and before ImGui's draw list is submitted. The panel therefore shows the image the frame produced, not the one a frame ago. The callback is null under `--headless` and `--null-gpu`, where no view renders (§10.1.1 step 7).
 
 **Camera:** in `Edit`, or in play mode with Simulate on, the viewport renders with `EditorCamera`. In play mode without Simulate it renders with the scene's primary camera. If there is none, it renders a black image with the centred text "No primary camera". The viewport border is 2 px orange while playing.
 

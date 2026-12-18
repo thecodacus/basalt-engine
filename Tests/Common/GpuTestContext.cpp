@@ -281,7 +281,6 @@ namespace Basalt::Testing
 		REQUIRE_MESSAGE(declaredDescription.width == width, "the width does not match the texture");
 		REQUIRE_MESSAGE(declaredDescription.height == height, "the height does not match the texture");
 
-		nvrhi::IDevice* device = GetDevice();
 		for (uint32_t frameNumber = 1; frameNumber <= static_cast<uint32_t>(frame); ++frameNumber)
 		{
 			REQUIRE_MESSAGE(GetGraphicsDevice().BeginFrame(), "BeginFrame failed");
@@ -291,10 +290,40 @@ namespace Basalt::Testing
 			GetGraphicsDevice().Present();
 		}
 		GetGraphicsDevice().WaitIdle();
+		return ReadbackTexture(texture, width, height, priorState);
+	}
 
+	Image GpuTestContext::CaptureFrames(int frame, const std::function<void()>& renderFrame,
+		const std::function<nvrhi::ITexture*()>& textureOfFrame, uint32_t width, uint32_t height, nvrhi::ResourceStates priorState)
+	{
+		REQUIRE_MESSAGE(frame >= 1, "CaptureFrames needs at least one frame");
+		REQUIRE_MESSAGE(renderFrame != nullptr, "CaptureFrames needs a frame routine");
+		REQUIRE_MESSAGE(textureOfFrame != nullptr, "CaptureFrames needs a texture");
+
+		for (int frameNumber = 0; frameNumber < frame; ++frameNumber)
+		{
+			REQUIRE_MESSAGE(GetGraphicsDevice().BeginFrame(), "BeginFrame failed");
+			renderFrame();
+			GetGraphicsDevice().EndFrame();
+			GetGraphicsDevice().Present();
+		}
+		GetGraphicsDevice().WaitIdle();
+
+		nvrhi::ITexture* texture = textureOfFrame();
+		if (texture == nullptr)
+		{
+			FAIL("the code under test produced no texture");
+			return {};
+		}
+		return ReadbackTexture(texture, width, height, priorState);
+	}
+
+	Image GpuTestContext::ReadbackTexture(nvrhi::ITexture* texture, uint32_t width, uint32_t height, nvrhi::ResourceStates priorState)
+	{
 		// The staging texture has the source's format: a copy between two images has
 		// to keep one, so the conversion to bytes happens on the CPU below.
 		const nvrhi::TextureDesc& sourceDescription = texture->getDesc();
+		nvrhi::IDevice* device = GetDevice();
 		const bool isFloatSource = sourceDescription.format == nvrhi::Format::RGBA32_FLOAT;
 		const bool isByteSource = sourceDescription.format == nvrhi::Format::RGBA8_UNORM;
 		// doctest refuses a compound boolean in one of its macros, so the two are

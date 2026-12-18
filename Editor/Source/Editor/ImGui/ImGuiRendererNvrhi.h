@@ -66,6 +66,14 @@ namespace Basalt::Editor
 		/// The ImTextureID of an engine texture shown with ImGui::Image.
 		[[nodiscard]] ImTextureID GetTextureID(nvrhi::ITexture* texture);
 
+		/// Declares the state a texture the backend did not create was left in, so
+		/// that the frame's command list can bind it (10-Editor.md section 10.1.5).
+		/// NVRHI refuses a texture whose prior state it does not know, and only the
+		/// code that wrote it knows: a viewport's Output ends a frame as a render
+		/// target because the editor never presents it, an asset texture is a shader
+		/// resource. Declarations last for the frame that makes them.
+		void DeclareTextureState(nvrhi::ITexture* texture, nvrhi::ResourceStates priorState);
+
 		/// Ages the cache: entries unused for more than three frames and not
 		/// owned by ImGui go. Called once per rendered frame.
 		void EndFrame();
@@ -142,6 +150,9 @@ namespace Basalt::Editor
 		FrameBuffers m_Buffers[FramesInFlight];
 
 		std::map<ImTextureID, CacheEntry> m_Cache;
+		// The prior states declared for this frame, applied to the command list before
+		// the draw list samples anything.
+		std::map<nvrhi::ITexture*, nvrhi::ResourceStates> m_DeclaredStates;
 		uint32_t m_FrameIndex = 0;
 
 		// The identity the reset-render-state callback is compared against

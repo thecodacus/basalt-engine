@@ -5,9 +5,9 @@
 // M4.3 delivers the two fields the asset work needs, `ActiveProject` and
 // `AssetManager`, plus `IsProjectOpen`. M9.2 adds `EditScene` and the undo
 // stack the commands run on; M9.3 adds the selection the panels drive. The play
-// state, the camera, the gizmo, the settings, the command registry, the jobs and
-// the RPC dispatcher arrive with the editor milestones that first use them; see
-// the NOTE comments.
+// the gizmo, the settings, the command registry, the jobs and the RPC dispatcher
+// arrive with the editor milestones that first use them; see the NOTE comments.
+// M9.5 adds the editor camera.
 
 #pragma once
 
@@ -18,6 +18,7 @@
 #include "Basalt/Core/Result.h"
 #include "Basalt/Platform/FileWatcher.h"
 #include "Commands/UndoStack.h"
+#include "EditorCamera.h"
 #include "Selection.h"
 
 #include <filesystem>
@@ -79,6 +80,11 @@ namespace Basalt::Editor
 		Scene* GetEditScene();
 		const Scene* GetEditScene() const;
 
+		// Section 10.1.2's `Camera`: the editor camera of section 10.3.13, which the
+		// viewport renders with in Edit. Its pose is saved per scene with the editor
+		// state (section 10.7.2), which arrives with the projects.
+		EditorCamera& GetCamera() { return m_Camera; }
+
 		// Section 10.4: the undo stack of this editor. Main thread only, like the
 		// rest of the context.
 		UndoStack& GetUndoStack() { return m_Undo; }
@@ -109,12 +115,13 @@ namespace Basalt::Editor
 		GraphicsDevice* m_Device;
 		ImGuiLayer* m_ImGuiLayer = nullptr;
 		// NOTE (M9): EditSceneHandle, EditScenePath, RuntimeScene, State,
-		// PlayOptions, PendingStepFrames, Camera, Gizmo, Settings, Commands, Jobs
-		// and Dispatcher.
+		// PlayOptions, PendingStepFrames, Gizmo, Settings, Commands, Jobs and
+		// Dispatcher.
 		Ref<Project> m_Project;
 		Scope<EditorAssetManager> m_Assets;
 		std::unique_ptr<ThumbnailCache> m_Thumbnails;
 		Ref<Scene> m_EditScene;
+		EditorCamera m_Camera;
 		UndoStack m_Undo;
 		Selection m_Selection;
 		// Section 4.7: the watcher of the open project, owned here because its

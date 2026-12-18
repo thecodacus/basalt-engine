@@ -475,8 +475,17 @@ namespace Basalt::Editor
 		return id;
 	}
 
+	void ImGuiRendererNvrhi::DeclareTextureState(nvrhi::ITexture* texture, nvrhi::ResourceStates priorState)
+	{
+		if (texture != nullptr)
+		{
+			m_DeclaredStates[texture] = priorState;
+		}
+	}
+
 	void ImGuiRendererNvrhi::EndFrame()
 	{
+		m_DeclaredStates.clear();
 		for (auto it = m_Cache.begin(); it != m_Cache.end();)
 		{
 			CacheEntry& entry = it->second;
@@ -514,6 +523,13 @@ namespace Basalt::Editor
 		if (!m_Pipeline)
 		{
 			return;
+		}
+
+		// The declarations of this frame, before anything samples a texture: a list
+		// that has not been told a texture's prior state refuses to bind it at all.
+		for (const auto& declared : m_DeclaredStates)
+		{
+			commandList->beginTrackingTextureState(declared.first, nvrhi::TextureSubresourceSet(), declared.second);
 		}
 
 		ProcessTextureRequests(commandList, drawData);

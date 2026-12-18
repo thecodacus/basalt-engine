@@ -1,0 +1,113 @@
+// The Viewport panel, docs/design/10-Editor.md section 10.3.1: the scene image, the
+// camera it is rendered with and the toolbar above it.
+//
+// The panel renders the edit scene through its own SceneRenderer with
+// `PresentToBackbuffer = false`, so an editor view never disturbs the runtime's or
+// another viewport's target (06-Renderer.md section 6.14.1), and shows the result
+// with ImGui::Image through the ImGui backend's texture cache (section 10.1.5).
+//
+// The render itself does not happen here. ImGuiLayer owns the one GPU frame of an
+// editor frame -- BeginFrame acquires a swapchain image and cannot be called twice
+// per frame -- so EditorLayer registers RenderScene as the layer's frame callback
+// and it runs after that frame opens. It is called RenderView, not RenderScene,
+// because the engine already has a RenderScene.
+//
+// NOTE (M9.6): entity picking, the selection outline, the grid, the world-space
+// icons and the collider and light debug draw.
+// NOTE (M9.7): the Play/Pause/Step buttons, the play-mode border and the game view.
+
+#pragma once
+
+#include "Basalt/Core/Base.h"
+#include "Basalt/Renderer/RenderScene.h"
+#include "EditorPanel.h"
+
+#include <glm/glm.hpp>
+#include <nvrhi/nvrhi.h>
+
+#include <filesystem>
+#include <memory>
+
+namespace Basalt
+{
+	class GraphicsDevice;
+	class SceneRenderer;
+} // namespace Basalt
+
+namespace Basalt::Editor
+{
+	class ViewportPanel final : public EditorPanel
+	{
+	public:
+		[[nodiscard]] const char* GetName() const override { return "Viewport"; }
+
+		void OnImGuiRender(EditorContext& context) override;
+
+		// Section 10.1.1 step 7: renders the edit scene into the offscreen target.
+		// Called by the ImGui layer with the GPU frame of this frame open, and a no-op
+		// without a device, a project or a scene.
+		void RenderView(EditorContext& context);
+
+		// The scene image, or null before the first successful render.
+		[[nodiscard]] nvrhi::ITexture* GetImage() const;
+
+		// The renderer the panel owns, or null before the first render. An RPC that
+		// asks for an image of the viewport (10-Editor.md section 10.9) and the tests
+		// that read the target back need it.
+		[[nodiscard]] Basalt::SceneRenderer* GetSceneRenderer() const { return m_Renderer.get(); }
+
+		// The size of the image area in pixels. OnImGuiRender sets it from the content
+		// region; anything that renders the viewport without drawing a panel sets it
+		// itself, and the render defers a resize to the next frame (section 10.3.1).
+		void SetImageSize(uint32_t width, uint32_t height);
+
+		// The gizmo mode of section 10.3.1's toolbar. Public because the ImGuizmo call
+		// and the keyboard shortcuts of section 10.3.12 read it.
+		enum class GizmoMode : uint8_t
+		{
+			None = 0,
+			Translate,
+			Rotate,
+			Scale,
+		};
+
+		struct GizmoState
+		{
+			GizmoMode Mode = GizmoMode::Translate;
+			bool LocalSpace = false;
+			bool SnapEnabled = false;
+			// Metres, degrees, and a factor.
+			float TranslateSnap = 0.5f;
+			float RotateSnap = 15.0f;
+			float ScaleSnap = 0.1f;
+		};
+
+		[[nodiscard]] const GizmoState& GetGizmoState() const { return m_Gizmo; }
+
+	private:
+		void DrawToolbar(EditorContext& context);
+		void DrawImage(EditorContext& context);
+		// Section 10.3.13: turns the ImGui state over the image into one frame of
+		// viewport input and hands it to the camera.
+		void UpdateCamera(EditorContext& context);
+
+		// Creates the scene renderer once there is a device and a project to build it
+		// with. Returns false when either is missing.
+		bool EnsureRenderer(EditorContext& context);
+
+		// A shared_ptr, not a unique_ptr: the panel is created in EditorLayer.cpp,
+		// which does not know the renderer's type, and shared_ptr destroys an
+		// incomplete type through the control block.
+		std::shared_ptr<Basalt::SceneRenderer> m_Renderer;
+		// The size the panel measured last frame, which is what the render uses: the
+		// section 10.3.1 resize is deferred to the next frame so a target that is being
+		// recreated is never the one a draw command reads.
+		uint32_t m_MeasuredWidth = 0;
+		uint32_t m_MeasuredHeight = 0;
+
+		GizmoState m_Gizmo;
+		// Section 10.3.1's Debug View combo and Stats overlay toggle.
+		Basalt::DebugViewMode m_DebugView = Basalt::DebugViewMode::Lit;
+		bool m_ShowStats = false;
+	};
+} // namespace Basalt::Editor
