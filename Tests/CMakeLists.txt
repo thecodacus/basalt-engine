@@ -172,6 +172,8 @@ add_executable(BasaltEditorTests
 	Editor/ProjectTests.cpp
 	Editor/Commands/UndoStackTests.cpp
 	Editor/Common/HeadlessEditorFixture.cpp
+	Editor/Rpc/RpcDispatcherTests.cpp
+	Editor/Rpc/RpcServerTests.cpp
 	Common/TestEnvironment.cpp)
 
 target_compile_definitions(BasaltEditorTests PRIVATE
@@ -194,8 +196,13 @@ target_include_directories(BasaltEditorTests PRIVATE
 	"${CMAKE_CURRENT_SOURCE_DIR}"
 	"${CMAKE_SOURCE_DIR}/ThirdParty/stb")
 
+# The transport tests speak real HTTP from a helper thread, so the test target
+# links the HTTP library the editor's server is built on. The editor itself keeps
+# it private: no public editor header names httplib (11-AgentControl.md
+# section 11.2.1 puts it behind RpcServer's pimpl).
 target_link_libraries(BasaltEditorTests PRIVATE
 	BasaltEditorLib
+	httplib::httplib
 	doctest)
 
 # The runtime file layout plus the editor shader set next to the test binary
