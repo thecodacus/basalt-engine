@@ -393,7 +393,7 @@ Implements every `AssetManagerBase` operation, plus the operations below. All ar
 | | `UpdateImports()` | `PumpImports()` plus an `ImportAsync` for every `NotLoaded` asset whose type has a registered importer, so an asset that appears on disk is imported without anyone asking |
 | | `Reimport(AssetHandle, const ordered_json* newSettings) → JobID` | bypasses the derived-data cache; null settings = keep current |
 | | `ImportExternalFile(path absoluteSource, string_view destinationFolder, const ordered_json* settings) → JobID` | copies the file into `Assets/<destinationFolder>/`, creates its `.meta`, imports |
-| Authoring | `CreateAsset(AssetType, string_view assetsRelativePath, const ordered_json& data) → Result<AssetHandle>` | writes the file and its `.meta` atomically |
+| Authoring | `CreateAsset(AssetType, string_view assetsRelativePath, const ordered_json& data) → Result<AssetHandle>` | writes the file and its `.meta` atomically. `Material` and `Scene` today; `Prefab` and `Folder` with the prefab authoring of [10-Editor.md §10.1.2](10-Editor.md) |
 | | `SetAssetData(AssetHandle, const ordered_json& data) → Result<void>` | `Material`, `Prefab`, `Scene` only; rewrites the file |
 | | `WriteScriptSource(AssetHandle, string_view source) → Result<void>` | rewrites a `.lua` file |
 | | `MoveAsset(AssetHandle, string_view newAssetsRelativePath) → Result<void>` | moves file and `.meta`; handle unchanged |

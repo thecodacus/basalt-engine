@@ -145,11 +145,11 @@ namespace Basalt::Editor
 
 		// Section 4.3.1's authoring operations: `CreateAsset` writes a new file
 		// and its `.meta` atomically and registers it, `SetAssetData` rewrites an
-		// existing one and reloads it in place.
-		// NOTE (M9): Prefab, Folder and Scene take their documents with the scene
-		// and prefab importers.
+		// existing one and reloads it in place. A `Scene` document is checked for
+		// its `Format` and written as it stands; its import arrives with section
+		// 4.4.5's importer.
+		// NOTE (M9): Prefab and Folder take their documents with prefab authoring.
 		[[nodiscard]] Result<AssetHandle> CreateAsset(AssetType type, std::string_view assetsRelativePath, const Json::Document& data);
-		// NOTE (M9): a Prefab document arrives with the prefab importer.
 		[[nodiscard]] Result<void> SetAssetData(AssetHandle handle, const Json::Document& data);
 
 		// Section 4.1: what the content browser does when a user renames, moves or
@@ -288,6 +288,16 @@ namespace Basalt::Editor
 		// `.meta`, both atomically. The handle comes from `meta`, so the caller
 		// keeps the same handle across a rewrite.
 		[[nodiscard]] Result<AssetHandle> WriteMaterialFile(
+			const std::filesystem::path& sourcePath, const Json::Document& data, const AssetMetaFile& meta);
+
+		// The same for a scene document, which the serializer writes and reads as
+		// it stands: the check is that the document is one (§5.5.1's `Format`).
+		[[nodiscard]] Result<AssetHandle> WriteSceneFile(
+			const std::filesystem::path& sourcePath, const Json::Document& data, const AssetMetaFile& meta);
+
+		// The atomic half both share: `data` written next to `sourcePath` and moved
+		// over it, then `meta` over the `.meta` (section 4.3.1's "atomically").
+		[[nodiscard]] Result<void> WriteSourceAtomically(
 			const std::filesystem::path& sourcePath, const Json::Document& data, const AssetMetaFile& meta);
 
 		Importer* FindImporter(AssetType type) const;

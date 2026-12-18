@@ -175,6 +175,196 @@ namespace Basalt::Editor
 		return {};
 	}
 
+	Result<std::string> EditorLayer::ValidateScenePath(std::string_view path) const
+	{
+		// Section 11.4.4: a scene path is assets-relative, ends in `.scene` and
+		// names nothing outside `Assets/`.
+		const std::string text(path);
+		if (text.empty()) return MakeError(ErrorCode::InvalidArgument, "a scene path cannot be empty");
+		if (std::filesystem::path(text).extension() != ".scene")
+			return MakeError(ErrorCode::ValidationFailed, "'{}' does not end in .scene", text);
+
+		const std::filesystem::path relative = FileSystem::FromUtf8(text);
+		for (const std::filesystem::path& part : relative)
+		{
+			if (part == "..") return MakeError(ErrorCode::ValidationFailed, "'{}' leaves the assets directory", text);
+		}
+		if (relative.is_absolute()) return MakeError(ErrorCode::ValidationFailed, "'{}' is not assets-relative", text);
+
+		return std::string(text);
+	}
+
+	const AssetMetadata* EditorLayer::FindSceneAsset(std::string_view assetsRelativePath) const
+	{
+		EditorAssetManager* assets = m_Context != nullptr ? m_Context->GetAssetManager() : nullptr;
+		if (assets == nullptr) return nullptr;
+
+		// The registry is keyed by handle, and a save-as names a path: the scan is
+		// over the assets of one project, which is a few dozen entries.
+		for (const auto& [handle, metadata] : assets->GetAllMetadata())
+		{
+			if (metadata.Path == assetsRelativePath) return &metadata;
+		}
+		return nullptr;
+	}
+
+	Result<AssetHandle> EditorLayer::NewScene(std::string_view path, SceneTemplate sceneTemplate, bool open, bool overwrite, bool force)
+	{
+		if (m_Context == nullptr) return MakeError(ErrorCode::InvalidState, "no project open");
+		EditorContext& context = *m_Context;
+		EditorAssetManager* assets = context.GetAssetManager();
+		if (assets == nullptr) return MakeError(ErrorCode::InvalidState, "no project open");
+
+		// A session runs a copy of the edit scene, and a new scene file is not a scene
+		// the session can be pointed at (section 10.5.1).
+		if (context.IsPlaying()) return MakeError(ErrorCode::InvalidState, "stop play mode first");
+
+		const Result<std::string> checked = ValidateScenePath(path);
+		if (checked.IsError()) return MakeError(checked.GetError().Code, "{}", checked.GetError().Message);
+		const std::string& assetsRelativePath = checked.GetValue();
+
+		// An existing file is the user's work: it is only replaced when asked for.
+		const AssetMetadata* existing = FindSceneAsset(assetsRelativePath);
+		const bool exists = existing != nullptr;
+		if (exists && !overwrite)
+		{
+			return MakeError(ErrorCode::AlreadyExists, "'{}' already exists; pass Overwrite to replace it", assetsRelativePath);
+		}
+
+		const std::filesystem::path source = assets->GetAssetsDirectory() / FileSystem::FromUtf8(assetsRelativePath);
+		if (FileSystem::Exists(source) && existing == nullptr)
+		{
+			// The file is on disk but the registry has not caught up with it yet.
+			return MakeError(ErrorCode::AlreadyExists, "'{}' already exists; pass Overwrite to replace it", assetsRelativePath);
+		}
+
+		const std::string sceneName = FileSystem::ToUtf8(std::filesystem::path(assetsRelativePath).stem());
+		const Json::Document document = MakeSceneDocument(sceneTemplate, sceneName);
+
+		AssetHandle handle = AssetHandle(0);
+		if (exists)
+		{
+			// Overwriting keeps the handle: the `.meta` of a scene names it, and the
+			// project's StartupScene and BuildScenes point at it.
+			handle = existing->Handle;
+			const Result<void> written = assets->SetAssetData(handle, document);
+			if (written.IsError()) return MakeError(written.GetError().Code, "{}", written.GetError().Message);
+		}
+		else
+		{
+			const Result<AssetHandle> created = assets->CreateAsset(AssetType::Scene, assetsRelativePath, document);
+			if (created.IsError()) return MakeError(created.GetError().Code, "{}", created.GetError().Message);
+			handle = created.GetValue();
+		}
+
+		BS_CORE_INFO_TAG("Editor", "Created '{}' from the {} template", assetsRelativePath,
+			sceneTemplate == SceneTemplate::Default3D ? "Default3D" : "Empty");
+
+		if (!open) return handle;
+
+		const Result<void> opened = OpenScene(handle, force);
+		if (opened.IsError()) return MakeError(opened.GetError().Code, "{}", opened.GetError().Message);
+		return handle;
+	}
+
+	Result<AssetHandle> EditorLayer::SaveScene(std::string_view saveAsPath, bool overwrite)
+	{
+		if (m_Context == nullptr) return MakeError(ErrorCode::InvalidState, "no project open");
+		EditorContext& context = *m_Context;
+		EditorAssetManager* assets = context.GetAssetManager();
+		if (assets == nullptr) return MakeError(ErrorCode::InvalidState, "no project open");
+		if (context.IsPlaying()) return MakeError(ErrorCode::InvalidState, "stop play mode first");
+
+		const AssetHandle current = context.GetEditSceneHandle();
+		std::string target;
+		if (saveAsPath.empty())
+		{
+			if (!current.IsValid())
+			{
+				// Section 11.4.4's message, which names the command that can fix it.
+				return MakeError(ErrorCode::InvalidState, "scene has never been saved; use scene.save with Path");
+			}
+			target = FileSystem::ToUtf8(context.GetEditScenePath());
+		}
+		else
+		{
+			const Result<std::string> checked = ValidateScenePath(saveAsPath);
+			if (checked.IsError()) return MakeError(checked.GetError().Code, "{}", checked.GetError().Message);
+			target = checked.GetValue();
+
+			const AssetMetadata* existing = FindSceneAsset(target);
+			const bool isCurrent = existing != nullptr && existing->Handle == current;
+			if (existing != nullptr && !isCurrent && !overwrite)
+			{
+				return MakeError(ErrorCode::AlreadyExists, "'{}' already exists; pass Overwrite to replace it", target);
+			}
+			const std::filesystem::path source = assets->GetAssetsDirectory() / FileSystem::FromUtf8(target);
+			if (FileSystem::Exists(source) && !isCurrent && !overwrite)
+			{
+				return MakeError(ErrorCode::AlreadyExists, "'{}' already exists; pass Overwrite to replace it", target);
+			}
+		}
+
+		Scene* scene = context.GetEditScene();
+		if (scene == nullptr) return MakeError(ErrorCode::InvalidState, "no scene is open");
+
+		Json::Document document = SceneSerializer::Serialize(*scene);
+		document["Name"] = FileSystem::ToUtf8(std::filesystem::path(target).stem());
+
+		AssetHandle handle = current;
+		const bool sameAsset = current.IsValid() && FileSystem::ToUtf8(context.GetEditScenePath()) == target;
+		if (sameAsset)
+		{
+			const Result<void> written = assets->SetAssetData(current, document);
+			if (written.IsError()) return MakeError(written.GetError().Code, "{}", written.GetError().Message);
+		}
+		else
+		{
+			// A save-as is a new asset: a new handle in a new `.meta`, and the editor
+			// follows it (section 11.4.4).
+			const Result<AssetHandle> created = assets->CreateAsset(AssetType::Scene, target, document);
+			if (created.IsError()) return MakeError(created.GetError().Code, "{}", created.GetError().Message);
+			handle = created.GetValue();
+			context.SetEditSceneIdentity(handle, FileSystem::FromUtf8(target));
+		}
+
+		// The undo stack is what "dirty" means here (section 10.6.3), and the file
+		// now holds everything on it.
+		context.GetUndoStack().MarkSaved();
+
+		BS_CORE_INFO_TAG("Editor", "Saved '{}' ({})", target, handle.ToString());
+		return handle;
+	}
+
+	Result<EditorLayer::SaveProjectResult> EditorLayer::SaveProject()
+	{
+		SaveProjectResult result;
+		if (m_Context == nullptr) return MakeError(ErrorCode::InvalidState, "no project open");
+		EditorContext& context = *m_Context;
+
+		Project* project = context.GetActiveProject();
+		if (project == nullptr) return MakeError(ErrorCode::InvalidState, "no project open");
+
+		// A dirty scene that was never saved cannot be written anywhere; saying so is
+		// better than saving the project and losing the work.
+		if (context.GetUndoStack().IsDirty() && !context.GetEditSceneHandle().IsValid())
+		{
+			return MakeError(ErrorCode::InvalidState, "scene has never been saved; use scene.save with Path");
+		}
+
+		if (context.GetUndoStack().IsDirty())
+		{
+			const Result<AssetHandle> saved = SaveScene();
+			if (saved.IsError()) return MakeError(saved.GetError().Code, "{}", saved.GetError().Message);
+			result.SavedScenePath = FileSystem::ToUtf8(context.GetEditScenePath());
+		}
+
+		const Result<bool> written = project->Save();
+		if (written.IsError()) return MakeError(written.GetError().Code, "{}", written.GetError().Message);
+		result.ProjectWritten = written.GetValue();
+		return result;
+	}
+
 	Result<void> EditorLayer::RequestQuit(bool force)
 	{
 		// Section 10.6.3: unsaved changes are the user's to lose, so a quit that would

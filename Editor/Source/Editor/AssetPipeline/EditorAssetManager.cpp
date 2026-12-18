@@ -1291,23 +1291,24 @@ namespace Basalt::Editor
 
 	Result<AssetHandle> EditorAssetManager::CreateAsset(AssetType type, std::string_view assetsRelativePath, const Json::Document& data)
 	{
-		if (type != AssetType::Material)
+		if (type != AssetType::Material && type != AssetType::Scene)
 		{
-			// NOTE (M9): a Prefab takes a prefab document, a Scene takes a scene
-			// document and a Folder writes no file at all.
+			// NOTE (M9): a Prefab takes a prefab document and a Folder writes no
+			// file at all.
 			return MakeError(ErrorCode::UnsupportedFormat, "this build cannot create a {}", AssetTypeToString(type));
 		}
 
 		const std::filesystem::path source = m_AssetsDirectory / FileSystem::FromUtf8(assetsRelativePath);
 		if (FileSystem::Exists(source)) return MakeError(ErrorCode::AlreadyExists, "'{}' already exists", assetsRelativePath);
 
-		// The `.meta` carries the handle, so it is made before the file: a
-		// material whose document is rejected leaves no half-written asset.
+		// The `.meta` carries the handle, so it is made before the file: an
+		// asset whose document is rejected leaves no half-written file.
 		AssetMetaFile meta;
 		meta.Handle = UUID();
 		meta.Type = type;
 
-		const Result<AssetHandle> handle = WriteMaterialFile(source, data, meta);
+		const Result<AssetHandle> handle =
+			type == AssetType::Scene ? WriteSceneFile(source, data, meta) : WriteMaterialFile(source, data, meta);
 		if (handle.IsError()) return handle;
 
 		AssetMetadata metadata;
@@ -1426,25 +1427,32 @@ namespace Basalt::Editor
 	{
 		const AssetMetadata* metadata = GetMetadata(handle);
 		if (metadata == nullptr) return MakeError(ErrorCode::NotFound, "asset {} does not exist", AssetHandleToString(handle));
-		if (metadata->Type != AssetType::Material)
+		if (metadata->Type != AssetType::Material && metadata->Type != AssetType::Scene)
 		{
 			// NOTE (M9): a Prefab document arrives with the prefab importer.
-			return MakeError(ErrorCode::ValidationFailed, "'{}' is not a material", metadata->Path);
+			return MakeError(ErrorCode::ValidationFailed, "'{}' is not a material or a scene", metadata->Path);
 		}
 
 		const std::filesystem::path source = m_AssetsDirectory / FileSystem::FromUtf8(metadata->Path);
 		const Result<AssetMetaFile> existing = AssetMetaFile::ReadFile(MetaPathFor(source));
 		if (existing.IsError()) return MakeError(existing.GetError().Code, "{}", existing.GetError().Message);
 
-		const Result<AssetHandle> written = WriteMaterialFile(source, data, existing.GetValue());
+		const Result<AssetHandle> written = metadata->Type == AssetType::Scene ? WriteSceneFile(source, data, existing.GetValue())
+																			   : WriteMaterialFile(source, data, existing.GetValue());
 		if (written.IsError()) return MakeError(written.GetError().Code, "{}", written.GetError().Message);
 
 		// Section 4.3.1: writing the file is what makes the asset reload, so the
 		// new bytes are in place and the import runs straight away. An import that
 		// is already running is answered with its own result, which would be from
 		// the bytes before this write, so that reload waits for it instead.
+		//
+		// A type with no importer registered is left alone: nothing holds a
+		// derived object for it -- a scene is a document the editor reads itself
+		// (10-Editor.md section 10.1.2) -- and asking for the import would fail it
+		// with "no importer for asset type".
+		// NOTE (M9): the scene importer of 04-AssetSystem.md section 4.4.5.
 		const AssetHandle target = written.GetValue();
-		if (IsAssetLoaded(target))
+		if (IsAssetLoaded(target) && FindImporter(metadata->Type) != nullptr)
 		{
 			if (HasRunningImport(target))
 				m_ReloadRequested.push_back(target);
@@ -1468,6 +1476,32 @@ namespace Basalt::Editor
 		auto material = CreateRef<Material>();
 		material->SetParameters(parameters.GetValue());
 
+		const Result<void> written = WriteSourceAtomically(sourcePath, AssetSerializer::MaterialDocument(material->GetParameters()), meta);
+		if (written.IsError()) return MakeError(written.GetError().Code, "{}", written.GetError().Message);
+		return meta.Handle;
+	}
+
+	Result<AssetHandle> EditorAssetManager::WriteSceneFile(
+		const std::filesystem::path& sourcePath, const Json::Document& data, const AssetMetaFile& meta)
+	{
+		// Section 5.5.1: a scene file says what it is in `Format`. Everything past
+		// this is the serializer's business -- it is what reads the file back, and
+		// a document it cannot use fails then rather than half-written here.
+		const Json::Document* format = Json::FindMember(data, "Format");
+		if (format == nullptr) return MakeError(ErrorCode::ValidationFailed, "a scene document has no Format");
+		const Result<std::string> formatName = Json::ToString(*format, "/Format");
+		if (formatName.IsError()) return MakeError(formatName.GetError().Code, "{}", formatName.GetError().Message);
+		if (formatName.GetValue() != "Scene")
+			return MakeError(ErrorCode::ValidationFailed, "'{}' is not a scene document", formatName.GetValue());
+
+		const Result<void> written = WriteSourceAtomically(sourcePath, data, meta);
+		if (written.IsError()) return MakeError(written.GetError().Code, "{}", written.GetError().Message);
+		return meta.Handle;
+	}
+
+	Result<void> EditorAssetManager::WriteSourceAtomically(
+		const std::filesystem::path& sourcePath, const Json::Document& data, const AssetMetaFile& meta)
+	{
 		const Result<void> created = FileSystem::CreateDirectories(sourcePath.parent_path());
 		if (created.IsError()) return MakeError(created.GetError().Code, "{}", created.GetError().Message);
 
@@ -1475,8 +1509,7 @@ namespace Basalt::Editor
 		// the previous file rather than a truncated one (section 4.3.1's
 		// "atomically").
 		const std::filesystem::path temporary = FileSystem::FromUtf8(FileSystem::ToUtf8(sourcePath) + ".tmp");
-		Json::Document document = AssetSerializer::MaterialDocument(material->GetParameters());
-		const Result<void> wrote = Json::WriteFile(temporary, document);
+		const Result<void> wrote = Json::WriteFile(temporary, data);
 		if (wrote.IsError()) return MakeError(wrote.GetError().Code, "{}", wrote.GetError().Message);
 
 		if (FileSystem::Exists(sourcePath))
@@ -1489,7 +1522,6 @@ namespace Basalt::Editor
 
 		const Result<void> writtenMeta = meta.WriteFile(MetaPathFor(sourcePath));
 		if (writtenMeta.IsError()) return MakeError(writtenMeta.GetError().Code, "{}", writtenMeta.GetError().Message);
-
-		return meta.Handle;
+		return {};
 	}
 } // namespace Basalt::Editor

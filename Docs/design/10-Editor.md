@@ -167,6 +167,10 @@ The RPC command named in the last column calls the operation directly, so its pa
 - `OpenScene` reads the scene file itself rather than going through the asset manager's loaded assets: a scene is a document, not an asset the runtime loads, and the editor needs the entities, not a handle.
 - `EditorPanel` carries a public `EditorLayer* Layer`, set when `EditorLayer` creates the panel, instead of one `SetLayer` per panel: §10.1.2 puts `OpenScene`, the play transport and the quit on the layer, and every panel that offers one of them needs the pointer. Everything else still reaches editor state through `EditorContext`.
 - The content browser's "open scene" is that one `OpenScene`: a scene file the registry does not know, or one that is refused because the open scene has unsaved changes, lands in the panel's error line instead of replacing the scene behind the editor's back.
+- `NewScene` writes the document of §10.1.2's `SceneTemplate` (`SceneTemplate.h`, whose `Default3D` is §10.2.3 item 2 and what `Project::New` writes into `Main.scene`) through `EditorAssetManager::CreateAsset`, which now takes a `Scene` and checks `Format` before writing. Overwriting keeps the handle, because the project's `StartupScene` and `BuildScenes` name it.
+- `SaveScene` serializes the edit scene and writes it through `SetAssetData` when the path is the scene's own, and through `CreateAsset` when it is a save-as — a save to another file is a new asset with a new handle (§11.4.4), and the editor follows it. Either way the undo stack is marked saved, which is what §10.6.3 reads as "no unsaved changes".
+- `SaveProject` writes the dirty edit scene first and then the `.bsproj`, whose `Project::Save` compares the file with what the project last read or wrote and skips an unchanged one. A dirty scene that was never saved refuses with §11.4.4's message rather than saving the project and losing the work.
+- A scene asset has no importer until §4.4.5's arrives, so `SetAssetData` does not ask for a reload of one: the editor reads a scene file itself, and an import of a type with no importer would fail the asset.
 
 ### 10.1.3 Threading rules
 

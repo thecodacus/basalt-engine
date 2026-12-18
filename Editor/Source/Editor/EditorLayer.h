@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "Basalt/Asset/AssetMetadata.h"
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Clock.h"
@@ -15,9 +16,11 @@
 #include "Basalt/Core/Result.h"
 #include "Basalt/Core/Time.h"
 #include "PlaySession.h"
+#include "SceneTemplate.h"
 
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -69,6 +72,29 @@ namespace Basalt::Editor
 		// NOTE (M9.8): the unsaved-changes prompt of section 10.6.3, which `force`
 		// waves through.
 		[[nodiscard]] Result<void> OpenScene(AssetHandle handle, bool force = false);
+
+		// Section 10.1.2: writes a new scene file at the assets-relative `path` and
+		// opens it when `open` is set, returning its handle. `path` must end in
+		// `.scene` and stay inside `Assets/`; an existing file needs `overwrite`.
+		// `force` is the unsaved-changes answer OpenScene gives.
+		[[nodiscard]] Result<AssetHandle> NewScene(std::string_view path, SceneTemplate sceneTemplate = SceneTemplate::Default3D,
+			bool open = true, bool overwrite = false, bool force = false);
+
+		// Section 10.1.2: writes the edit scene to its own path, or to `saveAsPath`
+		// when one is given -- a save to a different file is a new asset, so it gets a
+		// new handle and the editor switches to it. A scene that was never saved has no
+		// path to write to and is refused with InvalidState. Returns the saved handle.
+		[[nodiscard]] Result<AssetHandle> SaveScene(std::string_view saveAsPath = {}, bool overwrite = false);
+
+		// Section 10.1.2's project.save: the `.bsproj` when it changed and the edit
+		// scene when it is dirty and has a path. `savedScenePath` is empty when the
+		// scene needed no writing.
+		struct SaveProjectResult
+		{
+			std::string SavedScenePath;
+			bool ProjectWritten = false;
+		};
+		[[nodiscard]] Result<SaveProjectResult> SaveProject();
 
 		// The clock the project's file watcher runs on (04-AssetSystem.md section
 		// 4.7 step 1); null means the process steady clock. Set it before
@@ -137,6 +163,13 @@ namespace Basalt::Editor
 		// OpenProject's step: the project's `StartupScene` becomes the edit scene, or
 		// the empty scene OpenProject made stays.
 		void OpenStartupScene();
+
+		// NewScene's and SaveScene's checks on an assets-relative path: it names a
+		// `.scene` file inside `Assets/`, and `path` is the reason a failure gives.
+		[[nodiscard]] Result<std::string> ValidateScenePath(std::string_view path) const;
+
+		// The scene asset at `assetsRelativePath`, if the project has one.
+		[[nodiscard]] const AssetMetadata* FindSceneAsset(std::string_view assetsRelativePath) const;
 
 		// Section 10.3's panels, owned here and drawn in order by OnImGuiRender.
 		std::vector<std::unique_ptr<EditorPanel>> m_Panels;

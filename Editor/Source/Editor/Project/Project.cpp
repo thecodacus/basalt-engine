@@ -1,5 +1,6 @@
 #include "Project.h"
 
+#include "../SceneTemplate.h"
 #include "Basalt/Core/UUID.h"
 #include "Basalt/Core/Version.h"
 #include "Basalt/FileSystem/FileSystem.h"
@@ -81,64 +82,9 @@ namespace Basalt::Editor
 			return settings;
 		}
 
-		// DefaultSky's fixed built-in handle (04-AssetSystem.md section 4.9).
-		constexpr uint64_t DefaultSkyHandle = 0x000000000000000fULL;
-
 		// Section 10.2.3 item 4: the empty asset folders.
 		constexpr std::array<const char*, 9> AssetFolders = { "Scenes", "Prefabs", "Scripts", "Materials", "Models", "Textures", "HDRIs",
 			"Audio", "Fonts" };
-
-		// The Default3D scene template of section 10.2.3: a camera pitched
-		// -10 degrees, a sun and a sky light.
-		Json::Document MakeMainScene(const UUID& cameraId, const UUID& lightId, const UUID& skyId)
-		{
-			auto entity = [](const UUID& id, std::string_view name, const Json::Document& components)
-			{
-				Json::Document document = Json::Document::object();
-				document["ID"] = id.ToString();
-				document["Name"] = std::string(name);
-				document["Parent"] = nullptr;
-				document["Components"] = components;
-				return document;
-			};
-
-			Json::Document cameraTransform = Json::Document::object();
-			cameraTransform["Translation"] = Json::FromVec3({ 0.0F, 2.0F, 8.0F });
-			// Pitched -10 degrees.
-			cameraTransform["Rotation"] = Json::FromQuat(glm::angleAxis(glm::radians(-10.0F), glm::vec3(1, 0, 0)));
-			Json::Document cameraComponents = Json::Document::object();
-			cameraComponents["Transform"] = std::move(cameraTransform);
-			cameraComponents["Camera"] = Json::Document::object();
-			cameraComponents["PostProcess"] = Json::Document::object();
-
-			// Yaw 30 degrees then pitch -50 degrees.
-			const glm::quat lightRotation =
-				glm::angleAxis(glm::radians(-50.0F), glm::vec3(1, 0, 0)) * glm::angleAxis(glm::radians(30.0F), glm::vec3(0, 1, 0));
-			Json::Document lightTransform = Json::Document::object();
-			lightTransform["Translation"] = Json::FromVec3({ 0.0F, 5.0F, 0.0F });
-			lightTransform["Rotation"] = Json::FromQuat(lightRotation);
-			Json::Document lightComponents = Json::Document::object();
-			lightComponents["Transform"] = std::move(lightTransform);
-			lightComponents["DirectionalLight"] = Json::Document::object();
-
-			Json::Document skyLight = Json::Document::object();
-			skyLight["Environment"] = AssetHandleToString(AssetHandle(DefaultSkyHandle));
-			Json::Document skyComponents = Json::Document::object();
-			skyComponents["SkyLight"] = std::move(skyLight);
-
-			Json::Document entities = Json::Document::array();
-			entities.push_back(entity(cameraId, "Main Camera", cameraComponents));
-			entities.push_back(entity(lightId, "Directional Light", lightComponents));
-			entities.push_back(entity(skyId, "Sky Light", skyComponents));
-
-			Json::Document document = Json::Document::object();
-			document["Format"] = "Scene";
-			document["Version"] = 1;
-			document["Name"] = "Main";
-			document["Settings"] = Json::Document::object();
-			document["Entities"] = std::move(entities);
-			return document;
-		}
 	} // namespace
 
 	Json::Document ProjectFile::ToJson(bool omitDefaults) const
@@ -255,6 +201,7 @@ namespace Basalt::Editor
 		  m_File(std::move(file))
 	{
 		m_AssetsDirectory = m_Directory / "Assets";
+		m_LastWritten = m_File.ToJson();
 	}
 
 	Result<Ref<Project>> Project::Open(const std::filesystem::path& path)
@@ -293,6 +240,18 @@ namespace Basalt::Editor
 		const Result<ProjectFile> file = ProjectFile::FromJson(document.GetValue());
 		BS_RETURN_IF_ERROR(file);
 		return CreateRef<Project>(std::move(filePath), filePath.parent_path(), file.GetValue());
+	}
+
+	Result<bool> Project::Save()
+	{
+		const Json::Document document = m_File.ToJson();
+		if (document == m_LastWritten) return false;
+
+		const Result<void> written = Json::WriteFile(m_FilePath, document);
+		if (written.IsError()) return MakeError(written.GetError().Code, "{}", written.GetError().Message);
+
+		m_LastWritten = document;
+		return true;
 	}
 
 	Result<Ref<Project>> Project::New(const std::filesystem::path& directory, std::string_view name)
@@ -339,9 +298,6 @@ namespace Basalt::Editor
 			return fail(written.GetError().Message);
 
 		const UUID mainSceneHandle = UUID();
-		const UUID cameraId = UUID();
-		const UUID lightId = UUID();
-		const UUID skyId = UUID();
 
 		// 1. The project file.
 		{
@@ -358,7 +314,7 @@ namespace Basalt::Editor
 		// 2 and 3. The startup scene and its .meta.
 		const std::filesystem::path scenePath = projectDirectory / "Assets" / "Scenes" / "Main.scene";
 		{
-			const Result<void> written = Json::WriteFile(scenePath, MakeMainScene(cameraId, lightId, skyId));
+			const Result<void> written = Json::WriteFile(scenePath, MakeSceneDocument(SceneTemplate::Default3D, "Main"));
 			if (written.IsError()) return fail(written.GetError().Message);
 		}
 		{

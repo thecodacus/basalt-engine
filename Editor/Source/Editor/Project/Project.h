@@ -64,6 +64,12 @@ namespace Basalt::Editor
 		// call created is removed.
 		[[nodiscard]] static Result<Ref<Project>> New(const std::filesystem::path& directory, std::string_view name);
 
+		// Section 10.1.2's SaveProject: rewrites this file from `GetFile()`, and
+		// returns whether it wrote anything. Nothing changes the file in memory yet
+		// outside project.setSettings, so the comparison is with what the project
+		// last read or wrote rather than a dirty flag of its own.
+		[[nodiscard]] Result<bool> Save();
+
 		const ProjectFile& GetFile() const { return m_File; }
 		const std::filesystem::path& GetFilePath() const { return m_FilePath; }
 		const std::filesystem::path& GetDirectory() const { return m_Directory; }
@@ -80,6 +86,9 @@ namespace Basalt::Editor
 		std::filesystem::path m_Directory;
 		std::filesystem::path m_AssetsDirectory;
 		ProjectFile m_File;
+		// The document the file held the last time it was read or written, which is
+		// what Save compares against.
+		Json::Document m_LastWritten = Json::Document::object();
 	};
 
 	// True when `name` matches `^[A-Za-z][A-Za-z0-9 _-]{0,63}$` (section 10.2.2).

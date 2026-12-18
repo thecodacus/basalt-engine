@@ -148,6 +148,10 @@ namespace Basalt::Editor
 
 		// Null when no project is open.
 		const Project* GetActiveProject() const { return m_Project.get(); }
+		// The same project, writable: SaveProject of section 10.1.2 rewrites the
+		// `.bsproj` through it. The context owns the project, and only the layer that
+		// owns the context writes it.
+		Project* GetActiveProject() { return m_Project.get(); }
 
 		// Null when no project is open.
 		EditorAssetManager* GetAssetManager() const { return m_Assets.get(); }

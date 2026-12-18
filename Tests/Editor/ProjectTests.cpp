@@ -10,16 +10,21 @@
 
 #include "Editor/Project/Project.h"
 
+#include "Basalt/Asset/AssetMetadata.h"
+#include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Application.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Scene/Scene.h"
+#include "Editor/AssetPipeline/AssetMetaFile.h"
+#include "Editor/AssetPipeline/EditorAssetManager.h"
 #include "Editor/Commands/EditorCommand.h"
 #include "Editor/Commands/HierarchyCommands.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
+#include "Editor/SceneTemplate.h"
 
 #include <doctest.h>
 
@@ -27,15 +32,22 @@
 #include <memory>
 #include <string>
 
+using Basalt::AssetHandle;
+using Basalt::AssetMetadata;
+using Basalt::AssetType;
 using Basalt::Entity;
 using Basalt::ErrorCode;
+using Basalt::FileSystem;
 using Basalt::Ref;
 using Basalt::Result;
 using Basalt::Scene;
+using Basalt::SceneTemplate;
 using Basalt::Scope;
 using Basalt::UUID;
+using Basalt::Editor::AssetMetaFile;
 using Basalt::Editor::CommandSource;
 using Basalt::Editor::CreateEntityCommand;
+using Basalt::Editor::EditorAssetManager;
 using Basalt::Editor::EditorCommand;
 using Basalt::Editor::EditorContext;
 using Basalt::Editor::EditorLayer;
@@ -105,6 +117,127 @@ TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: unsaved quit is refused withou
 	// --- Section 10.6.3: Force discards the changes and quits ---
 	CHECK_MESSAGE(layer.RequestQuit(true).IsOk(), "Force discards the changes");
 	CHECK_MESSAGE(Basalt::Application::Get().IsCloseRequested(), "the application was asked to close");
+}
+
+TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: a new scene is created, saved and reloaded")
+{
+	Start({});
+
+	EditorLayer& layer = GetEditorLayer();
+	EditorContext& context = layer.GetContext();
+	EditorAssetManager& assets = GetAssets();
+	const std::filesystem::path scenesDirectory = GetProjectDirectory() / "Assets" / "Scenes";
+	const auto sceneFile = [&](const std::string& relative) { return scenesDirectory / FileSystem::FromUtf8(relative); };
+
+	// --- Section 10.1.2: NewScene writes the Default3D template and opens it ---
+	const Result<AssetHandle> created = layer.NewScene("Scenes/Level.scene");
+	const std::string createdMessage = created.IsOk() ? std::string("NewScene") : created.GetError().Message;
+	REQUIRE_MESSAGE(created.IsOk(), createdMessage.c_str());
+	const AssetHandle level = created.GetValue();
+	CHECK_MESSAGE(level.IsValid(), "the new scene has a handle");
+	CHECK_MESSAGE(FileSystem::Exists(sceneFile("Level.scene")), "the scene file was written");
+	CHECK_MESSAGE(FileSystem::Exists(sceneFile("Level.scene.meta")), "and its .meta with it");
+	CHECK_MESSAGE(context.GetEditSceneHandle() == level, "the editor followed the scene it made");
+	CHECK_MESSAGE(context.GetEditScenePath() == std::filesystem::path("Scenes/Level.scene"), "and knows where it lives");
+	CHECK_MESSAGE(context.GetEditScene()->FindEntityByName("Main Camera").IsValid(), "Default3D brings a camera");
+	CHECK_MESSAGE(context.GetEditScene()->FindEntityByName("Sky Light").IsValid(), "Default3D brings a sky light");
+
+	// The `.meta` carries the same handle the registry gave out: section 4.7 step 3
+	// re-imports an asset whose two disagree.
+	const AssetMetadata* metadata = assets.GetMetadata(level);
+	REQUIRE_MESSAGE(metadata != nullptr, "the new scene is registered");
+	CHECK_MESSAGE(metadata->Type == AssetType::Scene, "it is registered as a scene");
+	const AssetHandle metaHandle = Basalt::Editor::AssetMetaFile::ReadFile(sceneFile("Level.scene.meta")).GetValue().Handle;
+	CHECK_MESSAGE(metaHandle == level, "the .meta names the same handle");
+
+	// --- The refusals ---
+	// A path outside the scenes folder is still fine; a path that is not a scene is not.
+	const Result<AssetHandle> notAScene = layer.NewScene("Scenes/Level.txt");
+	CHECK_FALSE(notAScene.IsOk());
+	CHECK_MESSAGE(notAScene.GetError().Code == ErrorCode::ValidationFailed, "only .scene files are scenes");
+	const Result<AssetHandle> escapes = layer.NewScene("../Outside.scene");
+	CHECK_FALSE(escapes.IsOk());
+	CHECK_MESSAGE(escapes.GetError().Code == ErrorCode::ValidationFailed, "a path cannot leave Assets/");
+	// An existing file is work: it is only replaced when Overwrite says so.
+	const Result<AssetHandle> taken = layer.NewScene("Scenes/Level.scene");
+	CHECK_FALSE(taken.IsOk());
+	CHECK_MESSAGE(taken.GetError().Code == ErrorCode::AlreadyExists, "an existing scene is not replaced silently");
+
+	// --- An Empty scene has no entities of its own, and Open: false leaves the ---
+	// --- scene that was open alone ---
+	const Result<AssetHandle> blank = layer.NewScene("Scenes/Blank.scene", SceneTemplate::Empty, false);
+	CHECK_MESSAGE(blank.IsOk(), "an empty scene is created");
+	CHECK_MESSAGE(FileSystem::Exists(sceneFile("Blank.scene")), "the file is there to open later");
+	CHECK_MESSAGE(context.GetEditSceneHandle() == level, "Open: false left the scene that was open alone");
+	const Result<void> openedBlank = layer.OpenScene(blank.GetValue(), true);
+	CHECK_MESSAGE(openedBlank.IsOk(), "the empty scene opens");
+	CHECK_MESSAGE(context.GetEditScene()->GetEntityCount() == 0, "Empty has no entities");
+	CHECK_MESSAGE(layer.OpenScene(level, true).IsOk(), "and the level opens again");
+
+	// --- Section 10.1.2: SaveScene writes what the editor holds ---
+	Scene* editScene = context.GetEditScene();
+	REQUIRE_MESSAGE(editScene != nullptr, "the level is open");
+	Entity box = editScene->CreateEntity("Box");
+	CHECK(box.IsValid());
+	CHECK_MESSAGE(layer.SaveScene().IsOk(), "the open scene saves to its own path");
+	CHECK_FALSE(context.GetUndoStack().IsDirty());
+
+	const Document written = Basalt::Json::ParseFile(sceneFile("Level.scene")).GetValue();
+	const Document* nameValue = Basalt::Json::FindMember(written, "Name");
+	REQUIRE_MESSAGE(nameValue != nullptr, "the saved file says what it is called");
+	const std::string sceneName = Basalt::Json::ToString(*nameValue, "/Name").GetValue();
+	CHECK_MESSAGE(sceneName == "Level", "the file is named after the scene");
+
+	const Document* entitiesValue = Basalt::Json::FindMember(written, "Entities");
+	const bool entitiesFound = entitiesValue != nullptr;
+	REQUIRE_MESSAGE(entitiesFound, "the saved file holds the entities");
+	REQUIRE_MESSAGE(entitiesValue->is_array(), "Entities is a list");
+	bool foundBox = false;
+	for (const Document& entity : *entitiesValue)
+	{
+		const Document* entityName = Basalt::Json::FindMember(entity, "Name");
+		if (entityName != nullptr && Basalt::Json::ToString(*entityName, "/Name").GetValue() == "Box") foundBox = true;
+	}
+	CHECK_MESSAGE(foundBox, "the entity the editor added is in the file");
+
+	// --- And OpenScene reads it back ---
+	const Result<void> reloaded = layer.OpenScene(level, true);
+	CHECK_MESSAGE(reloaded.IsOk(), "the saved scene reopens");
+	CHECK_MESSAGE(context.GetEditScene()->FindEntityByName("Box").IsValid(), "what was saved comes back");
+
+	// --- Section 10.1.2: a save to another path is a new asset ---
+	{
+		const Result<AssetHandle> saved = layer.NewScene("Scenes/Draft.scene", SceneTemplate::Empty, true);
+		REQUIRE_MESSAGE(saved.IsOk(), "a second scene is open");
+		const Result<void> edited = MakeOneEdit(layer, *context.GetEditScene(), context.GetEditScene()->GetEntityCount());
+		CHECK_MESSAGE(edited.IsOk(), "the test edited the draft");
+
+		const Result<AssetHandle> renamed = layer.SaveScene("Scenes/Draft2.scene");
+		CHECK_MESSAGE(renamed.IsOk(), "the scene saves under a new name");
+		const AssetHandle renamedHandle = renamed.IsOk() ? renamed.GetValue() : AssetHandle(0);
+		CHECK_MESSAGE(renamedHandle != saved.GetValue(), "a save-as is a new asset");
+		CHECK_MESSAGE(context.GetEditSceneHandle() == renamedHandle, "the editor follows the new asset");
+		CHECK_MESSAGE(FileSystem::Exists(sceneFile("Draft2.scene")), "the new file is there");
+		CHECK_MESSAGE(FileSystem::Exists(sceneFile("Draft.scene")), "the file it was made from is not deleted");
+		CHECK_FALSE(context.GetUndoStack().IsDirty());
+	}
+
+	// --- Section 10.1.2: project.save writes the scene when it is dirty ---
+	{
+		const Result<void> edited = MakeOneEdit(layer, *context.GetEditScene(), context.GetEditScene()->GetEntityCount());
+		CHECK_MESSAGE(edited.IsOk(), "the test edited the draft again");
+		REQUIRE_MESSAGE(context.GetUndoStack().IsDirty(), "the scene is dirty");
+
+		const Result<EditorLayer::SaveProjectResult> saved = layer.SaveProject();
+		CHECK_MESSAGE(saved.IsOk(), "project.save writes a dirty scene that has a path");
+		if (saved.IsOk())
+		{
+			CHECK_MESSAGE(saved.GetValue().SavedScenePath == "Scenes/Draft2.scene", "and says which scene it wrote");
+			// Nothing changed the project file in memory: it is not rewritten.
+			CHECK_FALSE(saved.GetValue().ProjectWritten);
+		}
+		CHECK_FALSE(context.GetUndoStack().IsDirty());
+	}
 }
 
 TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: opening a project opens its startup scene")
