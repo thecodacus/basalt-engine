@@ -65,6 +65,7 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <vector>
@@ -946,6 +947,111 @@ TEST_SUITE("Gpu")
 			width, height, 60);
 
 		context.CheckGolden(image, "Renderer_Shadows");
+
+		Basalt::Renderer::Shutdown();
+	}
+
+	TEST_CASE("Shadows: no acne on a grazing face")
+	{
+		// 13-Testing.md section 13.3.2. A wall the sun grazes: the face is nearly
+		// parallel to the light, so a shadow-map texel spans many texels of depth on
+		// it and an uncompensated bias leaves the face striped with its own shadow.
+		// Section 6.8.5 step 4 divides the normal offset by the cosine of the
+		// incidence for exactly this. The measurement is the spread of the column means
+		// of the face: acne is a vertical banding, so it lives in that spread and
+		// nowhere else. Nothing else in the frame varies along X -- one flat face, one
+		// sun, no gradient -- so a striped frame cannot hide behind a smooth one.
+		GpuTestContext context;
+		REQUIRE(context.GetDevice() != nullptr);
+
+		Basalt::VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+
+		TestAssetManager assets;
+		REQUIRE(Basalt::Renderer::Initialize(context.GetGraphicsDevice(), fileSystem).IsOk());
+		Basalt::BuiltinAssets::Register(assets, &context.GetGraphicsDevice());
+		const ShadowAssets shadowAssets = RegisterShadowAssets(assets);
+
+		// Almost side-on and almost level: the cosine of the incidence on the face is
+		// 0.14, so an uncompensated half-texel normal offset relieves a twentieth of a
+		// texel of the depth a texel spans there.
+		const glm::vec3 directionToLight = glm::normalize(glm::vec3{ -1.0f, 0.06f, 0.14f });
+
+		Basalt::Scene scene;
+		AddSun(scene, "Sun", directionToLight, 2.0f, 60.0f);
+
+		Basalt::Entity camera = scene.CreateEntity("Camera");
+		Basalt::CameraComponent& cameraComponent = camera.AddComponent<Basalt::CameraComponent>();
+		cameraComponent.FieldOfView = 50.0f;
+		cameraComponent.NearClip = 0.1f;
+		cameraComponent.FarClip = 200.0f;
+		cameraComponent.ClearColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+		const glm::vec3 eye{ 0.0f, 0.0f, 10.0f };
+		Basalt::TransformComponent& cameraTransform = camera.GetOrAddComponent<Basalt::TransformComponent>();
+		cameraTransform.Translation = eye;
+		cameraTransform.Rotation = glm::quat(CameraRotation(eye, glm::vec3{ 0.0f, 0.0f, 0.0f }));
+		scene.NotifyTransformChanged(camera);
+
+		// A slab wide enough to overfill the frame at 9.9 m, so every pixel of the
+		// middle of the image is that one face and the measurement needs no guessing
+		// about where the face ends.
+		AddBox(scene, "Wall", shadowAssets, glm::vec3{ 0.0f, 0.0f, 0.0f }, glm::vec3{ 20.0f, 12.0f, 0.2f });
+
+		constexpr uint32_t width = 640;
+		constexpr uint32_t height = 360;
+		Basalt::SceneRendererSpecification specification;
+		specification.DebugName = "GrazingFace";
+		specification.OutputWidth = width;
+		specification.OutputHeight = height;
+		Basalt::SceneRenderer sceneRenderer(context.GetGraphicsDevice(), assets, specification);
+
+		const Basalt::Testing::Image image = context.CaptureScene(
+			sceneRenderer,
+			[&](uint32_t)
+			{
+				Basalt::RenderScene renderScene;
+				Basalt::TransformSystem::Update(scene);
+				scene.BuildRenderScene(renderScene, &assets, width, height);
+				return renderScene;
+			},
+			width, height);
+
+		// The middle half of the frame, away from the corners where the face curves out
+		// of view and from the first and last columns, which are the slab's sides.
+		constexpr uint32_t marginX = width / 4;
+		constexpr uint32_t marginY = height / 4;
+
+		std::vector<double> columnSum(width - 2 * marginX, 0.0);
+		for (uint32_t y = marginY; y < height - marginY; ++y)
+		{
+			for (uint32_t x = marginX; x < width - marginX; ++x)
+			{
+				columnSum[x - marginX] += Luminance(image, x, y);
+			}
+		}
+		const double rows = static_cast<double>(height - 2 * marginY);
+		for (double& value : columnSum)
+		{
+			value /= rows;
+		}
+		const double mean = std::accumulate(columnSum.begin(), columnSum.end(), 0.0) / static_cast<double>(columnSum.size());
+		double variance = 0.0;
+		for (const double value : columnSum)
+		{
+			variance += (value - mean) * (value - mean);
+		}
+		const double spread = std::sqrt(variance / static_cast<double>(columnSum.size())) / mean;
+
+		// A black frame has no spread and would pass, so the face has to be there.
+		// `Luminance` decodes to linear light, where 0.02 is a tenth of the way to a
+		// mid grey; this face measures 0.098.
+		REQUIRE(mean > 0.02);
+		// Measured on this face: 0 with the incidence compensation of 6.8.5 step 4 --
+		// every column of it lands on the same luminance -- and 0.0656 without it. Two
+		// percent is nowhere near the working value and a third of the broken one, so
+		// the number is about the defect rather than about the driver that happens to
+		// render it, and it leaves room for the dither of a real GPU.
+		CHECK_MESSAGE(spread < 0.02, "the grazing face is striped: column spread " << spread);
 
 		Basalt::Renderer::Shutdown();
 	}

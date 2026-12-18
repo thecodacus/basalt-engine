@@ -1534,7 +1534,7 @@ When shadows are disabled for a light type (count 0), that resource is still bou
 |---|---|
 | Shaders | `ShadowVS` (`ALPHA_MODE=0`, layout `PositionOnly`, no PS) for Opaque; `ShadowVS` (`ALPHA_MODE=1`, layout `Full`) + `ShadowMaskPS` (alpha clip) for Mask |
 | Depth | test `Greater`, write on, clear 0.0 |
-| Raster | `depthBias = 0`, `slopeScaledDepthBias = −2.0` (negative because reversed-Z pushes away from the light toward smaller values), `depthBiasClamp = 0` |
+| Raster | `depthBias = 0`, `slopeScaledDepthBias = −2.0` (negative because reversed-Z pushes away from the light toward smaller values), `depthBiasClamp = 0`. **This bias does nothing on Vulkan and must not be relied on:** NVRHI sets `depthBiasEnable` only when the integer `depthBias` is non-zero, so the slope factor never reaches the pipeline (§6.8.5 step 4 carries the grazing-angle compensation instead). Switching the stage on was measured to erase the shadow of a caster resting on the ground at every slope that helps a grazing face, from −1 to −8, and `Shadows: contact hardening` fails at all of them |
 | Cull | Back (None for double-sided); `frontCounterClockwise = true`, except point faces (`false`, §6.1.4) |
 | Viewport | the full layer, or the atlas tile rectangle for spots (with a scissor of the same rect) |
 | Casters | items with `MeshItemCastShadows`, Opaque or Mask, culled against the shadow view's frustum (§6.4.5) |
@@ -1598,7 +1598,7 @@ Inputs:
 1. `zLinear = −viewPos.z`. If `zLinear ≥ ShadowDistance`, the result is 1 (lit).
 2. Cascade `i` = the first cascade with `zLinear < CascadeSplits[i]`.
 3. Blend band: the last 10 % of cascade i dithers into cascade i + 1. `bandStart = CascadeSplits[i] − 0.1 · (CascadeSplits[i] − prev)`, where `prev = NearClip` for i = 0 and `CascadeSplits[i−1]` otherwise. If `i + 1 < CascadeCount`, `zLinear > bandStart` and `IGN(pixel) < (zLinear − bandStart) / (CascadeSplits[i] − bandStart)`, use cascade i + 1.
-4. `texelWorld = CascadeTexelWorldSize[i]`; `p = CascadeViewProjection[i] · (worldPos + Ngeom · DirectionalNormalBias · texelWorld, 1)`; `uv = float2(p.x · 0.5 + 0.5, 0.5 − p.y · 0.5)` (section 6.1.1's NDC-to-UV conversion, which flips Y); receiver depth `dR = p.z + DirectionalConstantBias` (toward the light = larger depth).
+4. `texelWorld = CascadeTexelWorldSize[i]`; `incidence = max(dot(Ngeom, DirectionToLight), 0.1)`; `p = CascadeViewProjection[i] · (worldPos + Ngeom · DirectionalNormalBias · texelWorld / incidence, 1)`; `uv = float2(p.x · 0.5 + 0.5, 0.5 − p.y · 0.5)` (section 6.1.1's NDC-to-UV conversion, which flips Y); receiver depth `dR = p.z + DirectionalConstantBias` (toward the light = larger depth).
 5. **LOW:** `shadow` = the average of the 9 taps `ShadowTap(CascadeShadowMap, (uv + o / CascadeResolution, i), dR)` over the integer offsets o ∈ {−1, 0, 1}².
 6. **HIGH (PCSS):**
    1. Blocker search: `searchUV = MaxPenumbraTexels / CascadeResolution`. For k < `BlockerSampleCount`, point-sample `z` from `CascadeShadowMap` (`PointClamp`, mip 0) at `(uv + Vogel(k, BlockerSampleCount, φ) · searchUV, i)`. A sample with `z > dR` is a blocker (closer to the light): add `z` to `sum` and increment `count`.
@@ -1607,6 +1607,7 @@ Inputs:
 7. Distance fade: `fade = saturate((zLinear − ShadowFadeStart) / (ShadowDistance − ShadowFadeStart))`; the result is `lerp(shadow, 1, fade)`.
 
 - `Ngeom` is the interpolated vertex normal, before normal mapping.
+- **Step 4 divides the normal offset by the cosine of the incidence.** The offset relieves self-shadowing only by how far it moves the receiver along the light, which is its length times that cosine. A texel of the cascade map spans half a texel of depth, so the component's default of half a texel is exactly enough on a surface facing the sun and ten times too little on one the sun grazes at 84°, where it buys a twentieth of one: the face shadows itself in bands. Dividing by the cosine makes the relief constant in depth rather than in texels, which is what a depth comparison measures. The floor of 0.1 bounds the push at ten times the component's `NormalBias` (`Shadows: no acne on a grazing face`, 13 §13.3.2, measures a column spread of 0 with it and 0.066 without). The caster-side slope-scaled bias of §6.8.2 is not a substitute: it scales with the caster's depth gradient, which in a tightly fitted cascade is large on every surface tilted to the light, so the magnitudes that clear a grazing face also detach a caster from the ground it rests on.
 - `LightSize = 0` gives `TanHalfAngularDiameter = 0`, hence `radiusUV` = 1 texel: hard shadows with minimal PCF, as 05 §5.2 specifies.
 - A blocker is a stored depth **greater** than `dR` (closer to the light, reversed-Z). `ShadowTap` returns lit when `dR ≥ stored`, by inverting NVRHI's fixed `LESS` comparison (§6.3.6).
 - References: Fernando 2005 (PCSS); Zhang et al. 2006 (practical split scheme); Microsoft "Common Techniques to Improve Shadow Depth Maps" (texel snapping, sphere fitting).

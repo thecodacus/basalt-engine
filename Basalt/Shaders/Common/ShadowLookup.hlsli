@@ -7,6 +7,9 @@
 // Common/Math.hlsli and Common/Permutations.hlsli first, because none of them
 // carries an include guard and a second inclusion is a redefinition.
 
+// The smallest cosine of incidence the normal offset of 6.8.5 step 4 divides by.
+static const float MinNormalBiasIncidence = 0.1;
+
 // Section 6.3.6: NVRHI's Vulkan backend fixes the comparison operator to LESS,
 // so SampleCmpLevelZero returns 1 when reference < stored, which with reversed-Z
 // means the receiver is farther from the light than the stored depth: shadowed.
@@ -22,8 +25,11 @@ float ShadowTap(Texture2DArray<float> map, float3 uvw, float reference)
 // per-pixel rotation is a function of it and of nothing else.
 //
 // The light's ShadowIndex is the caller's decision (6.5.4): this function does
-// not know which light it is shadowing, it shadows the first one.
-float DirectionalShadow(float3 worldPosition, float3 normalGeometry, float2 pixel, float tanHalfAngularDiameter)
+// not know which light it is shadowing, it shadows the first one. `directionToLight`
+// is the unit vector from the surface towards the sun, which step 4 needs to weigh
+// the normal offset by the incidence angle.
+float DirectionalShadow(float3 worldPosition, float3 normalGeometry, float2 pixel, float tanHalfAngularDiameter,
+	float3 directionToLight)
 {
 	// Step 1. Beyond the shadow distance there is nothing to sample and the surface
 	// is lit; the cascade maps do not cover it.
@@ -69,9 +75,20 @@ float DirectionalShadow(float3 worldPosition, float3 normalGeometry, float2 pixe
 
 	// Step 4. The normal offset moves the receiver off a surface that is about to
 	// shadow itself, in units of this cascade's texels.
+	//
+	// The offset only relieves self-shadowing by how far it moves the receiver along
+	// the light, which is its length times the cosine of the incidence. A texel of the
+	// cascade map spans half a texel of depth, so a half-texel offset is exactly
+	// enough on a surface facing the sun and ten times too little on one the sun
+	// grazes at 84 degrees, where it buys a twentieth. Dividing by the cosine makes
+	// the relief constant in depth instead of constant in texels, which is what a
+	// depth comparison measures.
+	// The floor bounds the push at ten times the component's NormalBias; below it the
+	// surface receives no direct light anyway (6.5.3 clamps N.L to zero).
 	const float texelWorld = Shadows.CascadeTexelWorldSize[cascade];
-	const float4 projected = mul(float4(worldPosition + normalGeometry * (Shadows.DirectionalNormalBias * texelWorld), 1.0),
-		Shadows.CascadeViewProjection[cascade]);
+	const float incidence = max(dot(normalGeometry, directionToLight), MinNormalBiasIncidence);
+	const float3 offsetWorld = normalGeometry * (Shadows.DirectionalNormalBias * texelWorld / incidence);
+	const float4 projected = mul(float4(worldPosition + offsetWorld, 1.0), Shadows.CascadeViewProjection[cascade]);
 	// Section 6.1.1's NDC-to-UV conversion, which flips Y: NVRHI renders into a
 	// top-left-origin texture, so the map's v grows downwards while NDC y grows
 	// upwards. Skipping the flip samples the mirror image of the cascade.

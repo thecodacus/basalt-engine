@@ -1092,6 +1092,15 @@ namespace Basalt
 		// fragment's depth towards the light for a caster to win against itself, which
 		// is what keeps a grazing surface from shadowing itself in acne; a negative
 		// slope-scaled bias does that.
+		// NOTE (measured, does nothing on Vulkan): NVRHI only sets depthBiasEnable
+		// when the integer constant bias is non-zero, so the slope factor below never
+		// reaches the pipeline. It is kept because the spec asks for this state and
+		// because a backend that does honour it should get it, but the grazing-angle
+		// compensation the section wants cannot come from here: switching the stage on
+		// with any slope that helps a grazing face (tested at -1 to -8) erases the
+		// shadow of a caster resting on the ground, and "Shadows: contact hardening"
+		// fails at every one of them. 6.8.5 step 4 does the compensation on the
+		// receiver instead, where it can be scaled by the incidence angle.
 		state.rasterState.setSlopeScaleDepthBias(-2.0f);
 		state.rasterState.setDepthBiasClamp(0.0f);
 		// Section 6.8.2: cull back faces unless the material is double-sided.

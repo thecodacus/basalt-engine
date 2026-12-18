@@ -205,7 +205,7 @@ float4 ForwardPS(ForwardVSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 		{
 			// The geometry normal, not the shaded one: 6.8.5's last bullet.
 			shadow = DirectionalShadow(input.WorldPosition, normalize(input.Normal), input.Position.xy,
-				light.TanHalfAngularDiameter);
+				light.TanHalfAngularDiameter, lightDir);
 		}
 
 		color += EvaluateDirect(normal, view, lightDir, f0, diffuseColor, perceptualRoughness, dfg) * light.Radiance * shadow;
