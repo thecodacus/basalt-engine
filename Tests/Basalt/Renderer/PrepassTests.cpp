@@ -275,4 +275,102 @@ TEST_SUITE("Renderer")
 			CHECK(message.find("failed") == std::string::npos);
 		}
 	}
+
+	// Section 6.14.2 recreates the frame textures on a size change, and a hook that
+	// owns render targets owns framebuffers built from them. Section 6.6.10's OnResize
+	// is how the renderer tells such a hook; without the call the hook keeps drawing
+	// into the textures that were just released, which is a blank frame rather than a
+	// crash, and it is what the editor's docked viewport hit the first time the panels
+	// resized it (10-Editor.md section 10.3).
+	TEST_CASE("Renderer: a resize tells the pass hooks to rebuild their targets")
+	{
+		GpuTestContext context;
+		REQUIRE(context.GetDevice() != nullptr);
+
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+
+		TestAssetManager assets;
+		REQUIRE(Renderer::Initialize(context.GetGraphicsDevice(), fileSystem).IsOk());
+
+		SceneRendererSpecification specification;
+		specification.DebugName = "ResizeHookTest";
+		specification.OutputWidth = 64;
+		specification.OutputHeight = 64;
+		SceneRenderer sceneRenderer(context.GetGraphicsDevice(), assets, specification);
+
+		// The shape of the editor's icon pass: a framebuffer over one of the frame
+		// textures, kept until the textures are replaced.
+		struct FramebufferHook : Basalt::RenderPassHook
+		{
+			mutable nvrhi::FramebufferHandle framebuffer;
+			nvrhi::ITexture* boundColour = nullptr;
+			int resizeCalls = 0;
+			uint32_t lastWidth = 0;
+			uint32_t lastHeight = 0;
+
+			[[nodiscard]] const char* GetName() const override { return "ResizeHook"; }
+
+			void Execute(nvrhi::ICommandList*, const Basalt::RenderContext& renderContext) override
+			{
+				nvrhi::ITexture* output = renderContext.Resources != nullptr ? renderContext.Resources->GetOutput() : nullptr;
+				if (output == nullptr || renderContext.Device == nullptr) return;
+				if (framebuffer && boundColour == output) return;
+
+				nvrhi::FramebufferDesc description;
+				description.addColorAttachment(output);
+				framebuffer = renderContext.Device->createFramebuffer(description);
+				boundColour = framebuffer ? output : nullptr;
+			}
+
+			void OnResize(uint32_t internalWidth, uint32_t internalHeight, uint32_t, uint32_t) override
+			{
+				++resizeCalls;
+				lastWidth = internalWidth;
+				lastHeight = internalHeight;
+				framebuffer = nullptr;
+				boundColour = nullptr;
+			}
+		};
+
+		FramebufferHook* hook = static_cast<FramebufferHook*>(
+			sceneRenderer.AddPassHook(Basalt::PassHookPoint::AfterTonemap, Basalt::CreateScope<FramebufferHook>()));
+		REQUIRE(hook != nullptr);
+
+		RenderScene renderScene;
+		renderScene.Camera.View = glm::lookAtLH(glm::vec3(0.0f, 0.0f, 4.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		renderScene.Camera.Projection = glm::perspectiveLH_ZO(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
+		renderScene.Camera.Position = { 0.0f, 0.0f, 4.0f };
+		renderScene.Camera.VerticalFov = glm::radians(60.0f);
+		renderScene.Camera.AspectRatio = 1.0f;
+
+		const auto drawOneFrame = [&]()
+		{
+			REQUIRE(context.GetGraphicsDevice().BeginFrame());
+			sceneRenderer.Render(renderScene);
+			context.GetGraphicsDevice().EndFrame();
+			context.GetGraphicsDevice().Present();
+		};
+
+		drawOneFrame();
+		drawOneFrame();
+		CHECK_MESSAGE(hook->framebuffer != nullptr, "the hook built a framebuffer over the frame's output");
+		CHECK_MESSAGE(hook->resizeCalls == 0, "a frame at the size it was created at resizes nothing");
+		nvrhi::ITexture* before = hook->boundColour;
+		REQUIRE(before != nullptr);
+
+		// Section 10.3.1's deferred resize: the panel measures a new size and the
+		// renderer recreates its frame textures on the next frame.
+		sceneRenderer.SetOutputSize(96, 64);
+		drawOneFrame();
+		drawOneFrame();
+
+		CHECK_MESSAGE(hook->resizeCalls == 1, "the hook was told exactly once");
+		CHECK_MESSAGE(hook->lastWidth == 96, "with the width the frame was recreated at");
+		CHECK_MESSAGE(hook->lastHeight == 64, "and its height");
+		CHECK_MESSAGE(hook->boundColour != before, "and it draws into the output of the new set, not the released one");
+
+		context.GetGraphicsDevice().WaitIdle();
+		Renderer::Shutdown();
+	}
 }

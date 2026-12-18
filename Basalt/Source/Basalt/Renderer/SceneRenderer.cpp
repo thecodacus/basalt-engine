@@ -482,6 +482,10 @@ namespace Basalt
 			return;
 		}
 
+		// Only a change is a resize: the first creation has nothing to rebuild, and a
+		// hook registered after it builds its own targets on its first Execute.
+		const bool replacedExistingSet = m_Resources.IsValid();
+
 		FrameResourcesSpecification specification;
 		specification.DebugName = m_Specification.DebugName;
 		specification.InternalWidth = width;
@@ -512,6 +516,21 @@ namespace Basalt
 		m_DesiredInternalWidth = width;
 		m_DesiredInternalHeight = height;
 		m_ResourcesQuality = m_Specification.Quality;
+
+		// Section 6.6.10: a hook that owns render targets of the frame textures owns
+		// framebuffers, and a framebuffer binds the textures it was built from -- the
+		// ones that were just replaced. Every hook is told, so the editor's icon, grid,
+		// entity-id and outline passes draw into the new set instead of the released one.
+		if (replacedExistingSet)
+		{
+			for (const std::vector<Scope<RenderPassHook>>& row : m_PassHooks)
+			{
+				for (const Scope<RenderPassHook>& hook : row)
+				{
+					if (hook != nullptr) hook->OnResize(width, height, m_Specification.OutputWidth, m_Specification.OutputHeight);
+				}
+			}
+		}
 		// Section 6.10.3: the exposure snaps after a resize. The buffers survive one
 		// -- they do not depend on the resolution -- but a frame's histogram is of
 		// the old resolution's sample count, and a scene that just changed size
