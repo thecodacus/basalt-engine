@@ -613,7 +613,7 @@ Every third-party function, type, enum, macro, CMake option and target name used
 1. Libraries with their own usable CMake build are pulled with `FetchContent`, **pinned to a full 40-character commit SHA**, with the tag in a trailing comment. Branch names or tags alone are rejected in review.
 2. Single-file libraries, and libraries whose CMake we cannot use, are vendored (§2.3.2) or fetched as sources and given our own CMake target (Lua, sol2, ImGui, ImGuizmo). For a fetched repository whose root has a `CMakeLists.txt` we must not run, `FetchContent_Declare` gets `SOURCE_SUBDIR _no_cmake`. That directory does not exist, so `FetchContent_MakeAvailable` only downloads the sources. This replaces the deprecated `FetchContent_Populate` (policy CMP0169).
 3. `FETCHCONTENT_BASE_DIR` is `build/_deps`, shared by all presets. CI caches `build/_deps` keyed on `hashFiles('cmake/Dependencies.cmake')`. Offline rebuild: `cmake --preset debug -DFETCHCONTENT_FULLY_DISCONNECTED=ON`.
-4. Allowed licenses: MIT, MIT-0, BSD-2/3, zlib, Apache-2.0, public domain. Anything else (GPL, LGPL, MPL, CC-BY-SA, proprietary) is rejected.
+4. Allowed licenses: MIT, MIT-0, BSD-2/3, zlib, Apache-2.0, public domain. Anything else (GPL, LGPL, MPL, CC-BY-SA, proprietary) is rejected. This list is about *libraries*. Content assets are governed by their own rule, in the "Content assets" section of `Docs/ThirdParty.md`: a font may be SIL OFL 1.1 because §4.9 and 10-Editor.md §10.1.5 name Inter, and an image may be CC0.
 5. **Upgrade procedure:** one PR per library containing:
    1. the new SHA/tag in `Dependencies.cmake` or `VERSION.txt`;
    2. the updated row in §2.3.1 of this chapter;

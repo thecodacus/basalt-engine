@@ -43,6 +43,20 @@ Licences allowed by the policy: MIT, MIT-0, BSD-2/3, zlib, Apache-2.0, public do
 | doctest | v2.5.3 | MIT | The test framework (`doctest_discover_tests`, JUnit output) |
 | miniaudio | 0.11.26 | Public domain or MIT-0 | Audio playback |
 
+## Content assets (not libraries)
+
+Bundled content is not a dependency and is not governed by the licence list of
+02-RepoAndBuild.md §2.3.4, which is about code. Every asset carries a `SOURCES.md`
+next to it with its upstream, version, byte size and MD5, so a re-download can be
+checked instead of trusted.
+
+| Asset | Version | Licence | Why |
+|---|---|---|---|
+| Inter (`Inter-Regular.ttf`, `Inter-Bold.ttf`, `Basalt/Resources/Fonts/`) | Inter 4.1 (`extras/ttf/` of the release zip) | SIL OFL 1.1 | The built-in font asset `engine://Fonts/DefaultFont` (04 §4.9) and the editor UI's fonts (10 §10.1.5). OFL is not on the library list, and is allowed here because both chapters name Inter; `LICENSE.txt` sits next to the two TTFs |
+
+The engine's default HDRI (`Basalt/Resources/HDRIs/DefaultSky.hdr`, CC0, Poly
+Haven) is added the same way when the environment map is processed.
+
 ## Notes on pin resolution (M0.5, 2026-12-12)
 
 The pins in docs/design/02-RepoAndBuild.md §2.3.1 were verified against the upstream repositories

@@ -150,6 +150,11 @@ add_dependencies(Basalt BasaltShaders)
 function(bs_copy_runtime_files TARGET)
 	add_dependencies(${TARGET} BasaltShaders)
 	if(NOT TARGET BasaltRuntimeFiles)
+		# A directory dependency does not notice a file *added* to
+		# Basalt/Resources, so a new resource would never be staged next to the
+		# executables. The glob is re-run at build time (CONFIGURE_DEPENDS), which
+		# makes every resource file a real dependency of the copy.
+		file(GLOB_RECURSE BS_BASELT_RESOURCE_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/Basalt/Resources/*")
 		set(STAMP "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/.runtime-files-stamp")
 		add_custom_command(OUTPUT "${STAMP}"
 			COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
@@ -158,7 +163,7 @@ function(bs_copy_runtime_files TARGET)
 			COMMAND "${CMAKE_COMMAND}" -E copy_directory
 				"${CMAKE_BINARY_DIR}/Shaders" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Shaders"
 			COMMAND "${CMAKE_COMMAND}" -E touch "${STAMP}"
-			DEPENDS BasaltShaders "${CMAKE_SOURCE_DIR}/Basalt/Resources" "${BS_SHADER_STAMP_BasaltShaders}"
+			DEPENDS BasaltShaders ${BS_BASELT_RESOURCE_FILES} "${BS_SHADER_STAMP_BasaltShaders}"
 			WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 			VERBATIM)
 		add_custom_target(BasaltRuntimeFiles DEPENDS "${STAMP}")
