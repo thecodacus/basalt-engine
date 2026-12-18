@@ -17,7 +17,7 @@ struct DirectionalLightGpu
 	float TanHalfAngularDiameter;      // 28: for PCSS
 };
 
-struct ViewConstants                 // cbuffer b0, space0, 784 bytes
+struct ViewConstants                 // cbuffer b0, space0, 800 bytes
 {
 	float4x4 View;                    // 0: world -> view
 	float4x4 Projection;              // 64
@@ -52,6 +52,12 @@ struct ViewConstants                 // cbuffer b0, space0, 784 bytes
 	float2 ViewRayScale;              // 768
 	uint DebugView;                   // 776
 	float SkyboxBlur;                // 780: 0..1, SkyLight.SkyboxBlur
+	float AOIntensity;               // 784: the exponent of the AO visibility
+	// The C++ struct is alignas(16), so its size rounds 788 up to 800. A
+	// StructuredBuffer element does not get that padding for free -- DXC gives it
+	// the standard-layout stride of 788 -- so the tail is written out here and the
+	// two agree byte for byte.
+	float3 Padding;                 // 788..800
 };
 
 // The bits of ViewConstants::Flags. The C++ mirrors are ViewFlag* in
@@ -167,6 +173,28 @@ struct IblConstants                  // cbuffer b0, space0, 32 bytes
 	float SourceMaxMip;               // 20: 06-Renderer.md 6.7.5
 	uint SourceWidth;                 // 24: the equirect input, 06-Renderer.md 6.7.2
 	uint SourceHeight;                // 28
+};
+
+struct GTAOConstants                // cbuffer b0, space0, 96 bytes
+{
+	float2 AOResSize;                 // 0: the resolution the AO passes work at
+	float2 InvAOResSize;              // 8
+	float2 FullResSize;               // 16: the internal resolution the upsample writes
+	float2 InvFullResSize;            // 24
+	float2 ViewRayScale;              // 32
+	float Radius;                     // 40: metres
+	float RadiusToPixels;             // 44
+	float FalloffMul;                 // 48
+	float FalloffAdd;                 // 52
+	uint SliceCount;                  // 56
+	uint StepsPerSlice;               // 60
+	uint IsOrthographic;              // 64
+	float MaxRadiusPixels;            // 68
+	uint DenoiseStride;               // 72: 2 for the first pass, 1 for the second
+	uint MipLevel;                    // 76: the destination mip of PrefilterDepthCS
+	float NearClip;                  // 80: metres
+	float FarClip;                   // 84
+	float2 Padding;                  // 88
 };
 
 struct ClusterAABB                   // 32 bytes

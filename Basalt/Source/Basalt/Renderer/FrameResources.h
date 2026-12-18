@@ -16,6 +16,7 @@
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Result.h"
 
+#include <glm/glm.hpp>
 #include <nvrhi/nvrhi.h>
 
 #include <cstdint>
@@ -124,6 +125,59 @@ namespace Basalt
 					.PointShadowCap = 4 };
 		}
 		return { .CascadeResolution = 2048, .CascadeCap = 4, .ShadowQuality = 1 };
+	}
+
+	// The GTAO row of section 6.10.6's table: whether the pass runs at all, at which
+	// resolution it works, and how many horizon slices and steps per slice it searches.
+	struct GtaoPreset
+	{
+		bool Enabled = true;
+		// Section 6.9.1: half the internal resolution, except on Ultra.
+		bool FullRes = false;
+		uint32_t SliceCount = 2;
+		uint32_t StepsPerSlice = 4;
+	};
+
+	[[nodiscard]] constexpr GtaoPreset GetGtaoPreset(FrameQuality quality)
+	{
+		switch (quality)
+		{
+			case FrameQuality::Low:
+				// Section 6.10.6 gives Low no GTAO at all, so the counts below are
+				// never dispatched.
+				return { .Enabled = false };
+			case FrameQuality::Medium:
+				return { .Enabled = true, .FullRes = false, .SliceCount = 2, .StepsPerSlice = 4 };
+			case FrameQuality::High:
+				return { .Enabled = true, .FullRes = false, .SliceCount = 3, .StepsPerSlice = 6 };
+			case FrameQuality::Ultra:
+				return { .Enabled = true, .FullRes = true, .SliceCount = 4, .StepsPerSlice = 8 };
+		}
+		return {};
+	}
+
+	// Section 6.9.1: AODepthMips is a five-level mip chain, so the smallest working
+	// resolution the chain can serve is 16 texels wide and tall.
+	constexpr uint32_t GtaoMipCount = 5;
+
+	// The resolution of the AO chain for a quality and an internal resolution. It
+	// is a property of the preset rather than of the created set, so a caller that
+	// wants to know the size before the first frame -- a test reading the target,
+	// or section 6.17's debug view -- gets the same answer the set was built with.
+	// An odd internal resolution rounds the halved size up, which is why the AO
+	// image can be a texel wider than half the depth buffer (6.9.2).
+	[[nodiscard]] constexpr glm::uvec2 GetGtaoResolution(FrameQuality quality, uint32_t internalWidth, uint32_t internalHeight)
+	{
+		const GtaoPreset preset = GetGtaoPreset(quality);
+		if (!preset.Enabled)
+		{
+			return glm::uvec2(0, 0);
+		}
+		if (preset.FullRes)
+		{
+			return glm::uvec2(internalWidth, internalHeight);
+		}
+		return glm::uvec2((internalWidth + 1u) / 2u, (internalHeight + 1u) / 2u);
 	}
 
 	// Section 6.8.1: four layers whatever the cascade count, because the count is a
@@ -246,7 +300,21 @@ namespace Basalt
 		// face resolution for this frame's quality.
 		[[nodiscard]] uint32_t GetPointResolution() const { return m_PointResolution; }
 
-		// NOTE (M8.1): AmbientOcclusion, AODepthMips, AORaw, AOPing.
+		// Section 6.9.1's ambient-occlusion chain. AODepthMips is a single R32_FLOAT
+		// image with GtaoMipCount levels; nvrhi hands a binding a per-subresource
+		// view, so PrefilterDepthCS writes level k by binding the image with a
+		// TextureSubresourceSet that starts at k.
+		[[nodiscard]] nvrhi::ITexture* GetAoDepthMips() const { return m_AoDepthMips; }
+		[[nodiscard]] nvrhi::ITexture* GetAoRaw() const { return m_AoRaw; }
+		[[nodiscard]] nvrhi::ITexture* GetAoPing() const { return m_AoPing; }
+		[[nodiscard]] nvrhi::ITexture* GetAmbientOcclusion() const { return m_AmbientOcclusion; }
+		// The resolution the AO passes work at: half the internal resolution, or the
+		// whole of it on Ultra. Zero when the preset has no GTAO.
+		[[nodiscard]] uint32_t GetAoWidth() const { return m_AoWidth; }
+		[[nodiscard]] uint32_t GetAoHeight() const { return m_AoHeight; }
+		// Whether the AO chain was built at all, which is the preset's answer.
+		[[nodiscard]] bool HasGtao() const { return m_AmbientOcclusion != nullptr; }
+
 		// NOTE (M8.2): BloomChain.
 		// NOTE (M9.1): EntityId, R32_UINT at the internal size, when enabled.
 
@@ -255,6 +323,11 @@ namespace Basalt
 		// Release.
 		[[nodiscard]] nvrhi::ITexture* CreateTexture(nvrhi::IDevice* gpu, const char* textureName, nvrhi::Format format, uint32_t width,
 			uint32_t height, uint32_t layers, bool isRenderTarget);
+
+		// The same for section 6.9.1's AO chain: a compute-only image, written
+		// through typed UAVs, with `mipLevels` levels of it.
+		[[nodiscard]] nvrhi::ITexture* CreateComputeTexture(
+			nvrhi::IDevice* gpu, const char* textureName, nvrhi::Format format, uint32_t width, uint32_t height, uint32_t mipLevels);
 
 		// The same for section 6.8.1's cube array: `cubes` cubes of six faces each.
 		[[nodiscard]] nvrhi::ITexture* CreateCubeArrayTexture(
@@ -284,6 +357,13 @@ namespace Basalt
 		uint32_t m_CascadeResolution = 0;
 		uint32_t m_SpotAtlasResolution = 0;
 		uint32_t m_PointResolution = 0;
+		// Section 6.9.1's chain. All four are null when the preset has no GTAO.
+		nvrhi::TextureHandle m_AoDepthMips;
+		nvrhi::TextureHandle m_AoRaw;
+		nvrhi::TextureHandle m_AoPing;
+		nvrhi::TextureHandle m_AmbientOcclusion;
+		uint32_t m_AoWidth = 0;
+		uint32_t m_AoHeight = 0;
 		FrameQuality m_Quality = FrameQuality::Medium;
 		bool m_EnableEntityIdPass = false;
 	};

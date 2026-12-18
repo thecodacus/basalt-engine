@@ -15,8 +15,8 @@ namespace Basalt
 		// section 6.14.2 table. The initial state is Common, which is what a
 		// freshly created image really is (undefined layout, no access); a clear
 		// below then records a genuine transition rather than suppressing one.
-		nvrhi::TextureDesc MakeTextureDesc(
-			const std::string& debugName, nvrhi::Format format, uint32_t width, uint32_t height, uint32_t layers, bool isRenderTarget)
+		nvrhi::TextureDesc MakeTextureDesc(const std::string& debugName, nvrhi::Format format, uint32_t width, uint32_t height,
+			uint32_t layers, bool isRenderTarget, bool isUav = false, uint32_t mipLevels = 1)
 		{
 			nvrhi::TextureDesc description;
 			description.width = width;
@@ -32,6 +32,10 @@ namespace Basalt
 			}
 			description.isShaderResource = true;
 			description.isRenderTarget = isRenderTarget;
+			// The AO chain is written by compute shaders through typed UAVs, and the
+			// format of the view has to match the type they declare (section 6.3.9).
+			description.isUAV = isUav;
+			description.mipLevels = mipLevels;
 			// No keepInitialState: these are written and cleared by the passes
 			// that own them, and the first command list to touch one declares its
 			// prior state (section 6.6.2, 06-Renderer).
@@ -57,6 +61,16 @@ namespace Basalt
 		m_Output = nullptr;
 		m_CascadeShadowMap = nullptr;
 		m_CascadeResolution = 0;
+		m_SpotShadowAtlas = nullptr;
+		m_SpotAtlasResolution = 0;
+		m_PointShadowCubes = nullptr;
+		m_PointResolution = 0;
+		m_AoDepthMips = nullptr;
+		m_AoRaw = nullptr;
+		m_AoPing = nullptr;
+		m_AmbientOcclusion = nullptr;
+		m_AoWidth = 0;
+		m_AoHeight = 0;
 		m_Device = nullptr;
 		m_IsValid = false;
 	}
@@ -167,8 +181,64 @@ namespace Basalt
 			return MakeError(ErrorCode::DeviceError, "the point shadow cubes could not be created");
 		}
 
-		// NOTE (M8.1): the AO chain. NOTE (M8.2): BloomChain. NOTE (M9.1): EntityId
-		// when enabled.
+		// Section 6.9.1's ambient-occlusion chain. It is built only when the preset
+		// has GTAO, which Low does not: the four textures are then left null and
+		// SceneRenderer skips pass 4, so a Low frame costs nothing.
+		const GtaoPreset gtao = GetGtaoPreset(m_Quality);
+		if (gtao.Enabled)
+		{
+			// Half the internal resolution, or all of it on Ultra. The AO passes work
+			// at this resolution and the upsample takes them back to the internal one.
+			// GetGtaoResolution is the single derivation; it also answers a caller that
+			// asks before the first frame has created the set.
+			const glm::uvec2 aoResolution = GetGtaoResolution(m_Quality, m_InternalWidth, m_InternalHeight);
+			m_AoWidth = aoResolution.x;
+			m_AoHeight = aoResolution.y;
+
+			// AODepthMips is one image with five levels rather than five images:
+			// nvrhi hands a binding a per-subresource view, so a level is addressed
+			// by a TextureSubresourceSet and the chain is a single allocation.
+			m_AoDepthMips = CreateComputeTexture(gpu, "AODepthMips", nvrhi::Format::R32_FLOAT, m_AoWidth, m_AoHeight, GtaoMipCount);
+			if (m_AoDepthMips == nullptr)
+			{
+				return MakeError(ErrorCode::DeviceError, "the AO depth mip chain could not be created");
+			}
+
+			// AORaw and AOPing are the two ends of the two-pass atrous denoise of
+			// 6.9.4: the first reads one and writes the other, the second reads that
+			// and writes back, so a texture is never read and written by the same
+			// dispatch.
+			//
+			// All three AO colour images are 32-bit float rather than the RGBA8 the
+			// section 6.9.1 table gives: every one of them is written by a
+			// RWTexture2D<float4>, and a typed storage image's view format has to be
+			// the format the SPIR-V declares (Rgba32f). A view of an R8G8B8A8_UNORM
+			// image is not that format, and the validation layers say a store through
+			// it produces undefined values -- on this driver the store is dropped
+			// outright, which is a pass that runs and changes nothing.
+			m_AoRaw = CreateComputeTexture(gpu, "AORaw", nvrhi::Format::RGBA32_FLOAT, m_AoWidth, m_AoHeight, 1);
+			if (m_AoRaw == nullptr)
+			{
+				return MakeError(ErrorCode::DeviceError, "the AO raw target could not be created");
+			}
+			m_AoPing = CreateComputeTexture(gpu, "AOPing", nvrhi::Format::RGBA32_FLOAT, m_AoWidth, m_AoHeight, 1);
+			if (m_AoPing == nullptr)
+			{
+				return MakeError(ErrorCode::DeviceError, "the AO ping-pong target could not be created");
+			}
+
+			// The pass-4 output, at the internal resolution and read by ForwardPS at
+			// t9 (section 6.6.5). No framebuffer binds it: every texel is written by
+			// the upsample, or by the denoise on Ultra.
+			m_AmbientOcclusion =
+				CreateComputeTexture(gpu, "AmbientOcclusion", nvrhi::Format::RGBA32_FLOAT, m_InternalWidth, m_InternalHeight, 1);
+			if (m_AmbientOcclusion == nullptr)
+			{
+				return MakeError(ErrorCode::DeviceError, "the ambient occlusion target could not be created");
+			}
+		}
+
+		// NOTE (M8.2): BloomChain. NOTE (M9.1): EntityId when enabled.
 
 		// Section 6.2.4: this set has no history, and the passes may not use a
 		// texture whose prior state nvrhi does not know. The declaration belongs on
@@ -213,6 +283,24 @@ namespace Basalt
 	{
 		const std::string debugName = std::format("{}/{}", m_DebugName, textureName);
 		nvrhi::TextureDesc description = MakeTextureDesc(debugName, format, width, height, layers, isRenderTarget);
+		nvrhi::TextureHandle texture = gpu->createTexture(description);
+		if (texture == nullptr)
+		{
+			BS_CORE_ERROR_TAG("Renderer", "Failed to create frame texture '{}'", debugName);
+			return nullptr;
+		}
+		m_Textures.push_back(texture);
+		return texture;
+	}
+
+	nvrhi::ITexture* FrameResources::CreateComputeTexture(
+		nvrhi::IDevice* gpu, const char* textureName, nvrhi::Format format, uint32_t width, uint32_t height, uint32_t mipLevels)
+	{
+		const std::string debugName = std::format("{}/{}", m_DebugName, textureName);
+		// No render target: section 6.9.1 lists these as UAV and SRV only, and a
+		// framebuffer that bound one would be a second way to write a texture the AO
+		// passes own.
+		nvrhi::TextureDesc description = MakeTextureDesc(debugName, format, width, height, 1, false, true, mipLevels);
 		nvrhi::TextureHandle texture = gpu->createTexture(description);
 		if (texture == nullptr)
 		{

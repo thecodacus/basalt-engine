@@ -50,6 +50,8 @@ namespace Basalt
 		nvrhi::BindingLayoutHandle ViewSet;
 		nvrhi::BindingLayoutHandle MaterialSet;
 		nvrhi::BindingLayoutHandle ClusterSet;
+		nvrhi::BindingLayoutHandle GtaoPrefilterSet;
+		nvrhi::BindingLayoutHandle GtaoSet;
 		nvrhi::BindingLayoutHandle PresentSet;
 		nvrhi::InputLayoutHandle PositionOnly;
 		nvrhi::InputLayoutHandle Full;
@@ -169,6 +171,43 @@ namespace Basalt
 			clusterDesc.registerSpaceIsDescriptorSet = true;
 			clusterDesc.bindings = std::move(cluster);
 			ClusterSet = device->createBindingLayout(clusterDesc);
+
+			// Pass 4's two layouts, one per shader file (section 6.9). A file's
+			// registers cannot be split per entry point -- ShaderMake hands every
+			// entry point of a file the file's permutation axes -- and the prefilter
+			// and the three passes after it declare different registers, so they are
+			// different files with different layouts.
+			//
+			// What the prefilter writes is also what it reads one level down, so
+			// AODepthMips appears twice here: as u0 for the level it writes and t0
+			// for the level below it. Two different subresources of one image, which
+			// is what makes it legal -- a single subresource may only be in one
+			// layout at a time, and nvrhi derives that from the descriptor.
+			std::vector<nvrhi::BindingLayoutItem> gtaoPrefilter;
+			gtaoPrefilter.push_back(makeItem(0, nvrhi::ResourceType::VolatileConstantBuffer));
+			gtaoPrefilter.push_back(makeItem(0, nvrhi::ResourceType::Texture_SRV)); // t0 AODepthMips
+			gtaoPrefilter.push_back(makeItem(1, nvrhi::ResourceType::Texture_SRV)); // t1 Depth
+			gtaoPrefilter.push_back(makeItem(0, nvrhi::ResourceType::Texture_UAV)); // u0 the level written
+			nvrhi::BindingLayoutDesc gtaoPrefilterDesc;
+			gtaoPrefilterDesc.visibility = nvrhi::ShaderType::Compute;
+			gtaoPrefilterDesc.registerSpace = 0;
+			gtaoPrefilterDesc.registerSpaceIsDescriptorSet = true;
+			gtaoPrefilterDesc.bindings = std::move(gtaoPrefilter);
+			GtaoPrefilterSet = device->createBindingLayout(gtaoPrefilterDesc);
+
+			std::vector<nvrhi::BindingLayoutItem> gtao;
+			gtao.push_back(makeItem(0, nvrhi::ResourceType::VolatileConstantBuffer));
+			gtao.push_back(makeItem(0, nvrhi::ResourceType::Texture_SRV)); // t0 AODepthMips
+			gtao.push_back(makeItem(1, nvrhi::ResourceType::Texture_SRV)); // t1 Depth
+			gtao.push_back(makeItem(2, nvrhi::ResourceType::Texture_SRV)); // t2 Normals
+			gtao.push_back(makeItem(3, nvrhi::ResourceType::Texture_SRV)); // t3 the AO image read
+			gtao.push_back(makeItem(0, nvrhi::ResourceType::Texture_UAV)); // u0 one AO image
+			nvrhi::BindingLayoutDesc gtaoDesc;
+			gtaoDesc.visibility = nvrhi::ShaderType::Compute;
+			gtaoDesc.registerSpace = 0;
+			gtaoDesc.registerSpaceIsDescriptorSet = true;
+			gtaoDesc.bindings = std::move(gtao);
+			GtaoSet = device->createBindingLayout(gtaoDesc);
 
 			// Pass 14's layout (section 6.6.9): Present.hlsl names one texture and
 			// one sampler in set 0 and reads no constants, so the present pass has
@@ -334,7 +373,9 @@ namespace Basalt
 			// and section 6.7.6 makes the real one RGBA16_FLOAT, so a substitute of
 			// any other format would not form the view the shader asks for.
 			Dummies.BrdfLut = MakeDummyTexture(device, "BrdfLut", nvrhi::Format::RGBA16_FLOAT, false);
-			Dummies.AmbientOcclusion = MakeDummyTexture(device, "AmbientOcclusion", nvrhi::Format::RGBA8_UNORM, false);
+			// The same format as the real target of section 6.9.1, so the substitute
+			// forms the view ForwardLit.hlsl's t9 declares.
+			Dummies.AmbientOcclusion = MakeDummyTexture(device, "AmbientOcclusion", nvrhi::Format::RGBA32_FLOAT, false);
 			Dummies.SkyRadiance = MakeDummyTexture(device, "SkyRadiance", nvrhi::Format::RGBA16_FLOAT, true);
 
 			Dummies.Lights = MakeDummyBuffer(device, "Lights");
@@ -827,6 +868,16 @@ namespace Basalt
 	nvrhi::BindingLayoutHandle Renderer::GetClusterLayout()
 	{
 		return s_Impl != nullptr ? s_Impl->ClusterSet : nullptr;
+	}
+
+	nvrhi::BindingLayoutHandle Renderer::GetGtaoLayout()
+	{
+		return s_Impl != nullptr ? s_Impl->GtaoSet : nullptr;
+	}
+
+	nvrhi::BindingLayoutHandle Renderer::GetGtaoPrefilterLayout()
+	{
+		return s_Impl != nullptr ? s_Impl->GtaoPrefilterSet : nullptr;
 	}
 
 	nvrhi::BindingLayoutHandle Renderer::GetPresentLayout()

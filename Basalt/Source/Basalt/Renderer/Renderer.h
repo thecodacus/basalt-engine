@@ -124,6 +124,12 @@ namespace Basalt
 		// Pass 3's layout, the union of the two cluster dispatches'
 		// declarations (06-Renderer.md section 6.6.4).
 		[[nodiscard]] static nvrhi::BindingLayoutHandle GetClusterLayout();
+		// Pass 4's two layouts (06-Renderer.md section 6.9): one per shader file,
+		// and neither binds anything of set 0. GTAO.hlsl holds the depth prefilter
+		// and writes a pyramid level; GTAOResolve.hlsl holds the search, the denoise
+		// and the upsample and writes an AO image.
+		[[nodiscard]] static nvrhi::BindingLayoutHandle GetGtaoPrefilterLayout();
+		[[nodiscard]] static nvrhi::BindingLayoutHandle GetGtaoLayout();
 		// Pass 14's layout (06-Renderer.md section 6.6.9): Present.hlsl declares one
 		// texture and one sampler in set 0 and no constants, so the blit binds a set
 		// of its own rather than the view set.

@@ -32,7 +32,7 @@ namespace Basalt
 	static_assert(offsetof(DirectionalLightGpu, Radiance) == 16);
 	static_assert(offsetof(DirectionalLightGpu, TanHalfAngularDiameter) == 28);
 
-	// cbuffer b0, space0, 784 bytes.
+	// cbuffer b0, space0, 800 bytes.
 	// The bits of ViewConstants::Flags. The HLSL mirrors are ViewFlag* in
 	// Common/ShaderInterop.hlsli.
 	namespace ViewFlag
@@ -78,8 +78,16 @@ namespace Basalt
 		glm::vec2 ViewRayScale;                   // 768
 		uint32_t DebugView;                       // 776
 		float SkyboxBlur;                         // 780: 0..1, SkyLight.SkyboxBlur
+		// The AO chain writes its intensity here rather than into GTAOConstants: the
+		// exponent is applied per pixel by ForwardPS (section 6.9.5 step 2), and
+		// ForwardPS binds GTAOConstants nowhere.
+		float AOIntensity; // 784: 1 = the measured visibility
+		// The struct is alignas(16), so its size rounds 788 up to 800. The tail is a
+		// field rather than slack so that both halves of the interop test see the
+		// same 200 leaves, and so the padding is documented where it is.
+		glm::vec3 Padding; // 788..800: never read
 	};
-	static_assert(sizeof(ViewConstants) == 784);
+	static_assert(sizeof(ViewConstants) == 800);
 	static_assert(offsetof(ViewConstants, View) == 0);
 	static_assert(offsetof(ViewConstants, Projection) == 64);
 	static_assert(offsetof(ViewConstants, ViewProjection) == 128);
@@ -113,6 +121,8 @@ namespace Basalt
 	static_assert(offsetof(ViewConstants, ViewRayScale) == 768);
 	static_assert(offsetof(ViewConstants, DebugView) == 776);
 	static_assert(offsetof(ViewConstants, SkyboxBlur) == 780);
+	static_assert(offsetof(ViewConstants, AOIntensity) == 784);
+	static_assert(offsetof(ViewConstants, Padding) == 788);
 
 	// StructuredBuffer element, 64 bytes.
 	struct alignas(16) LightData
@@ -288,6 +298,54 @@ namespace Basalt
 	static_assert(offsetof(MaterialConstants, Padding) == 56);
 	static_assert(offsetof(MaterialConstants, UVTransform0) == 64);
 	static_assert(offsetof(MaterialConstants, UVTransform1) == 80);
+
+	// cbuffer b0, space0, 96 bytes. The four GTAO dispatches of Docs/design/06-Renderer.md
+	// section 6.9 read this; ForwardPS does not, so the AO intensity and the bent
+	// normal reach it through ViewConstants and the AmbientOcclusion texture instead.
+	struct alignas(16) GTAOConstants
+	{
+		glm::vec2 AOResSize;      // 0: the resolution the AO passes work at
+		glm::vec2 InvAOResSize;   // 8
+		glm::vec2 FullResSize;    // 16: the internal resolution, which the upsample writes
+		glm::vec2 InvFullResSize; // 24
+		glm::vec2 ViewRayScale;   // 32: (tanHalfFovY * aspect, tanHalfFovY), or
+								  //     (halfWidth, halfHeight) when orthographic
+		float Radius;             // 40: AORadius, metres
+		float RadiusToPixels;     // 44
+		float FalloffMul;         // 48: -1 / falloffRange
+		float FalloffAdd;         // 52: falloffFrom / falloffRange + 1
+		uint32_t SliceCount;      // 56: from the preset
+		uint32_t StepsPerSlice;   // 60
+		uint32_t IsOrthographic;  // 64: 0 or 1
+		float MaxRadiusPixels;    // 68: 0.25 * AOResSize.y
+		uint32_t DenoiseStride;   // 72: 2 for the first denoise pass, 1 for the second
+		uint32_t MipLevel;        // 76: the destination mip of PrefilterDepthCS
+		// The depth linearisation bounds. Section 6.9's table stops at 80 bytes
+		// and does not list them, but PrefilterDepthCS has to linearise the frame
+		// depth and GTAOMainCS compares against the far plane, and a compute
+		// shader binds nothing of set 0 -- so they travel in this buffer.
+		float NearClip;    // 80: metres
+		float FarClip;     // 84
+		glm::vec2 Padding; // 88
+	};
+	static_assert(sizeof(GTAOConstants) == 96);
+	static_assert(offsetof(GTAOConstants, AOResSize) == 0);
+	static_assert(offsetof(GTAOConstants, InvAOResSize) == 8);
+	static_assert(offsetof(GTAOConstants, FullResSize) == 16);
+	static_assert(offsetof(GTAOConstants, InvFullResSize) == 24);
+	static_assert(offsetof(GTAOConstants, ViewRayScale) == 32);
+	static_assert(offsetof(GTAOConstants, Radius) == 40);
+	static_assert(offsetof(GTAOConstants, RadiusToPixels) == 44);
+	static_assert(offsetof(GTAOConstants, FalloffMul) == 48);
+	static_assert(offsetof(GTAOConstants, FalloffAdd) == 52);
+	static_assert(offsetof(GTAOConstants, SliceCount) == 56);
+	static_assert(offsetof(GTAOConstants, StepsPerSlice) == 60);
+	static_assert(offsetof(GTAOConstants, IsOrthographic) == 64);
+	static_assert(offsetof(GTAOConstants, MaxRadiusPixels) == 68);
+	static_assert(offsetof(GTAOConstants, DenoiseStride) == 72);
+	static_assert(offsetof(GTAOConstants, MipLevel) == 76);
+	static_assert(offsetof(GTAOConstants, NearClip) == 80);
+	static_assert(offsetof(GTAOConstants, FarClip) == 84);
 
 	// 32 bytes.
 	struct alignas(16) ClusterAABB

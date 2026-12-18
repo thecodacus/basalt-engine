@@ -311,6 +311,38 @@ namespace
 		return device->createBindingLayout(desc);
 	}
 
+	// Pass 4's two layouts, mirroring Renderer::CreateLayouts: the depth prefilter of
+	// 06-Renderer.md section 6.9.2 in one file and the three passes that read its
+	// pyramid in the other, so each entry is paired with the layout of its own file.
+	// The slot of an item is its HLSL register number, so t0..t3 are 0..3 and u0 is
+	// 0: two textures of one type may not share a slot (nvrhi's ProgrammingGuide,
+	// "Binding Layouts").
+	nvrhi::BindingLayoutHandle CreateGtaoPrefilterLayout(nvrhi::IDevice* device)
+	{
+		nvrhi::BindingLayoutDesc desc;
+		desc.setVisibility(nvrhi::ShaderType::Compute);
+		desc.setRegisterSpaceAndDescriptorSet(0);
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::ConstantBuffer)); // b0 GTAOConstantsBuffer
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Texture_SRV));    // t0 AODepthMips
+		desc.addItem(MakeLayoutItem(1, nvrhi::ResourceType::Texture_SRV));    // t1 Depth
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Texture_UAV));    // u0 the level written
+		return device->createBindingLayout(desc);
+	}
+
+	nvrhi::BindingLayoutHandle CreateGtaoResolveLayout(nvrhi::IDevice* device)
+	{
+		nvrhi::BindingLayoutDesc desc;
+		desc.setVisibility(nvrhi::ShaderType::Compute);
+		desc.setRegisterSpaceAndDescriptorSet(0);
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::ConstantBuffer)); // b0 GTAOConstantsBuffer
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Texture_SRV));    // t0 AODepthMips
+		desc.addItem(MakeLayoutItem(1, nvrhi::ResourceType::Texture_SRV));    // t1 Depth
+		desc.addItem(MakeLayoutItem(2, nvrhi::ResourceType::Texture_SRV));    // t2 Normals
+		desc.addItem(MakeLayoutItem(3, nvrhi::ResourceType::Texture_SRV));    // t3 the AO image read
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Texture_UAV));    // u0 one AO image
+		return device->createBindingLayout(desc);
+	}
+
 	nvrhi::BindingLayoutHandle CreateShProjectLayout(nvrhi::IDevice* device)
 	{
 		nvrhi::BindingLayoutDesc desc;
@@ -385,6 +417,8 @@ namespace
 		nvrhi::BindingLayoutHandle iblComputeLayout = CreateIblComputeLayout(device);
 		nvrhi::BindingLayoutHandle shProjectLayout = CreateShProjectLayout(device);
 		nvrhi::BindingLayoutHandle brdfLutLayout = CreateBrdfLutLayout(device);
+		nvrhi::BindingLayoutHandle gtaoPrefilterLayout = CreateGtaoPrefilterLayout(device);
+		nvrhi::BindingLayoutHandle gtaoResolveLayout = CreateGtaoResolveLayout(device);
 		nvrhi::InputLayoutHandle meshInputLayout = CreateMeshInputLayout(device);
 
 		// The shared fullscreen vertex shader, paired with every post-processing
@@ -426,6 +460,14 @@ namespace
 						entry.File == "IBL/PrefilterSpecular.hlsl")
 					{
 						desc.bindingLayouts.push_back(iblComputeLayout);
+					}
+					else if (entry.File == "GTAO.hlsl")
+					{
+						desc.bindingLayouts.push_back(gtaoPrefilterLayout);
+					}
+					else if (entry.File == "GTAOResolve.hlsl")
+					{
+						desc.bindingLayouts.push_back(gtaoResolveLayout);
 					}
 					else if (entry.Entry == "ShProjectCS")
 					{

@@ -140,10 +140,32 @@ float4 ForwardPS(ForwardVSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 	const float NoV = max(dot(normal, view), 1e-4f);
 	const float2 dfg = BrdfLut.Sample(LinearClamp, float2(NoV, perceptualRoughness)).rg;
 
-	// 6.5.5 step 2 without the AO texture, which lands with GTAO in M8.1: the
-	// material's occlusion is the only visibility term, and there is no bent
-	// normal to bend toward, so the SH lookup uses the shading normal.
-	const float visibility = ao;
+	// 6.5.5 step 2. The screen-space visibility of pass 4 multiplies the
+	// material's own occlusion, and the bent normal it carries bends the
+	// hemisphere the ambient term is evaluated over. Without it -- AO off, or a
+	// preset with no chain -- the material's occlusion is the only visibility
+	// term and the SH lookup uses the shading normal, which is what both
+	// branches below leave in place.
+	float visibility = ao;
+	float3 ambientNormal = normal;
+	if ((View.Flags & ViewFlagAO) != 0u)
+	{
+		// The AO target is at the internal resolution, which is the resolution the
+		// forward pass renders at, so this is a one-to-one read and needs neither a
+		// sampler nor a screen UV.
+		const float4 aoTex = AmbientOcclusion.Load(int3(input.Position.xy, 0));
+		visibility = pow(aoTex.a, View.AOIntensity) * ao;
+
+		// The bent normal arrives encoded as a view-space direction in [0, 1] and
+		// has to come back into world space through the upper-left 3x3 of the
+		// inverse view, which is the rotation the view matrix's own transpose is
+		// the inverse of.
+		const float3 bentView = aoTex.rgb * 2.0f - 1.0f;
+		const float3 bentWorld = normalize(mul(float4(bentView, 0.0f), View.InverseView).xyz);
+		// Section 6.9.5: a 50/50 blend, which keeps the ambient term's direction
+		// close to the surface while still opening a crevice toward the sky.
+		ambientNormal = normalize(lerp(normal, bentWorld, 0.5f));
+	}
 
 	// 6.5.5 steps 1 and 10, the ambient term. Step 11 adds the direct lights and
 	// the emissive to it below.
@@ -152,7 +174,7 @@ float4 ForwardPS(ForwardVSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 	{
 		// Step 1: every sky lookup goes through the rotation, so the irradiance and
 		// the reflection agree on which way the sun is.
-		const float3 rotatedNormal = RotateY(normal, View.SkyRotationCos, View.SkyRotationSin);
+		const float3 rotatedNormal = RotateY(ambientNormal, View.SkyRotationCos, View.SkyRotationSin);
 
 		// Step 3: the SH irradiance. The coefficients are already divided by pi, so
 		// what comes out is irradiance and not radiance.
@@ -173,12 +195,9 @@ float4 ForwardPS(ForwardVSOutput input, bool isFrontFace : SV_IsFrontFace) : SV_
 		// lobe gets, which is what makes a crevice dark in the reflection too.
 		const float specOcc = saturate(pow(NoV + visibility, exp2(-16.0f * alphaR - 1.0f)) - 1.0f + visibility);
 
-		// Step 7 without GTAO: MultiBounce of 6.9.5 is a function of the
-		// screen-space visibility, so until the AO texture exists the multi-bounce
-		// term is the material's own occlusion.
-		// NOTE (M8.1): vMB = MultiBounce(v, diffuseColor) once v comes from the AO
-		// texture rather than from the material.
-		const float vMB = visibility;
+		// Step 7: light that bounced off a surface before reaching this one, which
+		// is what keeps an occluded crevice from going black.
+		const float3 vMB = MultiBounce(visibility, diffuseColor);
 
 		// Step 9, then the SkyIntensity of step 10.
 		const float3 diffuseIBL = diffuseColor * irradiance * (1.0f - E) * vMB;

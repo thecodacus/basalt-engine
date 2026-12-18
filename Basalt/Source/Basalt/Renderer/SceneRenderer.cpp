@@ -481,6 +481,24 @@ namespace Basalt
 			BS_CORE_ERROR_TAG("Renderer", "the shadow-constant buffer of '{}' could not be created", m_Specification.DebugName);
 		}
 
+		// Section 6.9's b0 GTAOConstants: one volatile constant buffer written once
+		// per frame, on the frame's command list, by RenderAmbientOcclusion.
+		nvrhi::BufferDesc aoConstants;
+		aoConstants.byteSize = sizeof(GTAOConstants);
+		aoConstants.isConstantBuffer = true;
+		aoConstants.isVolatile = true;
+		// Section 6.4.7: per-pass compute constants, 16. Pass 4 writes this buffer
+		// once per dispatch rather than once per frame -- five prefilter levels and
+		// two denoise passes, seven writes -- because MipLevel and DenoiseStride are
+		// per-dispatch.
+		aoConstants.maxVersions = 16;
+		aoConstants.debugName = std::format("{}/GTAOConstants", m_Specification.DebugName);
+		m_AoConstants = m_Device->GetDevice()->createBuffer(aoConstants);
+		if (m_AoConstants == nullptr)
+		{
+			BS_CORE_ERROR_TAG("Renderer", "the AO constant buffer of '{}' could not be created", m_Specification.DebugName);
+		}
+
 		nvrhi::BufferDesc instances;
 		instances.byteSize = InitialInstanceBytes;
 		instances.structStride = sizeof(InstanceData);
@@ -494,6 +512,16 @@ namespace Basalt
 		{
 			BS_CORE_ERROR_TAG("Renderer", "the instance buffer of '{}' could not be created", m_Specification.DebugName);
 		}
+	}
+
+	nvrhi::ITexture* SceneRenderer::GetAmbientOcclusion() const
+	{
+		return m_Resources.GetAmbientOcclusion();
+	}
+
+	glm::uvec2 SceneRenderer::GetAmbientOcclusionResolution() const
+	{
+		return GetGtaoResolution(m_Specification.Quality, GetInternalWidth(), GetInternalHeight());
 	}
 
 	nvrhi::ITexture* SceneRenderer::GetSpotShadowAtlas() const
@@ -598,7 +626,12 @@ namespace Basalt
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(6, cubes));
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(7, skyPrefiltered));
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(8, brdfLut != nullptr ? brdfLut.Get() : dummies.BrdfLut.Get()));
-		description.addItem(nvrhi::BindingSetItem::Texture_SRV(9, dummies.AmbientOcclusion.Get()));
+		// t9, the ambient-occlusion target of section 6.9.1. A Low frame builds no AO
+		// chain, and that is a resource that genuinely may not exist rather than one
+		// that has not been written yet, so it is the one place the substitute stays
+		// the right answer: ForwardPS reads a white visibility from it.
+		nvrhi::ITexture* ambientOcclusion = m_Resources.HasGtao() ? m_Resources.GetAmbientOcclusion() : dummies.AmbientOcclusion.Get();
+		description.addItem(nvrhi::BindingSetItem::Texture_SRV(9, ambientOcclusion));
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(10, skyRadiance));
 		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(11, dummies.ExposureBuffer.Get()));
 
@@ -661,7 +694,6 @@ namespace Basalt
 		// one the cluster binning reads, so it is always written. HasSky is the
 		// environment map of section 6.6.6: with one, the ambient term of 6.5.5 is
 		// the split-sum IBL rather than a flat colour.
-		// NOTE (M8.1): AmbientOcclusion.
 		const RenderEnvironment& environment = scene.Environment;
 		m_FrameEnvironmentMap = environment.Map;
 		uint32_t flags = scene.Camera.IsOrthographic ? ViewFlag::Orthographic : 0u;
@@ -677,6 +709,15 @@ namespace Basalt
 		{
 			flags |= ViewFlag::Shadows;
 		}
+		// Section 6.3.7 bit 1: pass 4 ran this frame, so AmbientOcclusion holds a
+		// measured visibility rather than the white dummy. The intensity is written
+		// whether or not the pass runs, for the same reason the sky below is: a
+		// stale value in a constant buffer is a worse bug than one nobody reads.
+		if (AmbientOcclusionEnabled(scene))
+		{
+			flags |= ViewFlag::AmbientOcclusion;
+		}
+		constants.AOIntensity = glm::clamp(scene.PostProcess.AOIntensity, 0.1f, 4.0f);
 		constants.Flags = flags;
 
 		// Section 6.3.7: the ambient term of 6.5.5 step 10 and the directional
@@ -890,6 +931,185 @@ namespace Basalt
 			return nullptr;
 		}
 		return m_Framebuffer.Get();
+	}
+
+	bool SceneRenderer::AmbientOcclusionEnabled(const RenderScene& scene) const
+	{
+		// Section 6.10.6 gives the Low preset no GTAO, so FrameResources builds no
+		// AO chain for it and GetAmbientOcclusion is null; a scene that asks for AO
+		// on a Low frame gets none and the forward pass falls back to material AO
+		// alone.
+		return m_Resources.HasGtao() && scene.PostProcess.AmbientOcclusion;
+	}
+
+	void SceneRenderer::RenderAmbientOcclusion(nvrhi::ICommandList* commandList, const RenderScene& scene)
+	{
+		nvrhi::ITexture* depthMips = m_Resources.GetAoDepthMips();
+		nvrhi::ITexture* raw = m_Resources.GetAoRaw();
+		nvrhi::ITexture* ping = m_Resources.GetAoPing();
+		nvrhi::ITexture* ambientOcclusion = m_Resources.GetAmbientOcclusion();
+		nvrhi::ITexture* depth = m_Resources.GetDepth();
+		nvrhi::ITexture* normals = m_Resources.GetNormals();
+		if (depthMips == nullptr || raw == nullptr || ping == nullptr || ambientOcclusion == nullptr || depth == nullptr ||
+			normals == nullptr || m_AoConstants == nullptr)
+		{
+			return;
+		}
+
+		const uint32_t aoWidth = m_Resources.GetAoWidth();
+		const uint32_t aoHeight = m_Resources.GetAoHeight();
+		const uint32_t internalWidth = GetInternalWidth();
+		const uint32_t internalHeight = GetInternalHeight();
+		// Every dispatch of the pass is over its own output, in groups of 8x8x1
+		// (section 6.9.1), and the upsample is the only one dispatched over the
+		// internal resolution.
+		const uint32_t aoGroupsX = (aoWidth + 7u) / 8u;
+		const uint32_t aoGroupsY = (aoHeight + 7u) / 8u;
+		const uint32_t internalGroupsX = (internalWidth + 7u) / 8u;
+		const uint32_t internalGroupsY = (internalHeight + 7u) / 8u;
+
+		const FrameQuality quality = m_Specification.Quality;
+		const GtaoPreset preset = GetGtaoPreset(quality);
+		const bool orthographic = scene.Camera.IsOrthographic;
+
+		// Section 6.9.1's derived constants. RadiusToPixels is the factor that turns
+		// a world-space radius into AO texels at unit view depth; dividing it by the
+		// texel's own depth then gives the radius for that texel, which is what
+		// GTAOMainCS does per pixel.
+		const float tanHalfFov = glm::tan(scene.Camera.VerticalFov * 0.5f);
+		const float radiusToPixels = orthographic ? static_cast<float>(aoHeight) / (2.0f * scene.Camera.OrthographicHeight)
+												  : static_cast<float>(aoHeight) / (2.0f * tanHalfFov);
+		const float radius = glm::clamp(scene.PostProcess.AORadius, 0.05f, 5.0f);
+		// The falloff is a saturating ramp from Radius * (1 - 0.615) to Radius, so a
+		// sample near the radius contributes nothing and a sample close to the
+		// surface contributes fully.
+		const float falloffRange = 0.615f * radius;
+		const float falloffFrom = radius * (1.0f - 0.615f);
+
+		GTAOConstants& constants = m_AoConstantData;
+		constants = GTAOConstants{};
+		constants.AOResSize = glm::vec2(static_cast<float>(aoWidth), static_cast<float>(aoHeight));
+		constants.InvAOResSize = glm::vec2(1.0f) / constants.AOResSize;
+		constants.FullResSize = glm::vec2(static_cast<float>(internalWidth), static_cast<float>(internalHeight));
+		constants.InvFullResSize = glm::vec2(1.0f) / constants.FullResSize;
+		constants.ViewRayScale = orthographic
+			? glm::vec2(scene.Camera.OrthographicHeight * scene.Camera.AspectRatio, scene.Camera.OrthographicHeight) * 0.5f
+			: glm::vec2(tanHalfFov * scene.Camera.AspectRatio, tanHalfFov);
+		constants.Radius = radius;
+		constants.RadiusToPixels = radiusToPixels;
+		constants.FalloffMul = -1.0f / falloffRange;
+		constants.FalloffAdd = falloffFrom / falloffRange + 1.0f;
+		constants.SliceCount = preset.SliceCount;
+		constants.StepsPerSlice = preset.StepsPerSlice;
+		constants.IsOrthographic = orthographic ? 1u : 0u;
+		constants.MaxRadiusPixels = 0.25f * constants.AOResSize.y;
+		constants.NearClip = scene.Camera.NearClip;
+		constants.FarClip = scene.Camera.FarClip;
+
+		nvrhi::IDevice* device = m_Device->GetDevice();
+		commandList->writeBuffer(m_AoConstants.Get(), &constants, sizeof(GTAOConstants));
+
+		// Section 6.6.1: pass 4 is one marker over all five dispatches.
+		commandList->beginMarker("GTAO");
+
+		// The search reads every level of the pyramid; nothing writes it here, so all
+		// of it can be one sampled view.
+		const nvrhi::TextureSubresourceSet everyMip(0, GtaoMipCount, 0, 1);
+
+		nvrhi::BindingLayoutHandle prefilterLayout = Renderer::GetGtaoPrefilterLayout();
+		nvrhi::BindingLayoutHandle resolveLayout = Renderer::GetGtaoLayout();
+		if (prefilterLayout == nullptr || resolveLayout == nullptr)
+		{
+			commandList->endMarker();
+			return;
+		}
+
+		// Step 1, mip 0 from the frame's depth buffer and then levels 1..4 from the
+		// level below. The two permutations differ in the pipeline and in which
+		// level the SRV half of the pyramid points at: the whole pyramid would put
+		// one subresource in a sampled descriptor and in a UAV descriptor of the same
+		// dispatch, and a subresource has one layout.
+		for (uint32_t mip = 0; mip < GtaoMipCount; ++mip)
+		{
+			const uint32_t permutation = mip == 0u ? 1u : 0u;
+			if (m_AoPrefilterPipelines[permutation] == nullptr)
+			{
+				continue;
+			}
+			// For mip 0 the shader reads the frame's depth buffer at t1 and never
+			// touches t0; the layout still needs the binding, so it gets the smallest
+			// level, which this dispatch does not write.
+			const uint32_t sourceMip = mip == 0u ? GtaoMipCount - 1u : mip - 1u;
+			nvrhi::BindingSetDesc prefilterDescription;
+			prefilterDescription.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, m_AoConstants.Get()));
+			prefilterDescription.addItem(nvrhi::BindingSetItem::Texture_SRV(
+				0, depthMips, nvrhi::Format::R32_FLOAT, nvrhi::TextureSubresourceSet(sourceMip, 1, 0, 1)));
+			prefilterDescription.addItem(nvrhi::BindingSetItem::Texture_SRV(1, depth, nvrhi::Format::D32));
+			prefilterDescription.addItem(
+				nvrhi::BindingSetItem::Texture_UAV(0, depthMips, nvrhi::Format::R32_FLOAT, nvrhi::TextureSubresourceSet(mip, 1, 0, 1)));
+			const nvrhi::BindingSetHandle set = device->createBindingSet(prefilterDescription, prefilterLayout);
+
+			nvrhi::ComputeState state;
+			state.setPipeline(m_AoPrefilterPipelines[permutation].Get());
+			state.addBindingSet(set.Get());
+			commandList->setComputeState(state);
+			constants.MipLevel = mip;
+			commandList->writeBuffer(m_AoConstants.Get(), &constants, sizeof(GTAOConstants));
+			commandList->dispatch(aoGroupsX, aoGroupsY, 1);
+		}
+
+		// The three passes that follow differ in the pipeline, in which AO image they
+		// read and in which they write, so the set is rebuilt around each of them.
+		const auto dispatch = [&](nvrhi::ComputePipelineHandle pipeline, nvrhi::ITexture* source, nvrhi::ITexture* destination,
+								  uint32_t groupsX, uint32_t groupsY)
+		{
+			if (pipeline == nullptr || source == nullptr || destination == nullptr)
+			{
+				return;
+			}
+			nvrhi::BindingSetDesc bindingDescription;
+			bindingDescription.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, m_AoConstants.Get()));
+			bindingDescription.addItem(nvrhi::BindingSetItem::Texture_SRV(0, depthMips, nvrhi::Format::R32_FLOAT, everyMip));
+			bindingDescription.addItem(nvrhi::BindingSetItem::Texture_SRV(1, depth, nvrhi::Format::D32));
+			bindingDescription.addItem(nvrhi::BindingSetItem::Texture_SRV(2, normals, nvrhi::Format::RG16_SNORM));
+			// The AO images are 32-bit float because a typed storage image's view has
+			// to be the format the shader declares; see FrameResources::Create.
+			bindingDescription.addItem(nvrhi::BindingSetItem::Texture_SRV(3, source, nvrhi::Format::RGBA32_FLOAT));
+			bindingDescription.addItem(
+				nvrhi::BindingSetItem::Texture_UAV(0, destination, nvrhi::Format::RGBA32_FLOAT, nvrhi::TextureSubresourceSet(0, 1, 0, 1)));
+			const nvrhi::BindingSetHandle set = device->createBindingSet(bindingDescription, resolveLayout);
+			nvrhi::ComputeState state;
+			state.setPipeline(pipeline.Get());
+			state.addBindingSet(set.Get());
+			commandList->setComputeState(state);
+			commandList->dispatch(groupsX, groupsY, 1);
+		};
+
+		// Step 2, the horizon search, into AORaw.
+		dispatch(m_AoMainPipeline, ping, raw, aoGroupsX, aoGroupsY);
+
+		// Steps 3 and 4a: the two atrous denoise passes, AORaw into AOPing and back
+		// again. On Ultra the second one writes the internal resolution and the
+		// upsample does not run.
+		constants.DenoiseStride = 1u;
+		commandList->writeBuffer(m_AoConstants.Get(), &constants, sizeof(GTAOConstants));
+		dispatch(m_AoDenoisePipeline, raw, ping, aoGroupsX, aoGroupsY);
+
+		constants.DenoiseStride = 2u;
+		commandList->writeBuffer(m_AoConstants.Get(), &constants, sizeof(GTAOConstants));
+		if (preset.FullRes)
+		{
+			dispatch(m_AoDenoisePipeline, ping, ambientOcclusion, internalGroupsX, internalGroupsY);
+		}
+		else
+		{
+			dispatch(m_AoDenoisePipeline, ping, raw, aoGroupsX, aoGroupsY);
+
+			// Step 4b, the joint bilateral upsample to the internal resolution.
+			dispatch(m_AoUpsamplePipeline, raw, ambientOcclusion, internalGroupsX, internalGroupsY);
+		}
+
+		commandList->endMarker();
 	}
 
 	void SceneRenderer::RenderLightCulling(nvrhi::ICommandList* commandList)
@@ -2766,6 +2986,51 @@ namespace Basalt
 		{
 			BS_CORE_ERROR_TAG("Renderer", "the LightCulling shader of '{}' did not resolve", m_Specification.DebugName);
 		}
+
+		// Pass 4's five compute pipelines (section 6.9), in two shader files: the
+		// prefilter and the three passes that read its pyramid. PrefilterDepthCS is
+		// built twice, once per permutation of its MIP0 axis.
+		nvrhi::BindingLayoutHandle gtaoPrefilterLayout = Renderer::GetGtaoPrefilterLayout();
+		nvrhi::BindingLayoutHandle gtaoLayout = Renderer::GetGtaoLayout();
+		if (gtaoPrefilterLayout == nullptr || gtaoLayout == nullptr)
+		{
+			return;
+		}
+		for (uint32_t permutation = 0; permutation < 2u; ++permutation)
+		{
+			// The MIP0 axis of Shaders.cfg: 1 builds the pyramid's base from the
+			// frame's depth buffer, 0 subsamples the level below.
+			const ShaderDefine mip0Define{ .Name = "MIP0", .Value = static_cast<int32_t>(permutation) };
+			const std::vector<ShaderDefine> mip0Defines{ mip0Define };
+			if (nvrhi::ShaderHandle prefilter = shaders->Get("GTAO", "PrefilterDepthCS", nvrhi::ShaderType::Compute, mip0Defines))
+			{
+				nvrhi::ComputePipelineDesc description;
+				description.CS = prefilter.Get();
+				description.addBindingLayout(gtaoPrefilterLayout.Get());
+				m_AoPrefilterPipelines[permutation] = device->createComputePipeline(description);
+			}
+		}
+		if (nvrhi::ShaderHandle main = shaders->Get("GTAOResolve", "GTAOMainCS", nvrhi::ShaderType::Compute))
+		{
+			nvrhi::ComputePipelineDesc description;
+			description.CS = main.Get();
+			description.addBindingLayout(gtaoLayout.Get());
+			m_AoMainPipeline = device->createComputePipeline(description);
+		}
+		if (nvrhi::ShaderHandle denoise = shaders->Get("GTAOResolve", "GTAODenoiseCS", nvrhi::ShaderType::Compute))
+		{
+			nvrhi::ComputePipelineDesc description;
+			description.CS = denoise.Get();
+			description.addBindingLayout(gtaoLayout.Get());
+			m_AoDenoisePipeline = device->createComputePipeline(description);
+		}
+		if (nvrhi::ShaderHandle upsample = shaders->Get("GTAOResolve", "GTAOUpsampleCS", nvrhi::ShaderType::Compute))
+		{
+			nvrhi::ComputePipelineDesc description;
+			description.CS = upsample.Get();
+			description.addBindingLayout(gtaoLayout.Get());
+			m_AoUpsamplePipeline = device->createComputePipeline(description);
+		}
 	}
 
 	void SceneRenderer::UpdateClusterGrid(const RenderScene& scene)
@@ -2957,6 +3222,22 @@ namespace Basalt
 			// And the point cubes at t6, all 24 slices of them.
 			commandList->beginTrackingTextureState(m_Resources.GetPointShadowCubes(),
 				nvrhi::TextureSubresourceSet(0, 1, 0, PointShadowLayerCount), nvrhi::ResourceStates::Common);
+			// The four AO targets of section 6.9.1 join them. They are bound twice a
+			// frame each -- once as the SRV half of a compute pass's binding and once
+			// as the UAV half -- and nvrhi forgets a texture's state when the command
+			// list is submitted, so the one-shot declaration of a freshly created set
+			// would cover only the first frame.
+			if (m_Resources.HasGtao())
+			{
+				// Every level of the pyramid: a default-constructed subresource set is
+				// the first mip of the first layer, which would leave the other four
+				// untracked and the search would report an unknown prior state.
+				commandList->beginTrackingTextureState(
+					m_Resources.GetAoDepthMips(), nvrhi::TextureSubresourceSet(0, GtaoMipCount, 0, 1), nvrhi::ResourceStates::Common);
+				commandList->beginTrackingTextureState(m_Resources.GetAoRaw(), entire, nvrhi::ResourceStates::Common);
+				commandList->beginTrackingTextureState(m_Resources.GetAoPing(), entire, nvrhi::ResourceStates::Common);
+				commandList->beginTrackingTextureState(m_Resources.GetAmbientOcclusion(), entire, nvrhi::ResourceStates::Common);
+			}
 			commandList->beginTrackingTextureState(m_Resources.GetSceneColor(), entire, nvrhi::ResourceStates::Common);
 			commandList->beginTrackingTextureState(m_Resources.GetLdr(), entire, nvrhi::ResourceStates::Common);
 			commandList->beginTrackingTextureState(m_Resources.GetOutput(), entire, nvrhi::ResourceStates::Common);
@@ -2976,6 +3257,13 @@ namespace Basalt
 
 		// Pass 3: the cluster AABB build and the light culling (section 6.6.4).
 		RenderLightCulling(commandList);
+
+		// Pass 4: GTAO (section 6.9). After the prepass, which writes the depth and
+		// the normals it reads, and before the forward pass, which reads its output.
+		if (AmbientOcclusionEnabled(scene))
+		{
+			RenderAmbientOcclusion(commandList, scene);
+		}
 
 		// Pass 5: the forward opaque pass (section 6.6.5), which reads the depth
 		// the prepass wrote and the clusters pass 3 produced.

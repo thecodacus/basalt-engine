@@ -25,6 +25,7 @@ add_executable(BasaltTests
 	Basalt/Renderer/ForwardLightingTests.cpp
 	Basalt/Renderer/GraphicsDeviceTests.cpp
 	Basalt/Renderer/GpuResourceTests.cpp
+	Basalt/Renderer/GtaoTests.cpp
 	Basalt/Renderer/IblTests.cpp
 	Basalt/Renderer/OrientationTests.cpp
 	Basalt/Renderer/PrepassTests.cpp

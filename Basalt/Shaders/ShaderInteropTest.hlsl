@@ -39,7 +39,7 @@ void ShaderInteropLayoutCS()
 {
 	uint index = 0u;
 
-	// ViewConstants (784 bytes, 196 leaves).
+	// ViewConstants (800 bytes, 200 leaves).
 	const ViewConstants view = g_Views[0];
 	LEAF_MAT4(view.View)
 	LEAF_MAT4(view.Projection)
@@ -86,6 +86,10 @@ void ShaderInteropLayoutCS()
 	LEAF2(view.ViewRayScale)
 	LEAF(view.DebugView)
 	LEAF(view.SkyboxBlur)
+	LEAF(view.AOIntensity)
+	// The tail of the struct, which nothing reads: three leaves so that every byte
+	// of every struct is a leaf and the numbering stays contiguous across them.
+	LEAF3(view.Padding)
 
 	// ShadowConstants (2016 bytes, 504 leaves).
 	const ShadowConstants shadows = g_Shadows[0];

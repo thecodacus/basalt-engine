@@ -12,6 +12,7 @@
 #include <stb_image.h>
 #include <stb_image_write.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -259,6 +260,105 @@ namespace Basalt::Testing
 					destination[column * 4 + 1] = EncodeChannel(DecodeHalfFloat(texel[1]));
 					destination[column * 4 + 2] = EncodeChannel(DecodeHalfFloat(texel[2]));
 					destination[column * 4 + 3] = 255;
+				}
+			}
+		}
+		device->unmapStagingTexture(staging);
+		return image;
+	}
+
+	Image GpuTestContext::CaptureRendererTexture(SceneRenderer& renderer, const SceneRendererFrame& sceneOfFrame, nvrhi::ITexture* texture,
+		uint32_t width, uint32_t height, int frame)
+	{
+		REQUIRE_MESSAGE(frame >= 1, "CaptureRendererTexture needs at least one frame");
+		REQUIRE_MESSAGE(sceneOfFrame != nullptr, "CaptureRendererTexture needs a frame routine");
+		REQUIRE_MESSAGE(texture != nullptr, "CaptureRendererTexture was given no texture");
+		REQUIRE_MESSAGE(width > 0, "CaptureRendererTexture needs a width");
+		REQUIRE_MESSAGE(height > 0, "CaptureRendererTexture needs a height");
+		// The copy below takes the whole texture, so a size that does not match it would
+		// ask Vulkan to write more bytes than the staging buffer holds.
+		const nvrhi::TextureDesc& declaredDescription = texture->getDesc();
+		REQUIRE_MESSAGE(declaredDescription.width == width, "the width does not match the texture");
+		REQUIRE_MESSAGE(declaredDescription.height == height, "the height does not match the texture");
+
+		nvrhi::IDevice* device = GetDevice();
+		for (uint32_t frameNumber = 1; frameNumber <= static_cast<uint32_t>(frame); ++frameNumber)
+		{
+			REQUIRE_MESSAGE(GetGraphicsDevice().BeginFrame(), "BeginFrame failed");
+			const RenderScene scene = sceneOfFrame(frameNumber);
+			renderer.Render(scene);
+			GetGraphicsDevice().EndFrame();
+			GetGraphicsDevice().Present();
+		}
+		GetGraphicsDevice().WaitIdle();
+
+		// The staging texture has the source's format: a copy between two images has
+		// to keep one, so the conversion to bytes happens on the CPU below.
+		const nvrhi::TextureDesc& sourceDescription = texture->getDesc();
+		const bool isFloatSource = sourceDescription.format == nvrhi::Format::RGBA32_FLOAT;
+		const bool isByteSource = sourceDescription.format == nvrhi::Format::RGBA8_UNORM;
+		// doctest refuses a compound boolean in one of its macros, so the two are
+		// checked separately.
+		REQUIRE_MESSAGE(isFloatSource, "CaptureRendererTexture reads an 8-bit or a 32-bit float image");
+		if (!isFloatSource)
+		{
+			REQUIRE_MESSAGE(isByteSource, "CaptureRendererTexture reads an 8-bit or a 32-bit float image");
+		}
+
+		nvrhi::TextureDesc stagingDesc;
+		stagingDesc.setDebugName("GpuTestContextTextureReadback");
+		stagingDesc.setWidth(width);
+		stagingDesc.setHeight(height);
+		stagingDesc.setFormat(sourceDescription.format);
+		nvrhi::StagingTextureHandle staging = device->createStagingTexture(stagingDesc, nvrhi::CpuAccessMode::Read);
+		REQUIRE_MESSAGE(staging != nullptr, "could not create the readback staging texture");
+
+		{
+			nvrhi::CommandListHandle commandList = device->createCommandList();
+			REQUIRE_MESSAGE(commandList != nullptr, "could not create the capture command list");
+			commandList->open();
+			// This command list has no history of the renderer's textures, so it has
+			// to say what state the image is in. It is ShaderResource, not the
+			// UnorderedAccess of the pass that writes it: a frame ends with the
+			// forward pass sampling the AO target at t9, and claiming any other
+			// state emits a barrier whose old layout is wrong, which the validation
+			// layers reject the frame for.
+			commandList->beginTrackingTextureState(texture, nvrhi::TextureSubresourceSet(), nvrhi::ResourceStates::ShaderResource);
+			commandList->copyTexture(staging, nvrhi::TextureSlice(), texture, nvrhi::TextureSlice());
+			commandList->close();
+			device->executeCommandList(commandList);
+			device->waitForIdle();
+		}
+
+		size_t rowPitch = 0;
+		void* mappedPixels = device->mapStagingTexture(staging, nvrhi::TextureSlice(), nvrhi::CpuAccessMode::Read, &rowPitch);
+		REQUIRE_MESSAGE(mappedPixels != nullptr, "could not map the readback texture");
+
+		Image image;
+		image.Width = width;
+		image.Height = height;
+		image.Pixels.resize(static_cast<size_t>(width) * height * 4);
+		if (mappedPixels != nullptr)
+		{
+			for (uint32_t row = 0; row < height; ++row)
+			{
+				const uint8_t* sourceRow = static_cast<const uint8_t*>(mappedPixels) + static_cast<size_t>(row) * rowPitch;
+				uint8_t* destination = &image.Pixels[static_cast<size_t>(row) * width * 4];
+				if (isFloatSource)
+				{
+					const float* sourceFloat = reinterpret_cast<const float*>(sourceRow);
+					for (uint32_t column = 0; column < width; ++column)
+					{
+						for (uint32_t channel = 0; channel < 4; ++channel)
+						{
+							const float value = sourceFloat[static_cast<size_t>(column) * 4 + channel];
+							destination[column * 4 + channel] = static_cast<uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+						}
+					}
+				}
+				else
+				{
+					std::memcpy(destination, sourceRow, static_cast<size_t>(width) * 4);
 				}
 			}
 		}

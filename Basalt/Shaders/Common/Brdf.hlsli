@@ -59,6 +59,18 @@ float3 EnergyCompensation(float3 f0, float2 dfg)
 	return 1.0f + f0 * (1.0f / max(dfg.x, 1e-4f) - 1.0f);
 }
 
+// Jimenez 2016's multi-bounce approximation, per channel (06-Renderer.md
+// section 6.9.5 step 7): the ambient term of an occluded pixel picks up the
+// colour of the surface it is boxed in, so a crevice in red geometry goes red
+// rather than black. `v` is the visibility and `albedo` the diffuse colour.
+float3 MultiBounce(float v, float3 albedo)
+{
+	const float3 a = 2.0404 * albedo - 0.3324;
+	const float3 b = -4.7951 * albedo + 0.6417;
+	const float3 c = 2.7552 * albedo + 0.6903;
+	return max(v, ((v * a + b) * v + c) * v);
+}
+
 // The two lobes of one light, radiance and NoL not yet applied. They are
 // separate functions because a light with a source radius uses two different
 // directions for them (06 section 6.5.4 steps 5 to 7): the diffuse lobe faces

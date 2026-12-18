@@ -144,6 +144,17 @@ namespace Basalt
 		// Render, and never resized by one: it does not depend on the window.
 		[[nodiscard]] nvrhi::ITexture* GetCascadeShadowMap() const;
 
+		// Pass 4's output of section 6.9.1: the RGBA32_FLOAT ambient occlusion at
+		// the internal resolution, rgb the view-space bent normal and a the
+		// visibility.
+		// Null when the quality preset has no AO chain (section 6.10.6: Low) or
+		// until the first successful Render.
+		[[nodiscard]] nvrhi::ITexture* GetAmbientOcclusion() const;
+
+		// The size of the AO chain's own textures, which is half the internal
+		// resolution on every preset but Ultra. Zero when there is no chain.
+		[[nodiscard]] glm::uvec2 GetAmbientOcclusionResolution() const;
+
 		// Section 6.8.3's fit of the frame just rendered. The splits, the four
 		// matrices and the fitted spheres, which a test needs to reason about the map
 		// without repeating the fit.
@@ -423,6 +434,16 @@ namespace Basalt
 		// dispatch. One marker covers both.
 		void RenderLightCulling(nvrhi::ICommandList* commandList);
 
+		// Pass 4 (section 6.9): the depth prefilter, the horizon search, the two
+		// denoise passes and the upsample. One marker covers all of them, and the
+		// whole pass is skipped when the preset has no GTAO or the scene turned it
+		// off -- which is what leaves the t9 binding a dummy.
+		void RenderAmbientOcclusion(nvrhi::ICommandList* commandList, const RenderScene& scene);
+
+		// Whether pass 4 will run this frame: the preset has the AO chain and the
+		// scene asked for it. FillViewConstants and the t9 binding both ask.
+		[[nodiscard]] bool AmbientOcclusionEnabled(const RenderScene& scene) const;
+
 		// True when a Render was asked for without a device.
 		void WarnNoDeviceOnce();
 
@@ -506,6 +527,19 @@ namespace Basalt
 		nvrhi::BufferHandle m_RendererFeedback;
 		nvrhi::ComputePipelineHandle m_ClusterBuildPipeline;
 		nvrhi::ComputePipelineHandle m_LightCullPipeline;
+		// Pass 4's five compute pipelines. PrefilterDepthCS has the two
+		// permutations, so the prefilter is two handles and the other three are one
+		// each; a blob that does not resolve leaves its handle null and skips that
+		// dispatch every frame (section 6.16).
+		std::array<nvrhi::ComputePipelineHandle, 2> m_AoPrefilterPipelines;
+		nvrhi::ComputePipelineHandle m_AoMainPipeline;
+		nvrhi::ComputePipelineHandle m_AoDenoisePipeline;
+		nvrhi::ComputePipelineHandle m_AoUpsamplePipeline;
+		// The volatile b0 of the four dispatches, and the CPU copy written into it.
+		// One buffer rather than one per frame in flight, because it is written on
+		// the frame's command list exactly like ShadowConstants.
+		nvrhi::BufferHandle m_AoConstants;
+		GTAOConstants m_AoConstantData{};
 		// Section 6.6.4: the cluster-overflow warning is rate-limited to once per
 		// five seconds, and the over-capacity warning to once per second. The
 		// instance-overflow warning has its own clock further down.

@@ -87,7 +87,7 @@ TEST_SUITE("Gpu")
 	TEST_CASE("ShaderInterop: layouts")
 	{
 		// Compile-time half of the contract (13-Testing.md section 13.3.2).
-		static_assert(sizeof(Basalt::ViewConstants) == 196 * sizeof(float));
+		static_assert(sizeof(Basalt::ViewConstants) == 200 * sizeof(float));
 		static_assert(sizeof(Basalt::ShadowConstants) == 504 * sizeof(float));
 		static_assert(sizeof(Basalt::DirectionalLightGpu) == 8 * sizeof(float));
 		static_assert(sizeof(Basalt::LightData) == 16 * sizeof(float));
@@ -119,7 +119,7 @@ TEST_SUITE("Gpu")
 		// One buffer per shared struct, filled leaf i = i + 1 in declaration
 		// order (the shader reads each at index 0).
 		float next = 1.0f;
-		const std::vector<float> viewLeaves = FillLeaves(196, next);
+		const std::vector<float> viewLeaves = FillLeaves(200, next);
 		const std::vector<float> shadowLeaves = FillLeaves(504, next);
 		const std::vector<float> directionalLeaves = FillLeaves(8, next);
 		const std::vector<float> lightLeaves = FillLeaves(16, next);
@@ -129,8 +129,13 @@ TEST_SUITE("Gpu")
 		const std::vector<float> materialLeaves = FillLeaves(24, next);
 		const std::vector<float> clusterLeaves = FillLeaves(8, next);
 		const std::vector<float> iblLeaves = FillLeaves(8, next);
-		const uint32_t totalLeaves = 828;
-		CHECK(next == totalLeaves + 1.0f);
+		// The budget is the sum of the counts above rather than a number of its own:
+		// a struct that grows has to change its FillLeaves count here and nowhere
+		// else, and this then says so instead of silently disagreeing with it.
+		const uint32_t totalLeaves = static_cast<uint32_t>(viewLeaves.size() + shadowLeaves.size() + directionalLeaves.size() +
+			lightLeaves.size() + spotLeaves.size() + pointLeaves.size() + instanceLeaves.size() + materialLeaves.size() +
+			clusterLeaves.size() + iblLeaves.size());
+		CHECK(next == static_cast<float>(totalLeaves) + 1.0f);
 
 		nvrhi::BufferHandle viewBuffer = CreateTestBuffer(nvrhiDevice, "ViewConstants", viewLeaves.data(),
 			viewLeaves.size() * sizeof(float), sizeof(Basalt::ViewConstants), false, nvrhi::CpuAccessMode::Write);

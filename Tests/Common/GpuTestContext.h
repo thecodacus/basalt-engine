@@ -106,6 +106,18 @@ namespace Basalt::Testing
 		Image CaptureScene(
 			SceneRenderer& renderer, const SceneRendererFrame& sceneOfFrame, uint32_t width, uint32_t height, int frame = 60);
 
+		// Renders `frame` frames through `renderer` and reads back `texture`
+		// instead of SceneColor, as an RGBA8 image of the size given. It exists for
+		// the passes whose output nothing presents: pass 4 writes
+		// SceneRenderer::GetAmbientOcclusion(), which the forward pass samples and no
+		// framebuffer owns, so the only way to assert on it is to read it.
+		//
+		// The texture is copied as it is, so an RGBA8 target comes back with no
+		// encoding applied -- unlike CaptureScene, which encodes SceneColor's linear
+		// half floats on the CPU.
+		Image CaptureRendererTexture(SceneRenderer& renderer, const SceneRendererFrame& sceneOfFrame, nvrhi::ITexture* texture,
+			uint32_t width, uint32_t height, int frame = 60);
+
 		// Compares `image` with Tests/Goldens/<goldenName>.png using the
 		// current golden mode (13 sections 13.2.2 and 13.5.3). On a mismatch
 		// it writes <build>/test-results/Goldens/<goldenName>.actual.png and

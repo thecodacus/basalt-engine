@@ -421,9 +421,9 @@ One line per entry point, in ShaderMake syntax: `<file> -T <stage> -E <entry> [-
 | `ClusterBuild.hlsl` | cs | `ClusterBuildCS` | |
 | `LightCulling.hlsl` | cs | `LightCullingCS` | |
 | `GTAO.hlsl` | cs | `PrefilterDepthCS` | `MIP0={0,1}` |
-| `GTAO.hlsl` | cs | `GTAOMainCS` | |
-| `GTAO.hlsl` | cs | `GTAODenoiseCS` | |
-| `GTAO.hlsl` | cs | `GTAOUpsampleCS` | |
+| `GTAOResolve.hlsl` | cs | `GTAOMainCS` | |
+| `GTAOResolve.hlsl` | cs | `GTAODenoiseCS` | |
+| `GTAOResolve.hlsl` | cs | `GTAOUpsampleCS` | |
 | `Bloom.hlsl` | cs | `BloomDownsampleCS` | `KARIS={0,1}` |
 | `Bloom.hlsl` | cs | `BloomUpsampleCS` | |
 | `Exposure.hlsl` | cs | `HistogramCS` | |
@@ -517,7 +517,7 @@ The cache key is the string `file|entry|NAME=V;NAME=V` with defines sorted by na
 
 | HLSL register | Resource | Type / format |
 |---|---|---|
-| `b0` | `ViewConstants` (§6.3.7) | volatile constant buffer, 784 B |
+| `b0` | `ViewConstants` (§6.3.7) | volatile constant buffer, 800 B |
 | `b1` | `ShadowConstants` (§6.3.7) | volatile constant buffer, 2016 B |
 | `t0` | `Lights` | `StructuredBuffer<LightData>`, 1024 × 64 B |
 | `t1` | `ClusterLightCounts` | `StructuredBuffer<uint>`, 3456 entries |
@@ -528,7 +528,7 @@ The cache key is the string `file|entry|NAME=V;NAME=V` with defines sorted by na
 | `t6` | `PointShadowCubes` | `TextureCubeArray<float>`, D32, 4 cubes |
 | `t7` | `SkyPrefiltered` | `TextureCube<float4>`, RGBA32F, `PrefilteredSize²` (default 256), `PrefilteredMipCount` mips (§6.7) |
 | `t8` | `BrdfLut` | `Texture2D<float4>`, RGBA16_FLOAT, 256² (only `.rg` used; RG16F is not a guaranteed UAV format, §6.3.9) |
-| `t9` | `AmbientOcclusion` | `Texture2D<float4>`, RGBA8_UNORM (rgb = bent normal, a = visibility), full res; 1×1 white when AO is off |
+| `t9` | `AmbientOcclusion` | `Texture2D<float4>`, RGBA32_FLOAT (rgb = bent normal, a = visibility), full res; 1×1 white when AO is off |
 | `t10` | `SkyRadiance` | `TextureCube<float4>`, RGBA32F, `RadianceSize²` (default 1024), full mip chain; used by the skybox |
 | `t11` | `ExposureBuffer` | `StructuredBuffer<float>`, 4 entries (§6.10.3) |
 | `s0` | `LinearClamp` | min/mag/mip linear, address clamp |
@@ -598,7 +598,7 @@ NVRHI tracks a resource's state **per command list**, so a resource the device o
 | 16 | `Radiance` | float3 | `Color × Intensity`, linear |
 | 28 | `TanHalfAngularDiameter` | float | `tan(AngularDiameter / 2)` for PCSS |
 
-**`ViewConstants`**, cbuffer `b0, space0`, 784 B:
+**`ViewConstants`**, cbuffer `b0, space0`, 800 B:
 
 | Offset | Field | Type | Meaning |
 |---|---|---|---|
@@ -1002,7 +1002,7 @@ It runs after `TransformSystem::Update` (chapter 05 §5.8, step 10). For edit-mo
 
 | Buffer | Type | Size | Written |
 |---|---|---|---|
-| `ViewConstants` | volatile CB | 784 B | `writeBuffer` once per view per frame (main view, each cascade/spot/cube face writes its own `ShadowViewConstants` instead) |
+| `ViewConstants` | volatile CB | 800 B | `writeBuffer` once per view per frame (main view, each cascade/spot/cube face writes its own `ShadowViewConstants` instead) |
 | `ShadowViewConstants` | volatile CB | `float4x4 ViewProjection; float4 Params` = 80 B (`Params.x` = 1 if the view is a reflected cube face) | before each shadow view |
 | `ShadowConstants` | volatile CB | 2016 B | once per frame |
 | `Lights` | structured buffer | 1024 × 64 B = 64 KB | `writeBuffer` of `LightCount × 64` B once per frame |
@@ -1159,7 +1159,7 @@ The internal resolution is `round(outputSize × RenderScale)`, min 64×64. Passe
 | 2 | Depth/normal prepass | `DepthPrepass` | instances, meshes, materials (Mask) | `Depth` D32_FLOAT, `Normals` RG16_SNORM | §6.6.3 |
 | 2h | hook `AfterPrepass` (editor: Entity ID pass, icon IDs) | hook names | Depth | `EntityId` R32_UINT | §6.12 |
 | 3 | Cluster AABB build (only when projection or internal size changed) + light culling | `LightCulling` | `ViewConstants`, `Lights` | `ClusterAABBs`, `ClusterLightCounts`, `ClusterLightIndices` | §6.6.4 |
-| 4 | GTAO (5 dispatches) | `GTAO` | Depth, Normals | `AmbientOcclusion` RGBA8 full res | §6.9 |
+| 4 | GTAO (9 dispatches) | `GTAO`, `GTAOResolve` | Depth, Normals | `AmbientOcclusion` full res | §6.9 |
 | 5 | Forward opaque (Opaque + Mask) | `ForwardOpaque` | everything in set 0, materials | `SceneColor` RGBA16_FLOAT | §6.6.5 |
 | 6 | Skybox | `Skybox` | Depth, sky cubes | `SceneColor` | §6.6.6 |
 | 6h | hook `AfterOpaque` | hook names | | | |
@@ -1701,10 +1701,18 @@ Crytek-style SSAO over-darkens flat surfaces and is noisy; HBAO is not cosine-we
 | Resource | Format | Size |
 |---|---|---|
 | `AODepthMips` | R32_FLOAT, UAV + SRV, 5 mips | half internal res `(ceil(W/2), ceil(H/2))`; full res on Ultra |
-| `AORaw`, `AOPing` | RGBA8_UNORM, UAV + SRV | half res (full on Ultra) |
-| `AmbientOcclusion` | RGBA8_UNORM, UAV + SRV | full internal res; rgb = view-space bent normal × 0.5 + 0.5, a = visibility |
+| `AORaw`, `AOPing` | RGBA32_FLOAT, UAV + SRV | half res (full on Ultra) |
+| `AmbientOcclusion` | RGBA32_FLOAT, UAV + SRV | full internal res; rgb = view-space bent normal × 0.5 + 0.5, a = visibility |
 
-**`GTAOConstants`** (80 B, volatile constant buffer at `b0`):
+The four AO colour images are RGBA32_FLOAT rather than the RGBA8_UNORM of the first draft of this
+section because the shaders declare them as `RWTexture2D<float4>`: the SPIR-V `Format` operand of a
+typed storage image is then `Rgba32f`, and Vulkan only guarantees defined results when it matches the
+view format (the `Undefined-Value-StorageImage-FormatMismatch-ImageView` validation message, which
+lavapipe satisfies by dropping the store). The same rule is why `BrdfLutOutput` is RGBA32_FLOAT.
+32-bit floats also keep the §6.9.4 weights from quantising at 1/255, which a four-sample average
+would otherwise amplify.
+
+**`GTAOConstants`** (96 B, volatile constant buffer at `b0`):
 
 | Field | Type | Offset | Size | Meaning |
 |---|---|---|---|---|
@@ -1723,6 +1731,9 @@ Crytek-style SSAO over-darkens flat surfaces and is noisy; HBAO is not cosine-we
 | `MaxRadiusPixels` | float | 68 | 4 | see below |
 | `DenoiseStride` | uint | 72 | 4 | 1 or 2 (§6.9.4) |
 | `MipLevel` | uint | 76 | 4 | destination mip of `PrefilterDepthCS` |
+| `NearClip` | float | 80 | 4 | §6.9.3 step 6.4 |
+| `FarClip` | float | 84 | 4 | §6.9.3 step 6.4 |
+| `Padding` | float3 | 88 | 12 | aligns the struct to 16 B; written by the renderer, never left uninitialised |
 
 | Constant | Value |
 |---|---|
@@ -1768,6 +1779,21 @@ Per AO-resolution pixel `px` (centre `uv = (px + 0.5) · InvAOResSize`):
 8. `AORaw[px] = (bent · 0.5 + 0.5, saturate(visibility))`.
 
 The bent-normal accumulation is a simplification of the paper's analytic bent normal: it uses the centre of the unoccluded arc per slice. It is documented here as the chosen behaviour.
+
+Two points of step 6.4.2 are worth stating exactly, because both are easy to get silently wrong:
+
+- The texel a step reads is `px >> mip`, clamped to `GtaoPyramidSize(mip) − 1`, where
+  `GtaoPyramidSize(k) = max(AOResSize >> k, (1, 1))`. It is *not* the level's own uv converted back to
+  a pixel: `InvAOResSize` refers to level 0 only, so scaling by it at a coarser level addresses the
+  wrong texel and clamps to the edge, which flattens the whole term to about 1.
+- `ViewPos` in this section takes a **pixel** coordinate and applies `InvAOResSize` itself, unlike the
+  `ViewPos(uv, ...)` of step 2. Passing `spx · InvAOResSize` to it would divide by the resolution
+  twice.
+
+`GTAOMainCS`, `GTAODenoiseCS` and `GTAOUpsampleCS` live in `GTAOResolve.hlsl` and
+`PrefilterDepthCS` in `GTAO.hlsl`: the four entry points do not share a resource type map (the
+prefilter writes a `RWTexture2D<float>` pyramid while the resolve passes read and write colour
+targets), and one file cannot hold two such maps.
 
 ### 6.9.4 Steps 3–4: denoise and upsample
 
@@ -1951,7 +1977,16 @@ Per pixel:
 
 The preset caps combine with `RenderSettings` (§6.11) by taking the minimum. Changing the preset recreates the affected `FrameResources` at the next `Render`.
 
-**Implemented so far:** the cascade rows and the spot and point caps, by `SceneRenderer::SetQuality` and `GetShadowPreset`. The GTAO and Bloom rows arrive with §6.9 and §6.10.2. `RenderSettings` (§6.11) does not exist yet, so for now `SceneRendererSpecification::Quality` is the source of the preset and takes no minimum with anything; `NOTE (M9.8)` records that.
+**Implemented so far:** the cascade rows, the spot and point caps and the GTAO row, by
+`SceneRenderer::SetQuality`, `GetShadowPreset` and `GetGtaoPreset`. The Bloom row arrives with
+§6.10.2. `RenderSettings` (§6.11) does not exist yet, so for now `SceneRendererSpecification::Quality`
+is the source of the preset and takes no minimum with anything; `NOTE (M9.8)` records that.
+
+The GTAO row is the slice count and the step count of §6.9.3 together with the pyramid resolution:
+"half res" means `AOResSize = (ceil(W/2), ceil(H/2))` and the pyramid's five levels are built from
+that, "full res" means `AOResSize` equals the internal resolution and `PrefilterDepthCS` runs with
+`MIP0 = 1`. A quality whose row says "off" creates no AO resources at all, `HasGtao()` is false, the
+forward pass binds the 1×1 white occlusion substitute and `RenderAmbientOcclusion` dispatches nothing.
 
 ### 6.10.7 Anti-aliasing and resample (`FxaaPS` → `Output`)
 
