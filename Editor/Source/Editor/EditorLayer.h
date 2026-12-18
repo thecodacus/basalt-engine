@@ -148,6 +148,10 @@ namespace Basalt::Editor
 		// panel.
 		[[nodiscard]] std::vector<EditorPanel*> GetPanels() const;
 
+		// The layer that owns the ImGui context and the dockspace, or null in
+		// --headless where there is no UI at all (10 section 10.1).
+		[[nodiscard]] ImGuiLayer* GetImGuiLayer() const { return m_ImGuiLayer; }
+
 		// Section 10.3's status bar: how many asset imports are in flight. Zero with no
 		// project open.
 		[[nodiscard]] size_t GetRunningJobCount() const;

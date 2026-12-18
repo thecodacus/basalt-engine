@@ -10,6 +10,9 @@
 #include <ImGuizmo.h>
 #include <backends/imgui_impl_glfw.h>
 #include <imgui.h>
+// The dock builder of 10 section 10.3's default layout lives in ImGui's internal
+// header: ImGui exposes no public way to ask for a dock node id.
+#include <imgui_internal.h>
 #include <nfd.h>
 #if defined(BS_PLATFORM_LINUX)
 #include <nfd_glfw3.h>
@@ -158,11 +161,83 @@ namespace Basalt::Editor
 		ImGuizmo::BeginFrame();
 	}
 
+	bool ImGuiLayer::BuildDockLayout(const unsigned int rootId)
+	{
+		// The four regions of 10 section 10.3, keyed by the window title each panel
+		// draws under (EditorPanel::GetName). ImGui remembers a dock request for a
+		// window that does not exist yet in its window settings, so this runs before
+		// the first panel is drawn and every panel is created already docked -- which
+		// also keeps the viewport's render target from ever being resized, and a
+		// resized frame-resource set is a frame the renderer does not draw (see the
+		// NOTE in ViewportPanel::DrawImage).
+		static const std::pair<const char*, int> Titles[] = {
+			{ "Scene Hierarchy", 0 },
+            { "Inspector",       1 },
+            { "Content Browser", 2 },
+            { "Viewport",        3 }
+		};
+
+		ImGui::DockBuilderRemoveNode(rootId);
+		ImGui::DockBuilderAddNode(rootId, ImGuiDockNodeFlags_DockSpace);
+		ImGui::DockBuilderSetNodeSize(rootId, ImGui::GetMainViewport()->Size);
+
+		// Section 10.3: the hierarchy down the left, the inspector down the right, the
+		// tabs along the bottom and the viewport in the middle.
+		unsigned int left = 0;
+		unsigned int right = 0;
+		unsigned int centre = 0;
+		unsigned int bottom = 0;
+		unsigned int inspector = 0;
+		ImGui::DockBuilderSplitNode(rootId, ImGuiDir_Left, 0.20F, &left, &right);
+		ImGui::DockBuilderSplitNode(right, ImGuiDir_Right, 0.25F, &inspector, &centre);
+		ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down, 0.28F, &bottom, &centre);
+
+		ImGui::DockBuilderDockWindow(Titles[0].first, left);
+		ImGui::DockBuilderDockWindow(Titles[1].first, inspector);
+		ImGui::DockBuilderDockWindow(Titles[2].first, bottom);
+		ImGui::DockBuilderDockWindow(Titles[3].first, centre);
+		ImGui::DockBuilderFinish(rootId);
+		return true;
+	}
+
+	void ImGuiLayer::BeginDockFrame()
+	{
+		ImGuiViewport* viewport = ImGui::GetMainViewport();
+
+		// The dockspace host: a borderless window filling the viewport's work area,
+		// which is what makes the panels dock into the layer instead of floating over
+		// the whole window (10 section 10.3).
+		ImGui::SetNextWindowPos(viewport->WorkPos);
+		ImGui::SetNextWindowSize(viewport->WorkSize);
+		ImGui::SetNextWindowViewport(viewport->ID);
+
+		ImGuiWindowFlags hostFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize;
+		hostFlags |= ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBringToFrontOnFocus;
+		hostFlags |= ImGuiWindowFlags_NoNavFocus;
+
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0F);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0F);
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0F, 0.0F));
+		ImGui::Begin("EditorDockSpace", nullptr, hostFlags);
+		ImGui::PopStyleVar(3);
+
+		const unsigned int dockSpaceId = ImGui::GetID("EditorDockSpace");
+		// Built once, on the first frame and before any panel is drawn: ImGui applies a
+		// dock request recorded for a window that does not exist yet when that window is
+		// created, so every panel starts in its region.
+		if (m_DockLayoutBuilt == false) m_DockLayoutBuilt = BuildDockLayout(dockSpaceId);
+		ImGui::DockSpace(dockSpaceId, ImVec2(0.0F, 0.0F), ImGuiDockNodeFlags_None);
+		ImGui::End();
+	}
+
+	void ImGuiLayer::ResetDockLayout()
+	{
+		m_DockLayoutBuilt = false;
+	}
+
 	void ImGuiLayer::End()
 	{
-		// The host the panels dock into (10 section 10.3). The dockspace belongs to
-		// this layer, not to a panel: it exists whether or not any window is open.
-		ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_None);
+		++m_FramesDrawn;
 
 		if (!m_Device.BeginFrame())
 		{

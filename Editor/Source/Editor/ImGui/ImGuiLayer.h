@@ -61,9 +61,21 @@ namespace Basalt::Editor
 		// Starts the ImGui frame. Call before any ImGui call of the frame.
 		void Begin();
 
-		// Finishes the frame: the dockspace, ImGui::Render(), the draw into the
-		// swapchain and the device's EndFrame/Present.
+		// Submits the dockspace the panels dock into and, on the first frame the
+		// panels exist, the default layout of 10 section 10.3. Call after the menu bar
+		// and before the panels: a window that is submitted while the layout exists is
+		// docked into it, and a window submitted before it would cover the whole
+		// viewport instead.
+		void BeginDockFrame();
+
+		// Finishes the frame: ImGui::Render(), the draw into the swapchain and the
+		// device's EndFrame/Present.
 		void End();
+
+		// Puts the panels back where the default layout puts them. The View menu's
+		// Reset Layout calls this; the layout itself is only rebuilt when asked, so a
+		// layout the user arranged by hand survives every frame in between.
+		void ResetDockLayout();
 
 		void OnAttach() override;
 		void OnDetach() override;
@@ -76,6 +88,11 @@ namespace Basalt::Editor
 		// StyleColorsDark plus the editor's accent, rounding and font sizes.
 		void ApplyTheme();
 
+		// Splits the viewport into 10 section 10.3's four regions.
+		// Docks the four panels into 10 section 10.3's regions. False while a panel
+		// has no window yet, which leaves the layout to be built on a later frame.
+		[[nodiscard]] bool BuildDockLayout(unsigned int rootId);
+
 		GraphicsDevice& m_Device;
 		Window& m_Window;
 		VirtualFileSystem& m_FileSystem;
@@ -85,5 +102,10 @@ namespace Basalt::Editor
 		std::function<void()> m_FrameRender;
 		bool m_BackendInstalled = false;
 		bool m_NfdInitialized = false;
+		// The default layout is built once, on the frame after the panels have been
+		// submitted for the first time: ImGui docks a window it knows by name, and a
+		// window that does not exist yet cannot be docked.
+		int m_FramesDrawn = 0;
+		bool m_DockLayoutBuilt = false;
 	};
 } // namespace Basalt::Editor

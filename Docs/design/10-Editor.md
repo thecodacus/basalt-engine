@@ -674,7 +674,13 @@ Every panel is an `EditorPanel` (abstract base class, `Editor/Source/Editor/Pane
 
 Game View, Project Settings, Render Stats, Agent Activity and Editor Preferences start closed. Agent Activity opens automatically on the first RPC request of a session, unless the user has closed it in this project before (a flag in `EditorState.json`).
 
-**Implementation notes (M9.8):** the menu bar and the status bar are `EditorChrome`, which the layer draws around the panels: the menu bar first,
+**Implementation notes (M9.8):** the default dock layout of the table above is built by `ImGuiLayer::BeginDockFrame`, which the editor layer
+calls after the menu bar and before the panels: it lays out the four regions once with ImGui's dock builder and records where each panel's
+window goes. The layout is built before the first panel exists -- ImGui applies a dock request recorded for a window that does not exist yet
+when that window is created -- so every panel is created in its region and the viewport's render target is never resized on startup.
+`View > Reset Layout` rebuilds it.
+
+The menu bar and the status bar are `EditorChrome`, which the layer draws around the panels: the menu bar first,
 then the status bar's strip is taken out of the viewport's work area so the dockspace lays the panels out above it, then the panels, then the
 dialogs and the status bar. The Entity menu and the hierarchy's create menu share `EntityFactory`, which turns one `BuiltinEntity` into one
 scene-format document; the menu pushes it through `CreateEntityCommand`, so a created entity is undoable like any other edit. `Export…` is shown

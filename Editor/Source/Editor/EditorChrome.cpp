@@ -15,6 +15,7 @@
 #include "EditorLayer.h"
 #include "EditorSettings.h"
 #include "EntityFactory.h"
+#include "ImGui/ImGuiLayer.h"
 #include "Panels/EditorPanel.h"
 #include "PlaySession.h"
 #include "Project/Project.h"
@@ -347,6 +348,8 @@ namespace Basalt::Editor
 			{
 				if (panel != nullptr) panel->IsOpen = IsDefaultOpenPanel(panel->GetName());
 			}
+			// Section 10.3: the panels go back to their regions as well as reopening.
+			if (ImGuiLayer* imguiLayer = layer.GetImGuiLayer()) imguiLayer->ResetDockLayout();
 		}
 		ImGui::Separator();
 		ImGui::Checkbox("Show Grid", &context.GetSettings().ShowGrid);

@@ -723,6 +723,11 @@ namespace Basalt::Editor
 		m_Chrome.DrawMenu(*this);
 		m_Chrome.ReserveStatusBarSpace();
 
+		// The dockspace the panels dock into (10 section 10.3), submitted before them:
+		// a window submitted while the layout exists is docked into it, and one
+		// submitted after would float over the whole viewport instead.
+		if (m_ImGuiLayer != nullptr) m_ImGuiLayer->BeginDockFrame();
+
 		// Section 10.3: every open panel draws in creation order, inside the frame the
 		// ImGui layer opened. The panels read the context and own no state of their
 		// own.
