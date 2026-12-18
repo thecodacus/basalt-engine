@@ -72,8 +72,21 @@ if ($SkipGpu) {
 }
 
 # 5. Project tests.
+# These steps need the --run-tests batch mode of 10-Editor.md section 10.1.4,
+# which arrives with M9.8. Until then BasaltEditor rejects the option as a usage
+# error, so the script asks the editor whether it has the mode instead of failing
+# for a reason the step cannot fix; the steps run again by themselves the moment
+# the option exists.
 $FeatureTest = "build/$Preset/bin/BasaltEditor.exe"
-if ($SkipGpu -or -not (Test-Path $FeatureTest)) {
+$EditorHasBatchMode = $false
+if (Test-Path $FeatureTest) {
+    $EditorHelp = & $FeatureTest --help 2>$null | Out-String
+    $EditorHasBatchMode = $EditorHelp.Contains('--run-tests')
+}
+if ($SkipGpu -or -not (Test-Path $FeatureTest) -or -not $EditorHasBatchMode) {
+    if (-not $EditorHasBatchMode) {
+        Write-Host "note: BasaltEditor has no --run-tests yet (M9.8); project tests are skipped"
+    }
     Skip-Step "FeatureTest"
     Skip-Step "Sample projects"
 } else {

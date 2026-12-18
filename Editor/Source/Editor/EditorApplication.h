@@ -10,16 +10,19 @@
 
 #include "Basalt/Core/Application.h"
 #include "Basalt/Core/Base.h"
+#include "Basalt/FileSystem/VirtualFileSystem.h"
 
 namespace Basalt
 {
 	class GraphicsDevice;
 	class ThreadPool;
+	class VirtualFileSystem;
 } // namespace Basalt
 
 namespace Basalt::Editor
 {
 	class EditorLayer;
+	class ImGuiLayer;
 
 	/// The editor's Application: the layers, the graphics device and the
 	/// worker pool the editor uses.
@@ -39,6 +42,12 @@ namespace Basalt::Editor
 		// This pointer exists so the destructor can pop the layer before the
 		// device and the pool it borrowed go away.
 		EditorLayer* m_EditorLayer = nullptr;
+		// Non-owning, and null in headless mode. Popped in the destructor like the
+		// editor layer, so its OnDetach runs while the device still lives.
+		ImGuiLayer* m_ImGuiLayer = nullptr;
+		// Declared before the device: the shaders and the fonts are read through it,
+		// and it has to outlive both the layers and the device that loads them.
+		VirtualFileSystem m_FileSystem;
 		Scope<GraphicsDevice> m_Device;
 		std::unique_ptr<ThreadPool> m_Pool;
 	};

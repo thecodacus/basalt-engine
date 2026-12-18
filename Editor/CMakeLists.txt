@@ -20,12 +20,17 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/EditorContext.cpp
 	Source/Editor/EditorLayer.cpp
 	Source/Editor/EditorVersion.cpp
+	Source/Editor/ImGui/ImGuiLayer.cpp
 	Source/Editor/ImGui/ImGuiRendererNvrhi.cpp
 	Source/Editor/Project/Project.cpp)
 
 bs_set_compiler_options(BasaltEditorLib)
 
 target_include_directories(BasaltEditorLib PUBLIC Source)
+# glfw3.h pulls in GL/gl.h unless told not to; the engine and imgui both build
+# with GLFW_INCLUDE_NONE (02-RepoAndBuild.md section 2.1), and the editor links
+# ImGui's GLFW platform backend.
+target_compile_definitions(BasaltEditorLib PRIVATE GLFW_INCLUDE_NONE)
 target_link_libraries(BasaltEditorLib PUBLIC Basalt)
 # imgui is PUBLIC because the ImGui backend's headers include <imgui.h> and the
 # layer's header is included by tests and the editor application.

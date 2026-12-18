@@ -26,13 +26,18 @@ namespace Basalt
 namespace Basalt::Editor
 {
 	class EditorContext;
+	class ImGuiLayer;
 
 	class EditorLayer final : public Layer
 	{
 	public:
 		// The layer does not own the pool or the device: the application that
 		// created them outlives it. `device` may be null under --null-gpu.
-		EditorLayer(ThreadPool& pool, GraphicsDevice* device);
+		// `imguiLayer` is null in headless mode, and the layer then owns no ImGui
+		// frame of its own (10 section 10.1). EditorApplication creates the ImGui
+		// layer because it owns the device and the virtual file system the layer
+		// needs, and hands the pointer over here.
+		EditorLayer(ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer = nullptr);
 		~EditorLayer() override;
 
 		// Editor operations (section 10.1.2's table). Each returns a Result and
@@ -70,10 +75,17 @@ namespace Basalt::Editor
 		void OnEvent(Event& event) override;
 
 	private:
+		// The per-frame asset import step of section 4.3.1, split out so the ImGui
+		// frame of section 10.1.1 step 9 runs whether or not a project is open.
+		void UpdateAssetImports();
+
 		// NOTE (M9): the panels, the RPC server and dispatcher, the session lock
 		// and the autosave service (section 10.1.2).
 		ThreadPool& m_Pool;
 		GraphicsDevice* m_Device;
+		// Non-owning: the layer stack owns the ImGui layer, and the application
+		// pops both before the device dies.
+		ImGuiLayer* m_ImGuiLayer = nullptr;
 		std::unique_ptr<EditorContext> m_Context;
 		// SetFileWatcherClock's value; non-owning, so it has to outlive the
 		// project the watcher watches.

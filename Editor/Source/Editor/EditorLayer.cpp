@@ -7,11 +7,16 @@
 #include "Basalt/Platform/FileWatcher.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "EditorContext.h"
+#include "ImGui/ImGuiLayer.h"
 #include "Project/Project.h"
 
 namespace Basalt::Editor
 {
-	EditorLayer::EditorLayer(ThreadPool& pool, GraphicsDevice* device) : Layer("Editor"), m_Pool(pool), m_Device(device)
+	EditorLayer::EditorLayer(ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer)
+		: Layer("Editor"),
+		  m_Pool(pool),
+		  m_Device(device),
+		  m_ImGuiLayer(imguiLayer)
 	{
 	}
 
@@ -97,6 +102,21 @@ namespace Basalt::Editor
 	}
 
 	void EditorLayer::OnUpdate(Timestep /*ts*/)
+	{
+		UpdateAssetImports();
+
+		// Section 10.1.1 step 9: the panels draw into the ImGui frame, which the
+		// ImGui layer opens and closes. Headless has no ImGui layer at all (10
+		// section 10.1), and neither does --null-gpu.
+		if (m_ImGuiLayer != nullptr)
+		{
+			m_ImGuiLayer->Begin();
+			OnImGuiRender();
+			m_ImGuiLayer->End();
+		}
+	}
+
+	void EditorLayer::UpdateAssetImports()
 	{
 		EditorAssetManager* assets = m_Context->GetAssetManager();
 		if (assets == nullptr) return;

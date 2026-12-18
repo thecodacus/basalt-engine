@@ -104,7 +104,17 @@ fi
 
 # 5. Project tests.
 FEATURE_TEST="build/${PRESET}/bin/BasaltEditor"
-if [[ ${SKIP_GPU} == 1 || ! -x "${FEATURE_TEST}" ]]; then
+# These steps need the --run-tests batch mode of 10-Editor.md section 10.1.4,
+# which arrives with M9.8. Until then BasaltEditor rejects the option as a usage
+# error, so the step asks the editor whether it has the mode instead of failing
+# for a reason the step cannot fix; it starts running again by itself the moment
+# the option exists.
+EDITOR_HAS_BATCH_MODE=0
+if [[ -x "${FEATURE_TEST}" ]] && "${FEATURE_TEST}" --help 2>/dev/null | grep -q -- '--run-tests'; then
+	EDITOR_HAS_BATCH_MODE=1
+fi
+if [[ ${SKIP_GPU} == 1 || ! -x "${FEATURE_TEST}" || ${EDITOR_HAS_BATCH_MODE} == 0 ]]; then
+	[[ ${EDITOR_HAS_BATCH_MODE} == 0 ]] && echo "note: BasaltEditor has no --run-tests yet (M9.8); project tests are skipped"
 	skip_step "FeatureTest"
 	skip_step "Sample projects"
 else

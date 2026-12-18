@@ -20,7 +20,7 @@ This chapter specifies the `BasaltEditor` executable: its classes, its lifecycle
 **Init order** (`EditorLayer::OnAttach`, main thread):
 1. Load the per-user recent-projects list `<UserConfigDir>/BasaltEditor/RecentProjects.json` (§10.7.3). `EditorSettings` starts with defaults; the project's own file replaces them when a project opens (step 4).
 2. Create `EditorContext` and register all editor commands in `CommandRegistry` (§11.4).
-3. Windowed only: create `ImGuiLayer` (ImGui context, GLFW backend, `ImGuiRendererNvrhi`, fonts, theme), then create the panels (§10.3).
+3. Windowed only: create `ImGuiLayer` (ImGui context, GLFW backend, `ImGuiRendererNvrhi`, fonts, theme), then create the panels (§10.3). `EditorApplication` creates and pushes `ImGuiLayer` and hands the pointer to `EditorLayer`, because the layer needs the graphics device and the virtual file system the application owns; the order and the ownership are unchanged.
 4. Load per-project editor files when a project is opened (in `OpenProject`, after the asset manager is created): `.basalt/EditorSettings.json` (§10.7.1) and `.basalt/EditorState.json` (§10.7.2).
 5. Process project CLI options:
    - `--new-project <dir> --name <N>` → `NewProject(dir, N)`, which also opens it;
@@ -373,9 +373,9 @@ API verified against: NVRHI `main` (`648f745`) — `include/nvrhi/nvrhi.h`.
 **Platform backend (GLFW):** `ImGui_ImplGlfw_InitForVulkan(window, true)` is called after the engine `Window` has installed its own GLFW callbacks, so ImGui chains to them. `ImGui_ImplGlfw_NewFrame()` runs in `ImGuiLayer::Begin()`, before `ImGui::NewFrame()`; `ImGui_ImplGlfw_Shutdown()` runs at shutdown before the ImGui context is destroyed. API verified against: GLFW `3.5.1` (`d9d6f0f`) — `include/GLFW/glfw3.h`.
 
 **Fonts and DPI** (ImGui 1.92+ dynamic fonts: the atlas grows on demand, so it is never rebuilt by hand):
-- Inter Regular and Inter Bold (`engine://Fonts/Inter-Regular.ttf`, `engine://Fonts/Inter-Bold.ttf`, OFL), resolved to file paths and added with `io.Fonts->AddFontFromFileTTF(path)` (size argument left at its default 0).
+- Inter Regular and Inter Bold (`engine://Resources/Fonts/Inter-Regular.ttf`, `engine://Resources/Fonts/Inter-Bold.ttf`, OFL), resolved to file paths and added with `io.Fonts->AddFontFromFileTTF(path)` (size argument left at its default 0). `engine://` is mounted at the executable directory (02 §2.3.4), which is why the fonts sit under `Resources/`.
 - `style.FontSizeBase = EditorSettings.FontSize` (default 15, range 10–24).
-- `style.FontScaleDpi` = the window content scale (`Window::GetContentScale().y`). On a `WindowContentScaleEvent` the editor, at the start of the next frame and before `ImGui::NewFrame`, rebuilds the style (theme below), calls `style.ScaleAllSizes(scale)` once on the fresh style, and sets `FontScaleDpi`.
+- **ImGui works in logical window coordinates.** `ImGui_ImplGlfw_NewFrame` reports `io.DisplaySize` as the window size in screen coordinates and `io.DisplayFramebufferScale` as the framebuffer/window ratio, and its mouse input is in that same space, so the renderer maps ImGui pixels to target pixels with `FramebufferScale` (step 3.2 above) and `style.FontScaleDpi` stays at 1. Setting it to `Window::GetContentScale().y` as well would scale every widget twice, and a `WindowContentScaleEvent` therefore needs no ImGui work at all; the window resize the scale arrives with is what `Begin` picks up.
 
 **Theme:** `ImGui::StyleColorsDark()`, then accent `#E8A33D` for `ImGuiCol_TabSelected`, `ImGuiCol_CheckMark`, `ImGuiCol_SliderGrab` and `ImGuiCol_Header` (selected rows); `style.WindowRounding = 2`, `style.FrameRounding = 2`.
 

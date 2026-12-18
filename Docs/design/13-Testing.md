@@ -867,7 +867,7 @@ The pair of tests per command required by §13.3.3 (`succeeds` and `rejects inva
 2. **Static checks:** `clang-format --dry-run --Werror` over the first-party sources (`Basalt/`, `Editor/`, `Runtime/`, `Tools/basaltctl/`, `Tests/` excluding `Tests/Data/`), then `python3 Tools/check_includes.py`.
 3. **Unit tests:** `ctest --preset <preset> -L Unit --output-on-failure`.
 4. **GPU and editor tests** (skipped with `--skip-gpu`): `ctest -L Gpu`, then `ctest -L Editor`.
-5. **Project tests** (skipped with `--skip-gpu`): the FeatureTest runner with `--coverage`, then the runner for every sample project.
+5. **Project tests** (skipped with `--skip-gpu`): the FeatureTest runner with `--coverage`, then the runner for every sample project. Both need the `--run-tests` batch mode of [10-Editor.md §10.1.4](10-Editor.md), which arrives with M9.8, so the script asks `BasaltEditor --help` whether the option exists and prints `SKIPPED` with a note when it does not; the steps run again by themselves once it does.
 6. **Slow tests** (skipped with `--skip-slow` or `--skip-gpu`): `ctest -L Slow`.
 7. **Summary:** prints a table (step, result, duration). The script exits 0 only if every executed step passed. Skipped steps are printed as `SKIPPED`, so a partial run can't be mistaken for a full one.
 
