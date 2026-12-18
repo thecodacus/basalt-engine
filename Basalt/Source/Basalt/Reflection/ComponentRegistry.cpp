@@ -358,6 +358,12 @@ namespace Basalt
 
 	void ComponentRegistry::Initialize()
 	{
+		// Registering twice would trip the duplicate-name assert of Register<T>. A
+		// second call is a no-op: the registry is process-wide and immutable once it
+		// holds the engine components, so a test that wants a clean one calls
+		// Shutdown first.
+		if (!s_Descriptors.empty()) return;
+
 		RegisterEngineComponents();
 #if defined(BS_ENABLE_ASSERTS)
 		RunRegistrationSelfTest();

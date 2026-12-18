@@ -1088,7 +1088,7 @@ BS_REFLECT_ENUM(BodyType, "Static", "Dynamic", "Kinematic");
 
 | Function | Signature | Behaviour |
 |---|---|---|
-| `Initialize` | `void Initialize()` | main thread, at startup (01 §1.6.1); registers the engine components (below) |
+| `Initialize` | `void Initialize()` | main thread, at startup (01 §1.6.1); registers the engine components (below). A call while the registry already holds components does nothing, so a process may initialize it from more than one place; `Shutdown` first for a clean registry |
 | `Shutdown` | `void Shutdown()` | |
 | `Register<T>` | `template<typename T> ComponentTypeId Register()` | builds the descriptor with `Reflection::Describe<T>()`; asserts on a duplicate name |
 | `Get<T>` | `template<typename T> const ComponentDescriptor& Get()` | asserts that `T` is registered |

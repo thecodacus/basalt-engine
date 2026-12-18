@@ -30,6 +30,9 @@ namespace Basalt::Editor
 {
 	namespace
 	{
+		// The width the active checkbox reserves in front of a row's label.
+		constexpr float CheckboxSlotWidth = 24.0f;
+
 		// Section 10.3.3: a prefab instance is named in blue, an inactive entity at
 		// half alpha.
 		const ImVec4 PrefabBlue = ImVec4(0.365f, 0.663f, 0.914f, 1.0f);
@@ -205,7 +208,13 @@ namespace Basalt::Editor
 		Entity& self = entity;
 		const std::vector<Entity> children = self.GetChildren();
 		ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow;
-		if (children.empty()) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+		// A leaf does not open an id scope, so it must not be popped either.
+		bool pushedIdScope = true;
+		if (children.empty())
+		{
+			flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+			pushedIdScope = false;
+		}
 
 		// The selected row is filled, the way every list row in the editor is; the
 		// fill goes in before the label so the text stays on top of it.
@@ -217,23 +226,13 @@ namespace Basalt::Editor
 				rowStart, rowEnd, ImGui::GetColorU32(ImGuiCol_HeaderActive), ImGui::GetStyle().FrameRounding);
 		}
 
-		if (isPrefab) ImGui::PushStyleColor(ImGuiCol_Text, PrefabBlue);
-		if (!isActive && !isPrefab) ImGui::PushStyleColor(ImGuiCol_Text, InactiveHalf);
-		ImGui::SetNextItemAllowOverlap();
-		const bool open = ImGui::TreeNodeEx("##row", flags, "%s", name.c_str());
-		if (isPrefab || !isActive) ImGui::PopStyleColor();
-
-		const bool rowClicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
-		const bool rowHovered = ImGui::IsItemHovered();
-		// The cursor is already indented for the children once the node is drawn; the
-		// checkbox is drawn over this row and the cursor goes back here afterwards.
-		const ImVec2 afterNode = ImGui::GetCursorScreenPos();
-
-		// The active checkbox sits in front of the name (section 10.3.3).
-		ImGui::SetCursorScreenPos(ImVec2(rowStart.x + 4.0f + static_cast<float>(depth) * 16.0f, afterNode.y - rowHeight));
-		ImGui::SetNextItemAllowOverlap();
+		// The active checkbox sits in front of the name (section 10.3.3). It is drawn
+		// before the row so the row's own click does not steal it, and the row label
+		// follows on the same line, so neither widget needs the cursor moved back.
 		ImGui::PushID(1);
 		bool active = isActive;
+		ImGui::SetNextItemAllowOverlap();
+		ImGui::SetCursorScreenPos(ImVec2(rowStart.x + 4.0f + static_cast<float>(depth) * 16.0f, rowStart.y));
 		if (ImGui::Checkbox("##active", &active))
 		{
 			const Result<uint64_t> pushed = PushCommand(context, CreateScope<SetActiveCommand>(id, active), CommandSource::UI);
@@ -244,7 +243,16 @@ namespace Basalt::Editor
 		}
 		const bool checkboxHovered = ImGui::IsItemHovered();
 		ImGui::PopID();
-		ImGui::SetCursorScreenPos(afterNode);
+
+		if (isPrefab) ImGui::PushStyleColor(ImGuiCol_Text, PrefabBlue);
+		if (!isActive && !isPrefab) ImGui::PushStyleColor(ImGuiCol_Text, InactiveHalf);
+		ImGui::SetNextItemAllowOverlap();
+		ImGui::SameLine(rowStart.x + CheckboxSlotWidth + static_cast<float>(depth) * 16.0f);
+		const bool open = ImGui::TreeNodeEx("##row", flags, "%s", name.c_str());
+		if (isPrefab || !isActive) ImGui::PopStyleColor();
+
+		const bool rowClicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+		const bool rowHovered = ImGui::IsItemHovered();
 
 		// The right-click menu of the row.
 		if (ImGui::IsMouseReleased(ImGuiMouseButton_Right) && rowHovered && !checkboxHovered)
@@ -320,15 +328,15 @@ namespace Basalt::Editor
 				if (!needle.empty() && !shown.contains(child.GetUUID())) continue;
 				DrawEntityRow(context, scene, child, depth + 1, needle, shown);
 			}
-			ImGui::TreePop();
+			if (pushedIdScope) ImGui::TreePop();
 		}
 
 		ImGui::PopID();
 	}
 
-	void HierarchyPanel::DrawRenameRow(EditorContext& context, Scene& scene, Entity& entity)
+	void HierarchyPanel::DrawRenameRow(EditorContext& context, Scene& /*scene*/, Entity& entity)
 	{
-		const std::string name = entity.GetName();
+		const std::string& name = entity.GetName();
 		if (m_RenameBuffer.empty()) m_RenameBuffer = name;
 
 		ImGui::PushItemWidth(-1.0f);

@@ -2,6 +2,8 @@
 
 #include "Basalt/Core/Application.h"
 #include "Basalt/Core/Events/Event.h"
+#include "Basalt/Core/Events/InputEvents.h"
+#include "Basalt/Core/KeyCodes.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/ThreadPool.h"
 #include "Basalt/Platform/FileWatcher.h"
@@ -9,7 +11,10 @@
 #include "EditorContext.h"
 #include "ImGui/ImGuiLayer.h"
 #include "Panels/HierarchyPanel.h"
+#include "Panels/InspectorPanel.h"
 #include "Project/Project.h"
+
+#include <imgui.h>
 
 namespace Basalt::Editor
 {
@@ -103,6 +108,7 @@ namespace Basalt::Editor
 		// one; the Inspector, the Content Browser, the Console and the rest follow
 		// with the milestones that own them.
 		m_Panels.push_back(std::make_unique<HierarchyPanel>());
+		m_Panels.push_back(std::make_unique<InspectorPanel>());
 
 		// NOTE (M10): parse the command line (section 10.4), start the RPC
 		// server and the jobs.
@@ -200,6 +206,33 @@ namespace Basalt::Editor
 		for (const std::unique_ptr<EditorPanel>& panel : m_Panels)
 		{
 			if (panel != nullptr) panel->OnEvent(*m_Context, event);
+		}
+		if (event.GetEventType() == EventType::KeyPressed)
+		{
+			// Section 10.4.1's undo and redo. The text a field is being typed into owns
+			// Ctrl+Z while it has focus, so the shortcut is skipped while a text field
+			// is active.
+			const auto& pressed = static_cast<const KeyPressedEvent&>(event);
+			const bool control = (pressed.GetModifiers() & KeyModifiers::Control) != KeyModifiers::None;
+			const bool shift = (pressed.GetModifiers() & KeyModifiers::Shift) != KeyModifiers::None;
+			const ImGuiContext* ui = ImGui::GetCurrentContext();
+			const bool typing = ui != nullptr && ImGui::GetIO().WantTextInput;
+			if (control && !typing)
+			{
+				if (pressed.GetKey() == KeyCode::Z)
+				{
+					const Result<uint64_t> done =
+						shift ? m_Context->GetUndoStack().Redo(*m_Context) : m_Context->GetUndoStack().Undo(*m_Context);
+					if (!done.IsOk()) BS_CORE_WARN_TAG("Editor", "{}", done.GetError().Message);
+					event.Handled = true;
+				}
+				else if (pressed.GetKey() == KeyCode::Y && shift)
+				{
+					const Result<uint64_t> done = m_Context->GetUndoStack().Redo(*m_Context);
+					if (!done.IsOk()) BS_CORE_WARN_TAG("Editor", "{}", done.GetError().Message);
+					event.Handled = true;
+				}
+			}
 		}
 		// NOTE (M9): input actions and the scene view's key bindings.
 	}

@@ -1,0 +1,91 @@
+// InspectorPanel, docs/design/10-Editor.md section 10.3.4: the reflection-driven
+// editor for the active selection's components.
+//
+// Every widget reads the component through the reflected field table
+// (03-CoreSystems.md section 3.10) and writes through a SetComponentFieldsCommand
+// on the undo stack, so a field edit is undoable exactly like an RPC one, and a
+// drag merges into one step (section 10.4.1).
+
+#pragma once
+
+#include "Basalt/Core/UUID.h"
+#include "Basalt/Reflection/FieldDescriptor.h"
+#include "Basalt/Serialization/JsonUtils.h"
+#include "EditorPanel.h"
+
+#include <glm/glm.hpp>
+
+#include <span>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace Basalt
+{
+	class Entity;
+	class Scene;
+	struct ComponentDescriptor;
+} // namespace Basalt
+
+namespace Basalt::Editor
+{
+	class InspectorPanel final : public EditorPanel
+	{
+	public:
+		[[nodiscard]] const char* GetName() const override { return "Inspector"; }
+
+		void OnImGuiRender(EditorContext& context) override;
+
+		// The change a widget makes: `value` for `fieldName` of `descriptor` on every
+		// target, through one command on the undo stack. The widgets call this, and so
+		// do the tests, which is how an inspector edit is covered without a window.
+		void EditField(EditorContext& context, Scene& scene, const std::vector<Entity>& targets, const ComponentDescriptor& descriptor,
+			std::string_view fieldName, const Basalt::Json::Document& value, bool continuous);
+
+	private:
+		// The header row: the active checkbox, the name, the tag and the UUID.
+		void DrawHeader(EditorContext& context, Scene& scene, Entity& entity);
+
+		// One collapsible section per component.
+		void DrawComponent(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor, void* component,
+			const std::vector<Entity>& targets);
+
+		// One row of a vector field: the coloured axis letter and its DragFloat, whose
+		// value lands in m_AxisValues.
+		void DrawAxisRow(const std::string& label, int axis, float value, bool readOnly);
+
+		// One reflected field.
+		void DrawField(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor,
+			const FieldDescriptor& field, void* component, const std::vector<Entity>& targets);
+
+		// The "Add Component" popup: every registered component the entity does not
+		// have, searchable, with the conflicting ones disabled.
+		void DrawAddComponentButton(EditorContext& context, Scene& scene, Entity& entity);
+
+		// The pickers of the AssetHandle and EntityRef widgets.
+		void DrawAssetPicker(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor,
+			const FieldDescriptor& field, void* component, const std::vector<Entity>& targets);
+		void DrawEntityPicker(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor,
+			const FieldDescriptor& field, void* component, const std::vector<Entity>& targets);
+
+		// Section 10.3.4: the search boxes of the Add Component and asset picker
+		// popups.
+		std::string m_AddSearch;
+		std::string m_AssetSearch;
+
+		// The header's name and tag buffers, which belong to one entity at a time.
+		UUID m_NameOwner = UUID::Invalid();
+		std::string m_NameBuffer;
+		UUID m_TagOwner = UUID::Invalid();
+		std::string m_TagBuffer;
+
+		// The last value each axis widget showed, so a vector field commits once.
+		float m_AxisValues[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+		// The Euler cache of a quaternion field, so a Transform rotation does not
+		// flip while it is dragged (section 10.3.4).
+		std::unordered_map<uint64_t, glm::vec3> m_EulerCache;
+		std::unordered_set<uint64_t> m_EulerDragging;
+	};
+} // namespace Basalt::Editor

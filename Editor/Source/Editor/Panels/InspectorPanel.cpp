@@ -1,0 +1,786 @@
+// InspectorPanel, docs/design/10-Editor.md section 10.3.4.
+
+#include "InspectorPanel.h"
+
+#include "../AssetPipeline/EditorAssetManager.h"
+#include "../Commands/CommandUtils.h"
+#include "../Commands/ComponentCommands.h"
+#include "../Commands/CompositeCommand.h"
+#include "../Commands/HierarchyCommands.h"
+#include "../EditorContext.h"
+#include "../Selection.h"
+#include "Basalt/Asset/AssetManagerBase.h"
+#include "Basalt/Asset/AssetMetadata.h"
+#include "Basalt/Asset/AssetTypes.h"
+#include "Basalt/Core/Log.h"
+#include "Basalt/Reflection/ComponentRegistry.h"
+#include "Basalt/Scene/Components.h"
+#include "Basalt/Scene/Scene.h"
+#include "Basalt/Serialization/JsonUtils.h"
+
+#include <imgui.h>
+// imgui_stdlib.h declares the std::string overloads of InputText and needs
+// imgui.h first; clang-format keeps the two together by putting it here.
+#include "misc/cpp/imgui_stdlib.h"
+
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <cfloat>
+#include <climits>
+#include <ranges>
+#include <string_view>
+#include <variant>
+
+namespace Basalt::Editor
+{
+	namespace
+	{
+		// Section 10.3.4's axis colours.
+		const ImVec4 AxisX = ImVec4(0.839f, 0.271f, 0.271f, 1.0f); // #D64545
+		const ImVec4 AxisY = ImVec4(0.298f, 0.690f, 0.333f, 1.0f); // #4CAF50
+		const ImVec4 AxisZ = ImVec4(0.290f, 0.565f, 0.851f, 1.0f); // #4A90D9
+
+		// The components the inspector never offers: engine bookkeeping.
+		bool IsEngineOnly(const ComponentDescriptor& descriptor)
+		{
+			const bool internal = (descriptor.Flags & ComponentFlags::Internal) != ComponentFlags::None;
+			const bool runtime = (descriptor.Flags & ComponentFlags::RuntimeOnly) != ComponentFlags::None;
+			return internal || runtime;
+		}
+
+		std::string Lower(std::string text)
+		{
+			std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			return text;
+		}
+
+		// The label a field is drawn under: the DisplayName meta, or the name split at
+		// its capitals (03-CoreSystems.md section 3.10.1).
+		std::string LabelOf(const FieldDescriptor& field)
+		{
+			if (!field.Meta.DisplayName.empty()) return field.Meta.DisplayName;
+			return std::string(SplitCamelCase(field.Name));
+		}
+
+		// How many numbers a vector-ish field writes into a patch.
+		int ArityOf(FieldType type)
+		{
+			switch (type)
+			{
+				case FieldType::Vec2:
+					return 2;
+				case FieldType::Vec4:
+				case FieldType::Color4:
+					return 4;
+				default:
+					return 3;
+			}
+		}
+
+		// A patch value for a vector field: the components in order, which is the
+		// encoding ApplyPatch reads (03-CoreSystems.md section 3.10.3).
+		Basalt::Json::Document VectorPatch(const float* components, int count)
+		{
+			Basalt::Json::Document array = Basalt::Json::Document::array();
+			for (int index = 0; index < count; ++index)
+				array.push_back(components[index]);
+			return array;
+		}
+
+		// Every entity in the scene, parents before children, for the EntityRef
+		// picker.
+		void CollectEntities(Scene& scene, Entity& entity, std::vector<Entity>& out)
+		{
+			out.push_back(entity);
+			for (Entity child : entity.GetChildren())
+			{
+				CollectEntities(scene, child, out);
+			}
+		}
+
+		// "Parent/Child" for the picker's labels.
+		std::string PathOf(Entity& entity)
+		{
+			// Built front to back: the chain is walked from the entity upwards, so
+			// every segment goes in front of what is already there.
+			std::vector<std::string_view> segments;
+			Entity cursor = entity;
+			while (cursor.IsValid())
+			{
+				segments.push_back(cursor.GetName());
+				cursor = cursor.GetParent();
+			}
+			std::string path;
+			for (std::string_view segment : std::views::reverse(segments))
+			{
+				if (!path.empty()) path += '/';
+				path.append(segment);
+			}
+			return path;
+		}
+	} // namespace
+
+	void InspectorPanel::OnImGuiRender(EditorContext& context)
+	{
+		if (!ImGui::Begin(GetName()))
+		{
+			ImGui::End();
+			return;
+		}
+
+		Scene* scene = context.GetEditScene();
+		if (scene == nullptr)
+		{
+			ImGui::TextDisabled("No scene is open");
+			ImGui::End();
+			return;
+		}
+
+		const Selection& selection = context.GetSelection();
+		if (selection.IsEmpty())
+		{
+			ImGui::TextDisabled("No entity is selected");
+			ImGui::End();
+			return;
+		}
+
+		const Result<Entity> activeResult = scene->FindEntityByUUID(selection.GetActive());
+		if (!activeResult.IsOk())
+		{
+			ImGui::TextDisabled("The selected entity is gone");
+			ImGui::End();
+			return;
+		}
+		Entity active = activeResult.GetValue();
+
+		// Section 10.3.4: a field edit with several entities selected writes the same
+		// value to all of them, in one composite command.
+		std::vector<Entity> targets;
+		targets.reserve(selection.GetCount());
+		for (const UUID& id : selection.GetAll())
+		{
+			const Result<Entity> found = scene->FindEntityByUUID(id);
+			if (found.IsOk()) targets.push_back(found.GetValue());
+		}
+		if (targets.empty()) targets.push_back(active);
+
+		DrawHeader(context, *scene, active);
+		ImGui::Separator();
+
+		// One collapsible section per component, in registry order, holding the
+		// components every selected entity has (section 10.3.4).
+		for (const ComponentDescriptor& descriptor : ComponentRegistry::GetAll())
+		{
+			if (IsEngineOnly(descriptor)) continue;
+			bool presentOnAll = true;
+			void* component = nullptr;
+			for (const Entity& target : targets)
+			{
+				void* storage = descriptor.Has(target) ? descriptor.TryGet(target) : nullptr;
+				if (storage == nullptr)
+				{
+					presentOnAll = false;
+					break;
+				}
+				if (component == nullptr && target.GetUUID() == active.GetUUID()) component = storage;
+			}
+			if (!presentOnAll) continue;
+			if (component == nullptr) component = descriptor.TryGet(targets.front());
+			if (component == nullptr) continue;
+			DrawComponent(context, *scene, active, descriptor, component, targets);
+		}
+
+		DrawAddComponentButton(context, *scene, active);
+
+		ImGui::End();
+	}
+
+	void InspectorPanel::DrawHeader(EditorContext& context, Scene& /*scene*/, Entity& entity)
+	{
+		// The active checkbox (section 10.3.4).
+		bool active = entity.IsActive();
+		ImGui::PushItemWidth(ImGui::CalcTextSize("Active").x + 40.0f);
+		if (ImGui::Checkbox("Active", &active))
+		{
+			const Result<uint64_t> pushed =
+				PushCommand(context, CreateScope<SetActiveCommand>(entity.GetUUID(), active), CommandSource::UI);
+			if (!pushed.IsOk())
+			{
+				BS_CORE_WARN_TAG("Editor", "Setting active failed: {}", pushed.GetError().Message);
+			}
+		}
+		ImGui::PopItemWidth();
+
+		// The name field: RenameEntityCommand on Enter or focus loss. The buffer is a
+		// member of the panel because the field belongs to one entity at a time.
+		if (m_NameOwner != entity.GetUUID())
+		{
+			m_NameOwner = entity.GetUUID();
+			m_NameBuffer = entity.GetName();
+		}
+		ImGui::SetNextItemWidth(-1.0f);
+		const bool nameSubmitted =
+			ImGui::InputText("Name##inspector", &m_NameBuffer, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CharsNoBlank);
+		const bool nameLostFocus = ImGui::IsItemDeactivatedAfterEdit();
+		if ((nameSubmitted || nameLostFocus) && m_NameBuffer != entity.GetName())
+		{
+			const Result<uint64_t> pushed =
+				PushCommand(context, CreateScope<RenameEntityCommand>(entity.GetUUID(), m_NameBuffer), CommandSource::UI);
+			if (!pushed.IsOk())
+			{
+				BS_CORE_WARN_TAG("Editor", "Renaming failed: {}", pushed.GetError().Message);
+			}
+		}
+		m_NameBuffer = entity.GetName();
+
+		// The tag field: SetTagCommand.
+		TagComponent* tag = entity.TryGetComponent<TagComponent>();
+		if (m_TagOwner != entity.GetUUID())
+		{
+			m_TagOwner = entity.GetUUID();
+			m_TagBuffer = tag != nullptr ? tag->Tag : std::string{};
+		}
+		ImGui::SetNextItemWidth(-1.0f);
+		const bool tagSubmitted = ImGui::InputText("Tag##inspector", &m_TagBuffer, ImGuiInputTextFlags_EnterReturnsTrue);
+		const bool tagLostFocus = ImGui::IsItemDeactivatedAfterEdit();
+		if ((tagSubmitted || tagLostFocus) && (tag == nullptr || tag->Tag != m_TagBuffer))
+		{
+			const Result<uint64_t> pushed =
+				PushCommand(context, CreateScope<SetTagCommand>(entity.GetUUID(), m_TagBuffer), CommandSource::UI);
+			if (!pushed.IsOk())
+			{
+				BS_CORE_WARN_TAG("Editor", "Setting the tag failed: {}", pushed.GetError().Message);
+			}
+		}
+
+		// The UUID, read-only, with a copy button.
+		ImGui::TextDisabled("ID");
+		ImGui::SameLine();
+		ImGui::TextUnformatted(entity.GetUUID().ToString().c_str());
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Copy")) ImGui::SetClipboardText(entity.GetUUID().ToString().c_str());
+
+		// NOTE (M9.6): the prefab bar — "Prefab: <path>" with Select Asset, Apply All,
+		// Revert All and Unpack — lands with the prefab system, which is also what
+		// writes PrefabComponent.
+	}
+
+	void InspectorPanel::DrawComponent(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor,
+		void* component, const std::vector<Entity>& targets)
+	{
+		ImGui::PushID(static_cast<int>(descriptor.Id));
+		const bool open = ImGui::CollapsingHeader(descriptor.Name.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+		if (open)
+		{
+			ImGui::Indent();
+			for (const FieldDescriptor& field : descriptor.Fields)
+			{
+				// The inspector draws the fields the reflection table marks
+				// EditorVisible (03-CoreSystems.md section 3.10.1).
+				if ((field.Flags & FieldFlags::EditorVisible) == FieldFlags::None) continue;
+				DrawField(context, scene, entity, descriptor, field, component, targets);
+			}
+			ImGui::Unindent();
+
+			// The context menu of section 10.3.4. Remove is hidden for the components
+			// every entity has.
+			if (ImGui::BeginPopupContextItem("##component-menu"))
+			{
+				// NOTE (M9.3): Reset needs a public way to build a default component
+				// instance, and Copy/Paste Component Values need a component clipboard
+				// of their own; both arrive with the prefab workflow that also writes
+				// the override paths.
+				const bool removable = (descriptor.Flags & (ComponentFlags::Required | ComponentFlags::Internal)) == ComponentFlags::None;
+				if (removable && ImGui::MenuItem("Remove"))
+				{
+					const Result<uint64_t> pushed =
+						PushCommand(context, CreateScope<RemoveComponentCommand>(entity.GetUUID(), descriptor.Name), CommandSource::UI);
+					if (!pushed.IsOk())
+					{
+						BS_CORE_WARN_TAG("Editor", "Removing {} failed: {}", descriptor.Name, pushed.GetError().Message);
+					}
+				}
+				ImGui::EndPopup();
+			}
+		}
+		ImGui::PopID();
+	}
+
+	void InspectorPanel::DrawField(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor,
+		const FieldDescriptor& field, void* component, const std::vector<Entity>& targets)
+	{
+		const std::string label = LabelOf(field);
+		const bool readOnly = (field.Flags & FieldFlags::ReadOnly) != FieldFlags::None;
+		if (readOnly) ImGui::BeginDisabled();
+
+		ImGui::PushID(field.Name.c_str());
+		const Basalt::FieldValue value = field.Get(component);
+		const float labelWidth = std::max(ImGui::CalcTextSize(label.c_str()).x + 8.0f, ImGui::GetContentRegionAvail().x * 0.4f);
+		ImGui::SetNextItemWidth(labelWidth);
+
+		switch (field.Type)
+		{
+			case FieldType::Bool:
+			{
+				bool held = std::get<bool>(value);
+				if (ImGui::Checkbox(label.c_str(), &held) && held != std::get<bool>(value))
+				{
+					EditField(context, scene, targets, descriptor, field.Name, Basalt::Json::Document(held), false);
+				}
+				break;
+			}
+			case FieldType::Int32:
+			case FieldType::UInt32:
+			{
+				// DragInt, speed 0.1, clamped to Range (section 10.3.4).
+				const int32_t held = std::visit(
+					[](auto& heldValue) -> int32_t
+					{
+						using Held = std::remove_cvref_t<decltype(heldValue)>;
+						if constexpr (std::is_same_v<Held, int32_t>) return heldValue;
+						if constexpr (std::is_same_v<Held, uint32_t>) return static_cast<int32_t>(heldValue);
+						if constexpr (std::is_arithmetic_v<Held>) return static_cast<int32_t>(heldValue);
+						return 0;
+					},
+					value);
+				const int min = field.Meta.Min.has_value() ? static_cast<int>(*field.Meta.Min) : INT_MIN;
+				const int max = field.Meta.Max.has_value() ? static_cast<int>(*field.Meta.Max) : INT_MAX;
+				int current = held;
+				// The speed is 0.1 per pixel (section 10.3.4); ImGui reads it as a
+				// double, so the literal stays one.
+				if (ImGui::DragInt(label.c_str(), &current, 0.1f, min, max) && current != held)
+				{
+					// A drag is continuous, so it merges into one undo step.
+					EditField(context, scene, targets, descriptor, field.Name, Basalt::Json::Document(current), ImGui::IsItemActive());
+				}
+				break;
+			}
+			case FieldType::Float:
+			{
+				const float held = std::get<float>(value);
+				float current = held;
+				const float min = field.Meta.Min.has_value() ? static_cast<float>(*field.Meta.Min) : -FLT_MAX;
+				const float max = field.Meta.Max.has_value() ? static_cast<float>(*field.Meta.Max) : FLT_MAX;
+				const float speed = field.Meta.Step > 0.0 ? static_cast<float>(field.Meta.Step) : 0.01f;
+				if (ImGui::DragFloat(label.c_str(), &current, speed, min, max) && current != held)
+				{
+					EditField(context, scene, targets, descriptor, field.Name, Basalt::Json::Document(current), ImGui::IsItemActive());
+				}
+				break;
+			}
+			case FieldType::Vec2:
+			case FieldType::Vec3:
+			case FieldType::Vec4:
+			{
+				// One DragFloat per component with a coloured label; clicking a label
+				// resets that axis.
+				const int count = ArityOf(field.Type);
+				glm::vec4 components(0.0f);
+				std::visit(
+					[&](auto& held)
+					{
+						using Held = std::remove_cvref_t<decltype(held)>;
+						if constexpr (std::is_same_v<Held, glm::vec2>)
+						{
+							components = glm::vec4(held.x, held.y, 0.0f, 0.0f);
+						}
+						else if constexpr (std::is_same_v<Held, glm::vec3>)
+						{
+							components = glm::vec4(held.x, held.y, held.z, 0.0f);
+						}
+						else if constexpr (std::is_same_v<Held, glm::vec4>)
+						{
+							components = held;
+						}
+					},
+					value);
+
+				bool changed = false;
+				for (int index = 0; index < count; ++index)
+				{
+					DrawAxisRow(label, index, components[index], readOnly);
+					const float edited = m_AxisValues[static_cast<size_t>(index)];
+					if (edited != components[index])
+					{
+						components[index] = edited;
+						changed = true;
+					}
+				}
+				if (changed)
+				{
+					EditField(context, scene, targets, descriptor, field.Name, VectorPatch(&components.x, count), ImGui::IsItemActive());
+				}
+				// NOTE (M9.3): clicking an axis label resets it to the field's default;
+				// the default lives inside the descriptor's static instance, which the
+				// reflection API does not hand out yet.
+				break;
+			}
+			case FieldType::Color3:
+			case FieldType::Color4:
+			{
+				// ColorEdit with the Float and HDR flags: the value is linear and the
+				// swatch shows its sRGB encoding (section 10.3.4).
+				const int count = ArityOf(field.Type);
+				glm::vec4 components(0.0f, 0.0f, 0.0f, 1.0f);
+				std::visit(
+					[&](auto& held)
+					{
+						using Held = std::remove_cvref_t<decltype(held)>;
+						if constexpr (std::is_same_v<Held, glm::vec3>)
+						{
+							components = glm::vec4(held.x, held.y, held.z, 1.0f);
+						}
+						else if constexpr (std::is_same_v<Held, glm::vec4>)
+						{
+							components = held;
+						}
+					},
+					value);
+
+				ImGuiColorEditFlags flags = ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR;
+				const bool changed = count == 3 ? ImGui::ColorEdit3(label.c_str(), &components.x, flags)
+												: ImGui::ColorEdit4(label.c_str(), &components.x, flags);
+				if (changed)
+				{
+					EditField(context, scene, targets, descriptor, field.Name, VectorPatch(&components.x, count), ImGui::IsItemActive());
+				}
+				break;
+			}
+			case FieldType::Quat:
+			{
+				// Shown as Euler degrees. While the field is dragged the panel keeps a
+				// per-entity cache, so the numbers do not flip at a gimbal boundary
+				// (section 10.3.4).
+				const glm::quat rotation = std::visit(
+					[](auto& held) -> glm::quat
+					{
+						using Held = std::remove_cvref_t<decltype(held)>;
+						if constexpr (std::is_same_v<Held, glm::quat>) return held;
+						return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+					},
+					value);
+
+				const uint64_t key = entity.GetUUID().GetValue() ^ (static_cast<uint64_t>(descriptor.Id) << 32);
+				const bool dragging = m_EulerDragging.contains(key);
+				glm::vec3 degrees = dragging ? m_EulerCache[key] : glm::degrees(glm::eulerAngles(rotation));
+				bool changed = false;
+				for (int index = 0; index < 3; ++index)
+				{
+					DrawAxisRow(label, index, degrees[index], readOnly);
+					const float edited = m_AxisValues[static_cast<size_t>(index)];
+					if (edited != degrees[index])
+					{
+						degrees[index] = edited;
+						changed = true;
+					}
+				}
+				if (changed)
+				{
+					m_EulerCache[key] = degrees;
+					m_EulerDragging.insert(key);
+					const glm::quat edited = glm::quat(glm::radians(degrees));
+					Basalt::Json::Document array = Basalt::Json::Document::array();
+					array.push_back(edited.x);
+					array.push_back(edited.y);
+					array.push_back(edited.z);
+					array.push_back(edited.w);
+					EditField(context, scene, targets, descriptor, field.Name, array, ImGui::IsItemActive());
+				}
+				else
+				{
+					m_EulerDragging.erase(key);
+				}
+				break;
+			}
+			case FieldType::String:
+			{
+				std::string held = std::get<std::string>(value);
+				ImGui::SetNextItemWidth(-1.0f);
+				const bool submitted = ImGui::InputText(("##" + label).c_str(), &held, ImGuiInputTextFlags_EnterReturnsTrue);
+				if ((submitted || ImGui::IsItemDeactivatedAfterEdit()) && held != std::get<std::string>(value))
+				{
+					EditField(context, scene, targets, descriptor, field.Name, Basalt::Json::Document(held), false);
+				}
+				break;
+			}
+			case FieldType::Enum:
+			{
+				const int32_t held = std::get<int32_t>(value);
+				const std::span<const std::string_view> names = field.Meta.EnumNames;
+				int current = held;
+				if (names.empty())
+				{
+					// An enum without names is still an integer the table can write.
+					if (ImGui::InputInt(label.c_str(), &current) && current != held)
+					{
+						EditField(context, scene, targets, descriptor, field.Name, Basalt::Json::Document(current), false);
+					}
+					break;
+				}
+				// The names are copied out first: the combo's preview has to outlive the
+				// loop, and the span points into the descriptor's static table.
+				std::vector<std::string> options;
+				options.reserve(names.size());
+				for (const std::string_view name : names)
+					options.emplace_back(name);
+
+				const size_t previewIndex =
+					options.empty() ? 0 : static_cast<size_t>(std::clamp<int32_t>(held, 0, static_cast<int32_t>(options.size() - 1)));
+				const char* preview = options.empty() ? "..." : options[previewIndex].c_str();
+				if (ImGui::BeginCombo(label.c_str(), preview))
+				{
+					for (size_t candidate = 0; candidate < options.size(); ++candidate)
+					{
+						const bool selected = static_cast<int32_t>(candidate) == held;
+						if (ImGui::Selectable(options[candidate].c_str(), selected)) current = static_cast<int32_t>(candidate);
+						if (selected) ImGui::SetItemDefaultFocus();
+					}
+					ImGui::EndCombo();
+				}
+				if (current != held)
+				{
+					EditField(context, scene, targets, descriptor, field.Name, Basalt::Json::Document(current), false);
+				}
+				break;
+			}
+			case FieldType::EntityRef:
+				DrawEntityPicker(context, scene, entity, descriptor, field, component, targets);
+				break;
+			case FieldType::AssetRef:
+				DrawAssetPicker(context, scene, entity, descriptor, field, component, targets);
+				break;
+			case FieldType::BVec3:
+			case FieldType::UUIDList:
+			case FieldType::AssetRefList:
+			case FieldType::Custom:
+			{
+				// Read-only in this milestone: the field is drawn as the text the
+				// serializer produces, which is what the Console and the RPC surface
+				// show too.
+				// NOTE (M9.3): a Custom field draws the widget its component
+				// registers; the reflection table has no widget hook yet.
+				const Basalt::Json::Document serialized = ComponentRegistry::Serialize(descriptor, component, true);
+				const auto it = serialized.find(field.Name);
+				ImGui::TextWrapped("%s", (it != serialized.end() ? it->dump().c_str() : Basalt::Json::Document::object().dump().c_str()));
+				break;
+			}
+		}
+
+		ImGui::PopID();
+		if (readOnly) ImGui::EndDisabled();
+	}
+
+	void InspectorPanel::DrawAxisRow(const std::string& label, int axis, float value, bool /*readOnly*/)
+	{
+		static constexpr const char* AxisLetters = "XYZW";
+		const char letter = AxisLetters[axis];
+		ImGui::PushStyleColor(ImGuiCol_Text, axis == 0 ? AxisX : axis == 1 ? AxisY : AxisZ);
+		ImGui::Text("%c", letter);
+		ImGui::PopStyleColor();
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(-1.0f);
+		float current = value;
+		ImGui::PushID(axis);
+		ImGui::DragFloat(("##" + label + AxisLetters[axis]).c_str(), &current, 0.01f);
+		m_AxisValues[static_cast<size_t>(axis)] = current;
+		ImGui::PopID();
+	}
+
+	void InspectorPanel::DrawEntityPicker(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor,
+		const FieldDescriptor& field, void* component, const std::vector<Entity>& targets)
+	{
+		const UUID held = std::get<UUID>(field.Get(component));
+		ImGui::Text("%s", LabelOf(field).c_str());
+		ImGui::SameLine();
+
+		std::string currentName = "None";
+		if (held.IsValid())
+		{
+			const Result<Entity> found = scene.FindEntityByUUID(held);
+			if (found.IsOk())
+			{
+				Entity foundEntity = found.GetValue();
+				currentName = PathOf(foundEntity);
+			}
+		}
+		ImGui::PushID(field.Name.c_str());
+		if (ImGui::Button((currentName + "##entity").c_str(), ImVec2(160.0f, 0.0f)))
+		{
+			ImGui::OpenPopup(("##entity-picker" + std::string(field.Name)).c_str());
+		}
+		ImGui::SameLine();
+		if (ImGui::SmallButton(("×##entity" + std::string(field.Name)).c_str()) && held.IsValid())
+		{
+			EditField(context, scene, targets, descriptor, field.Name, Basalt::Json::Document(UUID::Invalid().ToString()), false);
+		}
+
+		if (ImGui::BeginPopup(("##entity-picker" + std::string(field.Name)).c_str()))
+		{
+			std::vector<Entity> entities;
+			for (const UUID& rootId : scene.GetRootEntities())
+			{
+				const Result<Entity> root = scene.FindEntityByUUID(rootId);
+				if (!root.IsOk()) continue;
+				Entity rootEntity = root.GetValue();
+				CollectEntities(scene, rootEntity, entities);
+			}
+			for (Entity& candidate : entities)
+			{
+				// An entity never references itself.
+				if (candidate.GetUUID() == entity.GetUUID()) continue;
+				const std::string name = PathOf(candidate);
+				if (ImGui::Selectable(name.c_str(), candidate.GetUUID() == held))
+				{
+					EditField(
+						context, scene, targets, descriptor, field.Name, Basalt::Json::Document(candidate.GetUUID().ToString()), false);
+					ImGui::CloseCurrentPopup();
+				}
+			}
+			ImGui::EndPopup();
+		}
+		ImGui::PopID();
+	}
+
+	void InspectorPanel::DrawAssetPicker(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor,
+		const FieldDescriptor& field, void* component, const std::vector<Entity>& targets)
+	{
+		(void)scene;
+		(void)entity;
+		const UUID held = std::get<UUID>(field.Get(component));
+
+		ImGui::Text("%s", LabelOf(field).c_str());
+		ImGui::SameLine();
+
+		// The button shows the asset's path, or "None".
+		std::string label = "None";
+		EditorAssetManager* assets = context.GetAssetManager();
+		if (held.IsValid() && assets != nullptr)
+		{
+			if (const AssetMetadata* metadata = assets->GetMetadata(held)) label = metadata->Path;
+		}
+
+		ImGui::PushID(field.Name.c_str());
+		if (ImGui::Button((label + "##asset").c_str(), ImVec2(160.0f, 0.0f)))
+		{
+			ImGui::OpenPopup(("##asset-picker" + std::string(field.Name)).c_str());
+		}
+		ImGui::SameLine();
+		if (ImGui::SmallButton(("×##asset" + std::string(field.Name)).c_str()) && held.IsValid())
+		{
+			EditField(context, scene, targets, descriptor, field.Name, Basalt::Json::Document(UUID::Invalid().ToString()), false);
+		}
+
+		if (ImGui::BeginPopup(("##asset-picker" + std::string(field.Name)).c_str()))
+		{
+			ImGui::SetNextItemWidth(ImGui::GetWindowWidth() * 0.9f);
+			ImGui::InputTextWithHint("##asset-search", "Search", &m_AssetSearch);
+			ImGui::Separator();
+
+			const std::string needle = Lower(m_AssetSearch);
+			if (assets != nullptr)
+			{
+				for (const auto& [handle, metadata] : assets->GetAllMetadata())
+				{
+					// The picker lists the assets of the field's type (section 10.3.4).
+					if (field.Meta.AssetKind != 0 && static_cast<uint32_t>(metadata.Type) != field.Meta.AssetKind)
+					{
+						continue;
+					}
+					if (!needle.empty() && Lower(metadata.Path).find(needle) == std::string::npos) continue;
+					if (ImGui::Selectable(metadata.Path.c_str(), handle.GetValue() == held.GetValue()))
+					{
+						EditField(context, scene, targets, descriptor, field.Name, Basalt::Json::Document(handle.ToString()), false);
+						ImGui::CloseCurrentPopup();
+					}
+				}
+			}
+			else
+			{
+				ImGui::TextDisabled("No project is open");
+			}
+			ImGui::EndPopup();
+		}
+		ImGui::PopID();
+	}
+
+	void InspectorPanel::EditField(EditorContext& context, Scene& /*scene*/, const std::vector<Entity>& targets,
+		const ComponentDescriptor& descriptor, std::string_view fieldName, const Basalt::Json::Document& value, const bool continuous)
+	{
+		Basalt::Json::Document patch = Basalt::Json::Document::object();
+		patch[std::string(fieldName)] = value;
+
+		if (targets.size() == 1)
+		{
+			Scope<SetComponentFieldsCommand> command =
+				CreateScope<SetComponentFieldsCommand>(targets.front().GetUUID(), descriptor.Name, patch, continuous);
+			const Result<uint64_t> pushed = PushCommand(context, std::move(command), CommandSource::UI);
+			if (!pushed.IsOk())
+			{
+				BS_CORE_WARN_TAG("Editor", "Writing {}.{} failed: {}", descriptor.Name, fieldName, pushed.GetError().Message);
+			}
+			return;
+		}
+
+		Scope<CompositeCommand> composite = CreateScope<CompositeCommand>("Edit " + descriptor.Name);
+		for (const Entity& target : targets)
+		{
+			composite->Add(CreateScope<SetComponentFieldsCommand>(target.GetUUID(), descriptor.Name, patch, continuous));
+		}
+		const Result<uint64_t> pushed = PushCommand(context, std::move(composite), CommandSource::UI);
+		if (!pushed.IsOk())
+		{
+			BS_CORE_WARN_TAG("Editor", "Editing {}.{} failed: {}", descriptor.Name, fieldName, pushed.GetError().Message);
+		}
+	}
+
+	void InspectorPanel::DrawAddComponentButton(EditorContext& context, Scene& scene, Entity& entity)
+	{
+		if (ImGui::Button("Add Component")) ImGui::OpenPopup("##add-component");
+		if (ImGui::BeginPopup("##add-component"))
+		{
+			ImGui::SetNextItemWidth(ImGui::GetWindowWidth() * 0.9f);
+			ImGui::InputTextWithHint("##add-search", "Search", &m_AddSearch);
+			ImGui::Separator();
+
+			const std::string needle = Lower(m_AddSearch);
+			for (const ComponentDescriptor& descriptor : ComponentRegistry::GetAll())
+			{
+				if (IsEngineOnly(descriptor) || descriptor.Has(entity)) continue;
+				if (!needle.empty() && Lower(descriptor.Name).find(needle) == std::string::npos &&
+					Lower(descriptor.TypeName).find(needle) == std::string::npos)
+				{
+					continue;
+				}
+
+				// A component that conflicts with one the entity has is drawn disabled
+				// with the reason as its tooltip (section 10.3.4).
+				const Result<void> allowed = descriptor.CanAdd != nullptr ? descriptor.CanAdd(scene, entity) : Result<void>{};
+				if (allowed.IsOk())
+				{
+					if (ImGui::MenuItem(descriptor.Name.c_str()))
+					{
+						const Result<uint64_t> pushed = PushCommand(context,
+							CreateScope<AddComponentCommand>(entity.GetUUID(), descriptor.Name, Basalt::Json::Document::object()),
+							CommandSource::UI);
+						if (!pushed.IsOk())
+						{
+							BS_CORE_WARN_TAG("Editor", "Adding {} failed: {}", descriptor.Name, pushed.GetError().Message);
+						}
+						ImGui::CloseCurrentPopup();
+					}
+				}
+				else
+				{
+					ImGui::BeginDisabled();
+					ImGui::MenuItem(descriptor.Name.c_str());
+					ImGui::EndDisabled();
+					if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", allowed.GetError().Message.c_str());
+				}
+			}
+			ImGui::EndPopup();
+		}
+	}
+} // namespace Basalt::Editor

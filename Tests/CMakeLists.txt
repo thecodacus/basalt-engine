@@ -148,6 +148,7 @@ add_executable(BasaltEditorTests
 	Common/ImageCompare.cpp
 	Editor/Commands/CompositeCommandTests.cpp
 	Editor/Commands/EditorCommandTests.cpp
+	Editor/Panels/InspectorPanelTests.cpp
 	Editor/Panels/SelectionTests.cpp
 	Editor/Commands/UndoStackTests.cpp
 	Editor/Common/HeadlessEditorFixture.cpp
