@@ -27,6 +27,12 @@ namespace Basalt::Editor
 		// is the first thing in the frame's window list.
 		void DrawMenu(EditorLayer& layer);
 
+		// Section 10.3.11's project launcher: the recent list and the two buttons,
+		// shown in windowed mode while no project is open. Call after DrawMenu and
+		// before the dockspace, so the window floats over the editor rather than
+		// docking into it. It draws nothing when a project is open.
+		void DrawLauncher(EditorLayer& layer);
+
 		// Takes the strip the status bar will occupy out of the viewport's work area.
 		// Call after DrawMenu and before the panels.
 		void ReserveStatusBarSpace() const;

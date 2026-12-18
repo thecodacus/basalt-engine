@@ -932,6 +932,12 @@ Shown in windowed mode when no project is open:
 - the recent projects list (`RecentProjects.json`, §10.7.3, newest first; missing paths are shown greyed out with a "Remove" button);
 - buttons: New Project… (name field + folder picker), Open Project… (`.bsproj` file dialog).
 
+**Implementation notes (M9.8):** `EditorChrome::DrawLauncher` is the launcher. It draws only while `IsProjectOpen()` is false, is
+submitted after the menu bar and before the dockspace so the window floats over the workspace instead of docking into it, and disappears
+by itself the frame a project opens. Both operations are text fields rather than file pickers: the platform dialogs of
+[03-CoreSystems.md](03-CoreSystems.md) section 3.14 do not exist yet, and the File menu offers the same two operations through its own
+dialogs. It is presentation over `LoadRecentProjects` / `RememberProject` / `ForgetProject`, which the suite covers.
+
 ### 10.3.12 Keyboard shortcuts (complete list for 1.0)
 
 `Ctrl` is `Cmd` on macOS. Shortcuts do nothing while an ImGui text field is active (`io.WantTextInput`).

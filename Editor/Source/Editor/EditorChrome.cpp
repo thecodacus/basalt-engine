@@ -19,6 +19,7 @@
 #include "Panels/EditorPanel.h"
 #include "PlaySession.h"
 #include "Project/Project.h"
+#include "Project/RecentProjects.h"
 #include "SceneTemplate.h"
 
 #include <imgui.h>
@@ -41,6 +42,7 @@ namespace Basalt::Editor
 		constexpr const char* NewSceneDialog = "BasaltNewScene";
 		constexpr const char* SaveSceneAsDialog = "BasaltSaveSceneAs";
 		constexpr const char* AboutDialog = "BasaltAbout";
+		constexpr const char* LauncherWindow = "Basalt Launcher";
 
 		std::string PlayStateName(PlayState state)
 		{
@@ -67,6 +69,89 @@ namespace Basalt::Editor
 			if (!result.IsOk()) BS_CORE_WARN_TAG("Editor", "{}: {}", action, result.GetError().Message);
 		}
 	} // namespace
+
+	void EditorChrome::DrawLauncher(EditorLayer& layer)
+	{
+		EditorContext& context = layer.GetContext();
+		// Section 10.3.11: the launcher is what the editor shows instead of a workspace
+		// while no project is open.
+		if (context.IsProjectOpen()) return;
+
+		ImGui::SetNextWindowSize(ImVec2(460.0F, 0.0F), ImGuiCond_FirstUseEver);
+		if (!ImGui::Begin(LauncherWindow, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+		{
+			ImGui::End();
+			return;
+		}
+
+		ImGui::TextUnformatted((std::string("Basalt Editor ") + EngineVersionString).c_str());
+		ImGui::Separator();
+
+		// --- recent projects ---
+		ImGui::TextUnformatted("Recent projects");
+		const std::vector<std::filesystem::path> recent = LoadRecentProjects();
+		if (recent.empty())
+		{
+			ImGui::TextDisabled("Nothing opened on this machine yet.");
+		}
+		for (const std::filesystem::path& project : recent)
+		{
+			const std::string label = FileSystem::ToUtf8(project);
+			// A project whose file is gone stays in the list until it is removed, so
+			// the launcher can say what happened instead of dropping it silently.
+			const bool exists = FileSystem::Exists(project);
+			const std::string removeLabel = "Remove##" + label;
+			if (!exists) ImGui::BeginDisabled();
+			const bool clicked = ImGui::Button(label.c_str(), ImVec2(-90.0F, 0.0F));
+			if (!exists) ImGui::EndDisabled();
+			if (clicked && exists)
+			{
+				const Result<void> opened = layer.OpenProject(project);
+				if (opened.IsOk())
+				{
+					ImGui::End();
+					return; // the project is open now, so the launcher goes away
+				}
+				WarnFailed("Open Project failed", opened);
+			}
+
+			ImGui::SameLine();
+			if (ImGui::SmallButton(removeLabel.c_str())) WarnFailedValue("Remove failed", ForgetProject(project));
+			if (!exists) ImGui::TextDisabled("missing");
+		}
+
+		ImGui::Separator();
+
+		// --- the two operations ---
+		// NOTE (M9.8): both are text fields rather than file pickers, because the
+		// platform dialogs of 03-CoreSystems.md section 3.14 do not exist yet; the
+		// File menu offers the same two operations through its dialogs.
+		ImGui::SetNextItemWidth(360.0F);
+		ImGui::InputText("Name##Launcher", m_NewProjectName, sizeof(m_NewProjectName));
+		ImGui::SetNextItemWidth(360.0F);
+		ImGui::InputText("Directory##Launcher", m_NewProjectPath, sizeof(m_NewProjectPath));
+		if (ImGui::Button("New Project", ImVec2(120.0F, 0.0F)))
+		{
+			const std::filesystem::path directory = FileSystem::FromUtf8(m_NewProjectPath);
+			const Result<void> created = layer.NewProject(directory, m_NewProjectName);
+			if (created.IsOk()) return; // the project is open now; the launcher goes away
+			WarnFailed("New Project failed", created);
+		}
+
+		ImGui::SameLine();
+
+		ImGui::SetNextItemWidth(360.0F);
+		ImGui::InputText("Project file##Launcher", m_OpenProjectPath, sizeof(m_OpenProjectPath));
+		ImGui::TextDisabled("A .bsproj file, or the folder that holds one.");
+		if (ImGui::Button("Open Project", ImVec2(120.0F, 0.0F)))
+		{
+			const Result<void> opened = layer.OpenProject(FileSystem::FromUtf8(m_OpenProjectPath));
+			if (opened.IsOk()) return;
+			WarnFailed("Open Project failed", opened);
+		}
+
+		ImGui::End();
+	}
 
 	void EditorChrome::DrawMenu(EditorLayer& layer)
 	{

@@ -745,6 +745,12 @@ namespace Basalt::Editor
 		// strip is taken out of the viewport before the panels are laid out in it, and
 		// the dialogs sit on top of everything.
 		m_Chrome.DrawMenu(*this);
+
+		// Section 10.3.11: with no project open the launcher stands in for the
+		// workspace. It is submitted before the dockspace so it floats over the editor
+		// instead of docking into it, and it draws nothing once a project is open.
+		m_Chrome.DrawLauncher(*this);
+
 		m_Chrome.ReserveStatusBarSpace();
 
 		// The dockspace the panels dock into (10 section 10.3), submitted before them:
