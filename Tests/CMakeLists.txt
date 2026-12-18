@@ -142,6 +142,7 @@ bs_add_test_executable(BasaltTests)
 add_executable(BasaltEditorTests
 	Editor/TestMain.cpp
 	Editor/AssetPipeline/EditorAssetPipelineTests.cpp
+	Editor/ImGui/FolderBrowserTests.cpp
 	Editor/ImGui/ImGuiRendererTests.cpp
 	Editor/ImGui/ImGuiThemeTests.cpp
 	Common/EngineTestArgs.cpp

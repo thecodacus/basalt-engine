@@ -12,6 +12,7 @@
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Renderer/ShaderLibrary.h"
 #include "Common/GpuTestContext.h"
+#include "Editor/ImGui/EditorIcons.h"
 #include "Editor/ImGui/ImGuiRendererNvrhi.h"
 
 #include <doctest.h>
@@ -325,4 +326,75 @@ TEST_CASE_FIXTURE(ImGuiTestContext, "ImGuiRenderer: atlas updates")
 	REQUIRE_MESSAGE(Renderer()->HasCachedTexture(requested->TexID) == true, "the updated atlas left the texture cache");
 	// A second font means another atlas page, so the frame is not the first one.
 	CHECK(first.Pixels != second.Pixels);
+}
+
+TEST_CASE_FIXTURE(ImGuiTestContext, "EditorIcons: the atlas holds every glyph of the enum")
+{
+	using Basalt::Editor::EditorIcons;
+	using Basalt::Editor::UiIcon;
+
+	EditorIcons icons;
+	CHECK_FALSE(icons.IsReady());
+	CHECK(icons.GetLoadedCount() == 0);
+
+	// A chrome with no icons still draws its buttons, so a load that cannot even be
+	// started is not fatal and drawing on an empty atlas is a no-op rather than a crash.
+	CHECK_FALSE(icons.Load(nullptr, FileSystem(), Renderer()));
+	CHECK_FALSE(icons.IsReady());
+	icons.DrawAt(ImVec2(0.0F, 0.0F), UiIcon::Play, 16.0F);
+
+	// 10-Editor.md section 10.1.5: the atlas holds one cell per glyph and every glyph of
+	// the enum has a file. A glyph the loader could not read is warned about and skipped,
+	// which shows up here as a short count.
+	REQUIRE_MESSAGE(icons.Load(GetDevice(), FileSystem(), Renderer()), "the icon atlas could not be built");
+	CHECK(icons.IsReady());
+	CHECK(static_cast<unsigned>(UiIcon::Count) == 46);
+	CHECK_MESSAGE(icons.GetLoadedCount() == static_cast<uint32_t>(UiIcon::Count),
+		"only " << icons.GetLoadedCount() << " of " << static_cast<unsigned>(UiIcon::Count) << " glyphs loaded");
+
+	icons.Shutdown();
+	CHECK_FALSE(icons.IsReady());
+	CHECK(icons.GetLoadedCount() == 0);
+}
+
+TEST_CASE_FIXTURE(ImGuiTestContext, "EditorIcons: a glyph is a shape and not a block")
+{
+	using Basalt::Editor::EditorIcons;
+	using Basalt::Editor::UiIcon;
+
+	EditorIcons icons;
+	REQUIRE_MESSAGE(icons.Load(GetDevice(), FileSystem(), Renderer()), "the icon atlas could not be built");
+
+	constexpr float GlyphSize = 32.0F;
+	ImGui::NewFrame();
+	ImGui::SetNextWindowPos(ImVec2(0.0F, 0.0F));
+	// A window big enough to hold the glyph: a window is as large as its items, and a
+	// glyph drawn straight into the draw list is not an item, so without a size the clip
+	// rect would be nothing and the glyph would be clipped away.
+	ImGui::SetNextWindowSize(ImVec2(200.0F, 200.0F));
+	ImGui::Begin("Glyph", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
+	// A Close glyph is an X: its four corners are empty and its middle is not. Those two
+	// facts are the whole test -- a glyph whose UVs collapsed to one texel draws a solid
+	// square, and a glyph whose cell was computed in the wrong unit draws nothing.
+	icons.DrawAt(ImVec2(64.0F, 64.0F), UiIcon::Close, GlyphSize, ImVec4(1.0F, 1.0F, 1.0F, 1.0F));
+	ImGui::End();
+	ImGui::Render();
+
+	const Image image = RenderOneImGuiFrame();
+	// The red channel of every pixel: the frame is cleared to opaque black, so only the
+	// glyph can be bright.
+	size_t lit = 0;
+	for (uint32_t y = 0; y < image.Height; ++y)
+	{
+		for (uint32_t x = 0; x < image.Width; ++x)
+		{
+			if (PixelAt(image, x, y) > 128) ++lit;
+		}
+	}
+
+	CHECK_MESSAGE(lit > 0, "the glyph drew nothing at all");
+	// The X covers well under half of its cell; a block covers all of it.
+	CHECK_MESSAGE(lit < static_cast<size_t>(GlyphSize) * GlyphSize / 2, "the glyph drew a solid block of " << lit << " pixels");
+
+	icons.Shutdown();
 }
