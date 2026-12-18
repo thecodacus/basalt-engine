@@ -3,6 +3,7 @@
 
 #include "Basalt/Serialization/JsonUtils.h"
 #include "Common/TestEnvironment.h"
+#include "Common/TestUtils.h"
 #include "Editor/Commands/CommandUtils.h"
 #include "Editor/Commands/ProjectCommands.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
@@ -13,8 +14,6 @@
 #include <doctest.h>
 
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <string>
 
 using Basalt::Editor::ApplySettingsChanges;
@@ -31,14 +30,10 @@ using Basalt::Editor::WithJsonPath;
 namespace Json = Basalt::Json;
 using Basalt::Result;
 using Basalt::Testing::HeadlessEditorFixture;
+using Basalt::Testing::TestUtils::ReadTextFile;
 
 namespace
 {
-	std::string ReadText(const std::filesystem::path& path)
-	{
-		std::ifstream file(path);
-		return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-	}
 
 	Json::Document ParseProject(const std::string& text)
 	{
@@ -92,7 +87,7 @@ TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: project settings are written, 
 		const std::string failureMessage = executed.IsOk() ? std::string() : executed.GetError().Message;
 		REQUIRE_MESSAGE(executed.IsOk(), failureMessage.c_str());
 
-		CHECK_MESSAGE(ParseProject(ReadText(projectPath))["Settings"]["Physics"]["Gravity"] == -19.6, "the file carries the new value");
+		CHECK_MESSAGE(ParseProject(ReadTextFile(projectPath))["Settings"]["Physics"]["Gravity"] == -19.6, "the file carries the new value");
 		CHECK_MESSAGE(FileOf(*context.GetActiveProject()).Company == "Pi Games", "and so does the open project");
 		CHECK_MESSAGE(description.find("Company") != std::string::npos, "the description names the field that changed");
 		CHECK_MESSAGE(description.find("Physics") != std::string::npos, "and the section");
@@ -100,7 +95,7 @@ TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: project settings are written, 
 		const Result<uint64_t> undone = context.GetUndoStack().Undo(context);
 		const std::string undoFailure = undone.IsOk() ? std::string() : undone.GetError().Message;
 		REQUIRE_MESSAGE(undone.IsOk(), undoFailure.c_str());
-		CHECK_MESSAGE(ReadText(projectPath).find("Pi Games") == std::string::npos, "undo rewrites the file");
+		CHECK_MESSAGE(ReadTextFile(projectPath).find("Pi Games") == std::string::npos, "undo rewrites the file");
 		CHECK_MESSAGE(FileOf(*context.GetActiveProject()).Company == companyAtStart, "and the project in memory");
 
 		const Result<uint64_t> redone = context.GetUndoStack().Redo(context);
@@ -131,7 +126,7 @@ TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: project settings are written, 
 
 	SUBCASE("a document the project file would reject never reaches the disk")
 	{
-		const std::string writtenBefore = ReadText(projectPath);
+		const std::string writtenBefore = ReadTextFile(projectPath);
 
 		Json::Document changes = MakeSettingsDocument(FileOf(*context.GetActiveProject()));
 		changes["BuildScenes"] = "not a list";
@@ -139,7 +134,7 @@ TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: project settings are written, 
 		auto command = std::make_unique<SetProjectSettingsCommand>(MakeSettingsDocument(FileOf(*context.GetActiveProject())), changes);
 		const Result<uint64_t> executed = PushCommand(context, std::move(command), CommandSource::UI);
 		CHECK_MESSAGE(!executed.IsOk(), "a malformed BuildScenes is refused");
-		CHECK_MESSAGE(ReadText(projectPath) == writtenBefore, "the file is untouched");
+		CHECK_MESSAGE(ReadTextFile(projectPath) == writtenBefore, "the file is untouched");
 		CHECK_MESSAGE(FileOf(*context.GetActiveProject()).Company == companyAtStart, "nor is the project in memory");
 	}
 }

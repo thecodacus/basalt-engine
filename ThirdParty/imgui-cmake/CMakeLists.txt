@@ -11,7 +11,7 @@ add_library(imgui STATIC
 	${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp
 	${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp)
 
-target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR})
+target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR})
 target_compile_definitions(imgui PUBLIC
 	IMGUI_DISABLE_OBSOLETE_FUNCTIONS
 	IMGUI_DEFINE_MATH_OPERATORS)

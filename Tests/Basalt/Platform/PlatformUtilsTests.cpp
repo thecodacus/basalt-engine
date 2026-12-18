@@ -11,27 +11,22 @@
 
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Common/TestEnvironment.h"
+#include "Common/TestUtils.h"
 
 #include <doctest.h>
 
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <string>
 
 using Basalt::FileSystem;
 using Basalt::PlatformUtils;
 using Basalt::Result;
+using Basalt::Testing::TestUtils::ReadTextFile;
 
 namespace
 {
-	std::string ReadFile(const std::filesystem::path& path)
-	{
-		std::ifstream file(path, std::ios::binary);
-		return std::string{ std::istreambuf_iterator<char>{ file }, std::istreambuf_iterator<char>{} };
-	}
-
 	// Points $XDG_CONFIG_HOME at a directory for the duration of a test case, the
 	// same way as the data home below.
 	class ScopedConfigHome
@@ -120,11 +115,11 @@ TEST_CASE("Platform: move to trash moves the file and writes a trash info")
 
 	const std::filesystem::path trashed = trash / "files" / "Rock with spaces.fbx";
 	REQUIRE_MESSAGE(std::filesystem::exists(trashed), "the file did not arrive in the trash");
-	CHECK(ReadFile(trashed) == "mesh data");
+	CHECK(ReadTextFile(trashed) == "mesh data");
 
 	// The .trashinfo names the original location, percent-encoded, with an ISO 8601
 	// deletion date.
-	const std::string info = ReadFile(trash / "info" / "Rock with spaces.fbx.trashinfo");
+	const std::string info = ReadTextFile(trash / "info" / "Rock with spaces.fbx.trashinfo");
 	CHECK_MESSAGE(info.starts_with("[Trash Info]\nPath="), "the trash info has no header: " << info);
 	// The original path is percent-encoded with the separators left literal, so the
 	// spaces become %20.
@@ -150,7 +145,7 @@ TEST_CASE("Platform: move to trash moves the file and writes a trash info")
 	}
 	CHECK(PlatformUtils::MoveToTrash(victim).IsOk());
 	CHECK(std::filesystem::exists(trash / "files" / "Rock with spaces (2).fbx"));
-	CHECK(ReadFile(trash / "files" / "Rock with spaces.fbx") == "mesh data");
+	CHECK(ReadTextFile(trash / "files" / "Rock with spaces.fbx") == "mesh data");
 
 	// A directory moves as a whole.
 	REQUIRE(FileSystem::CreateDirectories(source / "Sub" / "Inner").IsOk());

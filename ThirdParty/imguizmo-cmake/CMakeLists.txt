@@ -5,5 +5,5 @@
 add_library(imguizmo STATIC
 	${imguizmo_SOURCE_DIR}/src/ImGuizmo.cpp)
 
-target_include_directories(imguizmo PUBLIC ${imguizmo_SOURCE_DIR}/src)
+target_include_directories(imguizmo SYSTEM PUBLIC ${imguizmo_SOURCE_DIR}/src)
 target_link_libraries(imguizmo PUBLIC imgui)

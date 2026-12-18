@@ -61,11 +61,16 @@ namespace Basalt::Editor
 			return projects;
 		}
 
+		// Read as the native unsigned integer type rather than a narrower one:
+		// nlohmann routes a narrowing get through a conversion path that GCC's
+		// -Wnull-dereference rejects at -O2 inside the header (is_number_unsigned
+		// above already guarantees the value fits).
 		const auto version = root.find("Version");
-		if (version != root.end() && version->is_number_unsigned() && version->get<uint32_t>() > RecentProjectsFileFormatVersion)
+		const uint64_t fileVersion = version != root.end() && version->is_number_unsigned() ? version->get<uint64_t>() : 0U;
+		if (fileVersion > static_cast<uint64_t>(RecentProjectsFileFormatVersion))
 		{
-			BS_CORE_WARN_TAG("Editor", "RecentProjects.json is version {}, this build writes {}", version->get<uint32_t>(),
-				RecentProjectsFileFormatVersion);
+			BS_CORE_WARN_TAG(
+				"Editor", "RecentProjects.json is version {}, this build writes {}", fileVersion, RecentProjectsFileFormatVersion);
 			return projects;
 		}
 

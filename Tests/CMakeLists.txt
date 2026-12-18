@@ -146,6 +146,7 @@ add_executable(BasaltEditorTests
 	Editor/ImGui/ImGuiThemeTests.cpp
 	Common/EngineTestArgs.cpp
 	Common/GpuListing.cpp
+	Common/TestUtils.cpp
 	Common/GpuTestContext.cpp
 	Common/ImageCompare.cpp
 	Editor/Commands/CompositeCommandTests.cpp

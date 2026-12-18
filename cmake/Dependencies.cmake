@@ -378,7 +378,7 @@ endif()
 # compiled inside miniaudio's implementation TU, section 2.3.3).
 add_library(stb STATIC
 	ThirdParty/stb/stb_impl.c)
-target_include_directories(stb PUBLIC ThirdParty/stb)
+target_include_directories(stb SYSTEM PUBLIC ThirdParty/stb)
 target_compile_definitions(stb PUBLIC
 	STBI_NO_GIF
 	STBI_NO_PIC
@@ -389,7 +389,7 @@ target_compile_options(stb PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w> $<$<CXX_
 # miniaudio, with Ogg Vorbis through stb_vorbis (section 2.3.3).
 add_library(miniaudio STATIC
 	ThirdParty/miniaudio/miniaudio_impl.c)
-target_include_directories(miniaudio PUBLIC ThirdParty/miniaudio)
+target_include_directories(miniaudio SYSTEM PUBLIC ThirdParty/miniaudio)
 target_compile_definitions(miniaudio PUBLIC
 	MA_NO_ENCODING
 	MA_NO_GENERATION)
@@ -406,19 +406,19 @@ endif()
 # cgltf (editor only: glTF import; primitive meshes are generated in code).
 add_library(cgltf_impl STATIC
 	ThirdParty/cgltf/cgltf_impl.c)
-target_include_directories(cgltf_impl PUBLIC ThirdParty/cgltf)
+target_include_directories(cgltf_impl SYSTEM PUBLIC ThirdParty/cgltf)
 target_compile_options(cgltf_impl PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w> $<$<CXX_COMPILER_ID:MSVC>:/w>)
 
 # MikkTSpace (editor only: tangent generation at import).
 add_library(mikktspace STATIC
 	ThirdParty/mikktspace/mikktspace.c)
-target_include_directories(mikktspace PUBLIC ThirdParty/mikktspace)
+target_include_directories(mikktspace SYSTEM PUBLIC ThirdParty/mikktspace)
 target_compile_options(mikktspace PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w> $<$<CXX_COMPILER_ID:MSVC>:/w>)
 
 # tinyexr (editor only: EXR loading; uses stb's zlib instead of miniz).
 add_library(tinyexr_impl STATIC
 	ThirdParty/tinyexr/tinyexr_impl.cpp)
-target_include_directories(tinyexr_impl PUBLIC ThirdParty/tinyexr)
+target_include_directories(tinyexr_impl SYSTEM PUBLIC ThirdParty/tinyexr)
 target_link_libraries(tinyexr_impl PRIVATE stb)
 target_compile_options(tinyexr_impl PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w> $<$<CXX_COMPILER_ID:MSVC>:/w>)
 
@@ -434,7 +434,7 @@ target_compile_definitions(xxhash INTERFACE XXH_INLINE_ALL)
 # doctest: header-only. One test TU per test executable defines
 # DOCTEST_CONFIG_IMPLEMENT and supplies main() (section 2.3.2).
 add_library(doctest INTERFACE)
-target_include_directories(doctest INTERFACE ThirdParty/doctest)
+target_include_directories(doctest SYSTEM INTERFACE ThirdParty/doctest)
 # doctest stringifies a failed assertion through operator<<, and unless this
 # is defined it only *forward-declares* std::ostream (it does so itself on
 # libc++, which is why only MSVC noticed). A type whose operator<< is defined
