@@ -1245,6 +1245,11 @@ Location: `<Project>/.basalt/EditorSettings.json` ([§3.11](03-CoreSystems.md) f
 | `Gizmo` | `GizmoState` | as §10.3.1 | ranges as §10.3.1 |
 | `Camera` | subset of `EditorCameraSettings` | as §10.3.13 | ranges as §10.3.13 |
 
+**Implementation notes (M9.8):**
+- `EditorSettings.h` holds the struct, `GizmoState` and `GizmoMode` (which §10.1.2 puts in the context, so §10.7.1 can persist them and the View menu can reach them), `LoadEditorSettings` and `SaveEditorSettings`. `EditorContext::GetSettings()` is the copy the panels read, and `EditorLayer::OpenProject` fills it from the project and `CloseProject` writes it back.
+- The read is field by field: a key the file does not hold keeps its default, so a file an older editor wrote opens, and `Clamp` puts a value outside a range back inside it rather than refusing to start. A file whose `Format` is not `EditorSettings`, or that cannot be parsed, is moved to `EditorSettings.json.bad`, logged as `Warn`, and answered with the defaults.
+- `ShowGrid` and `ShowIcons` are applied by `ViewportPanel` to the grid and icon passes every frame, which is also where `G` toggles the grid (§10.3.12). `ShowColliders` is stored and drawn by the View menu and nothing reads it yet: §6.12.4's collider draw needs the debug renderer of §6.6.8.
+
 An invalid file is renamed to `EditorSettings.json.bad` and defaults are used, with `Warn` "EditorSettings.json was invalid and has been reset (<reason>)". With no project open, defaults are used and nothing is written.
 
 ### 10.7.2 `.basalt/EditorState.json` (per project, per machine)

@@ -15,6 +15,7 @@
 #include "Basalt/Core/Layer.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Core/Time.h"
+#include "EditorSettings.h"
 #include "PlaySession.h"
 #include "SceneTemplate.h"
 
@@ -163,6 +164,10 @@ namespace Basalt::Editor
 		// OpenProject's step: the project's `StartupScene` becomes the edit scene, or
 		// the empty scene OpenProject made stays.
 		void OpenStartupScene();
+
+		// Section 10.7.1: the project's `.basalt/EditorSettings.json`, or the defaults,
+		// with the camera subset applied to the context's camera.
+		[[nodiscard]] EditorSettings LoadEditorSettingsOrDefaults(const std::filesystem::path& projectDirectory) const;
 
 		// NewScene's and SaveScene's checks on an assets-relative path: it names a
 		// `.scene` file inside `Assets/`, and `path` is the reason a failure gives.

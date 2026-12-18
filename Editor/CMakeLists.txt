@@ -41,7 +41,8 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/ImGui/ImGuiLayer.cpp
 	Source/Editor/ImGui/ImGuiRendererNvrhi.cpp
 	Source/Editor/Project/Project.cpp
-	Source/Editor/SceneTemplate.cpp)
+	Source/Editor/SceneTemplate.cpp
+	Source/Editor/EditorSettings.cpp)
 
 bs_set_compiler_options(BasaltEditorLib)
 

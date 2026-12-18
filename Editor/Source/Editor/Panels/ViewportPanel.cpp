@@ -169,7 +169,8 @@ namespace Basalt::Editor
 		// the user sees. Section 6.6.1 names the three editor hooks at this point in
 		// this order -- grid, icons, outline -- and hooks at one point run in insertion
 		// order, so the grid is registered before the outline.
-		static_cast<void>(m_Renderer->AddPassHook(Basalt::PassHookPoint::AfterTonemap, std::make_unique<ViewportGridPass>()));
+		m_Grid = static_cast<ViewportGridPass*>(
+			m_Renderer->AddPassHook(Basalt::PassHookPoint::AfterTonemap, std::make_unique<ViewportGridPass>()));
 		if (fileSystem != nullptr)
 		{
 			m_IconsVisible = static_cast<IconPass*>(m_Renderer->AddPassHook(
@@ -231,6 +232,12 @@ namespace Basalt::Editor
 		}
 		renderScene.DebugView = m_DebugView;
 		renderScene.Camera.AspectRatio = height == 0 ? 1.0f : static_cast<float>(width) / static_cast<float>(height);
+
+		// Section 10.3's View menu and section 10.7.1's toggles: the passes are the
+		// renderer's, so the panel is what applies the setting every frame.
+		if (m_Grid != nullptr) m_Grid->SetVisible(context.GetSettings().ShowGrid);
+		if (m_IconsId != nullptr) m_IconsId->SetVisible(context.GetSettings().ShowIcons);
+		if (m_IconsVisible != nullptr) m_IconsVisible->SetVisible(context.GetSettings().ShowIcons);
 
 		// Section 6.12.4: the icons are collected before the frame that draws them, both
 		// because their size follows the camera just set above and because the pick ids
@@ -314,7 +321,7 @@ namespace Basalt::Editor
 	{
 		DrawPlayControls(context);
 
-		if (ImGui::RadioButton("None", m_Gizmo.Mode == GizmoMode::None)) m_Gizmo.Mode = GizmoMode::None;
+		if (ImGui::RadioButton("None", context.GetGizmo().Mode == GizmoMode::None)) context.GetGizmo().Mode = GizmoMode::None;
 		if (ImGui::IsItemHovered())
 		{
 			if (ImGui::BeginTooltip())
@@ -324,33 +331,34 @@ namespace Basalt::Editor
 			}
 		}
 		ImGui::SameLine();
-		if (ImGui::RadioButton("Translate", m_Gizmo.Mode == GizmoMode::Translate)) m_Gizmo.Mode = GizmoMode::Translate;
+		if (ImGui::RadioButton("Translate", context.GetGizmo().Mode == GizmoMode::Translate))
+			context.GetGizmo().Mode = GizmoMode::Translate;
 		ImGui::SameLine();
-		if (ImGui::RadioButton("Rotate", m_Gizmo.Mode == GizmoMode::Rotate)) m_Gizmo.Mode = GizmoMode::Rotate;
+		if (ImGui::RadioButton("Rotate", context.GetGizmo().Mode == GizmoMode::Rotate)) context.GetGizmo().Mode = GizmoMode::Rotate;
 		ImGui::SameLine();
-		if (ImGui::RadioButton("Scale", m_Gizmo.Mode == GizmoMode::Scale)) m_Gizmo.Mode = GizmoMode::Scale;
-		ImGui::SameLine();
-
-		if (ImGui::RadioButton("Local", m_Gizmo.LocalSpace)) m_Gizmo.LocalSpace = true;
-		ImGui::SameLine();
-		if (ImGui::RadioButton("World", !m_Gizmo.LocalSpace)) m_Gizmo.LocalSpace = false;
+		if (ImGui::RadioButton("Scale", context.GetGizmo().Mode == GizmoMode::Scale)) context.GetGizmo().Mode = GizmoMode::Scale;
 		ImGui::SameLine();
 
-		ImGui::Checkbox("Snap", &m_Gizmo.SnapEnabled);
-		if (m_Gizmo.SnapEnabled)
+		if (ImGui::RadioButton("Local", context.GetGizmo().LocalSpace)) context.GetGizmo().LocalSpace = true;
+		ImGui::SameLine();
+		if (ImGui::RadioButton("World", !context.GetGizmo().LocalSpace)) context.GetGizmo().LocalSpace = false;
+		ImGui::SameLine();
+
+		ImGui::Checkbox("Snap", &context.GetGizmo().SnapEnabled);
+		if (context.GetGizmo().SnapEnabled)
 		{
 			// Section 10.3.1's three fields, with the table's ranges. They take a line of
 			// their own rather than crowding the row: a narrow panel would push the rest
 			// out of sight. Holding Ctrl inverts the toggle while dragging (section
 			// 10.3.12), which the gizmo applies when it arrives.
 			ImGui::SetNextItemWidth(90.0f);
-			ImGui::DragFloat("Translate##snap", &m_Gizmo.TranslateSnap, 0.01f, 0.001f, 100.0f, "%.3f m");
+			ImGui::DragFloat("Translate##snap", &context.GetGizmo().TranslateSnap, 0.01f, 0.001f, 100.0f, "%.3f m");
 			ImGui::SameLine();
 			ImGui::SetNextItemWidth(90.0f);
-			ImGui::DragFloat("Rotate##snap", &m_Gizmo.RotateSnap, 0.1f, 0.1f, 180.0f, "%.1f deg");
+			ImGui::DragFloat("Rotate##snap", &context.GetGizmo().RotateSnap, 0.1f, 0.1f, 180.0f, "%.1f deg");
 			ImGui::SameLine();
 			ImGui::SetNextItemWidth(90.0f);
-			ImGui::DragFloat("Scale##snap", &m_Gizmo.ScaleSnap, 0.001f, 0.001f, 10.0f, "%.3f");
+			ImGui::DragFloat("Scale##snap", &context.GetGizmo().ScaleSnap, 0.001f, 0.001f, 10.0f, "%.3f");
 		}
 
 		// Section 10.3.1's camera speed slider: logarithmic over 0.1-200 m/s, which is
@@ -432,11 +440,18 @@ namespace Basalt::Editor
 			// none of them applies while flying.
 			if (!input.RightMouse)
 			{
-				if (ImGui::IsKeyPressed(ToImGuiKey(KeyCode::Q))) m_Gizmo.Mode = GizmoMode::None;
-				if (ImGui::IsKeyPressed(ToImGuiKey(KeyCode::W))) m_Gizmo.Mode = GizmoMode::Translate;
-				if (ImGui::IsKeyPressed(ToImGuiKey(KeyCode::E))) m_Gizmo.Mode = GizmoMode::Rotate;
-				if (ImGui::IsKeyPressed(ToImGuiKey(KeyCode::R))) m_Gizmo.Mode = GizmoMode::Scale;
-				if (ImGui::IsKeyPressed(ToImGuiKey(KeyCode::T))) m_Gizmo.LocalSpace = !m_Gizmo.LocalSpace;
+				if (ImGui::IsKeyPressed(ToImGuiKey(KeyCode::Q))) context.GetGizmo().Mode = GizmoMode::None;
+				if (ImGui::IsKeyPressed(ToImGuiKey(KeyCode::W))) context.GetGizmo().Mode = GizmoMode::Translate;
+				if (ImGui::IsKeyPressed(ToImGuiKey(KeyCode::E))) context.GetGizmo().Mode = GizmoMode::Rotate;
+				if (ImGui::IsKeyPressed(ToImGuiKey(KeyCode::R))) context.GetGizmo().Mode = GizmoMode::Scale;
+				if (ImGui::IsKeyPressed(ToImGuiKey(KeyCode::T))) context.GetGizmo().LocalSpace = !context.GetGizmo().LocalSpace;
+			}
+
+			// Section 10.3.12: G toggles the grid, and it works whether or not the camera
+			// is flying. Nothing applies while a text field is taking the keys.
+			if (!ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ToImGuiKey(KeyCode::G)))
+			{
+				context.GetSettings().ShowGrid = !context.GetSettings().ShowGrid;
 			}
 		}
 
@@ -554,7 +569,7 @@ namespace Basalt::Editor
 	{
 		Basalt::Scene* scene = context.GetEditScene();
 		const std::vector<UUID>& selection = context.GetSelection().GetAll();
-		if (scene == nullptr || selection.empty() || m_Gizmo.Mode == GizmoMode::None)
+		if (scene == nullptr || selection.empty() || context.GetGizmo().Mode == GizmoMode::None)
 		{
 			return;
 		}
@@ -583,21 +598,21 @@ namespace Basalt::Editor
 		float snap[3] = { 0.0f, 0.0f, 0.0f };
 		const float* snapValues = nullptr;
 		// Section 10.3.1: holding Ctrl inverts the Snap toggle while dragging.
-		const bool snapping = m_Gizmo.SnapEnabled != IsCtrlDown();
+		const bool snapping = context.GetGizmo().SnapEnabled != IsCtrlDown();
 		if (snapping)
 		{
-			switch (m_Gizmo.Mode)
+			switch (context.GetGizmo().Mode)
 			{
 				case GizmoMode::Translate:
-					snap[0] = m_Gizmo.TranslateSnap;
-					snap[1] = m_Gizmo.TranslateSnap;
-					snap[2] = m_Gizmo.TranslateSnap;
+					snap[0] = context.GetGizmo().TranslateSnap;
+					snap[1] = context.GetGizmo().TranslateSnap;
+					snap[2] = context.GetGizmo().TranslateSnap;
 					break;
 				case GizmoMode::Rotate:
-					snap[0] = m_Gizmo.RotateSnap;
+					snap[0] = context.GetGizmo().RotateSnap;
 					break;
 				case GizmoMode::Scale:
-					snap[0] = m_Gizmo.ScaleSnap;
+					snap[0] = context.GetGizmo().ScaleSnap;
 					break;
 				case GizmoMode::None:
 					break;
@@ -609,7 +624,7 @@ namespace Basalt::Editor
 		ImGuizmo::SetRect(m_ImageX, m_ImageY, m_ImageWidth, m_ImageHeight);
 
 		ImGuizmo::OPERATION operation = ImGuizmo::OPERATION::TRANSLATE;
-		switch (m_Gizmo.Mode)
+		switch (context.GetGizmo().Mode)
 		{
 			case GizmoMode::Translate:
 				operation = ImGuizmo::OPERATION::TRANSLATE;
@@ -636,7 +651,7 @@ namespace Basalt::Editor
 		}
 
 		ImGuizmo::Manipulate(glm::value_ptr(view), glm::value_ptr(projection), operation,
-			m_Gizmo.LocalSpace ? ImGuizmo::MODE::LOCAL : ImGuizmo::MODE::WORLD, matrix, nullptr, snapValues);
+			context.GetGizmo().LocalSpace ? ImGuizmo::MODE::LOCAL : ImGuizmo::MODE::WORLD, matrix, nullptr, snapValues);
 
 		if (!ImGuizmo::IsUsing())
 		{

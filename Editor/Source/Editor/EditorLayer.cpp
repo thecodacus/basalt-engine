@@ -56,6 +56,11 @@ namespace Basalt::Editor
 
 		Scope<EditorAssetManager> assets = CreateScope<EditorAssetManager>();
 		BS_RETURN_IF_ERROR(assets->Initialize(*opened.GetValue(), m_Pool, m_Device));
+
+		// Taken before the move: a moved-from Result holds nothing, and the settings
+		// of section 10.7.1 are read from the project's directory below.
+		const std::filesystem::path projectDirectory = opened.GetValue()->GetDirectory();
+
 		m_Context->SetActiveProject(std::move(opened).GetValue(), std::move(assets));
 
 		// Section 10.1.2: `EditScene` is non-null whenever a project is open. It starts
@@ -64,6 +69,10 @@ namespace Basalt::Editor
 		// play session something to copy.
 		m_Context->SetEditScene(CreateRef<Scene>("Untitled"));
 		OpenStartupScene();
+
+		// Section 10.7.1: the editor's own preferences live in the project, so they
+		// are read when it opens and written when it closes.
+		m_Context->GetSettings() = LoadEditorSettingsOrDefaults(projectDirectory);
 
 		// A first scan imports whatever is already on disk.
 		m_Context->GetAssetManager()->Refresh();
@@ -97,9 +106,40 @@ namespace Basalt::Editor
 		{
 			return MakeError(ErrorCode::InvalidState, "stop play mode first");
 		}
-		// NOTE (M9.8): asks about unsaved scenes when `force` is not set.
-		if (m_Context != nullptr) m_Context->ClearActiveProject();
+		// Section 10.7.1: the preferences the session changed are written before the
+		// project goes away, so the next open of it starts from what the user chose.
+		if (m_Context != nullptr)
+		{
+			if (const Project* project = m_Context->GetActiveProject(); project != nullptr)
+			{
+				const Result<void> saved = SaveEditorSettings(project->GetDirectory(), m_Context->GetSettings());
+				if (saved.IsError())
+				{
+					BS_CORE_WARN_TAG("Editor", "EditorSettings.json could not be written: {}", saved.GetError().Message);
+				}
+			}
+			m_Context->ClearActiveProject();
+		}
 		return {};
+	}
+
+	EditorSettings EditorLayer::LoadEditorSettingsOrDefaults(const std::filesystem::path& projectDirectory) const
+	{
+		// Section 10.7.1: LoadEditorSettings already answers with the defaults for a
+		// project that has no file and for one whose file is invalid, and the camera
+		// subset it read is applied here because the camera lives in the context.
+		const Result<EditorSettings> settings = LoadEditorSettings(projectDirectory);
+		if (settings.IsError()) return EditorSettings{};
+
+		EditorCameraSettings camera = m_Context != nullptr ? m_Context->GetCamera().GetSettings() : EditorCameraSettings{};
+		camera.FlySpeed = settings.GetValue().Camera.FlySpeed;
+		camera.BoostMultiplier = settings.GetValue().Camera.BoostMultiplier;
+		camera.LookSensitivity = settings.GetValue().Camera.LookSensitivity;
+		camera.OrbitSensitivity = settings.GetValue().Camera.OrbitSensitivity;
+		camera.FieldOfView = settings.GetValue().Camera.FieldOfView;
+		camera.Clamp();
+		if (m_Context != nullptr) m_Context->GetCamera().SetSettings(camera);
+		return settings.GetValue();
 	}
 
 	void EditorLayer::OpenStartupScene()

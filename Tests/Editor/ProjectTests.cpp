@@ -17,6 +17,7 @@
 #include "Basalt/Core/Result.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Scene/Scene.h"
+#include "Common/TestEnvironment.h"
 #include "Editor/AssetPipeline/AssetMetaFile.h"
 #include "Editor/AssetPipeline/EditorAssetManager.h"
 #include "Editor/Commands/EditorCommand.h"
@@ -24,6 +25,7 @@
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
+#include "Editor/EditorSettings.h"
 #include "Editor/SceneTemplate.h"
 
 #include <doctest.h>
@@ -35,11 +37,15 @@
 using Basalt::AssetHandle;
 using Basalt::AssetMetadata;
 using Basalt::AssetType;
+using Basalt::EditorSettings;
 using Basalt::Entity;
 using Basalt::ErrorCode;
 using Basalt::FileSystem;
+using Basalt::GizmoMode;
+using Basalt::LoadEditorSettings;
 using Basalt::Ref;
 using Basalt::Result;
+using Basalt::SaveEditorSettings;
 using Basalt::Scene;
 using Basalt::SceneTemplate;
 using Basalt::Scope;
@@ -240,6 +246,90 @@ TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: a new scene is created, saved 
 	}
 }
 
+TEST_CASE("Editor: editor settings load, clamp and reset")
+{
+	// A TestEnvironment owns a private temp directory and removes it on destruction,
+	// which is where the settings files of this test are written.
+	Basalt::Testing::TestEnvironment environment;
+	const std::filesystem::path directory = environment.GetTempDirectory();
+	const std::filesystem::path settingsFile = directory / ".basalt" / "EditorSettings.json";
+
+	// Section 10.7.1's table is the default of every field.
+	{
+		const EditorSettings defaults;
+		CHECK_MESSAGE(defaults.FontSize == 15, "the font size defaults to 15");
+		CHECK_MESSAGE(defaults.AutosaveIntervalSeconds == 120, "autosave defaults to 120 s");
+		CHECK_MESSAGE(defaults.ClearConsoleOnPlay, "the console clears on play");
+		CHECK_MESSAGE(defaults.ExternalScriptEditor.empty(), "no external editor is assumed");
+		CHECK_MESSAGE(defaults.ShowGrid, "the grid is shown");
+		CHECK_MESSAGE(defaults.ShowIcons, "and so are the icons");
+		CHECK_FALSE_MESSAGE(defaults.ShowColliders, "colliders are not drawn until the debug renderer exists");
+		CHECK(defaults.Gizmo.Mode == GizmoMode::Translate);
+		CHECK_MESSAGE(defaults.Gizmo.TranslateSnap == 0.5f, "the translate snap defaults to half a metre");
+
+		// A project with no file uses the defaults, and writing nothing is not an error.
+		const Result<EditorSettings> loaded = LoadEditorSettings(directory);
+		CHECK_MESSAGE(loaded.IsOk(), "a project with no settings file opens with the defaults");
+		CHECK_FALSE(FileSystem::Exists(settingsFile));
+	}
+
+	// A written file reads back, and a value outside a range is clamped rather than
+	// rejected: an editor that will not start over a typo is worse than one that does.
+	{
+		EditorSettings written;
+		written.FontSize = 99;
+		written.AutosaveIntervalSeconds = 5;
+		written.ShowGrid = false;
+		written.ExternalScriptEditor = "code -g {file}:{line}";
+		written.Gizmo.Mode = GizmoMode::Rotate;
+		written.Gizmo.TranslateSnap = 2.0f;
+		written.Camera.FieldOfView = 75.0f;
+
+		CHECK_MESSAGE(SaveEditorSettings(directory, written).IsOk(), "the file is written");
+		CHECK_MESSAGE(FileSystem::Exists(settingsFile), "and it is where section 10.7.1 says");
+
+		const Result<EditorSettings> read = LoadEditorSettings(directory);
+		CHECK_MESSAGE(read.IsOk(), "the file reads back");
+		if (read.IsOk())
+		{
+			CHECK_MESSAGE(read.GetValue().FontSize == 24, "a font size over the range is clamped to it");
+			CHECK_MESSAGE(read.GetValue().AutosaveIntervalSeconds == 30, "an autosave under the range is clamped to it");
+			CHECK_FALSE(read.GetValue().ShowGrid);
+			CHECK(read.GetValue().Gizmo.Mode == GizmoMode::Rotate);
+			CHECK_MESSAGE(read.GetValue().Gizmo.TranslateSnap == 2.0f, "a value inside its range is kept");
+			CHECK_MESSAGE(read.GetValue().Camera.FieldOfView == 75.0f, "the camera subset comes back");
+			CHECK_MESSAGE(read.GetValue().ExternalScriptEditor == "code -g {file}:{line}", "the command line comes back");
+		}
+
+		// 0 disables the autosave rather than being clamped up to the minimum.
+		EditorSettings disabled;
+		disabled.AutosaveIntervalSeconds = 0;
+		CHECK_MESSAGE(SaveEditorSettings(directory, disabled).IsOk(), "the disabled setting is written");
+		const Result<EditorSettings> disabledRead = LoadEditorSettings(directory);
+		const int disabledInterval = disabledRead.IsOk() ? disabledRead.GetValue().AutosaveIntervalSeconds : -1;
+		CHECK_MESSAGE(disabledInterval == 0, "0 keeps meaning disabled");
+	}
+
+	// Section 10.7.1: a file that is not editor settings is set aside and the defaults
+	// are used. A file this machine cannot parse is the same story.
+	{
+		const std::string foreignDocument = "{ \"Format\": \"Project\", \"Name\": \"Tetris\" }";
+		CHECK_MESSAGE(FileSystem::WriteText(settingsFile, foreignDocument).IsOk(), "a foreign document is written over the settings");
+		const Result<EditorSettings> foreign = LoadEditorSettings(directory);
+		CHECK_MESSAGE(foreign.IsOk(), "the editor still starts");
+		const int foreignFontSize = foreign.IsOk() ? foreign.GetValue().FontSize : 0;
+		CHECK_MESSAGE(foreignFontSize == 15, "and it starts with the defaults");
+		CHECK_MESSAGE(FileSystem::Exists(directory / ".basalt" / "EditorSettings.json.bad"),
+			"the file is kept as EditorSettings.json.bad rather than deleted");
+
+		CHECK_MESSAGE(FileSystem::WriteText(settingsFile, "{ not json").IsOk(), "an unparseable file is written");
+		const Result<EditorSettings> broken = LoadEditorSettings(directory);
+		CHECK_MESSAGE(broken.IsOk(), "an unparseable file does not stop the editor either");
+		const bool brokenShowsIcons = broken.IsOk() ? broken.GetValue().ShowIcons : false;
+		CHECK_MESSAGE(brokenShowsIcons, "and the defaults are used");
+	}
+}
+
 TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: opening a project opens its startup scene")
 {
 	Start({});
@@ -259,6 +349,11 @@ TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: opening a project opens its st
 	// metadata holds (04-AssetSystem.md section 4.2).
 	CHECK_MESSAGE(context.GetEditScenePath() == std::filesystem::path("Scenes/Main.scene"),
 		("the edit scene's path is the scene file's, got '" + Basalt::FileSystem::ToUtf8(context.GetEditScenePath()) + "'"));
+
+	// Section 10.7.1: a project that has no settings file of its own opens with the
+	// defaults, which is also what the View menu and the gizmo toolbar start from.
+	CHECK_MESSAGE(context.GetSettings().ShowGrid, "the grid starts on");
+	CHECK_MESSAGE(context.GetGizmo().Mode == GizmoMode::Translate, "the gizmo starts on Translate");
 
 	Scene& scene = *context.GetEditScene();
 	CHECK_MESSAGE(scene.GetEntityCount() >= 3, "the startup scene holds the starter entities");

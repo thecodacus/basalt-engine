@@ -46,6 +46,7 @@ namespace Basalt::Editor
 {
 	class IconPass;
 	class SelectionOutlinePass;
+	class ViewportGridPass;
 } // namespace Basalt::Editor
 
 namespace Basalt::Editor
@@ -77,26 +78,9 @@ namespace Basalt::Editor
 
 		// The gizmo mode of section 10.3.1's toolbar. Public because the ImGuizmo call
 		// and the keyboard shortcuts of section 10.3.12 read it.
-		enum class GizmoMode : uint8_t
-		{
-			None = 0,
-			Translate,
-			Rotate,
-			Scale,
-		};
-
-		struct GizmoState
-		{
-			GizmoMode Mode = GizmoMode::Translate;
-			bool LocalSpace = false;
-			bool SnapEnabled = false;
-			// Metres, degrees, and a factor.
-			float TranslateSnap = 0.5f;
-			float RotateSnap = 15.0f;
-			float ScaleSnap = 0.1f;
-		};
-
-		[[nodiscard]] const GizmoState& GetGizmoState() const { return m_Gizmo; }
+		// Section 10.1.2 keeps the gizmo state in the context, where the settings file
+		// of section 10.7.1 can persist it and the View menu can reach it; the toolbar
+		// and the shortcuts here are its two writers.
 
 	private:
 		void DrawToolbar(EditorContext& context);
@@ -143,6 +127,9 @@ namespace Basalt::Editor
 		// what makes a light pickable, and once over the frame, where it is seen.
 		IconPass* m_IconsId = nullptr;
 		IconPass* m_IconsVisible = nullptr;
+		// Section 6.12.4's grid. Held so View > Show Grid and G can turn it off: the
+		// renderer owns the pass, the setting of section 10.7.1 says when it draws.
+		ViewportGridPass* m_Grid = nullptr;
 
 		// A shared_ptr, not a unique_ptr: the panel is created in EditorLayer.cpp,
 		// which does not know the renderer's type, and shared_ptr destroys an
@@ -165,7 +152,6 @@ namespace Basalt::Editor
 		// is what the other selected entities would move by (section 10.3.1).
 		glm::mat4 m_DragStartWorld = glm::mat4{ 1.0f };
 
-		GizmoState m_Gizmo;
 		// Section 10.3.1's Debug View combo and Stats overlay toggle.
 		Basalt::DebugViewMode m_DebugView = Basalt::DebugViewMode::Lit;
 		bool m_ShowStats = false;

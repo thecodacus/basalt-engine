@@ -20,6 +20,7 @@
 #include "Basalt/Platform/FileWatcher.h"
 #include "Commands/UndoStack.h"
 #include "EditorCamera.h"
+#include "EditorSettings.h"
 #include "PlaySession.h"
 #include "Selection.h"
 
@@ -102,6 +103,15 @@ namespace Basalt::Editor
 		// state (section 10.7.2), which arrives with the projects.
 		EditorCamera& GetCamera() { return m_Camera; }
 
+		// Section 10.1.2's `Settings` and `Gizmo`: the editor's own preferences of
+		// section 10.7.1. OpenProject reads them from the project's
+		// `.basalt/EditorSettings.json`, so they are the defaults until one is open,
+		// and the View menu and the gizmo toolbar write them.
+		EditorSettings& GetSettings() { return m_Settings; }
+		const EditorSettings& GetSettings() const { return m_Settings; }
+		GizmoState& GetGizmo() { return m_Settings.Gizmo; }
+		const GizmoState& GetGizmo() const { return m_Settings.Gizmo; }
+
 		// --- Play mode (sections 10.1.2 and 10.5) ---
 		//
 		// The context holds the state; EditorLayer owns the transitions, because they
@@ -176,8 +186,7 @@ namespace Basalt::Editor
 		GraphicsDevice* m_Device;
 		ImGuiLayer* m_ImGuiLayer = nullptr;
 		VirtualFileSystem* m_FileSystem = nullptr;
-		// NOTE (M9): EditSceneHandle, EditScenePath, Gizmo, Settings, Commands, Jobs
-		// and Dispatcher.
+		// NOTE (M9): Commands, Jobs and Dispatcher.
 		Ref<Project> m_Project;
 		Scope<EditorAssetManager> m_Assets;
 		std::unique_ptr<ThumbnailCache> m_Thumbnails;
@@ -192,6 +201,8 @@ namespace Basalt::Editor
 		PlaySessionOptions m_PlayOptions;
 		size_t m_PendingStepFrames = 0;
 		EditorCamera m_Camera;
+		// Section 10.7.1's settings, read when a project opens.
+		EditorSettings m_Settings;
 		UndoStack m_Undo;
 		Selection m_Selection;
 		// Section 4.7: the watcher of the open project, owned here because its
