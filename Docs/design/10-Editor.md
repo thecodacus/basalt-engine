@@ -897,8 +897,17 @@ Each change issues one `SetProjectSettingsCommand` and writes the `.bsproj` imme
 (`Editor/Source/Editor/Commands/ProjectCommands.h`), which stores the whole project document except the four identity fields, rebuilds a
 complete document with `ProjectFile::FromJson` for validation, and writes the `.bsproj` through `Project::SetFile` + `Project::Save` — so an
 invalid change never reaches memory or disk. `MakeSettingsDocument` gives a panel the document to edit and `ApplySettingsChanges` merges a
-change into it. The panel that draws the sections and the "apply live" half (input actions, physics layers, quality, volumes) follow their
-subsystems; neither exists yet (section 10.2.2's NOTE).
+change into it.
+
+The panel is `Editor/Source/Editor/Panels/ProjectSettingsPanel.cpp`, closed by default like the rest of §10.3's secondary panels, and edits
+the project's settings document through `GetJsonPath` / `WithJsonPath` — dotted paths such as `Settings.Window.Title`, since the document
+stays verbatim. It draws **Project** (Company, GameVersion, BundleIdentifier as fields committed on Enter, `StartupScene` as a combo over
+the project's scene assets with a warning when it is not one of `BuildScenes`, and `BuildScenes` as a list showing each scene's path), **Window**
+(Title, Width, Height, Fullscreen, Resizable) and **Physics** (`Layers` with the first two fixed and an add field); every edit is one
+`SetProjectSettingsCommand`, and a change that leaves the document as it was pushes nothing. Input, Rendering and the rest of the groups stay
+as collapsed headers with a disabled line: the input actions of §3.6.4, the renderer's quality presets and the exporter do not exist yet, and
+a field with nothing to validate it against is worse than no field. The collision matrix and the live "apply" half follow the same subsystems
+(section 10.2.2's NOTE).
 
 ### 10.3.8 Render Stats
 

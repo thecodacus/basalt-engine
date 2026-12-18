@@ -1,9 +1,11 @@
 #include "ProjectCommands.h"
 
 #include "../EditorContext.h"
+#include "Basalt/Core/Log.h"
 
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace Basalt::Editor
 {
@@ -51,6 +53,60 @@ namespace Basalt::Editor
 			merged[entry.key()] = entry.value();
 		}
 		return merged;
+	}
+
+	Json::Document GetJsonPath(const Json::Document& document, std::string_view path)
+	{
+		const Json::Document* current = &document;
+		size_t start = 0;
+		while (start <= path.size())
+		{
+			const size_t dot = path.find('.', start);
+			const std::string_view component = path.substr(start, dot == std::string_view::npos ? std::string_view::npos : dot - start);
+
+			if (!current->is_object()) return Json::Document();
+			const auto found = current->find(component);
+			if (found == current->end()) return Json::Document();
+			current = &found.value();
+
+			if (dot == std::string_view::npos) break;
+			start = dot + 1;
+		}
+		return *current;
+	}
+
+	void WithJsonPath(Json::Document& document, std::string_view path, const Json::Document& value)
+	{
+		Json::Document* current = &document;
+		size_t start = 0;
+		while (true)
+		{
+			const size_t dot = path.find('.', start);
+			const bool last = dot == std::string_view::npos;
+			const std::string_view component = path.substr(start, last ? std::string_view::npos : dot - start);
+
+			BS_CORE_ASSERT(current->is_object(), "WithJsonPath walked into a value that is not an object");
+			if (!current->is_object()) return;
+			if (last)
+			{
+				(*current)[component] = value;
+				return;
+			}
+
+			// The next component has to be an object: a missing one is created, and a
+			// value of another kind is the caller's mistake.
+			if (!current->contains(component))
+			{
+				(*current)[component] = Json::Document::object();
+			}
+			else if (!(*current)[component].is_object())
+			{
+				BS_CORE_ASSERT(false, "WithJsonPath walked into the value '{}' of '{}'", component, path);
+				return;
+			}
+			current = &(*current)[component];
+			start = dot + 1;
+		}
 	}
 
 	SetProjectSettingsCommand::SetProjectSettingsCommand(Json::Document oldSettings, Json::Document newSettings)

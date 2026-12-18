@@ -21,11 +21,13 @@ using Basalt::Editor::ApplySettingsChanges;
 using Basalt::Editor::CommandSource;
 using Basalt::Editor::EditorContext;
 using Basalt::Editor::EditorLayer;
+using Basalt::Editor::GetJsonPath;
 using Basalt::Editor::MakeSettingsDocument;
 using Basalt::Editor::Project;
 using Basalt::Editor::ProjectFile;
 using Basalt::Editor::PushCommand;
 using Basalt::Editor::SetProjectSettingsCommand;
+using Basalt::Editor::WithJsonPath;
 namespace Json = Basalt::Json;
 using Basalt::Result;
 using Basalt::Testing::HeadlessEditorFixture;
@@ -140,4 +142,34 @@ TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: project settings are written, 
 		CHECK_MESSAGE(ReadText(projectPath) == writtenBefore, "the file is untouched");
 		CHECK_MESSAGE(FileOf(*context.GetActiveProject()).Company == companyAtStart, "nor is the project in memory");
 	}
+}
+
+TEST_CASE("Editor: the dotted paths the settings panel edits read and write nested values")
+{
+	Basalt::Json::Document document = Basalt::Json::Document::object();
+	document["Settings"] = Basalt::Json::Document::object();
+	document["Settings"]["Window"] = Basalt::Json::Document::object();
+	document["Settings"]["Window"]["Title"] = "My Game";
+	document["Settings"]["Physics"] = Basalt::Json::Document::object();
+	Basalt::Json::Document layers = Basalt::Json::Document::array();
+	layers.push_back("Default");
+	layers.push_back("Static");
+	document["Settings"]["Physics"]["Layers"] = std::move(layers);
+
+	CHECK(Basalt::Json::Document("My Game") == GetJsonPath(document, "Settings.Window.Title"));
+	CHECK(GetJsonPath(document, "Settings.Physics.Layers").size() == 2);
+	CHECK_MESSAGE(GetJsonPath(document, "Settings.Window.Missing").is_null(), "a path that is not there reads as null");
+	CHECK_MESSAGE(GetJsonPath(document, "Settings.Window.Title.Deep").is_null(), "nor does one under a value");
+
+	// A write replaces the value and creates the objects a new path needs.
+	WithJsonPath(document, "Settings.Window.Title", Basalt::Json::Document("Other"));
+	CHECK(Basalt::Json::Document("Other") == GetJsonPath(document, "Settings.Window.Title"));
+
+	WithJsonPath(document, "Settings.Rendering.Quality", Basalt::Json::Document("High"));
+	CHECK(Basalt::Json::Document("High") == GetJsonPath(document, "Settings.Rendering.Quality"));
+
+	// An empty path writes the whole document, which is how a section is replaced.
+	WithJsonPath(document, "Settings.Window", Basalt::Json::Document::object());
+	CHECK_MESSAGE(GetJsonPath(document, "Settings.Window").is_object(), "the section is still there");
+	CHECK_MESSAGE(GetJsonPath(document, "Settings.Window.Title").is_null(), "and its values are gone");
 }

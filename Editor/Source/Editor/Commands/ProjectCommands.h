@@ -24,6 +24,18 @@ namespace Basalt::Editor
 	// merge a caller of project.setSettings does by hand.
 	[[nodiscard]] Json::Document ApplySettingsChanges(const Json::Document& base, const Json::Document& changes);
 
+	// The dotted-path accessors the project settings panel edits with: "Settings",
+	// "Settings.Window.Title", "Settings.Physics.Layers". A path component never
+	// contains a dot, and a component that names a non-object along the way makes
+	// the read return null and the write fail.
+	[[nodiscard]] Json::Document GetJsonPath(const Json::Document& document, std::string_view path);
+
+	// `document` with `path` set to `value`, creating the objects the path needs. A
+	// component along the way that is neither missing nor an object is a
+	// programmer error -- every caller passes a path it owns -- so it asserts and
+	// leaves the document alone.
+	void WithJsonPath(Json::Document& document, std::string_view path, const Json::Document& value);
+
 	// Writes `changes` into the open project's file and rewrites the `.bsproj`.
 	// Undo writes and applies the old document.
 	//

@@ -1,0 +1,51 @@
+// The project settings panel, docs/design/10-Editor.md section 10.3.7.
+//
+// Every edit is one SetProjectSettingsCommand, which writes the `.bsproj` and can be
+// undone, so the panel keeps no settings of its own: the project file is the state,
+// and the widgets read it every frame.
+
+#pragma once
+
+#include "Basalt/Asset/AssetTypes.h"
+#include "Basalt/Serialization/JsonUtils.h"
+#include "EditorPanel.h"
+
+#include <string>
+#include <vector>
+
+namespace Basalt::Editor
+{
+	class ProjectSettingsPanel final : public EditorPanel
+	{
+	public:
+		[[nodiscard]] const char* GetName() const override { return "Project Settings"; }
+
+		// Section 10.3: it starts closed, like the other panels the workspace does
+		// not need on first sight.
+		[[nodiscard]] bool IsOpenByDefault() const override { return false; }
+
+		void OnImGuiRender(EditorContext& context) override;
+
+	private:
+		// Pushes `changes` as one command when it differs from the project's current
+		// settings document. A failure is logged where it happens, so the caller has
+		// nothing to do with the result.
+		bool Commit(EditorContext& context, const Basalt::Json::Document& changes) const;
+
+		// The text field `label` at `path`, committed when the user presses Enter or
+		// leaves the field. `buffer` is the field's storage and `capacity` its size.
+		void DrawTextField(EditorContext& context, const char* label, const char* path, char* buffer, size_t capacity) const;
+
+		// The text fields of the three sections. They outlive a frame because the
+		// widgets are ImGui's, and the panel outlives the project they described.
+		char m_Company[128] = {};
+		char m_GameVersion[64] = {};
+		char m_BundleIdentifier[128] = {};
+		char m_WindowTitle[160] = {};
+		char m_NewLayer[64] = {};
+
+		// Whether a field was seeded from the project since the user last typed in
+		// it, so opening a different project does not show the previous one's text.
+		std::string m_SeededProject;
+	};
+} // namespace Basalt::Editor

@@ -23,6 +23,7 @@
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/HierarchyPanel.h"
 #include "Panels/InspectorPanel.h"
+#include "Panels/ProjectSettingsPanel.h"
 #include "Panels/RenderStatsPanel.h"
 #include "Panels/ViewportPanel.h"
 #include "Project/Project.h"
@@ -467,6 +468,7 @@ namespace Basalt::Editor
 		m_Panels.push_back(std::make_unique<ContentBrowserPanel>());
 		m_Panels.push_back(std::make_unique<ConsolePanel>());
 		m_Panels.push_back(std::make_unique<RenderStatsPanel>());
+		m_Panels.push_back(std::make_unique<ProjectSettingsPanel>());
 		// The pointer is kept, not taken from the list later: the list is the order the
 		// panels draw in, and a panel added after the viewport must not change which one
 		// renders.

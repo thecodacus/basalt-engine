@@ -38,6 +38,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Panels/HierarchyPanel.cpp
 	Source/Editor/Panels/InspectorPanel.cpp
 	Source/Editor/Panels/RenderStatsPanel.cpp
+	Source/Editor/Panels/ProjectSettingsPanel.cpp
 	Source/Editor/Selection.cpp
 	Source/Editor/EditorLayer.cpp
 	Source/Editor/EditorVersion.cpp
