@@ -1,5 +1,6 @@
 #include "EditorLayer.h"
 
+#include "AssetPipeline/EditorAssetManager.h"
 #include "Basalt/Core/Application.h"
 #include "Basalt/Core/Events/Event.h"
 #include "Basalt/Core/Events/InputEvents.h"
@@ -8,10 +9,14 @@
 #include "Basalt/Core/ThreadPool.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Platform/FileWatcher.h"
+#include "Basalt/Renderer/FrustumCuller.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scene/SceneSerializer.h"
 #include "Basalt/Serialization/JsonUtils.h"
+#include "Commands/CommandUtils.h"
+#include "Commands/CompositeCommand.h"
+#include "Commands/HierarchyCommands.h"
 #include "EditorContext.h"
 #include "ImGui/ImGuiLayer.h"
 #include "Panels/ConsolePanel.h"
@@ -750,6 +755,123 @@ namespace Basalt::Editor
 		m_Chrome.DrawStatusBar(*this, static_cast<float>(m_LastDeltaTime));
 	}
 
+	Basalt::AABB EditorLayer::GetSelectionBounds() const
+	{
+		Scene* scene = m_Context != nullptr ? m_Context->GetEditScene() : nullptr;
+		if (scene == nullptr) return Basalt::AABB{};
+
+		EditorAssetManager* assets = m_Context != nullptr ? m_Context->GetAssetManager() : nullptr;
+
+		bool hasBox = false;
+		Basalt::AABB unionBox{};
+		for (const UUID& id : m_Context->GetSelection().GetAll())
+		{
+			const Entity entity = scene->FindEntityByUUID(id);
+			if (!entity.IsValid()) continue;
+
+			const glm::mat4 world = scene->GetWorldTransform(entity);
+			Basalt::AABB box{};
+			MeshComponent* meshComponent = entity.TryGetComponent<MeshComponent>();
+			const Ref<Mesh> mesh = meshComponent != nullptr && assets != nullptr ? assets->GetAsset<Mesh>(meshComponent->Mesh) : nullptr;
+			if (mesh != nullptr)
+			{
+				// The culler's box is a centre and a half-extent, the mesh's is a pair
+				// of corners; the conversion is the only reason both spellings exist.
+				const Basalt::AABB localBounds = mesh->GetBounds();
+				const Basalt::FrustumCulling::AABB local{ (localBounds.Min + localBounds.Max) * 0.5f,
+					(localBounds.Max - localBounds.Min) * 0.5f };
+				const Basalt::FrustumCulling::AABB worldBounds = Basalt::FrustumCulling::TransformAABB(local, world);
+				box = Basalt::AABB{ worldBounds.Center - worldBounds.HalfExtent, worldBounds.Center + worldBounds.HalfExtent };
+			}
+			else
+			{
+				// An entity with no mesh focuses as a point: the camera turns an empty
+				// box into a metre around its centre (10-Editor.md section 10.3.13).
+				const glm::vec3 position = glm::vec3(world[3]);
+				box = Basalt::AABB{ position, position };
+			}
+
+			if (!hasBox)
+			{
+				unionBox = box;
+				hasBox = true;
+				continue;
+			}
+			unionBox.Min = glm::min(unionBox.Min, box.Min);
+			unionBox.Max = glm::max(unionBox.Max, box.Max);
+		}
+		return unionBox;
+	}
+
+	void EditorLayer::HandleEditorShortcuts(const KeyPressedEvent& pressed)
+	{
+		const bool control = (pressed.GetModifiers() & KeyModifiers::Control) != KeyModifiers::None;
+		const bool shift = (pressed.GetModifiers() & KeyModifiers::Shift) != KeyModifiers::None;
+
+		// Section 10.3.12: Ctrl+Y is redo's second binding, next to Ctrl+Shift+Z, which
+		// OnEvent already handles.
+		if (control && !shift && pressed.GetKey() == KeyCode::Y)
+		{
+			const Result<uint64_t> done = m_Context->GetUndoStack().Redo(*m_Context);
+			if (!done.IsOk()) BS_CORE_WARN_TAG("Editor", "{}", done.GetError().Message);
+			return;
+		}
+
+		// The rest needs a project.
+		if (m_Context == nullptr || !m_Context->IsProjectOpen()) return;
+
+		switch (pressed.GetKey())
+		{
+			case KeyCode::S:
+			{
+				// Section 10.3.12's Ctrl+S: save the scene, and Save As when it was never
+				// saved. The dialog is ImGui's, which cannot be opened from an event, so a
+				// scene without a path says so instead of failing silently.
+				if (!control) break;
+				const Result<AssetHandle> saved = SaveScene();
+				if (saved.IsError()) BS_CORE_WARN_TAG("Editor", "{}", saved.GetError().Message);
+				break;
+			}
+			case KeyCode::A:
+			{
+				if (!control) break;
+				Scene* scene = m_Context->GetEditScene();
+				if (scene == nullptr) break;
+				std::vector<UUID> every;
+				every.reserve(scene->GetEntityCount());
+				for (const Entity& entity : scene->GetEntitiesInCreationOrder())
+					every.push_back(entity.GetUUID());
+				m_Context->GetSelection().Set(every);
+				break;
+			}
+			case KeyCode::Delete:
+			{
+				// Section 10.3.12 deletes the selection, and one undo takes all of it back.
+				const std::vector<UUID> selected = m_Context->GetSelection().GetAll();
+				if (selected.empty()) break;
+
+				auto composite = CreateScope<CompositeCommand>(selected.size() == 1 ? "Delete Entity" : "Delete Entities");
+				for (const UUID& id : selected)
+					composite->Add(CreateScope<DestroyEntityCommand>(id));
+				const Result<uint64_t> deleted = PushCommand(*m_Context, std::move(composite), CommandSource::UI);
+				if (deleted.IsError()) BS_CORE_WARN_TAG("Editor", "{}", deleted.GetError().Message);
+				m_Context->GetSelection().Clear();
+				break;
+			}
+			case KeyCode::F:
+			{
+				// Frame the selection: the camera's own 0.2 s animation does the moving.
+				if (control) break;
+				const Basalt::AABB bounds = GetSelectionBounds();
+				if (bounds.Min == bounds.Max && bounds.Min == glm::vec3{ 0.0f }) break;
+				m_Context->GetCamera().Focus(bounds);
+				break;
+			}
+			default:
+				break;
+		}
+	}
+
 	void EditorLayer::OnEvent(Event& event)
 	{
 		// Section 10.3: a panel sees the events the layer sees, so the hierarchy can
@@ -764,6 +886,12 @@ namespace Basalt::Editor
 			// Ctrl+Z while it has focus, so the shortcut is skipped while a text field
 			// is active.
 			const auto& pressed = static_cast<const KeyPressedEvent&>(event);
+			// Section 10.3.12: the shortcuts that need no panel, which the layer runs
+			// before the ones below so a key is handled once.
+			const ImGuiContext* uiForShortcuts = ImGui::GetCurrentContext();
+			const bool typingForShortcuts = uiForShortcuts != nullptr && ImGui::GetIO().WantTextInput;
+			if (!typingForShortcuts) HandleEditorShortcuts(pressed);
+
 			const bool control = (pressed.GetModifiers() & KeyModifiers::Control) != KeyModifiers::None;
 			const bool shift = (pressed.GetModifiers() & KeyModifiers::Shift) != KeyModifiers::None;
 			const ImGuiContext* ui = ImGui::GetCurrentContext();

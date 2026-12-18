@@ -148,6 +148,7 @@ add_executable(BasaltEditorTests
 	Common/GpuTestContext.cpp
 	Common/ImageCompare.cpp
 	Editor/Commands/CompositeCommandTests.cpp
+	Editor/EditorShortcutTests.cpp
 	Editor/Commands/EditorCommandTests.cpp
 	Editor/Panels/ConsolePanelTests.cpp
 	Editor/Panels/ContentBrowserPanelTests.cpp

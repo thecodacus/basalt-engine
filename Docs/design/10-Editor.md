@@ -964,6 +964,13 @@ While the game has input focus (state `Playing`, Viewport or Game View focused),
 | Alt + left mouse drag | Viewport | Orbit around the focal point |
 | Middle mouse drag | Viewport | Pan |
 
+**Implementation notes (M9.8, shortcuts):** `EditorLayer::HandleEditorShortcuts` runs from the layer's key events, before the undo and
+play keys below it, and does nothing while an ImGui text field is active. Wired: Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, Ctrl+S, Ctrl+A, Delete
+and F. Not yet: the clipboard family (Ctrl+C/V/Shift+V, Ctrl+D) waits for the hierarchy's clipboard, Ctrl+N/O and Ctrl+Shift+S open ImGui
+popups that cannot be raised from an event handler and so are reached through the menus for now, F2 stays with the hierarchy panel that
+owns the rename field, F12 waits for the RenderDoc capture path, and Shift+Escape waits for a cursor-release API. While the game has
+focus the play-mode rules of this section apply: the transport keys are marked "Always" and the rest belong to the game.
+
 ### 10.3.13 Editor camera
 
 `EditorCamera` (`Editor/Source/Editor/EditorCamera.{h,cpp}`) is the free camera of the Viewport in `Edit` and Simulate. Main thread only. It has no roll.

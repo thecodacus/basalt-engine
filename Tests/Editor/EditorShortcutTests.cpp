@@ -1,0 +1,119 @@
+// The editor's keyboard shortcuts, docs/design/10-Editor.md section 10.3.12: the
+// ones that need no panel and no window, which EditorLayer handles from its key
+// events. The viewport's gizmo keys (Q/W/E/R/T/G) live in the viewport panel and
+// are not covered here.
+//
+// A key event is a plain event, so a headless editor takes one exactly as a real
+// window does: the shortcut path runs whether or not ImGui exists.
+
+#include "Basalt/Core/Events/InputEvents.h"
+#include "Basalt/Core/KeyCodes.h"
+#include "Basalt/Scene/Components.h"
+#include "Basalt/Scene/Scene.h"
+#include "Common/TestEnvironment.h"
+#include "Editor/Common/HeadlessEditorFixture.h"
+#include "Editor/EditorContext.h"
+#include "Editor/EditorLayer.h"
+
+#include <doctest.h>
+
+using Basalt::Entity;
+using Basalt::KeyCode;
+using Basalt::KeyModifiers;
+using Basalt::KeyPressedEvent;
+using Basalt::MeshComponent;
+using Basalt::Scene;
+using Basalt::TransformComponent;
+using Basalt::Editor::EditorContext;
+using Basalt::Editor::EditorLayer;
+using Basalt::Testing::HeadlessEditorFixture;
+
+namespace
+{
+	// An entity straight into the scene: the shortcut under test is what removes it,
+	// so how it got there does not matter, and going through the undo stack would put
+	// the stack in a state the assertions cannot talk about.
+	void AddBox(Scene& scene, const char* name, float x)
+	{
+		Entity entity = scene.CreateEntity(name);
+		entity.GetOrAddComponent<TransformComponent>().Translation = { x, 0.0f, 0.0f };
+		entity.AddComponent<MeshComponent>();
+		scene.NotifyTransformChanged(entity);
+	}
+} // namespace
+
+TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the keyboard shortcuts select, delete, redo and save")
+{
+	Start({});
+
+	EditorLayer& layer = GetEditorLayer();
+	EditorContext& context = layer.GetContext();
+	Scene* editScene = context.GetEditScene();
+	REQUIRE_MESSAGE(editScene != nullptr, "an open project has an edit scene");
+
+	const size_t entitiesBefore = editScene->GetEntityCount();
+	AddBox(*editScene, "Shortcut A", 2.0f);
+	AddBox(*editScene, "Shortcut B", -3.0f);
+
+	const auto press = [&layer](KeyCode key, KeyModifiers modifiers)
+	{
+		// OnEvent takes a non-const reference so a handler can mark it handled.
+		KeyPressedEvent event(key, false, modifiers);
+		layer.OnEvent(event);
+	};
+
+	SUBCASE("Ctrl+A selects every entity in the edit scene")
+	{
+		context.GetSelection().Clear();
+		press(KeyCode::A, KeyModifiers::Control);
+		CHECK_MESSAGE(context.GetSelection().GetCount() == editScene->GetEntityCount(), "every entity is selected");
+		CHECK_MESSAGE(context.GetSelection().GetCount() > entitiesBefore, "the two new ones are in it");
+	}
+
+	SUBCASE("Delete removes the selection and both redo bindings put it back")
+	{
+		context.GetSelection().Set(
+			{ editScene->FindEntityByName("Shortcut A").GetUUID(), editScene->FindEntityByName("Shortcut B").GetUUID() });
+		REQUIRE(context.GetSelection().GetCount() == 2);
+
+		press(KeyCode::Delete, KeyModifiers::None);
+		CHECK_MESSAGE(editScene->GetEntityCount() == entitiesBefore, "both went");
+		CHECK_MESSAGE(context.GetSelection().IsEmpty(), "and the selection followed them");
+		CHECK_MESSAGE(context.GetUndoStack().CanUndo(), "one undo entry takes the whole delete back");
+
+		press(KeyCode::Z, KeyModifiers::Control);
+		CHECK(editScene->GetEntityCount() == entitiesBefore + 2);
+
+		press(KeyCode::Y, KeyModifiers::Control);
+		CHECK_MESSAGE(editScene->GetEntityCount() == entitiesBefore, "Ctrl+Y redoes");
+
+		// Ctrl+Y consumed the redo, so there is one to spend again before the other
+		// binding can be checked.
+		press(KeyCode::Z, KeyModifiers::Control);
+		CHECK(editScene->GetEntityCount() == entitiesBefore + 2);
+
+		press(KeyCode::Z, KeyModifiers::Control | KeyModifiers::Shift);
+		CHECK_MESSAGE(editScene->GetEntityCount() == entitiesBefore, "Ctrl+Shift+Z redoes too");
+	}
+
+	SUBCASE("Ctrl+S writes the scene and clears the dirty flag")
+	{
+		press(KeyCode::A, KeyModifiers::Control);
+		press(KeyCode::Delete, KeyModifiers::None);
+		CHECK_MESSAGE(context.GetUndoStack().IsDirty(), "the delete made the scene dirty");
+
+		press(KeyCode::S, KeyModifiers::Control);
+		CHECK_MESSAGE(!context.GetUndoStack().IsDirty(), "the save marked it clean");
+	}
+
+	SUBCASE("F frames the selection and does nothing without one")
+	{
+		context.GetSelection().Clear();
+		press(KeyCode::F, KeyModifiers::None);
+		CHECK_FALSE(context.GetCamera().IsFocusing());
+
+		context.GetSelection().Set({ editScene->FindEntityByName("Shortcut A").GetUUID() });
+		press(KeyCode::F, KeyModifiers::None);
+		CHECK_MESSAGE(context.GetCamera().IsFocusing(), "the camera starts its focus animation");
+	}
+}

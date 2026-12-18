@@ -12,6 +12,7 @@
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Clock.h"
+#include "Basalt/Core/Events/InputEvents.h"
 #include "Basalt/Core/Layer.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Core/Time.h"
@@ -180,6 +181,17 @@ namespace Basalt::Editor
 
 		// Section 10.1.1 step 5: the scene update, by play state.
 		void UpdateScene(Timestep ts);
+
+		// Section 10.3.12's shortcuts that need no panel: redo's second binding,
+		// save, select all, delete and frame the selection. Runs from OnEvent, so it
+		// works with the window unfocused, and does nothing while a text field takes
+		// the keys.
+		void HandleEditorShortcuts(const KeyPressedEvent& pressed);
+
+		// The world-space box of the selection, for section 10.3.12's frame action:
+		// the union of the selected entities' mesh bounds, or a point box at the
+		// entity when it has no mesh. Empty when nothing is selected.
+		[[nodiscard]] Basalt::AABB GetSelectionBounds() const;
 
 		// OpenProject's step: the project's `StartupScene` becomes the edit scene, or
 		// the empty scene OpenProject made stays.
