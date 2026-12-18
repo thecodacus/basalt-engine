@@ -48,8 +48,24 @@ float DirectionalShadow(float3 worldPosition, float3 normalGeometry, float2 pixe
 		}
 	}
 
-	// NOTE (M7.3): step 3's blend band, which dithers the last tenth of a cascade
-	// into the next one. Until it lands the transition is a hard edge.
+	// Step 3. The last tenth of a cascade dithers into the next one. The two maps
+	// have a different texel world size, so a hard switch is a seam in the detail
+	// of the shadow; a per-pixel choice between them, weighted by how far into the
+	// band the receiver is, turns that seam into noise, and InterleavedGradientNoise
+	// is stable in screen space so the noise does not shimmer between frames.
+	// Cascade 0 measures its band from the camera's near plane, which is the near
+	// bound the fit distributed the splits from (6.8.3).
+	if (cascade + 1u < Shadows.CascadeCount)
+	{
+		const float previousSplit = cascade == 0u ? View.NearClip : Shadows.CascadeSplits[cascade - 1u];
+		const float split = Shadows.CascadeSplits[cascade];
+		const float bandStart = split - 0.1 * (split - previousSplit);
+		const float bandFraction = (zLinear - bandStart) / (split - bandStart);
+		if (zLinear > bandStart && InterleavedGradientNoise(pixel) < bandFraction)
+		{
+			cascade += 1u;
+		}
+	}
 
 	// Step 4. The normal offset moves the receiver off a surface that is about to
 	// shadow itself, in units of this cascade's texels.

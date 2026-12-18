@@ -413,7 +413,7 @@ NOTE on the two rows above: M5.2 of [16-ImplementationPlan.md](16-Implementation
 
 NOTE on `Renderer: every pass runs validation clean`: the name is fixed by the plan and the gate does not change as the passes land — a frame runs and nothing may be logged as an error. M5.3 delivers the depth/normal prepass, so the test today builds a one-quad scene with a camera, draws five frames through `Renderer::Initialize` and the prepass, and fails on any `VALIDATION`, `VUID`, "could not be created" or "failed" message in the log ring buffer. The feature list in the left column (shadows, GTAO, bloom, exposure, FXAA, overlay) grows with M5.4 to M5.7 and the scene in this test grows with it.
 | `Renderer: golden materials` | a row of built-in spheres, one per material: metal and roughness at both extremes and in between, an emissive surface, an Unlit one, a Mask one and a double-sided one | captured per §13.5.2 | matches golden `Renderer_Materials` |
-| `Renderer: golden shadows` | a ground plane with a box, a sphere and another box at three distances, under a directional sun with four cascades | captured | matches golden `Renderer_Shadows` |
+| `Renderer: golden shadows` | a ground plane with a box, a sphere and another box at three distances, under a low sun almost side-on, with four cascades split over a 54 m shadow distance so that a split falls across the casters' shadows | captured | matches golden `Renderer_Shadows` |
 | `Renderer: golden ibl` | four built-in spheres with no sun under `TestStudio_1k.hdr`, standing on a ground plane that leaves the skybox visible above the horizon | captured per §13.5.2 | matches golden `Renderer_IBL` |
 | `Renderer: golden gtao` | the stairs-and-corner scene | captured | matches golden `Renderer_GTAO` |
 | `Renderer: golden transparency` | overlapping blended cubes | captured | matches golden `Renderer_Transparency` |
@@ -742,6 +742,8 @@ CI always passes `--test-report` explicitly, so it doesn't depend on the default
 The local limit is what makes the differing-pixel budget a budget spread over the image instead of an average over it. A frame whose differences all sit inside one tile has a rendering defect — a hole in a mesh, a shadow that stopped being cast, a material slot that resolved to the wrong asset — and no whole-image fraction can see it when the frame is large enough: an 8×8 block of a 640×360 frame is 0.028 % of the pixels, against the 0.5 % the strict mode allows. The sphere of `Renderer: golden shadows` had exactly such a hole, 81 pixels of it, and passed the whole-image check.
 
 A tile size of 0 means one pixel per tile.
+
+The same rule is what lets a golden pin a feature whose whole effect is small, provided the scene is arranged for it. The blend band of [06-Renderer.md §6.8.5](06-Renderer.md) step 3 only changes the pixels where two neighbouring cascades disagree, which means the penumbra of a shadow, and only the part of that penumbra inside the band's few rows. Removing the band from `Renderer: golden shadows` as it stands today moves 153 pixels and pushes the densest 8×8 tile to 0.42, which the strict mode fails. The same measurement on the scene this golden used before M7.3 — a higher sun, a 60 m shadow distance, a split that crossed the sphere's shadow at its narrow end — moved 19 pixels in a densest tile of 0.09, and passed: the band was implemented and untested. The two numbers differ only in where the split falls relative to the shadows.
 
 **Diff image** (written on failure):
 - a differing pixel becomes opaque red `(min(255, d·8), 0, 0, 255)`;

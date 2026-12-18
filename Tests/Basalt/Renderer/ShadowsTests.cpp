@@ -884,8 +884,13 @@ TEST_SUITE("Gpu")
 	{
 		// 13-Testing.md section 13.3.2: the shadow golden of M7. Casters at three
 		// distances, so that the penumbra of the nearest one is wide and the far one's
-		// is nearly sharp, and a wall behind them so the shadows have something to
-		// land on.
+		// is nearly sharp. The sun is low and almost side-on so the shadows run across
+		// the frame rather than away from it, and the shadow distance is 54 m, which
+		// puts the third of four cascade splits at 18.5 m: exactly where the middle
+		// caster's shadow crosses the ground. A blend band (06-Renderer.md 6.8.5 step
+		// 3) only changes pixels where two neighbouring cascades disagree, so a scene
+		// whose shadows never reach a split would not show one. 13-Testing.md 13.5.3
+		// measures what the band is worth here.
 		GpuTestContext context;
 		REQUIRE(context.GetDevice() != nullptr);
 
@@ -898,7 +903,7 @@ TEST_SUITE("Gpu")
 		const ShadowAssets shadowAssets = RegisterShadowAssets(assets);
 
 		Basalt::Scene scene;
-		AddSun(scene, "Sun", glm::normalize(glm::vec3{ -0.62f, 0.52f, 0.3f }), 5.0f, 60.0f);
+		AddSun(scene, "Sun", glm::normalize(glm::vec3{ -1.0f, 0.52f, 0.12f }), 14.0f, 54.0f);
 		Basalt::Entity camera = scene.CreateEntity("Camera");
 		Basalt::CameraComponent& cameraComponent = camera.AddComponent<Basalt::CameraComponent>();
 		cameraComponent.FieldOfView = 50.0f;
