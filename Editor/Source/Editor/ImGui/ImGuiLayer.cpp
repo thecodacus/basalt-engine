@@ -7,6 +7,7 @@
 #include "Basalt/Renderer/ShaderLibrary.h"
 #include "ImGuiRendererNvrhi.h"
 
+#include <ImGuizmo.h>
 #include <backends/imgui_impl_glfw.h>
 #include <imgui.h>
 #include <nfd.h>
@@ -152,6 +153,9 @@ namespace Basalt::Editor
 	{
 		ImGui_ImplGlfw_NewFrame();
 		ImGui::NewFrame();
+		// Section 10.3.1: ImGuizmo resets its per-frame state here, once, right after
+		// ImGui's new frame, and every widget of the frame shares that state.
+		ImGuizmo::BeginFrame();
 	}
 
 	void ImGuiLayer::End()

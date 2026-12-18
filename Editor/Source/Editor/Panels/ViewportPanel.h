@@ -8,12 +8,16 @@
 //
 // The render itself does not happen here. ImGuiLayer owns the one GPU frame of an
 // editor frame -- BeginFrame acquires a swapchain image and cannot be called twice
-// per frame -- so EditorLayer registers RenderScene as the layer's frame callback
+// per frame -- so EditorLayer registers RenderView as the layer's frame callback
 // and it runs after that frame opens. It is called RenderView, not RenderScene,
 // because the engine already has a RenderScene.
 //
 // NOTE (M9.6): entity picking, the selection outline, the grid, the world-space
 // icons and the collider and light debug draw.
+// NOTE (M9.5 gizmo): a drag over several selected entities moves them all by the
+// same world delta in one CompositeCommand (section 10.3.1). That needs a
+// composite that merges into the entry before it, so for now the drag writes the
+// active entity only.
 // NOTE (M9.7): the Play/Pause/Step buttons, the play-mode border and the game view.
 
 #pragma once
@@ -87,6 +91,9 @@ namespace Basalt::Editor
 	private:
 		void DrawToolbar(EditorContext& context);
 		void DrawImage(EditorContext& context);
+		// Section 10.3.1's gizmo: ImGuizmo over the image's rectangle, editing the
+		// active entity's world matrix, and the undoable write back to its Transform.
+		void DrawGizmo(EditorContext& context);
 		// Section 10.3.13: turns the ImGui state over the image into one frame of
 		// viewport input and hands it to the camera.
 		void UpdateCamera(EditorContext& context);
@@ -104,6 +111,17 @@ namespace Basalt::Editor
 		// recreated is never the one a draw command reads.
 		uint32_t m_MeasuredWidth = 0;
 		uint32_t m_MeasuredHeight = 0;
+
+		// The screen rectangle of the scene image, which is what ImGuizmo hit-tests
+		// against (section 10.3.1's SetRect). A zero size while there is no image.
+		// Plain floats, not an ImVec2: no panel header includes imgui.h.
+		float m_ImageX = 0.0f;
+		float m_ImageY = 0.0f;
+		float m_ImageWidth = 0.0f;
+		float m_ImageHeight = 0.0f;
+		// The active entity's world matrix on the frame a drag began. The delta from it
+		// is what the other selected entities would move by (section 10.3.1).
+		glm::mat4 m_DragStartWorld = glm::mat4{ 1.0f };
 
 		GizmoState m_Gizmo;
 		// Section 10.3.1's Debug View combo and Stats overlay toggle.

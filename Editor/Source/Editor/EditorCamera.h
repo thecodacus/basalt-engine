@@ -107,6 +107,13 @@ namespace Basalt::Editor
 		[[nodiscard]] glm::mat4 GetViewMatrix() const;
 		[[nodiscard]] glm::mat4 GetProjectionMatrix() const;
 
+		// The projection a gizmo library draws with: the same field of view, aspect,
+		// near and far, but the conventional 0-1 depth range (10-Editor.md
+		// section 10.3.1). The renderer's reversed-Z matrix never reaches it, so the
+		// gizmo does not depend on the renderer's depth convention, and the range is
+		// the one ImGuizmo unprojects against.
+		[[nodiscard]] glm::mat4 GetGizmoProjection() const;
+
 		[[nodiscard]] glm::vec3 GetPosition() const { return m_Position; }
 		[[nodiscard]] glm::quat GetRotation() const;
 		[[nodiscard]] float GetPitch() const { return m_Pitch; }

@@ -957,6 +957,7 @@ While the game has input focus (state `Playing`, Viewport or Game View focused),
 | `SetViewportSize` | width, height | — | updates the aspect ratio |
 | `GetViewMatrix` | — | `glm::mat4` | inverse of the camera's world transform |
 | `GetProjectionMatrix` | — | `glm::mat4` | reversed-Z perspective of [§6.1.2](06-Renderer.md) with `FieldOfView`, aspect, `NearClip`, `FarClip` |
+| `GetGizmoProjection` | — | `glm::mat4` | the same field of view, aspect, near and far with the conventional 0–1 depth range (§10.3.1: ImGuizmo never sees the renderer's reversed-Z matrix) |
 | `GetPosition`, `GetRotation` | — | Vec3, quaternion | rotation = yaw about +Y, then pitch about +X, no roll |
 | `GetPitch`, `GetYaw` | — | degrees | |
 | `GetFocalPoint` | — | Vec3 | `position + forward × FocalDistance` |

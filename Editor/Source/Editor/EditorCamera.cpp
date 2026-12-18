@@ -230,4 +230,13 @@ namespace Basalt::Editor
 		const float aspect = m_ViewportHeight == 0 ? 1.0f : static_cast<float>(m_ViewportWidth) / static_cast<float>(m_ViewportHeight);
 		return Math::PerspectiveReversedZ(m_Settings.FieldOfView * DegreesToRadians, aspect, m_Settings.NearClip, m_Settings.FarClip);
 	}
+
+	glm::mat4 EditorCamera::GetGizmoProjection() const
+	{
+		const float aspect = m_ViewportHeight == 0 ? 1.0f : static_cast<float>(m_ViewportWidth) / static_cast<float>(m_ViewportHeight);
+		// The zero-to-one variant, not glm::perspective: ImGuizmo unprojects the mouse
+		// at clip depths 0 and 1 and treats the first as the near plane, so a -1..1
+		// projection would put the drag plane halfway to the far plane.
+		return glm::perspectiveRH_ZO(m_Settings.FieldOfView * DegreesToRadians, aspect, m_Settings.NearClip, m_Settings.FarClip);
+	}
 } // namespace Basalt::Editor

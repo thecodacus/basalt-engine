@@ -3,8 +3,10 @@
 #include "ViewportPanel.h"
 
 #include "../AssetPipeline/EditorAssetManager.h"
+#include "../Commands/ComponentCommands.h"
 #include "../EditorCamera.h"
 #include "../EditorContext.h"
+#include "../GizmoTransform.h"
 #include "../ImGui/ImGuiLayer.h"
 #include "../ImGui/ImGuiRendererNvrhi.h"
 #include "Basalt/Core/Input.h"
@@ -14,7 +16,10 @@
 #include "Basalt/Renderer/Renderer.h"
 #include "Basalt/Renderer/SceneRenderer.h"
 #include "Basalt/Scene/Scene.h"
+#include "Basalt/Serialization/JsonUtils.h"
 
+#include <ImGuizmo.h>
+#include <glm/gtc/type_ptr.hpp>
 #include <imgui.h>
 
 #include <algorithm>
@@ -49,17 +54,19 @@ namespace Basalt::Editor
 			return "Lit";
 		}
 
-		bool IsShiftDown()
-		{
-			return Input::IsKeyPressed(KeyCode::LeftShift) || Input::IsKeyPressed(KeyCode::RightShift);
-		}
+		// Held, not pressed: these are modifiers the camera and the gizmo read for as
+		// long as the key is down, and Input::IsKeyPressed is true for one frame.
 		bool IsAltDown()
 		{
-			return Input::IsKeyPressed(KeyCode::LeftAlt) || Input::IsKeyPressed(KeyCode::RightAlt);
+			return Input::IsKeyDown(KeyCode::LeftAlt) || Input::IsKeyDown(KeyCode::RightAlt);
+		}
+		bool IsShiftDown()
+		{
+			return Input::IsKeyDown(KeyCode::LeftShift) || Input::IsKeyDown(KeyCode::RightShift);
 		}
 		bool IsCtrlDown()
 		{
-			return Input::IsKeyPressed(KeyCode::LeftControl) || Input::IsKeyPressed(KeyCode::RightControl);
+			return Input::IsKeyDown(KeyCode::LeftControl) || Input::IsKeyDown(KeyCode::RightControl);
 		}
 
 		// The ImGui key of a Basalt key code, for the shortcuts of section 10.3.12.
@@ -174,6 +181,7 @@ namespace Basalt::Editor
 		DrawToolbar(context);
 		UpdateCamera(context);
 		DrawImage(context);
+		DrawGizmo(context);
 
 		ImGui::End();
 	}
@@ -311,8 +319,6 @@ namespace Basalt::Editor
 		}
 
 		camera.OnUpdate(Basalt::Timestep(ImGui::GetIO().DeltaTime), input);
-		// NOTE (M9.5 gizmo): Ctrl inverts the snap toggle while a gizmo drag runs.
-		(void)IsCtrlDown();
 	}
 
 	void ViewportPanel::DrawImage(EditorContext& context)
@@ -344,5 +350,131 @@ namespace Basalt::Editor
 		}
 
 		ImGui::Image(id, available, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f));
+		// The rectangle ImGuizmo hit-tests against (section 10.3.1's SetRect), measured
+		// after the draw so the widget and the pixels agree on where the image is.
+		const ImVec2 itemMin = ImGui::GetItemRectMin();
+		const ImVec2 itemMax = ImGui::GetItemRectMax();
+		m_ImageX = itemMin.x;
+		m_ImageY = itemMin.y;
+		m_ImageWidth = itemMax.x - itemMin.x;
+		m_ImageHeight = itemMax.y - itemMin.y;
+	}
+
+	void ViewportPanel::DrawGizmo(EditorContext& context)
+	{
+		Basalt::Scene* scene = context.GetEditScene();
+		const std::vector<UUID>& selection = context.GetSelection().GetAll();
+		if (scene == nullptr || selection.empty() || m_Gizmo.Mode == GizmoMode::None)
+		{
+			return;
+		}
+
+		// ImGuizmo hit-tests the mouse against the rectangle it was given, so without
+		// the image's rectangle there is nothing to hit and no gizmo to draw.
+		if (m_ImageWidth <= 0.0f || m_ImageHeight <= 0.0f)
+		{
+			return;
+		}
+
+		Entity active = scene->FindEntityByUUID(selection.back());
+		if (!active.IsValid() || !active.HasComponent<TransformComponent>())
+		{
+			return;
+		}
+
+		const EditorCamera& camera = context.GetCamera();
+		const glm::mat4 view = camera.GetViewMatrix();
+		// Section 10.3.1: the gizmo gets a conventional perspective, never the
+		// renderer's reversed-Z matrix.
+		const glm::mat4 projection = camera.GetGizmoProjection();
+
+		const glm::mat4 world = scene->GetWorldTransform(active);
+
+		float snap[3] = { 0.0f, 0.0f, 0.0f };
+		const float* snapValues = nullptr;
+		// Section 10.3.1: holding Ctrl inverts the Snap toggle while dragging.
+		const bool snapping = m_Gizmo.SnapEnabled != IsCtrlDown();
+		if (snapping)
+		{
+			switch (m_Gizmo.Mode)
+			{
+				case GizmoMode::Translate:
+					snap[0] = m_Gizmo.TranslateSnap;
+					snap[1] = m_Gizmo.TranslateSnap;
+					snap[2] = m_Gizmo.TranslateSnap;
+					break;
+				case GizmoMode::Rotate:
+					snap[0] = m_Gizmo.RotateSnap;
+					break;
+				case GizmoMode::Scale:
+					snap[0] = m_Gizmo.ScaleSnap;
+					break;
+				case GizmoMode::None:
+					break;
+			}
+			snapValues = snap;
+		}
+
+		ImGuizmo::SetDrawlist(ImGui::GetWindowDrawList());
+		ImGuizmo::SetRect(m_ImageX, m_ImageY, m_ImageWidth, m_ImageHeight);
+
+		ImGuizmo::OPERATION operation = ImGuizmo::OPERATION::TRANSLATE;
+		switch (m_Gizmo.Mode)
+		{
+			case GizmoMode::Translate:
+				operation = ImGuizmo::OPERATION::TRANSLATE;
+				break;
+			case GizmoMode::Rotate:
+				operation = ImGuizmo::OPERATION::ROTATE;
+				break;
+			case GizmoMode::Scale:
+				operation = ImGuizmo::OPERATION::SCALE;
+				break;
+			case GizmoMode::None:
+				return;
+		}
+
+		// ImGuizmo edits a column-major float[16] world matrix in place.
+		float matrix[16] = {};
+		const float* source = glm::value_ptr(world);
+		for (int column = 0; column < 4; ++column)
+		{
+			for (int row = 0; row < 4; ++row)
+			{
+				matrix[column * 4 + row] = source[column * 4 + row];
+			}
+		}
+
+		ImGuizmo::Manipulate(glm::value_ptr(view), glm::value_ptr(projection), operation,
+			m_Gizmo.LocalSpace ? ImGuizmo::MODE::LOCAL : ImGuizmo::MODE::WORLD, matrix, nullptr, snapValues);
+
+		if (!ImGuizmo::IsUsing())
+		{
+			return;
+		}
+
+		glm::mat4 edited{ 1.0f };
+		for (int column = 0; column < 4; ++column)
+		{
+			for (int row = 0; row < 4; ++row)
+			{
+				edited[column][row] = matrix[column * 4 + row];
+			}
+		}
+
+		const TransformData data = WorldToTransform(*scene, active, edited);
+
+		Basalt::Json::Document patch = Basalt::Json::Document::object();
+		patch["Translation"] = Basalt::Json::FromVec3(data.Translation);
+		patch["Rotation"] = Basalt::Json::FromQuat(data.Rotation);
+		patch["Scale"] = Basalt::Json::FromVec3(data.Scale);
+
+		Scope<SetComponentFieldsCommand> command =
+			CreateScope<SetComponentFieldsCommand>(active.GetUUID(), "Transform", patch, /*continuous=*/true);
+		const Result<uint64_t> pushed = PushCommand(context, std::move(command), CommandSource::UI);
+		if (!pushed.IsOk())
+		{
+			BS_CORE_WARN_TAG("Editor", "Gizmo drag on {} failed: {}", active.GetUUID().ToString(), pushed.GetError().Message);
+		}
 	}
 } // namespace Basalt::Editor

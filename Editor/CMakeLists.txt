@@ -25,6 +25,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Panels/ViewportPanel.cpp
 	Source/Editor/AssetPipeline/ThumbnailCache.cpp
 	Source/Editor/EditorCamera.cpp
+	Source/Editor/GizmoTransform.cpp
 	Source/Editor/Panels/ContentBrowserPanel.cpp
 	Source/Editor/Panels/HierarchyPanel.cpp
 	Source/Editor/Panels/InspectorPanel.cpp
