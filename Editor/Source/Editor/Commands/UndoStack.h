@@ -69,6 +69,10 @@ namespace Basalt::Editor
 
 		// Section 10.4.1: the save point the dirty flag compares against.
 		void MarkSaved();
+
+		// Section 10.6.2 step 4: a recovered scene has no reachable save point, so it
+		// is dirty and cannot be lost by a close that is not asked about.
+		void MarkDirty();
 		// Section 10.4.1 rule 5.
 		bool IsDirty() const;
 

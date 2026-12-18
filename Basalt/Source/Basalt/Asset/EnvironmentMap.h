@@ -46,6 +46,15 @@ namespace Basalt
 		[[nodiscard]] nvrhi::ITexture* GetRadianceCube() const { return m_RadianceCube; }
 		[[nodiscard]] nvrhi::ITexture* GetPrefilteredCube() const { return m_PrefilteredCube; }
 
+		// True once the IBL pass (06-Renderer.md section 6.7) has filled the two cube
+		// maps. An environment map that only carries its sizes -- the built-in default
+		// sky until something can cook it -- has nothing to sample: frame setup then
+		// treats the sky light as having no environment at all, instead of drawing a
+		// skybox of whatever an unbound sampler happens to return. NOTE: section
+		// 4.2.2 lists no such predicate; the EENV codec's two size accessors above
+		// are the same kind of addition.
+		[[nodiscard]] bool HasCubeData() const { return m_RadianceCube != nullptr && m_PrefilteredCube != nullptr; }
+
 		// NOTE (M4.6): the sizes are set by the environment-map importer, which
 		// also fills SH9 and the two cube maps through the renderer's IBL pass.
 		// The EENV codec of 04-AssetSystem.md section 4.6.2 reads them back

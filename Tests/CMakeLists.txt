@@ -153,6 +153,7 @@ add_executable(BasaltEditorTests
 	Editor/EditorShortcutTests.cpp
 	Editor/ProjectSettingsCommandTests.cpp
 	Editor/RecentProjectsTests.cpp
+	Editor/AutosaveTests.cpp
 	Editor/EditorStateTests.cpp
 	Editor/Commands/EditorCommandTests.cpp
 	Editor/Panels/ConsolePanelTests.cpp

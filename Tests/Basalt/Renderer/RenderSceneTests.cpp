@@ -11,6 +11,7 @@
 // so these statistics are the ones a frame really issues.
 
 #include "Basalt/Asset/BuiltinAssets.h"
+#include "Basalt/Asset/EnvironmentMap.h"
 #include "Basalt/Asset/Material.h"
 #include "Basalt/Asset/Mesh.h"
 #include "Basalt/Asset/RuntimeAssetManager.h"
@@ -525,6 +526,32 @@ TEST_SUITE("Renderer")
 		CHECK_MESSAGE(renderScene.Meshes[0].PickId != renderScene.Meshes[1].PickId, "the two cubes differ");
 		CHECK_MESSAGE(renderScene.Meshes[0].PickId != 0, "and neither is the invalid id");
 		CHECK_MESSAGE(renderScene.PickIdToEntity[renderScene.Meshes[0].PickId] == first.GetUUID(), "the table maps back to the entity");
+	}
+
+	TEST_CASE("Renderer: a sky light whose environment has no cubes contributes no sky")
+	{
+		Basalt::Testing::TestEnvironment env;
+
+		SceneFixture fixture(1);
+		AddCamera(fixture, glm::vec3(0.0f, 0.0f, 10.0f));
+
+		// The built-in default sky is an environment map that only carries its sizes
+		// until the IBL pass can cook it (BuiltinAssets.cpp's NOTE), and the sky light of
+		// a new project points at it. Sampling one would paint a skybox of unbound
+		// samplers over the camera's clear colour, so frame setup must not publish it.
+		auto sizesOnly = Basalt::CreateRef<Basalt::EnvironmentMap>();
+		sizesOnly->SetSizes(1024, 256);
+		CHECK_MESSAGE(sizesOnly->HasCubeData() == false, "sizes alone are not cube data");
+
+		Basalt::Entity sky = fixture.Scene.CreateEntity("Sky");
+		Basalt::SkyLightComponent& skyLight = sky.GetOrAddComponent<Basalt::SkyLightComponent>();
+		CHECK_MESSAGE(skyLight.ShowSkybox, "the sky light wants a skybox drawn");
+
+		skyLight.Environment = Basalt::AssetHandle(Basalt::BuiltinAssets::EnvironmentDefaultSky);
+		CHECK_MESSAGE(fixture.Extract().Environment.Map == nullptr, "the built-in default sky is no environment");
+
+		skyLight.Environment = Basalt::AssetHandle::Invalid();
+		CHECK_MESSAGE(fixture.Extract().Environment.Map == nullptr, "and so is no environment at all");
 	}
 
 	TEST_CASE("Renderer: extraction converts lights and world text")

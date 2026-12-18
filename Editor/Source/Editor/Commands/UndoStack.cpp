@@ -157,6 +157,11 @@ namespace Basalt::Editor
 		m_SavedIndexReachable = true;
 	}
 
+	void UndoStack::MarkDirty()
+	{
+		m_SavedIndexReachable = false;
+	}
+
 	bool UndoStack::IsDirty() const
 	{
 		return !m_SavedIndexReachable || GetCurrentIndex() != m_SavedIndex;

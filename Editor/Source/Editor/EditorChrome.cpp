@@ -227,7 +227,13 @@ namespace Basalt::Editor
 		// nothing in ImGui recomputes it inside a frame -- so it is set from the
 		// viewport's size, not taken away from whatever it was. Subtracting per frame
 		// would shrink the work area to nothing within a second.
-		viewport->WorkSize.y = std::max(0.0F, viewport->Size.y - StatusBarHeight);
+		//
+		// The work area *ends* StatusBarHeight above the bottom of the viewport: it starts
+		// below the menu bar (WorkPos.y is not zero), so taking the bar's height off the
+		// viewport's height instead would leave the dockspace host window reaching past the
+		// status bar and painting over it.
+		const float barTop = viewport->Pos.y + viewport->Size.y - StatusBarHeight;
+		viewport->WorkSize.y = std::max(0.0F, barTop - viewport->WorkPos.y);
 	}
 
 	void EditorChrome::DrawStatusBar(EditorLayer& layer, float deltaTime)
@@ -246,8 +252,17 @@ namespace Basalt::Editor
 		const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
 			ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoSavedSettings |
 			ImGuiWindowFlags_NoBringToFrontOnFocus;
+
+		// The bar is a fixed 22-pixel strip positioned inside the bottom of the viewport.
+		// ImGui clamps every window to at least style.WindowMinSize -- 32 by default -- and
+		// with the default 8-pixel window padding one row of text needs 31 pixels, so without
+		// this the window would come out 32 tall, hang ten pixels below the viewport and draw
+		// its text off the bottom edge of the screen.
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(0.0F, StatusBarHeight - 1.0F));
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0F, 2.0F));
 		if (!ImGui::Begin("##StatusBar", nullptr, flags))
 		{
+			ImGui::PopStyleVar(2);
 			ImGui::End();
 			return;
 		}
@@ -286,6 +301,7 @@ namespace Basalt::Editor
 		ImGui::TextUnformatted((std::to_string(static_cast<int>(m_Fps)) + " FPS").c_str());
 
 		ImGui::End();
+		ImGui::PopStyleVar(2);
 	}
 
 	void EditorChrome::DrawFileMenu(EditorLayer& layer)

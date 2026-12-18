@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "AutosaveService.h"
 #include "Basalt/Asset/AssetMetadata.h"
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Base.h"
@@ -107,6 +108,31 @@ namespace Basalt::Editor
 		// the debounce with the FakeClock of 13-Testing.md section 13.2.5.
 		void SetFileWatcherClock(const IClock* clock) { m_FileClock = clock; }
 
+		// --- autosave and crash recovery (section 10.6.1, 10.6.2) ---
+		//
+		// The same clock convention as the file watcher's: null is the process steady
+		// clock, and a test drives the autosave interval with the FakeClock.
+
+		void SetAutosaveClock(const IClock* clock) { m_AutosaveClock = clock; }
+
+		// true once the write task of the last autosave has finished. Shutdown waits on
+		// it, and a test that asserts on the file waits on it too: the editor itself
+		// never does.
+		[[nodiscard]] bool IsAutosaveSettled();
+
+		// Section 10.6.2: the autosaves of the open project that belong to an earlier
+		// session and are newer than the scene file they describe. Oldest first, and
+		// never deleted by the editor itself.
+		[[nodiscard]] std::vector<AutosaveRecord> RecoverableAutosaves() const;
+
+		// Section 10.6.2's Recover, by assets-relative scene path or `untitled`: the
+		// scene's content becomes the autosave's, the undo stack is cleared and the
+		// scene is left dirty, then the two autosave files are deleted.
+		[[nodiscard]] Result<void> RecoverAutosave(std::string_view scenePath);
+
+		// Section 10.6.2's Discard: deletes the two files and nothing else.
+		void DiscardAutosave(std::string_view scenePath);
+
 		// --- Play mode (section 10.5) ---
 		//
 		// The state machine of section 10.5.1 lives here, on the main thread: the
@@ -175,10 +201,29 @@ namespace Basalt::Editor
 		// frame of section 10.1.1 step 9 runs whether or not a project is open.
 		void UpdateAssetImports();
 
+		// Section 10.1.1 step 8: the autosave timer check. Runs after the scene update
+		// and before the ImGui frame, so an autosave holds the state the frame just
+		// produced.
+		void UpdateAutosave();
+
+		// Waits, briefly, for the autosave write in flight (section 10.6.1).
+		void WaitForAutosaveWrite();
+
+		// Section 10.6.2's recovery check, which OpenProject runs for a project whose
+		// previous session did not shut down cleanly. Windowed mode would offer a modal;
+		// headless logs each one, which is what a test and an agent read.
+		void CheckRecoverableAutosaves(const std::filesystem::path& projectDirectory) const;
+
 		// Section 10.3's menu bar, status bar and their dialogs.
 		EditorChrome m_Chrome;
 		// This frame's length, which the status bar's frame rate is computed from.
 		float m_LastDeltaTime = 0.0F;
+
+		// Section 10.6.1's service, built when a project opens because it borrows the
+		// context's thread pool, and destroyed with it.
+		std::unique_ptr<AutosaveService> m_Autosave;
+		// Null means the process steady clock (13-Testing.md section 13.2.5).
+		const IClock* m_AutosaveClock = nullptr;
 
 		// Section 10.1.1 step 5: the scene update, by play state.
 		void UpdateScene(Timestep ts);

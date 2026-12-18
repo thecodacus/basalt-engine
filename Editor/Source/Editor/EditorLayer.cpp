@@ -9,6 +9,7 @@
 #include "Basalt/Core/ThreadPool.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Platform/FileWatcher.h"
+#include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Renderer/FrustumCuller.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Scene/Scene.h"
@@ -33,6 +34,9 @@
 #include "Project/RecentProjects.h"
 
 #include <imgui.h>
+
+#include <chrono>
+#include <thread>
 
 namespace Basalt::Editor
 {
@@ -88,6 +92,14 @@ namespace Basalt::Editor
 		m_Context->SetEditScene(CreateRef<Scene>("Untitled"));
 		OpenStartupScene();
 		RestoreOpenPanels();
+
+		// Section 10.6.1: the autosave service borrows the context's thread pool, so it
+		// lives exactly as long as the project. Section 10.6.2's recovery check runs
+		// here: the session lock of 10.6.2 does not exist yet (NOTE below), so the check
+		// runs for every open and simply finds nothing when the last session was clean.
+		m_Autosave = std::make_unique<AutosaveService>(
+			m_Context->GetThreadPool(), m_AutosaveClock != nullptr ? *m_AutosaveClock : IClock::GetSteadyClock());
+		CheckRecoverableAutosaves(projectDirectory);
 
 		// Section 10.7.1: the editor's own preferences live in the project, so they
 		// are read when it opens and written when it closes.
@@ -154,6 +166,14 @@ namespace Basalt::Editor
 				{
 					BS_CORE_WARN_TAG("Editor", "EditorState.json could not be written: {}", stateSaved.GetError().Message);
 				}
+
+				// Section 10.6.1's cleanup: a clean shutdown leaves no autosave of this
+				// session behind. A write in flight is waited for first, so the task
+				// cannot recreate the files the cleanup below deletes.
+				WaitForAutosaveWrite();
+				m_Autosave.reset();
+				AutosaveService::DeleteThisSession(
+					AutosaveService::AutosaveDirectory(project->GetDirectory()), PlatformUtils::GetProcessId());
 			}
 			m_Context->ClearActiveProject();
 		}
@@ -509,6 +529,18 @@ namespace Basalt::Editor
 		// now holds everything on it.
 		context.GetUndoStack().MarkSaved();
 
+		// Section 10.6.1's cleanup: a saved scene needs no autosave. A save-as leaves an
+		// autosave behind under the handle it had before, so both keys go.
+		if (m_Autosave != nullptr)
+		{
+			const std::filesystem::path directory = AutosaveService::AutosaveDirectory(context.GetActiveProject()->GetDirectory());
+			AutosaveService::DeleteForKey(directory, AutosaveService::KeyFor(handle));
+			if (current.IsValid() && current != handle)
+			{
+				AutosaveService::DeleteForKey(directory, AutosaveService::KeyFor(current));
+			}
+		}
+
 		BS_CORE_INFO_TAG("Editor", "Saved '{}' ({})", target, handle.ToString());
 		return handle;
 	}
@@ -637,11 +669,152 @@ namespace Basalt::Editor
 		m_Context.reset();
 	}
 
+	bool EditorLayer::IsAutosaveSettled()
+	{
+		return m_Autosave == nullptr || m_Autosave->IsWriteSettled();
+	}
+
+	void EditorLayer::WaitForAutosaveWrite()
+	{
+		if (m_Autosave == nullptr) return;
+		// Ten milliseconds at a time and two seconds at most: an autosave write is two
+		// small files, and a shutdown that hangs on one is worse than one that leaves a
+		// stray autosave the next open can still recover.
+		for (int attempt = 0; attempt < 200 && !m_Autosave->IsWriteSettled(); ++attempt)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+		if (!m_Autosave->IsWriteSettled())
+		{
+			BS_CORE_WARN_TAG("Editor", "An autosave write was still running when the project closed");
+		}
+	}
+
+	void EditorLayer::UpdateAutosave()
+	{
+		// Section 10.6.1's rules all live in the service; the layer only decides that
+		// there is something to ask it about.
+		if (m_Autosave == nullptr || m_Context == nullptr) return;
+		m_Autosave->Update(*m_Context);
+	}
+
+	void EditorLayer::CheckRecoverableAutosaves(const std::filesystem::path& projectDirectory) const
+	{
+		const std::vector<AutosaveRecord> recoverable =
+			AutosaveService::FindRecoverable(AutosaveService::AutosaveDirectory(projectDirectory));
+		for (const AutosaveRecord& record : recoverable)
+		{
+			// Section 10.6.2: headless has no modal, so the warning is the offer. The
+			// windowed modal arrives with the recovery dialog work.
+			BS_CORE_WARN_TAG("Editor", "Recoverable autosave for {} from {}; use scene.recoverAutosave",
+				record.ScenePath.empty() ? std::string{ "untitled" } : record.ScenePath, record.Time);
+		}
+	}
+
+	std::vector<AutosaveRecord> EditorLayer::RecoverableAutosaves() const
+	{
+		if (m_Context == nullptr) return {};
+		const Project* project = m_Context->GetActiveProject();
+		if (project == nullptr) return {};
+		return AutosaveService::FindRecoverable(AutosaveService::AutosaveDirectory(project->GetDirectory()));
+	}
+
+	Result<void> EditorLayer::RecoverAutosave(std::string_view scenePath)
+	{
+		if (m_Context == nullptr) return MakeError(ErrorCode::InvalidState, "no project open");
+		EditorContext& context = *m_Context;
+		const Project* project = context.GetActiveProject();
+		if (project == nullptr) return MakeError(ErrorCode::InvalidState, "no project open");
+		if (context.IsPlaying()) return MakeError(ErrorCode::InvalidState, "stop play mode first");
+
+		const std::string key(scenePath.empty() ? "untitled" : scenePath);
+		const std::filesystem::path directory = AutosaveService::AutosaveDirectory(project->GetDirectory());
+
+		// Find the record the caller meant: by assets-relative path, or the untitled one.
+		const AutosaveRecord* found = nullptr;
+		AutosaveRecord record;
+		for (const AutosaveRecord& candidate : AutosaveService::FindRecoverable(directory))
+		{
+			if (candidate.ScenePath == (scenePath.empty() ? std::string{} : std::string{ scenePath }))
+			{
+				record = candidate;
+				found = &record;
+				break;
+			}
+		}
+		if (found == nullptr) return MakeError(ErrorCode::NotFound, "no recoverable autosave for '{}'", key);
+
+		const Result<std::string> text = AutosaveService::ReadSceneText(record);
+		if (text.IsError()) return MakeError(text.GetError().Code, "{}", text.GetError().Message);
+		const Result<Json::Document> document = Json::Parse(text.GetValue(), "autosave");
+		if (document.IsError())
+		{
+			return MakeError(ErrorCode::ParseError, "the autosave of '{}' could not be read: {}", key, document.GetError().Message);
+		}
+
+		// Steps 1 and 2: the scene the autosave describes is open, and its content is the
+		// autosave's. A never-saved scene keeps the untitled one.
+		if (record.Scene.has_value() && SceneExists(record.Scene.value()))
+		{
+			const Result<void> opened = OpenScene(record.Scene.value(), true);
+			if (opened.IsError()) return MakeError(opened.GetError().Code, "{}", opened.GetError().Message);
+		}
+		Ref<Scene> scene = CreateRef<Scene>("Recovered");
+		const Result<void> loaded = SceneSerializer::Deserialize(document.GetValue(), *scene);
+		if (loaded.IsError())
+		{
+			return MakeError(ErrorCode::ValidationFailed, "the autosave of '{}' is not a scene: {}", key, loaded.GetError().Message);
+		}
+
+		const AssetHandle handle = record.Scene.value_or(AssetHandle::Invalid());
+		context.SetEditScene(std::move(scene));
+		if (handle.IsValid())
+		{
+			context.SetEditSceneIdentity(
+				handle, record.ScenePath.empty() ? std::filesystem::path{} : FileSystem::FromUtf8(record.ScenePath));
+		}
+
+		// Steps 3 and 4: SetEditScene cleared the selection and the undo stack, and the
+		// save point the scene came from is unreachable, so the work is dirty again.
+		context.GetUndoStack().MarkDirty();
+
+		// Step 5.
+		AutosaveService::DeleteForKey(directory, AutosaveService::KeyOf(record));
+
+		BS_CORE_INFO_TAG("Editor", "Recovered '{}' from the {} autosave",
+			record.ScenePath.empty() ? std::string{ "untitled scene" } : record.ScenePath, record.Time);
+		return {};
+	}
+
+	void EditorLayer::DiscardAutosave(std::string_view scenePath)
+	{
+		if (m_Context == nullptr) return;
+		const Project* project = m_Context->GetActiveProject();
+		if (project == nullptr) return;
+
+		const std::filesystem::path directory = AutosaveService::AutosaveDirectory(project->GetDirectory());
+		// The autosave is named by its key, which is the scene's handle; the caller names
+		// it by path. Section 10.6.2's Discard removes work the user does not want, so
+		// this looks at every record, not only the recoverable ones.
+		const std::string wanted(scenePath);
+		for (const AutosaveRecord& record : AutosaveService::ReadAll(directory))
+		{
+			if (record.ScenePath != wanted) continue;
+			AutosaveService::DeleteForKey(directory, AutosaveService::KeyOf(record));
+			return;
+		}
+		// A never-saved scene has an empty path and the key `untitled`.
+		if (wanted.empty()) AutosaveService::DeleteForKey(directory, "untitled");
+	}
+
 	void EditorLayer::OnUpdate(Timestep ts)
 	{
 		UpdateAssetImports();
 		UpdateScene(ts);
 		m_LastDeltaTime = static_cast<float>(ts.GetSeconds());
+
+		// Section 10.1.1 step 8: the autosave timer.
+		UpdateAutosave();
 
 		// Section 10.1.1 step 9: the panels draw into the ImGui frame, which the
 		// ImGui layer opens and closes. Headless has no ImGui layer at all (10

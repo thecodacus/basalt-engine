@@ -442,7 +442,11 @@ namespace Basalt
 				continue;
 			}
 			AssetManagerBase& mutableAssets = *manager;
-			if (const Ref<EnvironmentMap> map = mutableAssets.GetAsset<EnvironmentMap>(sky->Environment); map != nullptr)
+			// An environment map the IBL pass never filled carries sizes and nothing else
+			// (the built-in default sky is one until something can cook it), so it is not an
+			// environment: publishing it would draw a skybox of unbound samplers.
+			if (const Ref<EnvironmentMap> map = mutableAssets.GetAsset<EnvironmentMap>(sky->Environment);
+				map != nullptr && map->HasCubeData())
 			{
 				out.Environment.Map = map.get();
 			}

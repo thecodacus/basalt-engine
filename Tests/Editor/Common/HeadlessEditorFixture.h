@@ -50,6 +50,10 @@ namespace Basalt::Testing
 		// debounce passes a FakeClock (13-Testing.md section 13.2.5) and declares
 		// it before the fixture, because the watcher keeps a reference to it.
 		const IClock* FileClock = nullptr;
+		// The clock the editor's autosave timer runs on (10-Editor.md section
+		// 10.6.1); null is the process steady clock. Declared before the fixture,
+		// like FileClock, because the service keeps a reference to it.
+		const IClock* AutosaveClock = nullptr;
 		uint32_t ViewportWidth = 640;
 		uint32_t ViewportHeight = 360;
 	};

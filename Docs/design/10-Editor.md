@@ -1240,6 +1240,10 @@ While not in `Edit`, these are refused with `InvalidState` ("stop play mode firs
   - a successful explicit save of a scene deletes that scene's two autosave files;
   - a clean shutdown deletes the autosave files whose `SessionPid` is this process.
 
+> **Implementation note.** The interval starts when `OpenProject` builds the service, so a fresh editor does not
+> autosave its startup scene immediately. Nothing but `CloseProject` (bounded at two seconds) and the tests ever
+> *wait* for an autosave write; the frame that raises one carries on.
+
 ### 10.6.2 Session lock and crash recovery
 
 **Session lock:**
@@ -1262,6 +1266,12 @@ While not in `Edit`, these are refused with `InvalidState` ("stop play mode firs
   4. mark the scene dirty (the save point becomes unreachable);
   5. delete the two autosave files.
 - **Discard:** delete the two files.
+
+> **Implementation note.** The session lock above is not written yet, so the recovery check runs on every open and
+> simply finds nothing after a clean shutdown; the check itself (`AutosaveService::FindRecoverable`), the
+> `RecoverableAutosaves` listing and `EditorLayer::RecoverAutosave` / `DiscardAutosave` are implemented and tested.
+> The windowed modal is not: a headless editor logs the line above, and the RPC verbs that drive it
+> (`project.info.RecoverableAutosaves`, `scene.recoverAutosave`) arrive with §15.3.
 
 ### 10.6.3 Unsaved changes
 

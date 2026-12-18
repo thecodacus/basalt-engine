@@ -400,7 +400,13 @@ namespace Basalt::Editor
 		}
 		ImGui::PopID();
 
-		DrawTreeFolder(context, *assets, assetsDirectory, 1);
+		// The children of the assets directory. The directory itself is the root row above,
+		// so entering it here would draw the same folder twice, nested inside itself.
+		for (const Item& item : ListFolder(*assets, assetsDirectory))
+		{
+			if (!item.IsDirectory) continue;
+			DrawTreeFolder(context, *assets, item.Path, 1);
+		}
 	}
 
 	void ContentBrowserPanel::DrawTreeFolder(
@@ -534,16 +540,26 @@ namespace Basalt::Editor
 		drawList->AddText(
 			ImVec2(cellStart.x + (cellSize - textSize.x) * 0.5f, cellStart.y + (cellSize - textSize.y) * 0.5f), border, initial.c_str());
 
-		// The name, centred under the thumbnail and clipped by ImGui; the tooltip carries
+		// The name, centred under the thumbnail and clipped to the cell; the tooltip carries
 		// the whole path.
+		//
+		// It goes straight onto the draw list rather than through TextUnformatted: the cell is
+		// one item of a grid laid out with SameLine, and a widget would advance the cursor to a
+		// line of its own, pushing the next cell out of its column and its own name out from
+		// under its thumbnail.
+		const ImVec2 nameMin(cellStart.x, cellEnd.y);
+		const ImVec2 nameMax(cellStart.x + cellSize, cellEnd.y + LabelHeight);
 		const float nameWidth = ImGui::CalcTextSize(item.Name.c_str()).x;
-		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (cellSize - nameWidth) * 0.5f));
-		ImGui::TextUnformatted(item.Name.c_str());
+		drawList->PushClipRect(nameMin, nameMax, true);
+		drawList->AddText(ImVec2(nameMin.x + std::max(0.0f, (cellSize - nameWidth) * 0.5f), nameMin.y + 1.0F),
+			ImGui::GetColorU32(ImGuiCol_Text), item.Name.c_str());
+		drawList->PopClipRect();
 		if (hovered) ImGui::SetTooltip("%s", FileSystem::ToUtf8(item.Path).c_str());
 
-		// The rename box replaces the label while a rename is in progress.
+		// The rename box replaces the label while a rename is in progress, in the same band.
 		if (m_RenameTarget == item.Path)
 		{
+			ImGui::SetCursorScreenPos(ImVec2(cellStart.x, cellEnd.y));
 			ImGui::SetNextItemWidth(cellSize);
 			const bool applied =
 				ImGui::InputText("##rename", &m_RenameText, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
