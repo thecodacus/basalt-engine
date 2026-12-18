@@ -996,6 +996,25 @@ All steps run on the main thread unless marked.
 
 Built-ins are created in code by `BuiltinAssets::Register(AssetManagerBase&, GraphicsDevice*)` at application start, before any project asset is loaded, in both the editor and the runtime. File-backed built-ins (`DefaultFont`, `DefaultSky`) are imported from `Basalt/Resources/` in the editor, and loaded from `Basalt.pak` at runtime. Their `.meta` files in `Basalt/Resources/` contain the fixed handles below. All built-ins carry `AssetFlags::Builtin`. They can't be edited, moved or deleted (attempts return `ValidationFailed "Built-in assets are read-only"`).
 
+> **Implementation note.** The registry above is the handle-to-path mapping, so the file-backed built-ins carry no
+> `.meta` of their own: their derived-data key is computed from the source file's bytes (§4.5).
+>
+> `DefaultSky` is cooked by `EditorAssetManager::CookDefaultSky`, which `EditorAssetManager::Initialize` calls after
+> it registers the importers: it decodes `engine://Resources/HDRIs/DefaultSky.hdr` with the environment-map
+> importer's CPU half (§4.4.3) at the sizes of the row below, runs §6.7.2's GPU stage through the shader library
+> the editor was handed, and puts the decoded result into the registered asset with `Asset::ReplaceContents` so the
+> handle survives. The `EENV` blob is cached in `<EditorBinaryDir>/EngineCache/` (§4.6.4) under a key over the file
+> hash, so only the first start-up on a machine cooks it.
+>
+> Without a device or a shader library the cook does not happen and the asset keeps the sizes of §4.2.2 alone --
+> the runtime before `Basalt.pak` exists (§12.3 step 5), and the tests that run under `--null-gpu`.
+> `EnvironmentMap::HasCubeData` then reports false, which `Scene::BuildRenderScene` reads as "no environment"
+> (06-Renderer.md §6.6.6).
+>
+> The same shader library now reaches every HDRI import: `ImportResult::GpuStage` is handed the
+> `ShaderLibrary`, the environment-map importer registers itself, and an import that needs the GPU fails with a
+> message rather than storing an empty blob when there is none.
+
 | Handle | Path | Type | Definition |
 |---|---|---|---|
 | `0000000000000001` | `engine://Meshes/Cube` | Mesh | 1×1×1 m centred at the origin; 24 vertices (4 per face, face normals), 36 indices; UV 0..1 per face, with (0,0) at the face's top-left when viewed from outside with +Y up (top and bottom faces: (0,0) toward −Z) |

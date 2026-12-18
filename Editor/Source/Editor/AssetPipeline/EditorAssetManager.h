@@ -35,6 +35,7 @@
 namespace Basalt
 {
 	class GraphicsDevice;
+	class ShaderLibrary;
 	class ThreadPool;
 } // namespace Basalt
 
@@ -80,7 +81,12 @@ namespace Basalt::Editor
 		// The importers register before the scan, so a project that opens with
 		// already imported assets reads its blobs. NOTE (M4.11) the file watcher
 		// starts after the first scan.
-		[[nodiscard]] Result<void> Initialize(const Project& project, ThreadPool& pool, GraphicsDevice* device);
+		// `shaders` is 06-Renderer.md section 6.3's shader library, which the environment
+		// map's GPU stage needs (01-Architecture.md section 1.6.1 step 12 gives the editor
+		// one). Null under --null-gpu and in the tests that import nothing the GPU has to
+		// process; an import that needs it then fails with a message instead of guessing.
+		[[nodiscard]] Result<void> Initialize(
+			const Project& project, ThreadPool& pool, GraphicsDevice* device, ShaderLibrary* shaders = nullptr);
 
 		// Drops every loaded object and the scan state. The base's registry is
 		// cleared by rebuilding it through the built-ins on the next Initialize.
@@ -101,6 +107,20 @@ namespace Basalt::Editor
 		// Section 4.3.1: one importer per asset type, registered before the first
 		// scan.
 		void RegisterImporter(Scope<Importer> importer);
+
+		// Section 4.9's file-backed built-ins, of which the default sky is the only
+		// one that needs processing: `engine://Resources/HDRIs/DefaultSky.hdr` is
+		// decoded and run through the IBL passes of 06-Renderer.md section 6.7 into the
+		// built-in EnvironmentMap (handle 0xf), and the EENV blob is cached in
+		// `<EditorBinaryDir>/EngineCache` (section 4.6.4).
+		//
+		// A no-op without a device or a shader library, which is what --null-gpu and
+		// the headless tests run with. The built-in then keeps the sizes of
+		// 04-AssetSystem.md section 4.2.2 and nothing else, which
+		// Scene::BuildRenderScene treats as "no environment" rather than as a sky with
+		// no texture. Called by Initialize, which runs on the main thread after the
+		// renderer exists.
+		void CookDefaultSky();
 
 		// Section 4.4's job sequence. ImportAsync runs the CPU part of the import
 		// on the worker pool and answers with the job, or with the job of an
@@ -325,6 +345,7 @@ namespace Basalt::Editor
 		// reads it and must not outlive it.
 		const Project* m_Project = nullptr;
 		GraphicsDevice* m_Device = nullptr;
+		ShaderLibrary* m_Shaders = nullptr;
 		ThreadPool* m_Pool = nullptr;
 		// The importers, in registration order; the first one whose type matches
 		// answers.

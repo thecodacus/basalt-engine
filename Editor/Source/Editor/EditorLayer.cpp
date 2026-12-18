@@ -12,6 +12,7 @@
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Renderer/FrustumCuller.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
+#include "Basalt/Renderer/Renderer.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scene/SceneSerializer.h"
 #include "Basalt/Serialization/JsonUtils.h"
@@ -71,7 +72,10 @@ namespace Basalt::Editor
 		BS_RETURN_IF_ERROR(opened);
 
 		Scope<EditorAssetManager> assets = CreateScope<EditorAssetManager>();
-		BS_RETURN_IF_ERROR(assets->Initialize(*opened.GetValue(), m_Pool, m_Device));
+		// The shader library of 06-Renderer.md section 6.3, which EditorApplication
+		// built in Renderer::Initialize: the environment map's GPU stage runs the IBL
+		// passes of section 6.7 through it.
+		BS_RETURN_IF_ERROR(assets->Initialize(*opened.GetValue(), m_Pool, m_Device, Renderer::GetShaderLibrary()));
 
 		// Taken before the move: a moved-from Result holds nothing, and the settings
 		// of section 10.7.1 are read from the project's directory below.

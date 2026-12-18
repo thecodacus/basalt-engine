@@ -24,6 +24,7 @@
 namespace Basalt
 {
 	class GraphicsDevice;
+	class ShaderLibrary;
 }
 
 namespace Basalt::Editor
@@ -70,7 +71,12 @@ namespace Basalt::Editor
 		// Only the importers that need the GPU set it (EnvironmentMap). It runs
 		// on the main thread after the CPU part and returns the final blob.
 		// NOTE (M6.1): the environment-map importer is the first user.
-		std::function<Result<std::vector<uint8_t>>(GraphicsDevice&)> GpuStage;
+		//
+		// The shader library is 06-Renderer.md section 6.3's, which the editor has from
+		// Renderer::Initialize (01-Architecture.md section 1.6.1 step 12) and hands to the
+		// manager, because the IBL passes of section 6.7 are shaders like every other
+		// pass. Null means there is no device-backed renderer to ask, and the stage fails.
+		std::function<Result<std::vector<uint8_t>>(GraphicsDevice&, ShaderLibrary*)> GpuStage;
 	};
 
 	class Importer

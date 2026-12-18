@@ -2,6 +2,7 @@
 
 #include "EnvironmentMapImporter.h"
 
+#include "Basalt/Asset/EnvironmentMapBlob.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "SettingsReader.h"
@@ -15,6 +16,7 @@
 #include <cstdlib>
 #include <initializer_list>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -264,7 +266,7 @@ namespace Basalt::Editor
 		}
 
 		SanitiseReport report;
-		const Result<DecodedRadiance> decoded = DecodeRadiance(source.GetValue(), extension, settings.FireflyClamp, report);
+		Result<DecodedRadiance> decoded = DecodeRadiance(source.GetValue(), extension, settings.FireflyClamp, report);
 		if (decoded.IsError()) return MakeError(decoded.GetError().Code, "{}", decoded.GetError().Message);
 
 		if (report.NonFinite > 0)
@@ -277,15 +279,27 @@ namespace Basalt::Editor
 				std::to_string(settings.FireflyClamp) + " and were scaled down");
 		}
 
-		// NOTE (M9): the blob this import is missing is the EENV of 04-AssetSystem.md
-		// section 4.6.2, and the whole of section 6.7.2's GPU stage that produces it is
-		// Asset/EnvironmentMapBlob.h's CookEnvironmentMapBlob -- it takes exactly the
-		// image decoded above plus the two sizes the `.meta` already carries. So the
-		// stage is one call, plus a ShaderLibrary, which is what the editor lacks until
-		// 01-Architecture.md section 1.6.1 steps 9 and 12 are implemented for it.
-		// Until then there is nothing to store.
+		// The blob of section 4.4.3 is the EENV of 04-AssetSystem.md section 4.6.2, and
+		// section 6.7.2's GPU stage that produces it is Asset/EnvironmentMapBlob.h's
+		// CookEnvironmentMapBlob: exactly the image decoded above plus the two sizes the
+		// `.meta` carries. It runs on the main thread, so the image travels with it.
 		ImportResult result;
 		result.Warnings = std::move(warnings);
+		const uint32_t width = decoded.GetValue().Width;
+		const uint32_t height = decoded.GetValue().Height;
+		std::vector<float> pixels;
+		pixels.swap(decoded.GetValue().Rgb);
+		result.GpuStage = [pixels = std::move(pixels), width, height, radianceSize = settings.RadianceSize,
+							  prefilteredSize = settings.PrefilteredSize](
+							  GraphicsDevice& device, ShaderLibrary* shaders) -> Result<std::vector<uint8_t>>
+		{
+			if (shaders == nullptr)
+			{
+				return MakeError(ErrorCode::InvalidState, "the IBL passes are shaders and need a shader library");
+			}
+			const RadianceImage radianceImage{ width, height, std::span<const float>(pixels) };
+			return CookEnvironmentMapBlob(device, *shaders, radianceImage, radianceSize, prefilteredSize);
+		};
 		return result;
 	}
 } // namespace Basalt::Editor

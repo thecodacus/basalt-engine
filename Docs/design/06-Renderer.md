@@ -1280,8 +1280,16 @@ Sphere–AABB test (centre c, radius r, box min/max): `d² = Σ over x, y, z of 
 > **Implementation note.** An environment map the IBL pass never filled — sizes only, no cube maps — is not an
 > environment: `Scene::BuildRenderScene` publishes `Environment.Map` only for a map with cube data
 > (`EnvironmentMap::HasCubeData`), so the pass does not run and the camera's clear colour shows instead of a sky
-> sampled from an unbound texture. The built-in `DefaultSky` is such a map until something can cook it
-> (04-AssetSystem.md §4.2.2), and the sky light of a new project points at it.
+> sampled from an unbound texture.
+>
+> The built-in `DefaultSky` (04-AssetSystem.md §4.9) is cooked from `Basalt/Resources/HDRIs/DefaultSky.hdr` by
+> `EditorAssetManager::CookDefaultSky` when the editor has a device and a shader library, and cached in
+> `<EditorBinaryDir>/EngineCache` (§4.6.4), so the sky light of a new project shows a real sky. A process with no
+> device keeps the sizes only and therefore has no environment at all.
+>
+> The environment map's cubes are the one resource the frame command list binds that no pass of that frame
+> creates, so `SceneRenderer::Render` declares their prior state (`Common`) next to the frame targets, the way
+> §6.8.6 declares the point-light cubes.
 
 ### 6.6.7 Forward transparent
 

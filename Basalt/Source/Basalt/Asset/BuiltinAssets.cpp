@@ -217,12 +217,15 @@ namespace Basalt
 					AssetFlags::Builtin | AssetFlags::Error);
 			}
 
-			// The default environment map. NOTE (M9): the cubes and SH9 of
-			// Basalt/Resources/HDRIs/DefaultSky.hdr come from
-			// EnvironmentMapBlob.h's CookEnvironmentMapBlob, which needs a
-			// ShaderLibrary; until the editor has one (01-Architecture.md section
-			// 1.6.1 steps 9 and 12) this carries the sizes section 4.2.2
-			// describes and nothing else.
+			// The default environment map, whose sizes are section 4.2.2's defaults.
+			// The cubes and the SH9 come from Basalt/Resources/HDRIs/DefaultSky.hdr:
+			// the editor cooks that file into this very asset through
+			// EditorAssetManager::CookDefaultSky, which runs the IBL passes of
+			// 06-Renderer.md section 6.7 with the shader library the editor was given.
+			// A process with no device (the runtime before Basalt.pak exists, and the
+			// tests that run under --null-gpu) keeps the sizes alone, which
+			// EnvironmentMap::HasCubeData reports and Scene::BuildRenderScene then
+			// treats as "no environment" rather than as a sky with no texture.
 			{
 				Ref<EnvironmentMap> sky = CreateRef<EnvironmentMap>();
 				sky->SetSizes(1024, 256);

@@ -7,19 +7,28 @@
 // importer and M6.1 the CPU half of the environment-map importer.
 
 #include "Basalt/Asset/AudioClip.h"
+#include "Basalt/Asset/BuiltinAssets.h"
+#include "Basalt/Asset/EnvironmentMap.h"
 #include "Basalt/Asset/Font.h"
 #include "Basalt/Asset/Material.h"
 #include "Basalt/Asset/Mesh.h"
 #include "Basalt/Asset/Prefab.h"
 #include "Basalt/Asset/ScriptAsset.h"
 #include "Basalt/Asset/Texture2D.h"
+#include "Basalt/Core/ThreadPool.h"
 #include "Basalt/Core/UUID.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/FileSystem/VirtualFileSystem.h"
+#include "Basalt/Renderer/GraphicsDevice.h"
+#include "Basalt/Renderer/ShaderLibrary.h"
 #include "Basalt/Serialization/JsonUtils.h"
 #include "Common/FakeClock.h"
+#include "Common/GpuTestContext.h"
 #include "Editor/AssetPipeline/AssetMetaFile.h"
+#include "Editor/AssetPipeline/EditorAssetManager.h"
 #include "Editor/AssetPipeline/EnvironmentMapImporter.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
+#include "Editor/Project/Project.h"
 
 #include <doctest.h>
 
@@ -1874,6 +1883,49 @@ namespace Basalt::Testing
 			CHECK_MESSAGE(mildReport.Clamped == 1, "the clamp of 1 clamped " << mildReport.Clamped << " texels");
 			const float mildLuma = mild[0] * 0.2126f + mild[1] * 0.7152f + mild[2] * 0.0722f;
 			CHECK_MESSAGE(std::fabs(mildLuma - 1.0f) <= 1e-4f, "the clamped texel is at luminance " << mildLuma);
+		}
+
+		// 04-AssetSystem.md section 4.9's file-backed built-in. The engine ships the
+		// HDRI (Basalt/Resources/HDRIs/DefaultSky.hdr) and the editor cooks it into the
+		// built-in EnvironmentMap through the IBL passes of 06-Renderer.md section 6.7,
+		// so a new project's sky light has a sky instead of the camera's clear colour.
+		// The cook needs the shader library the editor is handed, which is why this case
+		// builds its own over the directory the engine resources are staged in rather
+		// than running the renderer's (06-Renderer.md section 6.3).
+		TEST_CASE("Asset: the built-in default sky is cooked from the engine HDRI")
+		{
+			GpuTestContext gpu;
+			REQUIRE_MESSAGE(gpu.GetDevice() != nullptr, "no GPU");
+
+			const std::filesystem::path executableDirectory = std::filesystem::path(BS_TEST_EXECUTABLE).parent_path();
+			Basalt::VirtualFileSystem fileSystem;
+			const Basalt::Result<void> mounted = fileSystem.MountDirectory("engine", executableDirectory, false);
+			if (mounted.IsError()) FAIL(mounted.GetError().Message);
+			REQUIRE(mounted.IsOk());
+			Basalt::ShaderLibrary shaders(gpu.GetGraphicsDevice().GetDevice(), &fileSystem);
+
+			const Basalt::Result<Basalt::Ref<Basalt::Editor::Project>> project =
+				Basalt::Editor::Project::New(gpu.GetTempDirectory() / "BuiltInSky", "BuiltInSky");
+			if (project.IsError()) FAIL(project.GetError().Message);
+			REQUIRE(project.IsOk());
+
+			Basalt::ThreadPool pool(2);
+			auto assets = std::make_unique<Basalt::Editor::EditorAssetManager>();
+			const Basalt::Result<void> initialised = assets->Initialize(*project.GetValue(), pool, &gpu.GetGraphicsDevice(), &shaders);
+			if (initialised.IsError()) FAIL(initialised.GetError().Message);
+			REQUIRE(initialised.IsOk());
+
+			const Basalt::Ref<Basalt::EnvironmentMap> sky =
+				assets->GetAsset<Basalt::EnvironmentMap>(Basalt::AssetHandle(Basalt::BuiltinAssets::EnvironmentDefaultSky));
+			REQUIRE_MESSAGE(sky != nullptr, "the built-in environment map is registered");
+			CHECK_MESSAGE(sky->HasCubeData(), "the built-in sky has neither cube: the engine HDRI was not cooked");
+			CHECK_MESSAGE(sky->GetRadianceCube() != nullptr, "the radiance cube is missing");
+			CHECK_MESSAGE(sky->GetPrefilteredCube() != nullptr, "the prefiltered cube is missing");
+			CHECK_MESSAGE(sky->GetRadianceSize() == 1024, "the radiance size is " << sky->GetRadianceSize());
+			CHECK_MESSAGE(sky->GetPrefilteredSize() == 256, "the prefiltered size is " << sky->GetPrefilteredSize());
+			// Section 4.6.4: an engine resource's derived data is cached beside the
+			// binary, so the second start-up of an editor does not cook it again.
+			CHECK_MESSAGE(std::filesystem::exists(executableDirectory / "EngineCache"), "no EngineCache directory beside the executable");
 		}
 	}
 } // namespace Basalt::Testing

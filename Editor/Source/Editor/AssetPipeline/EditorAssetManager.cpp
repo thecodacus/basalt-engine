@@ -4,12 +4,16 @@
 #include "AudioClipImporter.h"
 #include "Basalt/Asset/AssetSerializer.h"
 #include "Basalt/Asset/BuiltinAssets.h"
+#include "Basalt/Asset/EnvironmentMap.h"
+#include "Basalt/Asset/EnvironmentMapBlob.h"
 #include "Basalt/Core/Assert.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/ThreadPool.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
+#include "Basalt/Renderer/ShaderLibrary.h"
+#include "EnvironmentMapImporter.h"
 #include "FontImporter.h"
 #include "GltfImporter.h"
 #include "MaterialImporter.h"
@@ -18,6 +22,7 @@
 
 #include <algorithm>
 #include <set>
+#include <span>
 #include <utility>
 
 namespace Basalt::Editor
@@ -65,7 +70,7 @@ namespace Basalt::Editor
 		Shutdown();
 	}
 
-	Result<void> EditorAssetManager::Initialize(const Project& project, ThreadPool& pool, GraphicsDevice* device)
+	Result<void> EditorAssetManager::Initialize(const Project& project, ThreadPool& pool, GraphicsDevice* device, ShaderLibrary* shaders)
 	{
 		m_Project = &project;
 		m_AssetsDirectory = project.GetAssetsDirectory();
@@ -73,6 +78,7 @@ namespace Basalt::Editor
 		// the project's own Cache directory, which is git-ignored.
 		m_DerivedData.emplace(project.GetDirectory() / FileSystem::FromUtf8("Cache") / FileSystem::FromUtf8("DerivedData"));
 		m_Device = device;
+		m_Shaders = shaders;
 		m_Pool = &pool;
 
 		// Section 4.3.1 step 1: the built-ins first, so the error assets of
@@ -82,23 +88,21 @@ namespace Basalt::Editor
 			BuiltinAssets::Register(*this, m_Device);
 		}
 
-		// Step 2: the importers. One instance per asset type (section 4.4).
-		// NOTE (M9): the environment-map importer is not registered yet. Both halves of
-		// its import exist and are tested -- the CPU stage of section 4.4.3 here, and the
-		// GPU stage in Basalt/Asset/EnvironmentMapBlob.h -- but the GPU stage needs a
-		// ShaderLibrary, and the editor has none: 01-Architecture.md section 1.6.1 steps
-		// 9 and 12, which mount `engine://` and run Renderer::Initialize, are not
-		// implemented for the editor yet, and the shader library reads
-		// `engine://Shaders/<file>_<entry>.spirv` through that mount. Registering the
-		// importer before then would fail every `.hdr` import, because an import that
-		// cannot produce a blob produces nothing. The scan does not miss it silently: an
-		// asset with no importer is skipped.
+		// Step 2: the importers. One instance per asset type (section 4.4). The
+		// environment map's is the one import with a GPU half: its blob is the EENV of
+		// section 4.6.2, produced by the IBL passes of 06-Renderer.md section 6.7, which
+		// are shaders and so need the library `Initialize` was handed.
 		RegisterImporter(CreateScope<TextureImporter>());
 		RegisterImporter(CreateScope<GltfImporter>());
 		RegisterImporter(CreateScope<MaterialImporter>());
 		RegisterImporter(CreateScope<ScriptImporter>());
 		RegisterImporter(CreateScope<FontImporter>());
+		RegisterImporter(CreateScope<EnvironmentMapImporter>());
 		RegisterImporter(CreateScope<AudioClipImporter>());
+
+		// Section 4.9's file-backed built-in that needs the GPU: after the importers,
+		// because it borrows the environment map's decoder.
+		CookDefaultSky();
 
 		// Step 3.
 		Refresh();
@@ -413,7 +417,7 @@ namespace Basalt::Editor
 				job->Finished = true;
 				return;
 			}
-			Result<std::vector<uint8_t>> staged = result.GpuStage(*m_Device);
+			Result<std::vector<uint8_t>> staged = result.GpuStage(*m_Device, m_Shaders);
 			if (!staged.IsOk())
 			{
 				SetState(job->Handle, AssetState::Failed, staged.GetError().Message);
@@ -1534,4 +1538,94 @@ namespace Basalt::Editor
 		if (writtenMeta.IsError()) return MakeError(writtenMeta.GetError().Code, "{}", writtenMeta.GetError().Message);
 		return {};
 	}
+	void EditorAssetManager::CookDefaultSky()
+	{
+		if (m_Device == nullptr || m_Shaders == nullptr) return;
+
+		Ref<EnvironmentMap> sky = GetAsset<EnvironmentMap>(AssetHandle(BuiltinAssets::EnvironmentDefaultSky));
+		// Cooked once per process, from a file that ships with the engine and does not
+		// change while it runs.
+		if (sky == nullptr || sky->HasCubeData()) return;
+
+		const std::filesystem::path source =
+			PlatformUtils::GetExecutableDirectory() / "Resources" / "HDRIs" / FileSystem::FromUtf8("DefaultSky.hdr");
+		const Result<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(source);
+		if (bytes.IsError())
+		{
+			BS_CORE_WARN("the built-in sky is missing: {} (section 4.9 ships it with the engine)", FileSystem::ToUtf8(source));
+			return;
+		}
+
+		// The CPU half is the environment map importer's, at the sizes the built-in
+		// already carries (section 4.2.2) and the section 4.4.3 default clamp.
+		const uint32_t radianceSize = sky->GetRadianceSize();
+		const uint32_t prefilteredSize = sky->GetPrefilteredSize();
+		SanitiseReport report;
+		Result<DecodedRadiance> decoded = EnvironmentMapImporter::DecodeRadiance(bytes.GetValue(), ".hdr", /*fireflyClamp =*/64.0f, report);
+		if (decoded.IsError())
+		{
+			BS_CORE_WARN("the built-in sky could not be decoded: {}", decoded.GetError().Message);
+			return;
+		}
+
+		// Section 4.6.4: an engine resource's derived data lives beside the binary,
+		// never inside a project's Cache. The key is over the file's bytes, which is
+		// the only thing that can change under a shipped engine resource.
+		const std::filesystem::path engineCache = PlatformUtils::GetExecutableDirectory() / FileSystem::FromUtf8("EngineCache");
+		DerivedDataCache cache(engineCache);
+
+		DerivedDataKeyInputs keyInputs;
+		keyInputs.Type = AssetType::EnvironmentMap;
+		keyInputs.ImporterVersion = 1;
+		const Result<uint64_t> sourceHash = FileSystem::HashFile(source);
+		if (sourceHash.IsError())
+		{
+			BS_CORE_WARN("the built-in sky could not be hashed: {}", sourceHash.GetError().Message);
+			return;
+		}
+		keyInputs.SourceHash = sourceHash.GetValue();
+		const uint64_t key = ComputeDerivedDataKey(keyInputs);
+
+		std::vector<DerivedDataBlob> cached;
+		std::vector<uint8_t> blob;
+		if (cache.Read(key, cached) == DerivedDataReadResult::Hit && !cached.empty())
+		{
+			blob = std::move(cached.front().Data);
+		}
+		else
+		{
+			const RadianceImage image{ decoded.GetValue().Width, decoded.GetValue().Height,
+				std::span<const float>(decoded.GetValue().Rgb) };
+			Result<std::vector<uint8_t>> cooked = CookEnvironmentMapBlob(*m_Device, *m_Shaders, image, radianceSize, prefilteredSize);
+			if (cooked.IsError())
+			{
+				BS_CORE_WARN("the built-in sky could not be cooked: {}", cooked.GetError().Message);
+				return;
+			}
+			blob = std::move(cooked).GetValue();
+
+			DerivedDataBlob entry;
+			entry.Handle = AssetHandle(BuiltinAssets::EnvironmentDefaultSky);
+			entry.Type = AssetType::EnvironmentMap;
+			entry.Data = blob;
+			const Result<void> written = cache.Write(key, std::span<const DerivedDataBlob>(&entry, 1));
+			if (written.IsError())
+			{
+				BS_CORE_WARN("the built-in sky's cache entry could not be written: {}", written.GetError().Message);
+			}
+		}
+
+		// Section 4.6.2 decodes the blob; the built-in registration of section 4.3.1 is
+		// what keeps the handle, so the decoded contents go into the asset that is
+		// already in the registry instead of replacing it.
+		const AssetHandle handle = AssetHandle(BuiltinAssets::EnvironmentDefaultSky);
+		Result<Ref<Asset>> object = AssetSerializer::Deserialize(AssetType::EnvironmentMap, handle, blob, m_Device);
+		if (object.IsError())
+		{
+			BS_CORE_WARN("the built-in sky could not be loaded: {}", object.GetError().Message);
+			return;
+		}
+		sky->ReplaceContents(*object.GetValue());
+	}
+
 } // namespace Basalt::Editor

@@ -17,11 +17,12 @@ equirectangular shape 04-AssetSystem.md section 4.4.3 requires, and the
 
 `TestStudio_1k.hdr` is the same source asset as the engine's default sky: the
 built-in `engine://HDRIs/DefaultSky` of 04-AssetSystem.md section 4.9 is
-`Basalt/Resources/HDRIs/DefaultSky.hdr`, "studio_small_09, 1K, CC0" as well. That
-file is added when the environment map is processed (M6.6), and copying this one
-is all it takes; the IBL golden of 13-Testing.md section 13.3
-(`Renderer: golden ibl`, DamagedHelmet under `TestStudio_1k.hdr`) and the
-editor's default look then come from the same image.
+`Basalt/Resources/HDRIs/DefaultSky.hdr`, "studio_small_09, 1K, CC0" as well, and
+that copy is byte for byte this one -- same MD5, checked in
+`Basalt/Resources/HDRIs/SOURCES.md`. The editor cooks it into the built-in asset at
+start-up, so the IBL golden of 13-Testing.md section 13.3 (`Renderer: golden ibl`,
+DamagedHelmet under `TestStudio_1k.hdr`) and the editor's default look come from the
+same image.
 
 Neither file is edited after the download: the tests were written against these
 bytes, and a re-download that changes one is a change to review, not to commit

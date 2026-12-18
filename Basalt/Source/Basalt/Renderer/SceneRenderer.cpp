@@ -4054,6 +4054,35 @@ namespace Basalt
 			commandList->beginTrackingTextureState(m_Resources.GetSceneColor(), entire, nvrhi::ResourceStates::Common);
 			commandList->beginTrackingTextureState(m_Resources.GetLdr(), entire, nvrhi::ResourceStates::Common);
 			commandList->beginTrackingTextureState(m_Resources.GetOutput(), entire, nvrhi::ResourceStates::Common);
+			// The environment map's two cubes join them, and they are the only resources
+			// here that no pass of this frame creates: an EnvironmentMap is an asset, its
+			// cubes were uploaded by Renderer/TextureGpu.cpp on the device's upload
+			// command list, and set 0 binds them at t7 and t10 on every frame that has an
+			// environment map (06-Renderer.md section 6.6.6) whether or not the skybox
+			// pass runs. Declaring Common is what Renderer/CubeReadback.cpp declares for
+			// the same cubes: an asset's image may have been written, read back or sampled
+			// by a command list this one knows nothing about, so Common -- "whatever it
+			// is, a barrier may start from there" -- is the only honest claim.
+			if (scene.Environment.Map != nullptr)
+			{
+				// Every mip of both cubes: a default-constructed subresource set is the
+				// first mip of the first face, and the prefiltered chain has nine levels
+				// the split-sum search walks.
+				const uint32_t mipLevels =
+					std::max(scene.Environment.Map->GetRadianceMipCount(), scene.Environment.Map->GetPrefilteredMipCount());
+				const nvrhi::TextureSubresourceSet allMips(
+					0, static_cast<nvrhi::MipLevel>(mipLevels), 0, static_cast<nvrhi::ArraySlice>(Math::CubeFaceCount));
+				if (scene.Environment.Map->GetRadianceCube() != nullptr)
+				{
+					commandList->beginTrackingTextureState(
+						scene.Environment.Map->GetRadianceCube(), allMips, nvrhi::ResourceStates::Common);
+				}
+				if (scene.Environment.Map->GetPrefilteredCube() != nullptr)
+				{
+					commandList->beginTrackingTextureState(
+						scene.Environment.Map->GetPrefilteredCube(), allMips, nvrhi::ResourceStates::Common);
+				}
+			}
 		}
 
 		UploadFrameConstants(commandList);

@@ -51,14 +51,12 @@ namespace Basalt::Editor
 		[[nodiscard]] uint32_t GetVersion() const override { return 1; }
 		[[nodiscard]] Json::Document GetDefaultSettings() const override;
 		[[nodiscard]] Result<void> ValidateSettings(const Json::Document& settings) const override;
-		// Section 4.5 caches an import's blob, and until the GPU stage is wired up there
-		// is none: caching an empty blob would cost a file write and read on every
-		// re-import for nothing.
-		// NOTE (M9): true again with the GPU stage. The blob itself is
-		// Basalt/Asset/EnvironmentMapBlob.h's CookEnvironmentMapBlob; what is missing is
-		// the ShaderLibrary it needs, which 01-Architecture.md section 1.6.1 steps 9 and
-		// 12 give the editor and which the editor does not implement yet.
-		[[nodiscard]] bool UsesDerivedDataCache() const override { return false; }
+		// Section 4.5 caches an import's blob, and the environment map's is the EENV of
+		// 04-AssetSystem.md section 4.6.2 that Basalt/Asset/EnvironmentMapBlob.h's
+		// CookEnvironmentMapBlob produces from the shader library of 06-Renderer.md
+		// section 6.3 -- which the editor has from Renderer::Initialize
+		// (01-Architecture.md section 1.6.1 step 12).
+		[[nodiscard]] bool UsesDerivedDataCache() const override { return true; }
 
 		[[nodiscard]] Result<ImportResult> Import(const ImportContext& context) override;
 
