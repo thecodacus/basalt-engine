@@ -32,6 +32,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Gizmos/IconPass.cpp
 	Source/Editor/Gizmos/ViewportGridPass.cpp
 	Source/Editor/GizmoTransform.cpp
+	Source/Editor/Panels/ConsolePanel.cpp
 	Source/Editor/Panels/ContentBrowserPanel.cpp
 	Source/Editor/Panels/HierarchyPanel.cpp
 	Source/Editor/Panels/InspectorPanel.cpp

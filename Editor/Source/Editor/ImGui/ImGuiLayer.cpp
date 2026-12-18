@@ -170,11 +170,23 @@ namespace Basalt::Editor
 		// also keeps the viewport's render target from ever being resized, and a
 		// resized frame-resource set is a frame the renderer does not draw (see the
 		// NOTE in ViewportPanel::DrawImage).
+		enum
+		{
+			RegionLeft = 0,
+			RegionInspector,
+			RegionBottom,
+			RegionCentre,
+			RegionCount
+		};
+
 		static const std::pair<const char*, int> Titles[] = {
-			{ "Scene Hierarchy", 0 },
-            { "Inspector",       1 },
-            { "Content Browser", 2 },
-            { "Viewport",        3 }
+			{ "Scene Hierarchy", RegionLeft      },
+            { "Inspector",       RegionInspector },
+			// The bottom node takes two windows, so the content browser and the console
+			// are tabs of one node (section 10.3).
+			{ "Content Browser", RegionBottom    },
+            { "Console",         RegionBottom    },
+            { "Viewport",        RegionCentre    }
 		};
 
 		ImGui::DockBuilderRemoveNode(rootId);
@@ -192,10 +204,11 @@ namespace Basalt::Editor
 		ImGui::DockBuilderSplitNode(right, ImGuiDir_Right, 0.25F, &inspector, &centre);
 		ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down, 0.28F, &bottom, &centre);
 
-		ImGui::DockBuilderDockWindow(Titles[0].first, left);
-		ImGui::DockBuilderDockWindow(Titles[1].first, inspector);
-		ImGui::DockBuilderDockWindow(Titles[2].first, bottom);
-		ImGui::DockBuilderDockWindow(Titles[3].first, centre);
+		unsigned int nodes[RegionCount] = { left, inspector, bottom, centre };
+		for (const std::pair<const char*, int>& title : Titles)
+		{
+			ImGui::DockBuilderDockWindow(title.first, nodes[title.second]);
+		}
 		ImGui::DockBuilderFinish(rootId);
 		return true;
 	}

@@ -46,7 +46,10 @@ namespace Basalt::Editor
 		// the five that start closed. Reset Layout puts these back.
 		bool IsDefaultOpenPanel(std::string_view name)
 		{
-			static constexpr std::string_view DefaultOpenPanels[] = { "Hierarchy", "Inspector", "Content Browser", "Viewport" };
+			// The window titles of section 10.3's table, which are also the panels'
+			// GetName() values: Reset Layout closes what the default layout closes.
+			static constexpr std::string_view DefaultOpenPanels[] = { "Scene Hierarchy", "Inspector", "Content Browser", "Console",
+				"Viewport" };
 			return std::find(std::begin(DefaultOpenPanels), std::end(DefaultOpenPanels), name) != std::end(DefaultOpenPanels);
 		}
 

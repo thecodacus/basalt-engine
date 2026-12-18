@@ -674,6 +674,14 @@ Every panel is an `EditorPanel` (abstract base class, `Editor/Source/Editor/Pane
 
 Game View, Project Settings, Render Stats, Agent Activity and Editor Preferences start closed. Agent Activity opens automatically on the first RPC request of a session, unless the user has closed it in this project before (a flag in `EditorState.json`).
 
+**Implementation notes (M9.8, Console):** the panel owns a copy of every record it has seen and pulls the rest out of the log's ring
+buffer a page at a time with `Log::Query` -- the buffer is a ring, so a record the panel has not drawn yet can be evicted by a burst,
+and re-querying from the start would redraw up to 10,000 rows a frame. The filters, Clear's sequence cut-off and the Collapse runs are
+`ConsoleFilter::Matches` and `SelectConsoleRows`, which take the record vector and the filter and return the rows to draw; that is the
+part the test of 13-Testing.md section 13.3.3 exercises, because ImGui itself is not driven by the suite. Rows are drawn through an
+`ImGuiListClipper` so a full console costs the same as an empty one, and Clear hides records rather than dropping them: the ring buffer
+belongs to `log.poll` as well.
+
 **Implementation notes (M9.8):** the default dock layout of the table above is built by `ImGuiLayer::BeginDockFrame`, which the editor layer
 calls after the menu bar and before the panels: it lays out the four regions once with ImGui's dock builder and records where each panel's
 window goes. The layout is built before the first panel exists -- ImGui applies a dock request recorded for a window that does not exist yet

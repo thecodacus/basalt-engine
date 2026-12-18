@@ -149,6 +149,7 @@ add_executable(BasaltEditorTests
 	Common/ImageCompare.cpp
 	Editor/Commands/CompositeCommandTests.cpp
 	Editor/Commands/EditorCommandTests.cpp
+	Editor/Panels/ConsolePanelTests.cpp
 	Editor/Panels/ContentBrowserPanelTests.cpp
 	Editor/Panels/ViewportPanelTests.cpp
 	Editor/GizmoTransformTests.cpp

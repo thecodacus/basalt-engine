@@ -14,6 +14,7 @@
 #include "Basalt/Serialization/JsonUtils.h"
 #include "EditorContext.h"
 #include "ImGui/ImGuiLayer.h"
+#include "Panels/ConsolePanel.h"
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/HierarchyPanel.h"
 #include "Panels/InspectorPanel.h"
@@ -450,6 +451,7 @@ namespace Basalt::Editor
 		m_Panels.push_back(std::make_unique<HierarchyPanel>());
 		m_Panels.push_back(std::make_unique<InspectorPanel>());
 		m_Panels.push_back(std::make_unique<ContentBrowserPanel>());
+		m_Panels.push_back(std::make_unique<ConsolePanel>());
 		// The pointer is kept, not taken from the list later: the list is the order the
 		// panels draw in, and a panel added after the viewport must not change which one
 		// renders.
