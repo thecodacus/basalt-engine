@@ -143,6 +143,8 @@ Vulkan validation messages are logged under tag `Vulkan` at `Error` level ([03-C
 | call raw (method, params) | Sends the request and returns either the result or the error, without asserting. |
 | call job (method, params) | Sends a job-returning command, then waits with `job.wait` (`TimeoutMs` 600000). The test fails unless the job succeeds. Returns the job's result. |
 
+**NOTE (implementation, M10.1):** `Tests/Editor/Common/RpcTestClient.h` exists and starts a real server on an ephemeral port with its own context, registry, queue and instance directory. It has `call raw` only; the other three operations need commands to call and jobs to wait for. Two details it has to work around, both of which the transport tests depend on: a request whose handler runs on the main thread cannot be sent from the test thread and ticked afterwards (the server waits for the handler, so the test would sit until the request timed out) — `RunConcurrent` sends from a helper thread and ticks on the test thread; and the `Host` header has to be settable per request, which means the client must not add one of its own.
+
 ### 13.2.5 `FakeClock` and test utilities
 
 **`FakeClock`** implements the engine's clock interface (`IClock`: current time in seconds as a double) and can be advanced by a number of seconds. The file watcher, `Timer`, the editor autosave timer and the RPC frame-slice timer each take a clock; the default is the real steady clock, and tests pass a `FakeClock`.

@@ -102,6 +102,12 @@ All types below live in `Editor/Source/Editor/Rpc/`, namespace `Basalt`. JSON va
 5. Bind to `127.0.0.1`: with no port, `bind_to_any_port("127.0.0.1")` (returns the port, −1 = failure); with a port, `bind_to_port("127.0.0.1", port)` (false = failure).
 6. Start the listen thread running `listen_after_bind()`, then call `wait_until_ready()` on the calling thread before returning the port.
 
+**NOTE (implementation, M10.1):** the server sets its own socket options: `SO_REUSEADDR` and `TCP_NODELAY`, and *not* `SO_REUSEPORT`. cpp-httplib's default is `SO_REUSEPORT` on Linux, which lets a second editor bind a port the first one already owns and have the kernel share it between the two, so step 5's "in use" could never happen and the exit code of §11.2.2 would be unreachable. With `SO_REUSEADDR` alone a port left in `TIME_WAIT` by the previous editor is still reusable, and a port another process listens on is a bind failure.
+
+**NOTE (implementation, M10.1):** cpp-httplib appears only inside `RpcServer.cpp`; `RpcServer` holds an `httplib::Server` behind a pimpl and no public editor header names it. The editor library links it privately, and `BasaltEditorTests` links it too, because the transport tests of [§13.3.3](13-Testing.md) send real HTTP.
+
+**NOTE (implementation, M10.1):** the whole transport of §11.2.2 and §11.2.3 is one pure static function, `RpcServer::CheckTransport(path, method, host, origin, authorization, contentType, bodySize, token, port, shuttingDown)`, which returns `{Rejected, Status, Reason}`. The pre-routing handler does nothing but fill the response with its answer. The rules can therefore be tested for the cases a socket cannot easily produce (a 64 MiB body, a shutting-down server) as well as over one.
+
 **Threads:**
 
 | Thread | Count | Does |
@@ -138,6 +144,7 @@ The command schemas are immutable after startup, so validation on HTTP threads n
 
 **Rules:**
 - **Token:** 16 bytes from the OS CSPRNG (`BCryptGenRandom` on Windows, `getentropy` on macOS/Linux), written as 32 lowercase hex characters. It is generated once per editor process.
+- **NOTE (implementation, M10.1):** the `Authorization` comparison lowercases *both* sides before comparing, so `Bearer`, `bearer` and `BEARER` are all accepted: the scheme is case-insensitive and a client that spells it differently is not an attacker.
 - **File permissions:** POSIX mode `0600`. On Windows the file is created with a DACL that grants access to the current user's SID only.
 - **Startup cleanup:** the editor deletes `instances/*.json` files whose `Pid` is not alive. When opening a project it overwrites a stale `.basalt/rpc.json`. The session lock ([§10.6.2](10-Editor.md)) guarantees that no live editor owns that project.
 - **Port:**
@@ -187,6 +194,8 @@ The command schemas are immutable after startup, so validation on HTTP threads n
 - is dropped if its request was cancelled (deadline passed);
 - otherwise has its function called; a returned value completes the request.
 
+**NOTE (implementation, M10.1):** "a returned value" means a value at all — a continuation that returns an empty `std::optional` is *still pending* and goes back on the continuation list for the next frame. Dropping it would destroy the request's promise, and the HTTP thread waiting on it would see a broken promise instead of an answer when the deadline arrives.
+
 While continuations are pending, other requests keep executing normally.
 
 **Timeouts:**
@@ -209,6 +218,14 @@ While continuations are pending, other requests keep executing normally.
   - runs uncapped while the queue or continuations are non-empty, a job is running, or `PendingStepFrames > 0`;
   - while `Playing` with none of those, it paces to the project's `FixedUpdateRate` in real time;
   - otherwise it is idle: it sleeps on a condition variable signalled by `Enqueue`, job completion and file-watcher events, waking at least every 100 ms.
+
+**NOTE (implementation, M10.1):** what exists and what does not yet.
+- `EditorLayer` owns the `CommandRegistry`, the `RpcDispatcher` and the `RpcServer`, starts the server in `OnAttach` and stops it in `OnDetach` (`BeginShutdown`, then `CancelAll`, then the objects are reset before the context they borrow goes away). `OnUpdate` runs `ProcessQueue()` before the scene update and `UpdateContinuations()` after it.
+- `--no-rpc`, `--rpc-port <0..65535>` and `--rpc-info-file <path>` are parsed by `EditorApp.cpp` and read into `EditorLayer::RpcOptions` before the layer is pushed, because pushing it is what starts the server. A server that will not start exits 3; an explicit port in use exits 4 (§11.2.2). `--rpc-port 0` means "pick one", the same as leaving it out.
+- `params._timeoutMs` is stripped and clamped to 1000–3600000 on the HTTP thread, and the deadline is what `Enqueue` carries.
+- Schema validation of `Params` against `RpcCommandInfo::ParamsSchema` is **not** implemented yet; every request reaches its handler unchecked. It arrives with the command handlers of M10.3, which is also when the registry stops being empty. Until then `CommandRegistry::GetUncalledMethods` is the list of commands no test has exercised.
+- The Busy hook (`RpcDispatcher::SetBusyCheck`) exists and is tested, but nothing installs it: the rules above need the job system of M10.5/M10.6, and a rule that refuses everything until then would be worse than none.
+- `CommandRegistry::Register` copies the method name out of the info *before* moving the info into the map. `emplace(info.Method, Entry{ std::move(info), … })` reads the key and moves its source in unsequenced order, which stores an empty method name and makes every registered command unfindable.
 
 ### 11.2.5 Protocol versioning
 
