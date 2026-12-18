@@ -683,7 +683,12 @@ namespace Basalt
 		nvrhi::ITexture* ambientOcclusion = m_Resources.HasGtao() ? m_Resources.GetAmbientOcclusion() : dummies.AmbientOcclusion.Get();
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(9, ambientOcclusion));
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(10, skyRadiance));
-		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(11, dummies.ExposureBuffer.Get()));
+		// t11, the exposure of section 6.10.3, which TonemapPS reads at step 3. It is
+		// the renderer's own buffer once it exists: the substitute is only for a frame
+		// whose exposure buffers failed to be created, and binding it then would put a
+		// neutral 1 between the adaptation and the image it is supposed to expose.
+		nvrhi::IBuffer* exposureBuffer = m_ExposureBuffer != nullptr ? m_ExposureBuffer.Get() : dummies.ExposureBuffer.Get();
+		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(11, exposureBuffer));
 		// t12, the finest level of section 6.10.2's bloom chain, which TonemapPS
 		// reads. Like t9 it is a resource that genuinely may not exist: a renderer
 		// whose resource set failed to build has no chain to bind.
@@ -2695,6 +2700,8 @@ namespace Basalt
 		// command list.
 		m_PostConstantData.BloomEnabled = scene.PostProcess.Bloom ? 1u : 0u;
 		m_PostConstantData.BloomIntensity = scene.PostProcess.BloomIntensity;
+		m_PostConstantData.Vignette = scene.PostProcess.Vignette;
+		m_PostConstantData.DebugView = 0u; // Section 6.17's views arrive with M8.6.
 		if (m_PostConstants != nullptr)
 		{
 			commandList->writeBuffer(m_PostConstants.Get(), &m_PostConstantData, sizeof(TonemapConstants));
@@ -2709,12 +2716,13 @@ namespace Basalt
 
 		commandList->beginMarker("Tonemap");
 
-		// Section 6.10.4 with the M5.7 temporary tonemapper. NOTE (M8.4): the four
-		// tonemappers and the exposure of step 3.
-		// TONEMAPPER_LINEAR of Common/Permutations.hlsli, which is the value of
-		// TonemapperType::Linear.
+		// Section 6.10.4's step 4, whose selection is a permutation rather than a
+		// branch: one pipeline per tonemapper, taken from the scene's setting, so a
+		// scene that leaves it at ACES compiles no AgX. The enum's values are the
+		// permutation's (Common/Permutations.hlsli), and GetPostPipeline caches one
+		// pipeline per define value.
 		RecordFullscreenPass(commandList,
-			GetPostPipeline("Tonemap.hlsl", "TonemapPS", "TONEMAPPER", static_cast<int32_t>(TonemapperType::Linear)), framebuffer,
+			GetPostPipeline("Tonemap.hlsl", "TonemapPS", "TONEMAPPER", static_cast<int32_t>(scene.PostProcess.ToneMapper)), framebuffer,
 			static_cast<float>(GetInternalWidth()), static_cast<float>(GetInternalHeight()), input);
 
 		commandList->endMarker();

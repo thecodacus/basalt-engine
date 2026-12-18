@@ -383,6 +383,36 @@ TEST_SUITE("Gpu")
 		Renderer::Shutdown();
 	}
 
+	// The `Renderer: golden materials` scene: a row of spheres, one per material, at
+	// the camera's height under one sun. `Renderer: golden tonemappers` captures the
+	// same scene once per tonemapper, so a difference between those four goldens is
+	// the curve and nothing else.
+	void AddMaterialsRow(Scene & scene, const Fixture& fixture)
+	{
+		// The row sits at the camera's own height, so it is centred in the frame.
+		constexpr float rowHeight = 0.6f;
+		AddSun(scene, glm::normalize(glm::vec3(0.4f, 0.8f, 0.45f)));
+		// The row starts at Metal: the two materials of the mirrored-mesh test are the
+		// default pair and add nothing to these goldens. The spacing is wider than the
+		// spheres, so no two share a pixel column and a shading bug in one material
+		// cannot hide behind its neighbour.
+		constexpr float spacing = 1.25f;
+		constexpr size_t firstMaterial = static_cast<size_t>(Metal);
+		const size_t count = fixture.Materials.size() - firstMaterial;
+		const float firstX = -spacing * (static_cast<float>(count) - 1.0f) * 0.5f;
+		for (size_t offset = 0; offset < count; ++offset)
+		{
+			const size_t index = firstMaterial + offset;
+			const float x = firstX + spacing * static_cast<float>(offset);
+			// The built-in sphere has radius 0.5, so a scale of 1 gives a diameter of 1 m:
+			// wide enough to shade and narrow enough that nine of them fit the frame with
+			// a gap between them.
+			AddMeshEntity(scene, "Sphere" + std::to_string(index), fixture.Sphere, fixture.Materials[index], glm::vec3(x, rowHeight, 0.0f),
+				glm::vec3(1.0f));
+		}
+		AddCamera(scene, glm::vec3(0.0f, rowHeight, 5.5f), glm::vec4(0.05f, 0.05f, 0.08f, 1.0f));
+	}
+
 	TEST_CASE("Renderer: golden materials")
 	{
 		// 13-Testing.md sections 13.3.2 and 13.5.2: a metal/roughness scene,
@@ -402,33 +432,8 @@ TEST_SUITE("Gpu")
 		constexpr uint32_t width = 640;
 		constexpr uint32_t height = 360;
 
-		// The row sits at the camera's own height, so it is centred in the frame.
-		const float rowHeight = 0.6f;
-
 		Scene scene;
-		AddSun(scene, glm::normalize(glm::vec3(0.4f, 0.8f, 0.45f)));
-		// A row of spheres, one per material, level with the camera. The row starts
-		// at Metal: the two materials of the mirrored-mesh test are the default
-		// pair and add nothing to this golden. The spacing is wider than the
-		// spheres, so no two share a pixel column and a shading bug in one
-		// material cannot hide behind its neighbour.
-		constexpr float spacing = 1.25f;
-		constexpr size_t firstMaterial = static_cast<size_t>(Metal);
-		const size_t count = fixture.Materials.size() - firstMaterial;
-		const float firstX = -spacing * (static_cast<float>(count) - 1.0f) * 0.5f;
-		for (size_t offset = 0; offset < count; ++offset)
-		{
-			const size_t index = firstMaterial + offset;
-			const float x = firstX + spacing * static_cast<float>(offset);
-			// The built-in sphere has radius 0.5, so a scale of 1 gives a diameter
-			// of 1 m: wide enough to shade and narrow enough that nine of them fit
-			// the frame with a gap between them.
-			AddMeshEntity(scene, "Sphere" + std::to_string(index), fixture.Sphere, fixture.Materials[index], glm::vec3(x, rowHeight, 0.0f),
-				glm::vec3(1.0f));
-		}
-
-		const glm::vec3 cameraPosition{ 0.0f, rowHeight, 5.5f };
-		AddCamera(scene, cameraPosition, glm::vec4(0.05f, 0.05f, 0.08f, 1.0f));
+		AddMaterialsRow(scene, fixture);
 
 		SceneRendererSpecification specification;
 		specification.DebugName = "MaterialsGolden";
@@ -603,6 +608,76 @@ TEST_SUITE("Gpu")
 		// The two cube handles are the asset's; keeping them alive here as well is
 		// harmless and keeps the readback above from dangling.
 		return assets.Register(map, AssetType::EnvironmentMap, "HDRIs/TestStudio_1k", AssetHandle(50));
+	}
+
+	TEST_CASE("Renderer: golden tonemappers")
+	{
+		// 13-Testing.md section 13.3.2's tonemapper row: the materials scene, captured
+		// once per tonemapper, four goldens that differ by nothing but the curve.
+		//
+		// What is captured is the presented image, not SceneColor. The tonemapper lives
+		// in the pass between the two, so a capture of SceneColor would return the same
+		// image four times and assert nothing; the presented image is the frame the user
+		// sees, sRGB-encoded by the pass that applies the curve.
+		GpuTestContext context;
+		REQUIRE(context.GetDevice() != nullptr);
+
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+
+		TestAssetManager assets;
+		const Result<void> initialized = Renderer::Initialize(context.GetGraphicsDevice(), fileSystem);
+		REQUIRE(initialized.IsOk());
+
+		const Fixture fixture = BuildFixture(assets, context);
+
+		constexpr uint32_t width = 640;
+		constexpr uint32_t height = 360;
+
+		Scene scene;
+		AddMaterialsRow(scene, fixture);
+
+		const TonemapperType tonemappers[4] = { TonemapperType::ACES, TonemapperType::AgX, TonemapperType::KhronosNeutral,
+			TonemapperType::Linear };
+		const char* goldenNames[4] = { "Renderer_Tonemap_ACES", "Renderer_Tonemap_AgX", "Renderer_Tonemap_KhronosNeutral",
+			"Renderer_Tonemap_Linear" };
+
+		// One renderer takes all four, so the permutation it selects is the only thing
+		// that changes between the captures.
+		SceneRendererSpecification specification;
+		specification.DebugName = "TonemapperGoldens";
+		specification.OutputWidth = width;
+		specification.OutputHeight = height;
+		SceneRenderer sceneRenderer(context.GetGraphicsDevice(), assets, specification);
+
+		for (uint32_t index = 0; index < 4; ++index)
+		{
+			CAPTURE(goldenNames[index]);
+			const TonemapperType tonemapper = tonemappers[index];
+			const auto sceneOfFrame = [&](uint32_t)
+			{
+				RenderScene renderScene;
+				Basalt::TransformSystem::Update(scene);
+				scene.BuildRenderScene(renderScene, &assets, width, height);
+				// The exposure adapts on the frames' own DeltaTime, which the capture
+				// leaves at zero, so every capture starts from the same snapped frame
+				// and stays there.
+				renderScene.PostProcess.ToneMapper = tonemapper;
+				return renderScene;
+			};
+
+			// The frame resources do not exist until a frame has run, so the output
+			// texture cannot be named before the renderer has drawn one.
+			context.CaptureScene(sceneRenderer, sceneOfFrame, width, height, 1);
+
+			const Image image = context.CaptureRendererTexture(
+				sceneRenderer, sceneOfFrame, sceneRenderer.GetOutput(), width, height, 60, nvrhi::ResourceStates::RenderTarget);
+
+			context.CheckGolden(image, goldenNames[index]);
+		}
+
+		context.GetGraphicsDevice().WaitIdle();
+		Renderer::Shutdown();
 	}
 
 	TEST_CASE("Renderer: golden transparency")

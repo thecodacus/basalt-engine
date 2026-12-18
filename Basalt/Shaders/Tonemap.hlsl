@@ -4,12 +4,14 @@
 // M5.7 delivers the temporary output of 16-ImplementationPlan.md: the linear
 // clamp of step 4 and the encoding of steps 6 to 8. M8.2 adds the bloom composite
 // (step 2) and with it the first two fields of TonemapConstants. The exposure
-// (step 3) and the vignette (step 5) arrive in M8.3 and M8.4.
+// (step 3) in M8.3. M8.4 adds the four tonemappers of step 4 and the vignette of
+// step 5, which leaves step 8's debug view (section 6.17) for M8.6.
 
 #include "Common/ColorSpace.hlsli"
 #include "Common/Math.hlsli"
 #include "Common/Permutations.hlsli"
 #include "Common/PostBindings.hlsli"
+#include "Common/Tonemap.hlsli"
 
 // cbuffer b0, space1, 16 bytes (section 6.10.4). A post pass binds its own
 // constants here in place of MaterialConstants, because it reads no material.
@@ -17,7 +19,9 @@ cbuffer TonemapConstants : register(b0, space1)
 {
 	uint BloomEnabled;
 	float BloomIntensity;
-	float2 Padding;
+	float Vignette;
+	// Section 6.17's debug views, which M8.6 wires up; ignored until then.
+	uint DebugView;
 };
 
 // The bloom chain's finest level: t12 of set 0, next to the occlusion and the
@@ -53,17 +57,18 @@ float4 TonemapPS(TonemapPSInput input) : SV_Target0
 	// substitute of 1.
 	hdr *= ExposureBuffer[0];
 
-	// Step 4. The temporary tonemapper is the linear clamp; M8.4 replaces the
-	// three non-linear branches below with ACES, AgX and Khronos PBR Neutral.
-#if TONEMAPPER == TONEMAPPER_LINEAR
-	const float3 tone = saturate(hdr);
-#else
-	// NOTE (M8.4): the tonemappers of section 6.10.4.
-	const float3 tone = saturate(hdr);
-#endif
+	// Step 4: the curve the scene asked for, one permutation per tonemapper, so a
+	// scene that never changes it costs nothing over the linear clamp.
+	const float3 tone = TonemapColor(hdr);
 
-	// Step 6, and the vignette of step 5, which is zero until M8.4 lands.
-	float3 srgb = LinearToSrgb(saturate(tone));
+	// Step 5: the vignette, a squared falloff that is 1 at the corners and 0 at the
+	// centre. It is applied to the tone, before the encode, because a vignette is a
+	// property of the exposure rather than of the display.
+	const float d = length(input.UV - 0.5) * 1.41421356;
+	const float3 vignetted = tone * (1.0 - Vignette * d * d);
+
+	// Step 6.
+	float3 srgb = LinearToSrgb(saturate(vignetted));
 
 	// Step 7: a dither before the 8-bit quantisation, so a smooth gradient does
 	// not band.

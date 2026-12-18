@@ -1975,6 +1975,10 @@ Per pixel:
 
 **Linear:** `saturate(c)` (debugging only).
 
+**How the choice is made.** `PostProcessSettings::ToneMapper` selects a *permutation*, not a branch, so the renderer builds one `TonemapPS` pipeline per tonemapper and `PipelineCache` keeps one of each; a scene that never leaves the default compiles only the default. `TonemapperType`'s enumerator values are `Common/Permutations.hlsli`'s `TONEMAPPER_*` values, which is what `ShaderLibrary::Get` is asked for.
+
+The four curves live in `Common/Tonemap.hlsli` and are the section's arithmetic and no other: ACES's matrices multiply column vectors and are written with their rows in order, which is also the order an HLSL `float3x3` constructor fills, and each of ACES's rows sums to one so white stays white through both matrices. AgX's are given as columns and applied by hand for the same reason. `Tonemap: reference values` in 13 §13.3.2 checks all four, and the vignette of step 5, against an independent CPU implementation of this section.
+
 ### 6.10.5 Output encoding
 
 - The swapchain and every LDR target are **UNORM**. The tonemap pass applies the exact sRGB OETF:

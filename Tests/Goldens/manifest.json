@@ -58,6 +58,30 @@
       "Width": 640,
       "Height": 360,
       "Frame": 60
+    },
+    {
+      "Name": "Renderer_Tonemap_ACES",
+      "Width": 640,
+      "Height": 360,
+      "Frame": 60
+    },
+    {
+      "Name": "Renderer_Tonemap_AgX",
+      "Width": 640,
+      "Height": 360,
+      "Frame": 60
+    },
+    {
+      "Name": "Renderer_Tonemap_KhronosNeutral",
+      "Width": 640,
+      "Height": 360,
+      "Frame": 60
+    },
+    {
+      "Name": "Renderer_Tonemap_Linear",
+      "Width": 640,
+      "Height": 360,
+      "Frame": 60
     }
   ]
 }

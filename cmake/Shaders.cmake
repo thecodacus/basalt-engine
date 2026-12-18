@@ -122,6 +122,7 @@ bs_shadermake_add_target(BasaltShaders
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/Common/PostBindings.hlsli"
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/Common/SH.hlsli"
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/Common/ShaderInterop.hlsli"
+	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/Common/Tonemap.hlsli"
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/Bloom.hlsl"
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/ClusterBuild.hlsl"
 	"${CMAKE_SOURCE_DIR}/Basalt/Shaders/DebugLines.hlsl"

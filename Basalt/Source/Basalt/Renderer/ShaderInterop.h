@@ -371,19 +371,22 @@ namespace Basalt
 	static_assert(offsetof(BloomConstants, DestSize) == 16);
 	static_assert(offsetof(BloomConstants, ResultScale) == 24);
 
-	// cbuffer b0, space1, 16 bytes: the two fields of section 6.10.4's table that
-	// exist so far. A post pass binds this at set 1's b0 in place of the material
-	// constants, because it reads a texture and no material at all.
+	// cbuffer b0, space1, 16 bytes: section 6.10.4's table. A post pass binds this
+	// at set 1's b0 in place of the material constants, because it reads a texture
+	// and no material at all. The tonemapper itself is not here: it selects a
+	// shader permutation, so it costs a pipeline rather than four bytes.
 	struct alignas(16) TonemapConstants
 	{
 		uint32_t BloomEnabled; // 0: 0 or 1
 		float BloomIntensity;  // 4: 0..1, the lerp of step 2
-		glm::vec2 Padding;     // 8
-							   // NOTE (M8.4): the tonemapper selection, the exposure and the vignette.
+		float Vignette;        // 8: 0..1, the falloff of step 5
+		uint32_t DebugView;    // 12: DebugViewMode, section 6.17 (M8.6)
 	};
 	static_assert(sizeof(TonemapConstants) == 16);
 	static_assert(offsetof(TonemapConstants, BloomEnabled) == 0);
 	static_assert(offsetof(TonemapConstants, BloomIntensity) == 4);
+	static_assert(offsetof(TonemapConstants, Vignette) == 8);
+	static_assert(offsetof(TonemapConstants, DebugView) == 12);
 
 	// cbuffer b0, space0, 48 bytes. Section 6.10.3's two dispatches share it: the
 	// histogram reads the luminance range, the adaptation reads the percentile
