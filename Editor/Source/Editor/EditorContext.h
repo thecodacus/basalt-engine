@@ -20,6 +20,7 @@
 #include "Basalt/Platform/FileWatcher.h"
 #include "Commands/UndoStack.h"
 #include "EditorCamera.h"
+#include "PlaySession.h"
 #include "Selection.h"
 
 #include <filesystem>
@@ -81,10 +82,50 @@ namespace Basalt::Editor
 		Scene* GetEditScene();
 		const Scene* GetEditScene() const;
 
+		// The context's own reference to the edit scene, for a caller that copies it
+		// -- the play session of section 10.5.2 step 4 -- rather than editing through
+		// it. Scene::Copy takes the reference, not the scene.
+		[[nodiscard]] Ref<Scene> GetEditSceneRef() const { return m_EditScene; }
+
 		// Section 10.1.2's `Camera`: the editor camera of section 10.3.13, which the
 		// viewport renders with in Edit. Its pose is saved per scene with the editor
 		// state (section 10.7.2), which arrives with the projects.
 		EditorCamera& GetCamera() { return m_Camera; }
+
+		// --- Play mode (sections 10.1.2 and 10.5) ---
+		//
+		// The context holds the state; EditorLayer owns the transitions, because they
+		// reach the scene's runtime and the panels. `RuntimeScene` is non-null only
+		// while the state is not Edit.
+
+		// Section 10.5.2's transitions write these; EditorLayer's play operations are
+		// the only writers, as with the project and the edit scene.
+		void SetRuntimeScene(Ref<Scene> scene) { m_RuntimeScene = std::move(scene); }
+		void SetPlayState(PlayState state) { m_PlayState = state; }
+		void SetPlayOptions(const PlaySessionOptions& options) { m_PlayOptions = options; }
+
+		PlayState GetPlayState() const { return m_PlayState; }
+		bool IsPlaying() const { return m_PlayState != PlayState::Edit; }
+		const PlaySessionOptions& GetPlayOptions() const { return m_PlayOptions; }
+
+		// Section 10.1.2's `RuntimeScene`: null in Edit.
+		const Ref<Scene>& GetRuntimeScene() const { return m_RuntimeScene; }
+
+		// Section 10.1.2's `GetActiveScene`: the runtime scene while playing, the
+		// edit scene otherwise. This is the scene every view renders.
+		Scene* GetActiveScene();
+		const Scene* GetActiveScene() const;
+
+		// Section 10.1.2's `GetScene(SceneContext)`. `Play` asserts: an RPC handler
+		// checks the state first and returns InvalidState instead.
+		Scene* GetScene(SceneContext context);
+		const Scene* GetScene(SceneContext context) const;
+
+		// Section 10.5.2's `PendingStepFrames`: how many runtime frames the next
+		// frames still owe while Paused. EditorLayer::StepPlay adds to it and the
+		// frame's scene update takes one away.
+		size_t GetPendingStepFrames() const { return m_PendingStepFrames; }
+		void SetPendingStepFrames(size_t frames) { m_PendingStepFrames = frames; }
 
 		// Section 10.4: the undo stack of this editor. Main thread only, like the
 		// rest of the context.
@@ -121,13 +162,18 @@ namespace Basalt::Editor
 		GraphicsDevice* m_Device;
 		ImGuiLayer* m_ImGuiLayer = nullptr;
 		VirtualFileSystem* m_FileSystem = nullptr;
-		// NOTE (M9): EditSceneHandle, EditScenePath, RuntimeScene, State,
-		// PlayOptions, PendingStepFrames, Gizmo, Settings, Commands, Jobs and
-		// Dispatcher.
+		// NOTE (M9): EditSceneHandle, EditScenePath, Gizmo, Settings, Commands, Jobs
+		// and Dispatcher.
 		Ref<Project> m_Project;
 		Scope<EditorAssetManager> m_Assets;
 		std::unique_ptr<ThumbnailCache> m_Thumbnails;
 		Ref<Scene> m_EditScene;
+		// Section 10.5.2 step 4: the copy of the edit scene that plays, and the state
+		// and step counter of section 10.5.1.
+		Ref<Scene> m_RuntimeScene;
+		PlayState m_PlayState = PlayState::Edit;
+		PlaySessionOptions m_PlayOptions;
+		size_t m_PendingStepFrames = 0;
 		EditorCamera m_Camera;
 		UndoStack m_Undo;
 		Selection m_Selection;

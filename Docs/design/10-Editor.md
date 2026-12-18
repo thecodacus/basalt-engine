@@ -1138,6 +1138,12 @@ While not in `Edit`, these are refused with `InvalidState` ("stop play mode firs
 
 **`StepPlay(n)`:** if `Playing`, `PausePlay()` first. Then `PendingStepFrames += n`. Each following editor frame runs exactly one `OnUpdateRuntime(FixedDeltaTime)` while the counter is above 0. Stepping always uses `FixedDeltaTime`, deterministic or not, and audio stays paused.
 
+**Implementation notes (M9.7):**
+- The play scene is `Scene::Copy` of the edit scene, so what the game does cannot reach the scene the user is editing; §10.1.2's `EditScene` is non-null whenever a project is open, so a project with no startup scene yet opens an empty one and the copy always has something to copy. The startup scene replaces it when §10.2's scene files arrive.
+- The frame's scene update is `EditorLayer::UpdateScene` (§10.1.1 step 5): `Edit` updates the edit scene with `OnUpdateEditor`, `Playing` updates the runtime scene with `OnUpdateRuntime`, and `Paused` runs one `OnUpdateRuntime(FixedDeltaTime)` per queued step. Steps run at 1/60 s, which is `TimeState::FixedDeltaTime`'s default, until `Settings.Physics.FixedRate` has a project to read it from.
+- `CloseProject` is refused while playing (§10.5.1's list), because the runtime scene was built from the project's assets.
+- The transport buttons of §10.3.1 are drawn by the viewport panel, which is the one panel that takes a pointer to `EditorLayer`: §10.1.2 puts the operations there and every other panel reaches editor state through the context.
+
 **Lua `Application.Quit()`** in the editor sets a flag. `StopPlay()` then runs at the end of that frame, after rendering.
 
 **Script errors** never stop play. They appear in the Console, increment `play.state.ScriptErrors`, and show a red badge with the count on the Play button.

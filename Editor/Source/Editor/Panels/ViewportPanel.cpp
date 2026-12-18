@@ -6,6 +6,7 @@
 #include "../Commands/ComponentCommands.h"
 #include "../EditorCamera.h"
 #include "../EditorContext.h"
+#include "../EditorLayer.h"
 #include "../GizmoTransform.h"
 #include "../Gizmos/EntityIdPass.h"
 #include "../Gizmos/IconPass.h"
@@ -15,6 +16,7 @@
 #include "../ImGui/ImGuiRendererNvrhi.h"
 #include "Basalt/Core/Input.h"
 #include "Basalt/Core/KeyCodes.h"
+#include "Basalt/Core/Log.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Renderer/RenderScene.h"
 #include "Basalt/Renderer/Renderer.h"
@@ -30,6 +32,32 @@
 
 namespace Basalt::Editor
 {
+	namespace
+	{
+		// Section 10.3.1: the play view without Simulate renders through the scene's
+		// primary camera entity. The renderer clears to black and logs once when a scene
+		// has none, but only the panel can put the words on screen.
+		bool SceneHasPrimaryCamera(Scene& scene)
+		{
+			for (Entity& entity : scene.GetEntitiesInCreationOrder())
+			{
+				if (entity.IsValid() && entity.IsActive() && entity.HasComponent<CameraComponent>() &&
+					entity.GetComponent<CameraComponent>().Primary)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// The transport buttons report a refusal the same way the rest of the editor
+		// reports one: a warning under the Editor tag, because a click that cannot be
+		// honoured is not something the user can fix from the panel.
+		void ReportPlayFailure(const char* operation, const Result<void>& done)
+		{
+			if (!done.IsOk()) BS_CORE_WARN_TAG("Editor", "{}: {}", operation, done.GetError().Message);
+		}
+	} // namespace
 	namespace
 	{
 		// Section 10.3.13's defaults, which the camera starts at and the toolbar's
@@ -167,7 +195,9 @@ namespace Basalt::Editor
 	{
 		if (!EnsureRenderer(context)) return;
 
-		Scene* scene = context.GetEditScene();
+		// Section 10.1.2's GetActiveScene: the runtime scene while playing, the edit
+		// scene otherwise, so a play session shows what the game sees.
+		Scene* scene = context.GetActiveScene();
 		EditorAssetManager* assets = context.GetAssetManager();
 		if (scene == nullptr || assets == nullptr) return;
 
@@ -183,17 +213,22 @@ namespace Basalt::Editor
 		Basalt::RenderScene renderScene;
 		scene->BuildRenderScene(renderScene, assets, width, height);
 
-		// Section 10.3.1: in Edit the viewport renders with the editor camera, not with
-		// the scene's own camera entity.
-		EditorCamera& camera = context.GetCamera();
-		renderScene.Camera.View = camera.GetViewMatrix();
-		renderScene.Camera.Projection = camera.GetProjectionMatrix();
-		renderScene.Camera.Position = camera.GetPosition();
-		renderScene.Camera.Forward = camera.GetForward();
-		renderScene.Camera.IsOrthographic = false;
-		renderScene.Camera.VerticalFov = camera.GetSettings().FieldOfView * 0.017453292519943295f;
-		renderScene.Camera.NearClip = camera.GetSettings().NearClip;
-		renderScene.Camera.FarClip = camera.GetSettings().FarClip;
+		// Section 10.3.1: in Edit, and in play mode with Simulate on, the viewport
+		// renders with the editor camera. Without Simulate it renders with the scene's
+		// primary camera, which BuildRenderScene has already put into renderScene.
+		const bool useEditorCamera = !context.IsPlaying() || context.GetPlayOptions().Simulate;
+		if (useEditorCamera)
+		{
+			EditorCamera& camera = context.GetCamera();
+			renderScene.Camera.View = camera.GetViewMatrix();
+			renderScene.Camera.Projection = camera.GetProjectionMatrix();
+			renderScene.Camera.Position = camera.GetPosition();
+			renderScene.Camera.Forward = camera.GetForward();
+			renderScene.Camera.IsOrthographic = false;
+			renderScene.Camera.VerticalFov = camera.GetSettings().FieldOfView * 0.017453292519943295f;
+			renderScene.Camera.NearClip = camera.GetSettings().NearClip;
+			renderScene.Camera.FarClip = camera.GetSettings().FarClip;
+		}
 		renderScene.DebugView = m_DebugView;
 		renderScene.Camera.AspectRatio = height == 0 ? 1.0f : static_cast<float>(width) / static_cast<float>(height);
 
@@ -245,12 +280,40 @@ namespace Basalt::Editor
 		ImGui::End();
 	}
 
+	void ViewportPanel::DrawPlayControls(EditorContext& context)
+	{
+		// Section 10.3.1's transport: the left end of the toolbar row. Play/Stop is one
+		// button whose label follows the state; Pause and Resume are one button for the
+		// same reason; Step is only offered while Paused.
+		const PlayState state = context.GetPlayState();
+		const bool playing = state == PlayState::Playing;
+
+		if (ImGui::Button(state == PlayState::Edit ? "Play" : "Stop") && m_Layer != nullptr)
+		{
+			const Result<void> done = state == PlayState::Edit ? m_Layer->StartPlay() : m_Layer->StopPlay();
+			ReportPlayFailure(state == PlayState::Edit ? "StartPlay" : "StopPlay", done);
+		}
+		ImGui::SameLine();
+
+		ImGui::BeginDisabled(!context.IsPlaying());
+		if (ImGui::Button(playing ? "Pause" : "Resume") && m_Layer != nullptr)
+		{
+			const Result<void> done = playing ? m_Layer->PausePlay() : m_Layer->ResumePlay();
+			ReportPlayFailure(playing ? "PausePlay" : "ResumePlay", done);
+		}
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+
+		ImGui::BeginDisabled(state != PlayState::Paused);
+		if (ImGui::Button("Step") && m_Layer != nullptr) ReportPlayFailure("StepPlay", m_Layer->StepPlay(1));
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+	}
+
 	void ViewportPanel::DrawToolbar(EditorContext& context)
 	{
-		(void)context;
+		DrawPlayControls(context);
 
-		// Section 10.3.5's NOTE (M9.7): Play, Pause and Step need the play session, and
-		// the Debug View combo of section 10.3.1 sits next to them.
 		if (ImGui::RadioButton("None", m_Gizmo.Mode == GizmoMode::None)) m_Gizmo.Mode = GizmoMode::None;
 		if (ImGui::IsItemHovered())
 		{
@@ -417,6 +480,29 @@ namespace Basalt::Editor
 		m_ImageY = itemMin.y;
 		m_ImageWidth = itemMax.x - itemMin.x;
 		m_ImageHeight = itemMax.y - itemMin.y;
+
+		// Section 10.3.1: the border is 2 px orange while playing, which is how a user
+		// who left the game running notices. Drawn over the image, inside the panel.
+		if (context.IsPlaying())
+		{
+			ImGui::GetWindowDrawList()->AddRect(itemMin, itemMax, ImGui::GetColorU32(ImVec4{ 1.0f, 0.55f, 0.0f, 1.0f }), 0.0f, 2.0f);
+		}
+
+		// Section 10.3.1: a session without Simulate renders with the scene's primary
+		// camera, and a scene that has none renders black -- which the renderer cannot
+		// label, because the overlay pass of section 6.6.1 is the debug renderer's.
+		if (context.IsPlaying() && !context.GetPlayOptions().Simulate)
+		{
+			Scene* scene = context.GetRuntimeScene().get();
+			if (scene != nullptr && !SceneHasPrimaryCamera(*scene))
+			{
+				ImDrawList& list = *ImGui::GetWindowDrawList();
+				const ImVec2 centre{ itemMin.x + m_ImageWidth * 0.5f, itemMin.y + m_ImageHeight * 0.5f };
+				const ImVec2 text = ImGui::CalcTextSize("No primary camera");
+				list.AddText(ImVec2{ centre.x - text.x * 0.5f, centre.y - text.y * 0.5f },
+					ImGui::GetColorU32(ImVec4{ 0.86f, 0.86f, 0.86f, 1.0f }), "No primary camera");
+			}
+		}
 
 		// Section 6.12.2 and 10.3.12: a left click over the image picks the entity under
 		// the cursor. The answer arrives two frames later, so all this frame does is ask

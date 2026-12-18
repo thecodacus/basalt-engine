@@ -13,6 +13,7 @@
 #include "Basalt/Core/Layer.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Core/Time.h"
+#include "PlaySession.h"
 
 #include <filesystem>
 #include <memory>
@@ -66,6 +67,32 @@ namespace Basalt::Editor
 		// the debounce with the FakeClock of 13-Testing.md section 13.2.5.
 		void SetFileWatcherClock(const IClock* clock) { m_FileClock = clock; }
 
+		// --- Play mode (section 10.5) ---
+		//
+		// The state machine of section 10.5.1 lives here, on the main thread: the
+		// transitions touch the runtime scene, the selection and the panels, and the
+		// context only holds what they leave behind. Every one of them is called by the
+		// toolbar and by the play.* commands alike (section 10.1.2).
+
+		// Copies the edit scene, starts it running and enters Playing, or Paused when
+		// `options.StartPaused` is set. Fails with InvalidState while already playing,
+		// and when no project or scene is open.
+		[[nodiscard]] Result<void> StartPlay(const PlaySessionOptions& options = {});
+
+		// Stops the runtime scene and returns to Edit. Fails with InvalidState when
+		// not playing.
+		[[nodiscard]] Result<void> StopPlay();
+
+		// Section 10.5.2: a no-op that succeeds from the state it is asked for, and
+		// InvalidState from the other one.
+		[[nodiscard]] Result<void> PausePlay();
+		[[nodiscard]] Result<void> ResumePlay();
+
+		// Queues `frames` runtime frames (section 10.5.1: 1 to 100000), pausing first
+		// when playing. Each following editor frame runs one. InvalidState from Edit,
+		// ValidationFailed for a count out of range.
+		[[nodiscard]] Result<void> StepPlay(uint32_t frames);
+
 		// RequestQuit: the application exits at the end of the current frame;
 		// the shutdown order of section 10.1.1 runs in the destructor.
 		// NOTE (M9): the session lock and the exit code it writes.
@@ -89,6 +116,9 @@ namespace Basalt::Editor
 		// The per-frame asset import step of section 4.3.1, split out so the ImGui
 		// frame of section 10.1.1 step 9 runs whether or not a project is open.
 		void UpdateAssetImports();
+
+		// Section 10.1.1 step 5: the scene update, by play state.
+		void UpdateScene(Timestep ts);
 
 		// Section 10.3's panels, owned here and drawn in order by OnImGuiRender.
 		std::vector<std::unique_ptr<EditorPanel>> m_Panels;

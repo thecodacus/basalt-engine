@@ -8,6 +8,7 @@
 #include "Basalt/Core/ThreadPool.h"
 #include "Basalt/Platform/FileWatcher.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
+#include "Basalt/Scene/Scene.h"
 #include "EditorContext.h"
 #include "ImGui/ImGuiLayer.h"
 #include "Panels/ContentBrowserPanel.h"
@@ -20,6 +21,15 @@
 
 namespace Basalt::Editor
 {
+	namespace
+	{
+		// The fixed delta a step runs at: TimeState's default of 1/60 seconds, which
+		// is also Settings.Physics.FixedRate's default. ProjectSettings arrives with
+		// the project files, and then this reads its FixedRate.
+		// NOTE (M9.8): read Settings.Physics.FixedRate from the project.
+		constexpr float DefaultFixedDeltaTime = 1.0f / 60.0f;
+	} // namespace
+
 	EditorLayer::EditorLayer(ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer, VirtualFileSystem* fileSystem)
 		: Layer("Editor"),
 		  m_Pool(pool),
@@ -41,10 +51,16 @@ namespace Basalt::Editor
 		Result<Ref<Project>> opened = Project::Open(path);
 		BS_RETURN_IF_ERROR(opened);
 
-		// NOTE (M9): open and import the startup scene.
 		Scope<EditorAssetManager> assets = CreateScope<EditorAssetManager>();
 		BS_RETURN_IF_ERROR(assets->Initialize(*opened.GetValue(), m_Pool, m_Device));
 		m_Context->SetActiveProject(std::move(opened).GetValue(), std::move(assets));
+
+		// Section 10.1.2: `EditScene` is non-null whenever a project is open, so a
+		// project with no startup scene opens with an empty one and the panels have a
+		// scene to draw and the play session a scene to copy.
+		// NOTE (M9.8): open and import the project's startup scene, which replaces
+		// this empty one, along with EditSceneHandle and EditScenePath.
+		m_Context->SetEditScene(CreateRef<Scene>("Untitled"));
 
 		// A first scan imports whatever is already on disk.
 		m_Context->GetAssetManager()->Refresh();
@@ -71,8 +87,14 @@ namespace Basalt::Editor
 
 	Result<void> EditorLayer::CloseProject(bool /*force*/)
 	{
-		// NOTE (M9): refuses to close while playing, and asks about unsaved
-		// scenes when `force` is not set.
+		// Section 10.5.1 refuses this while playing: the runtime scene is a copy of the
+		// edit scene, and closing the project would destroy the assets it was built
+		// from out from under the session that is running.
+		if (m_Context != nullptr && m_Context->IsPlaying())
+		{
+			return MakeError(ErrorCode::InvalidState, "stop play mode first");
+		}
+		// NOTE (M9.8): asks about unsaved scenes when `force` is not set.
 		if (m_Context != nullptr) m_Context->ClearActiveProject();
 		return {};
 	}
@@ -113,7 +135,11 @@ namespace Basalt::Editor
 		m_Panels.push_back(std::make_unique<HierarchyPanel>());
 		m_Panels.push_back(std::make_unique<InspectorPanel>());
 		m_Panels.push_back(std::make_unique<ContentBrowserPanel>());
-		m_Panels.push_back(std::make_unique<ViewportPanel>());
+		// The viewport's transport calls the play operations, which section 10.1.2 puts
+		// on this layer, so it takes the pointer the rest of the panels do not need.
+		auto viewportPanel = std::make_unique<ViewportPanel>();
+		viewportPanel->SetLayer(this);
+		m_Panels.push_back(std::move(viewportPanel));
 
 		// Section 10.1.1 step 7: the views render inside the GPU frame the ImGui layer
 		// owns. The layer opens it, so a panel cannot: BeginFrame acquires a swapchain
@@ -131,17 +157,20 @@ namespace Basalt::Editor
 	void EditorLayer::OnDetach()
 	{
 		// The shutdown order of section 10.1.1.
-		// NOTE (M9): steps 1-2, stop play, write the editor state and delete the
-		// session files.
+		// NOTE (M9): steps 2, 4 and 6, the editor state and the session files.
 		// NOTE (M10): stop and join the RPC thread (step 4).
 		// NOTE (M4.4): step 3, wait for the importer jobs.
+		// Step 1: a session that is still playing is stopped, so the runtime scene
+		// is torn down against an asset manager and a project that still exist.
+		(void)StopPlay();
 		if (m_Context != nullptr) m_Context->ClearActiveProject();
 		m_Context.reset();
 	}
 
-	void EditorLayer::OnUpdate(Timestep /*ts*/)
+	void EditorLayer::OnUpdate(Timestep ts)
 	{
 		UpdateAssetImports();
+		UpdateScene(ts);
 
 		// Section 10.1.1 step 9: the panels draw into the ImGui frame, which the
 		// ImGui layer opens and closes. Headless has no ImGui layer at all (10
@@ -151,6 +180,162 @@ namespace Basalt::Editor
 			m_ImGuiLayer->Begin();
 			OnImGuiRender();
 			m_ImGuiLayer->End();
+		}
+	}
+
+	Result<void> EditorLayer::StartPlay(const PlaySessionOptions& options)
+	{
+		EditorContext& context = *m_Context;
+
+		// Section 10.5.1's table.
+		if (context.IsPlaying()) return MakeError(ErrorCode::InvalidState, "already playing");
+		if (!context.IsProjectOpen() || context.GetEditScene() == nullptr)
+		{
+			return MakeError(ErrorCode::InvalidState, "no project open");
+		}
+
+		// Section 10.5.2 step 2: the edit scene's assets are all loaded before the
+		// copy, so a runtime load never waits on an import mid-frame.
+		// NOTE (M9.8): the modal "Waiting for imports" and the 30 s bound need the
+		// import jobs' query, which arrives with the progress popup of section 10.6.4.
+
+		context.SetPlayOptions(options);
+
+		// Step 4: the play scene is a copy, so the edit scene is untouched no matter
+		// what the game does. UUIDs are preserved, which is what lets the selection
+		// survive the copy (section 10.1.2).
+		context.SetRuntimeScene(Scene::Copy(context.GetEditSceneRef()));
+		Scene* playScene = context.GetRuntimeScene().get();
+
+		// Steps 5 and 6: deterministic time, and the dependencies loaded up front.
+		// Scene::OnRuntimeStart does both: its preload step is the NOTE (M4) of
+		// 05-ECS-Scene.md section 5.7.4 until the runtime asset manager exists, and
+		// the PRNG seed of section 5.8.2 comes with the script engine.
+		RuntimeContext runtimeContext;
+		runtimeContext.Assets = context.GetAssetManager();
+		runtimeContext.Deterministic = options.Deterministic;
+
+		// Step 7: the scene starts. A failure inside it is logged by the stages that
+		// can fail; play starts either way, because a game that faults one body is
+		// still a game worth looking at.
+		if (Result<void> started = playScene->OnRuntimeStart(runtimeContext); !started.IsOk())
+		{
+			BS_CORE_WARN_TAG("Editor", "play started with errors: {}", started.GetError().Message);
+		}
+
+		// Steps 8 and 9: the state, and a selection that needs no work because it
+		// holds UUIDs the copy preserved.
+		// NOTE (M10): the PlayStateChanged event, which the agent interface emits.
+		context.SetPlayState(options.StartPaused ? PlayState::Paused : PlayState::Playing);
+		context.SetPendingStepFrames(0);
+		return {};
+	}
+
+	Result<void> EditorLayer::StopPlay()
+	{
+		EditorContext& context = *m_Context;
+		if (!context.IsPlaying()) return MakeError(ErrorCode::InvalidState, "not playing");
+
+		Scene* playScene = context.GetRuntimeScene().get();
+		if (playScene != nullptr)
+		{
+			// Step 2: OnDestroy for everything the session created, then the physics,
+			// audio and script teardown, each of which is empty until its subsystem
+			// exists.
+			playScene->OnRuntimeStop();
+		}
+
+		// Step 3: the copy goes. A second reference would mean something outside the
+		// editor is holding a play scene past the session that made it.
+		BS_CORE_ASSERT(context.GetRuntimeScene().use_count() == 1, "StopPlay: the runtime scene is shared");
+		context.SetRuntimeScene(nullptr);
+
+		// Steps 4 to 6.
+		// NOTE (M10): the pending frame-spanning play requests, the input cursor mode
+		// and the PlayStateChanged event.
+		context.SetPlayState(PlayState::Edit);
+		context.SetPendingStepFrames(0);
+		context.GetSelection().Validate(*context.GetEditScene());
+		return {};
+	}
+
+	Result<void> EditorLayer::PausePlay()
+	{
+		EditorContext& context = *m_Context;
+		if (context.GetPlayState() == PlayState::Paused) return {};
+		if (!context.IsPlaying()) return MakeError(ErrorCode::InvalidState, "not playing");
+
+		// Section 10.5.2: audio pauses with the simulation. The audio engine is
+		// section 8.1 (M13); until then there is nothing to pause.
+		context.SetPlayState(PlayState::Paused);
+		return {};
+	}
+
+	Result<void> EditorLayer::ResumePlay()
+	{
+		EditorContext& context = *m_Context;
+		if (context.GetPlayState() == PlayState::Playing) return {};
+		if (!context.IsPlaying()) return MakeError(ErrorCode::InvalidState, "not playing");
+
+		context.SetPlayState(PlayState::Playing);
+		context.SetPendingStepFrames(0);
+		return {};
+	}
+
+	Result<void> EditorLayer::StepPlay(uint32_t frames)
+	{
+		EditorContext& context = *m_Context;
+		// Section 10.5.1's table: stepping from Edit is not a thing, and a step of no
+		// frames or of an absurd number is a caller's mistake rather than a state.
+		if (!context.IsPlaying()) return MakeError(ErrorCode::InvalidState, "not playing");
+		if (frames == 0 || frames > 100000)
+		{
+			return MakeError(ErrorCode::ValidationFailed, "step count {} is outside 1..100000", frames);
+		}
+		if (context.GetPlayState() == PlayState::Playing)
+		{
+			// Step from a running session pauses it first, so the frames queued are
+			// the only ones that advance.
+			if (Result<void> paused = PausePlay(); !paused.IsOk()) return paused;
+		}
+		context.SetPendingStepFrames(context.GetPendingStepFrames() + frames);
+		return {};
+	}
+
+	void EditorLayer::UpdateScene(Timestep ts)
+	{
+		// Section 10.1.1 step 5, by state. The runtime scene keeps its own accumulator
+		// (03-CoreSystems.md section 3.7), so the layer hands it the frame's time and
+		// lets the scene decide how many fixed steps are due.
+		EditorContext& context = *m_Context;
+		switch (context.GetPlayState())
+		{
+			case PlayState::Edit:
+			{
+				Scene* editScene = context.GetEditScene();
+				if (editScene != nullptr) editScene->OnUpdateEditor(ts);
+				break;
+			}
+			case PlayState::Playing:
+			{
+				Scene* playScene = context.GetRuntimeScene().get();
+				if (playScene == nullptr) break;
+				// A deterministic session advances by the fixed delta, so N frames
+				// always simulate N fixed steps; otherwise by the frame's own time and
+				// the scene's accumulator decides.
+				playScene->OnUpdateRuntime(context.GetPlayOptions().Deterministic ? Timestep(DefaultFixedDeltaTime) : ts);
+				break;
+			}
+			case PlayState::Paused:
+			{
+				// One queued frame per editor frame, always at the fixed delta:
+				// stepping is how a deterministic run is inspected.
+				if (context.GetPendingStepFrames() == 0) break;
+				Scene* playScene = context.GetRuntimeScene().get();
+				if (playScene != nullptr) playScene->OnUpdateRuntime(Timestep(DefaultFixedDeltaTime));
+				context.SetPendingStepFrames(context.GetPendingStepFrames() - 1);
+				break;
+			}
 		}
 	}
 
@@ -246,6 +431,28 @@ namespace Basalt::Editor
 					if (!done.IsOk()) BS_CORE_WARN_TAG("Editor", "{}", done.GetError().Message);
 					event.Handled = true;
 				}
+				// Section 10.9: Ctrl+P and Ctrl+Shift+P are the play transport, and they
+				// work whatever has focus, a text field excepted like the undo pair above.
+				else if (pressed.GetKey() == KeyCode::P)
+				{
+					const Result<void> done = m_Context->IsPlaying() ? StopPlay() : StartPlay();
+					if (!done.IsOk()) BS_CORE_WARN_TAG("Editor", "{}", done.GetError().Message);
+					event.Handled = true;
+				}
+				else if (pressed.GetKey() == KeyCode::P && shift)
+				{
+					const Result<void> done = m_Context->GetPlayState() == PlayState::Paused ? ResumePlay() : PausePlay();
+					if (!done.IsOk()) BS_CORE_WARN_TAG("Editor", "{}", done.GetError().Message);
+					event.Handled = true;
+				}
+			}
+			// Section 10.9: F6 steps one frame, and only while the session is paused --
+			// from a running session the step would pause it and step at the same time.
+			else if (pressed.GetKey() == KeyCode::F6 && m_Context->GetPlayState() == PlayState::Paused)
+			{
+				const Result<void> done = StepPlay(1);
+				if (!done.IsOk()) BS_CORE_WARN_TAG("Editor", "{}", done.GetError().Message);
+				event.Handled = true;
 			}
 		}
 		// NOTE (M9): input actions and the scene view's key bindings.

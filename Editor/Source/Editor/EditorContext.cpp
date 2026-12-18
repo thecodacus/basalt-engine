@@ -70,6 +70,38 @@ namespace Basalt::Editor
 		return m_EditScene.get();
 	}
 
+	Scene* EditorContext::GetActiveScene()
+	{
+		return IsPlaying() ? m_RuntimeScene.get() : m_EditScene.get();
+	}
+
+	const Scene* EditorContext::GetActiveScene() const
+	{
+		return IsPlaying() ? m_RuntimeScene.get() : m_EditScene.get();
+	}
+
+	Scene* EditorContext::GetScene(SceneContext context)
+	{
+		BS_CORE_ASSERT(context == SceneContext::Play || context == SceneContext::Edit, "EditorContext::GetScene needs a scene context");
+		if (context == SceneContext::Play)
+		{
+			BS_CORE_ASSERT(m_RuntimeScene != nullptr, "EditorContext::GetScene(Play) outside play mode");
+			return m_RuntimeScene.get();
+		}
+		return m_EditScene.get();
+	}
+
+	const Scene* EditorContext::GetScene(SceneContext context) const
+	{
+		BS_CORE_ASSERT(context == SceneContext::Play || context == SceneContext::Edit, "EditorContext::GetScene needs a scene context");
+		if (context == SceneContext::Play)
+		{
+			BS_CORE_ASSERT(m_RuntimeScene != nullptr, "EditorContext::GetScene(Play) outside play mode");
+			return m_RuntimeScene.get();
+		}
+		return m_EditScene.get();
+	}
+
 	void EditorContext::StartFileWatcher(const IClock* clock)
 	{
 		StopFileWatcher();

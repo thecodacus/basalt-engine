@@ -19,7 +19,8 @@
 // same world delta in one CompositeCommand (section 10.3.1). That needs a
 // composite that merges into the entry before it, so for now the drag writes the
 // active entity only.
-// NOTE (M9.7): the Play/Pause/Step buttons, the play-mode border and the game view.
+// NOTE (M9.7): the game view of section 10.3.2, the Simulate toggle and the
+// status bar's play state.
 
 #pragma once
 
@@ -43,6 +44,7 @@ namespace Basalt
 
 namespace Basalt::Editor
 {
+	class EditorLayer;
 	class IconPass;
 	class SelectionOutlinePass;
 } // namespace Basalt::Editor
@@ -56,7 +58,13 @@ namespace Basalt::Editor
 
 		void OnImGuiRender(EditorContext& context) override;
 
-		// Section 10.1.1 step 7: renders the edit scene into the offscreen target.
+		// The layer this panel's transport buttons call. Section 10.1.2 puts the play
+		// operations on EditorLayer and every other panel reaches editor state through
+		// the context, so the toolbar takes the one pointer it needs and EditorLayer
+		// sets it when it creates the panel. Null means the buttons do nothing.
+		void SetLayer(EditorLayer* layer) { m_Layer = layer; }
+
+		// Section 10.1.1 step 7: renders the active scene into the offscreen target.
 		// Called by the ImGui layer with the GPU frame of this frame open, and a no-op
 		// without a device, a project or a scene.
 		void RenderView(EditorContext& context);
@@ -99,6 +107,9 @@ namespace Basalt::Editor
 
 	private:
 		void DrawToolbar(EditorContext& context);
+		// Section 10.3.1's transport: Play/Stop, Pause/Resume and Step, at the left of
+		// the toolbar row.
+		void DrawPlayControls(EditorContext& context);
 		void DrawImage(EditorContext& context);
 		// Section 10.3.1's gizmo: ImGuizmo over the image's rectangle, editing the
 		// active entity's world matrix, and the undoable write back to its Transform.
@@ -120,6 +131,8 @@ namespace Basalt::Editor
 		// writes the answer to the selection. Called from RenderView, once per frame,
 		// right after the render the answer belongs to.
 		void PollPick(EditorContext& context);
+		// Non-owning, and outlives the panel: the layer stack owns both.
+		EditorLayer* m_Layer = nullptr;
 
 		// How the next answer combines with the selection: Replace, Add with Ctrl,
 		// Toggle with Shift (section 10.3.12).
