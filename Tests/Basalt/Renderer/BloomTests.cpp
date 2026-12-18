@@ -345,4 +345,87 @@ TEST_SUITE("Gpu")
 		const float cornerDifference = std::abs(cornerOn - cornerOff);
 		CHECK_MESSAGE(cornerDifference < 0.02f, std::format("the bloom reached the far corner: off {} on {}", cornerOff, cornerOn));
 	}
+
+	// Section 6.10.2's chain is an average and not a gain, and that is exactly checkable:
+	// on a frame that is one colour everywhere, every box average of every downsample is
+	// that colour, the tent of section 6.10.2's upsample sums to one, so U(L-1) = C and
+	// each step up adds another C -- U(0) = L * C, and "bloom = U(0) / L" is C. The chain
+	// has to hand a uniform frame back unchanged.
+	//
+	// A chain that multiplied instead of averaging fails this by a factor that grows with
+	// the level count -- one box whose divisor was left out makes every level four times
+	// the one under it -- and it is the one failure the comparison above cannot see,
+	// because that one only ever asks whether the glow got brighter, never by how much.
+	//
+	// The frame is the clear colour with nothing in front of it, the exposure is manual so
+	// the two frames cannot drift apart, and the composite runs at full intensity: step 2
+	// of section 6.10.4 is a lerp, so at 1.0 the presented image is the chain itself.
+	TEST_CASE("Bloom: a uniform frame is unchanged by the chain")
+	{
+		GpuTestContext context;
+		REQUIRE(context.GetDevice() != nullptr);
+
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+
+		TestAssetManager assets;
+		const Result<void> initialized = Renderer::Initialize(context.GetGraphicsDevice(), fileSystem);
+		REQUIRE(initialized.IsOk());
+		BuildFixture(assets, context);
+
+		constexpr uint32_t width = 640;
+		constexpr uint32_t height = 360;
+
+		Scene scene;
+		AddCamera(scene, glm::vec3(0.0f, 0.0f, 6.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+
+		SceneRendererSpecification specification;
+		specification.DebugName = "BloomUniform";
+		specification.OutputWidth = width;
+		specification.OutputHeight = height;
+		SceneRenderer sceneRenderer(context.GetGraphicsDevice(), assets, specification);
+
+		const auto buildFrame = [&](float intensity)
+		{
+			RenderScene renderScene;
+			Basalt::TransformSystem::Update(scene);
+			scene.BuildRenderScene(renderScene, &assets, width, height);
+			// Nothing in front of the clear colour: no sky, no ambient, and no entity but
+			// the camera, so every pixel of the frame is the clear colour.
+			renderScene.Environment.ShowSkybox = false;
+			renderScene.Environment.AmbientColor = glm::vec3(0.0f);
+			renderScene.Camera.ClearColor = glm::vec4(0.5f, 0.5f, 0.5f, 1.0f);
+			// Manual, because a frame whose exposure adapts to its own image would make
+			// the two captures differ in the exposure as well as in the bloom.
+			renderScene.PostProcess.Exposure = ExposureMode::Manual;
+			renderScene.PostProcess.ManualExposure = 0.0f;
+			renderScene.PostProcess.Bloom = true;
+			renderScene.PostProcess.BloomIntensity = intensity;
+			return renderScene;
+		};
+
+		// One frame runs first: the resource set -- and with it Output -- is created by
+		// the first Render, and a capture needs its texture as an argument.
+		context.CaptureScene(sceneRenderer, [&](uint32_t) { return buildFrame(0.0f); }, width, height, 1);
+
+		const Image plain = context.CaptureRendererTexture(
+			sceneRenderer, [&](uint32_t) { return buildFrame(0.0f); }, sceneRenderer.GetOutput(), width, height, 4,
+			nvrhi::ResourceStates::RenderTarget);
+		const Image throughBloom = context.CaptureRendererTexture(
+			sceneRenderer, [&](uint32_t) { return buildFrame(1.0f); }, sceneRenderer.GetOutput(), width, height, 4,
+			nvrhi::ResourceStates::RenderTarget);
+
+		context.GetGraphicsDevice().WaitIdle();
+		Renderer::Shutdown();
+
+		REQUIRE(plain.Width > 0);
+		REQUIRE(throughBloom.Width > 0);
+
+		// The whole frame rather than a patch: a uniform frame has no interior, and the
+		// chain clamps to edge, so the border taps read the same colour as the middle.
+		const float reference = MeanLumaIn(plain, 0, 0, plain.Width, plain.Height);
+		const float composited = MeanLumaIn(throughBloom, 0, 0, throughBloom.Width, throughBloom.Height);
+		CHECK_MESSAGE(std::abs(composited - reference) < 0.02f,
+			std::format("the chain did not hand back a uniform frame: {} -> {}", reference, composited));
+	}
 } // namespace

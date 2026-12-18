@@ -52,11 +52,16 @@ void BloomDownsampleCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 	const float4 l = SanitizeTap(BloomSource.SampleLevel(LinearClampBloom, centre + float2(0.0f, 2.0f) * InvSourceSize, 0));
 	const float4 m = SanitizeTap(BloomSource.SampleLevel(LinearClampBloom, centre + float2(2.0f, 2.0f) * InvSourceSize, 0));
 
-	const float4 inner = 0.5f * (d + e + i + j);
-	const float4 top = 0.125f * (a + b + f + g);
-	const float4 right = 0.125f * (b + c + g + h);
-	const float4 bottom = 0.125f * (f + g + k + l);
-	const float4 left = 0.125f * (g + h + l + m);
+	// Section 6.10.2's five BOX AVERAGES: each is the mean of its four bilinear taps, so
+	// the divisor is the tap count (four) and the box weights 0.5 and 0.125 are applied
+	// afterwards, by the expressions below. Skipping the divisor here would make every
+	// level four times brighter than the one under it, and the upsample adds the levels
+	// together, so the chain would come out 4^L times the frame instead of the frame.
+	const float4 inner = 0.25f * (d + e + i + j);
+	const float4 tl = 0.25f * (a + b + f + g);
+	const float4 tr = 0.25f * (b + c + g + h);
+	const float4 bl = 0.25f * (f + g + k + l);
+	const float4 br = 0.25f * (g + h + l + m);
 
 #if KARIS == KARIS_ON
 	// The weight of a box is its own weight over 1 + its luminance, which divides a
@@ -64,16 +69,18 @@ void BloomDownsampleCS(uint3 dispatchThreadId : SV_DispatchThreadID)
 	// divides the whole box, every channel alike, and the denominator is the sum of
 	// the five weights rather than one per channel.
 	const float weightInner = 0.5f / (1.0f + Luminance(inner.rgb));
-	const float weightTop = 0.125f / (1.0f + Luminance(top.rgb));
-	const float weightRight = 0.125f / (1.0f + Luminance(right.rgb));
-	const float weightBottom = 0.125f / (1.0f + Luminance(bottom.rgb));
-	const float weightLeft = 0.125f / (1.0f + Luminance(left.rgb));
-	const float weightSum = max(weightInner + weightTop + weightRight + weightBottom + weightLeft, 1e-5f);
-	BloomOutput[dispatchThreadId.xy] = (weightInner * inner + weightTop * top + weightRight * right +
-										  weightBottom * bottom + weightLeft * left) /
+	const float weightTl = 0.125f / (1.0f + Luminance(tl.rgb));
+	const float weightTr = 0.125f / (1.0f + Luminance(tr.rgb));
+	const float weightBl = 0.125f / (1.0f + Luminance(bl.rgb));
+	const float weightBr = 0.125f / (1.0f + Luminance(br.rgb));
+	const float weightSum = max(weightInner + weightTl + weightTr + weightBl + weightBr, 1e-5f);
+	BloomOutput[dispatchThreadId.xy] = (weightInner * inner + weightTl * tl + weightTr * tr +
+										  weightBl * bl + weightBr * br) /
 									   weightSum;
 #else
-	BloomOutput[dispatchThreadId.xy] = inner + top + right + bottom + left;
+	// 0.5 + 4 * 0.125 = 1: the five box weights are an average, which is what makes a
+	// uniform frame come back out of the chain unchanged.
+	BloomOutput[dispatchThreadId.xy] = 0.5f * inner + 0.125f * (tl + tr + bl + br);
 #endif
 }
 
