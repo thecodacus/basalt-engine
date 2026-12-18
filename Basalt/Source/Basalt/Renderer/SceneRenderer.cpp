@@ -388,6 +388,78 @@ namespace Basalt
 		m_PointShadowFramebuffers.fill(nullptr);
 	}
 
+	RenderPassHook* SceneRenderer::AddPassHook(PassHookPoint point, Scope<RenderPassHook> hook)
+	{
+		if (hook == nullptr)
+		{
+			return nullptr;
+		}
+		RenderPassHook* registered = hook.get();
+		const auto index = static_cast<size_t>(point);
+		if (index >= m_PassHooks.size())
+		{
+			BS_CORE_ERROR_TAG("Renderer", "a pass hook was registered at a point that does not exist");
+			return nullptr;
+		}
+		if (point == PassHookPoint::Overlay)
+		{
+			// Section 6.6.1's Overlay pass belongs to the debug renderer, which has not
+			// landed yet, so a hook registered there would never run. Saying so beats
+			// registering something that silently does nothing.
+			BS_CORE_WARN_TAG("Renderer", "the Overlay pass hook point does not run yet; the hook is registered but never called");
+		}
+		m_PassHooks[index].push_back(std::move(hook));
+		return registered;
+	}
+
+	void SceneRenderer::SetEntityIdPassEnabled(bool enabled)
+	{
+		if (m_Specification.EnableEntityIdPass == enabled)
+		{
+			return;
+		}
+		// Section 6.6.10: the flag is one of the four values EnsureFrameResources
+		// compares, so setting it recreates the frame textures and the entity ID target
+		// arrives or goes with them.
+		m_Specification.EnableEntityIdPass = enabled;
+		EnsureFrameResources();
+	}
+
+	void SceneRenderer::RunPassHooks(PassHookPoint point, nvrhi::ICommandList* commandList, const RenderScene& scene)
+	{
+		const auto index = static_cast<size_t>(point);
+		if (index >= m_PassHooks.size() || m_PassHooks[index].empty())
+		{
+			return;
+		}
+
+		RenderContext context;
+		context.Device = m_Device->GetDevice();
+		context.Scene = &scene;
+		context.Resources = &m_Resources;
+		context.ViewBindingSet = m_ViewBindingSet.Get();
+		context.OpaqueBatches = m_OpaqueBatches;
+		context.TransparentBatches = m_TransparentBatches;
+		context.InternalSize = glm::uvec2{ GetInternalWidth(), GetInternalHeight() };
+		context.OutputSize = glm::uvec2{ m_Specification.OutputWidth, m_Specification.OutputHeight };
+		context.RecordBatch = [this](nvrhi::ICommandList* list, nvrhi::GraphicsPipelineHandle pipeline, nvrhi::IFramebuffer* framebuffer,
+								  const nvrhi::ViewportState& viewport, const DrawBatch& batch, bool doubleSided)
+		{ return RecordBatchDraw(list, pipeline, framebuffer, viewport, batch, doubleSided); };
+
+		// The pointers are copied out first: a hook that registers another hook is
+		// mutating the container the loop would be walking.
+		std::vector<RenderPassHook*> hooks;
+		hooks.reserve(m_PassHooks[index].size());
+		for (const Scope<RenderPassHook>& hook : m_PassHooks[index])
+		{
+			hooks.push_back(hook.get());
+		}
+		for (RenderPassHook* hook : hooks)
+		{
+			hook->Execute(commandList, context);
+		}
+	}
+
 	void SceneRenderer::EnsureFrameResources()
 	{
 		const uint32_t width = GetInternalWidth();
@@ -395,8 +467,6 @@ namespace Basalt
 		// Section 6.14.2: the set is compared against the four values it was created
 		// with. The shadow maps are sized by the preset rather than by the window, so
 		// a quality change recreates them too.
-		// NOTE (M9.1): the EntityId flag is compared but changes nothing yet, because
-		// the texture it guards arrives with the pass.
 		if (m_Resources.IsValid() && m_DesiredInternalWidth == width && m_DesiredInternalHeight == height &&
 			m_ResourcesQuality == m_Specification.Quality && m_Resources.IsEntityIdPassEnabled() == m_Specification.EnableEntityIdPass)
 		{
@@ -3970,6 +4040,10 @@ namespace Basalt
 		// arrive with M5.7 and later and join this one command list.
 		const uint32_t prepassDraws = RenderDepthPrepass(commandList);
 
+		// Section 6.6.10's first hook point. The editor registers the entity ID pass
+		// of 6.12.1 here, right after the prepass wrote the depth it tests against.
+		RunPassHooks(PassHookPoint::AfterPrepass, commandList, scene);
+
 		// Pass 3: the cluster AABB build and the light culling (section 6.6.4).
 		RenderLightCulling(commandList);
 
@@ -3983,6 +4057,10 @@ namespace Basalt
 		// Pass 5: the forward opaque pass (section 6.6.5), which reads the depth
 		// the prepass wrote and the clusters pass 3 produced.
 		const uint32_t forwardDraws = RenderForwardOpaque(commandList, scene);
+
+		// Section 6.6.10's second hook point, after the main view's opaque and mask
+		// batches and before the skybox paints behind them.
+		RunPassHooks(PassHookPoint::AfterOpaque, commandList, scene);
 
 		// Pass 6: the skybox (section 6.6.6), over the pixels the prepass left at the
 		// far plane. It draws only when the scene has an environment map and asks to
@@ -4013,6 +4091,10 @@ namespace Basalt
 		// Pass 11 and pass 12: the tonemap and the resolve into Output.
 		RenderTonemap(commandList, scene);
 		RenderAntiAliasing(commandList, scene);
+
+		// Section 6.6.10's third hook point, over the finished Output: the editor's
+		// grid, icons and selection outline composite here.
+		RunPassHooks(PassHookPoint::AfterTonemap, commandList, scene);
 
 		// Pass 14 exists only in the runtime (section 6.6.1).
 		if (m_Specification.PresentToBackbuffer)

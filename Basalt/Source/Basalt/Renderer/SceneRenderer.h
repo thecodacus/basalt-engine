@@ -30,6 +30,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -86,6 +87,89 @@ namespace Basalt
 		// re-reads per batch, so a batch that mixes them draws none of them.
 		// NOTE (M7.1): a shadow-caster flag in the batch key.
 		bool CastShadows = false;
+	};
+
+	// Section 6.6.10's four points, in the order the frame reaches them. The editor
+	// registers hooks here; the runtime registers none and pays nothing.
+	enum class PassHookPoint : uint8_t
+	{
+		// After the depth prepass: the editor's entity ID pass and icon IDs draw
+		// here (06 section 6.12.1).
+		AfterPrepass,
+		// After the opaque and mask batches of the main view.
+		AfterOpaque,
+		// After the tonemap: the editor's grid, icons and selection outline draw
+		// over Output here (06 sections 6.12.3 and 6.12.4).
+		AfterTonemap,
+		// The overlay primitives, after everything else.
+		Overlay,
+	};
+
+	class FrameResources;
+	struct RenderScene;
+
+	// A read-only view of the frame a hook runs in (section 6.6.10). Valid only for
+	// the duration of RenderPassHook::Execute.
+	struct RenderContext
+	{
+		// The device every resource of the frame belongs to.
+		nvrhi::IDevice* Device = nullptr;
+		// The scene being rendered. Its PickIdToEntity table is what turns the
+		// entity ID pass's values into entities.
+		const RenderScene* Scene = nullptr;
+		// The frame's textures: Depth, Normals, SceneColor, Output, and EntityId
+		// when the pass is enabled.
+		const FrameResources* Resources = nullptr;
+		// Set 0 of the main view, which is what a fullscreen hook samples.
+		nvrhi::IBindingSet* ViewBindingSet = nullptr;
+		// The main view's sorted Opaque and Mask batches.
+		std::span<const DrawBatch> OpaqueBatches;
+		// The main view's Blend items, back to front, one batch each. Section
+		// 6.12.1 draws them after the opaque ones, and a hook cannot rebuild them
+		// from the scene, so the renderer hands them over too.
+		//
+		// NOTE (spec addition): not in section 6.6.10's table, for the same reason
+		// RecordBatch is.
+		std::span<const DrawBatch> TransparentBatches;
+		glm::uvec2 InternalSize = glm::uvec2{ 0, 0 };
+		glm::uvec2 OutputSize = glm::uvec2{ 0, 0 };
+
+		// Records one of the frame's batches with a pipeline the hook owns: the two
+		// vertex streams, the index buffer, both binding sets and the push constants.
+		//
+		// NOTE (spec addition): not in section 6.6.10's table, and it has to be --
+		// a hook that draws the scene's own geometry, which the entity ID pass does,
+		// has to bind each batch's material, and only the renderer knows how.
+		// Returns false when the batch has no mesh, no material or no render data.
+		std::function<bool(nvrhi::ICommandList* commandList, nvrhi::GraphicsPipelineHandle pipeline, nvrhi::IFramebuffer* framebuffer,
+			const nvrhi::ViewportState& viewport, const DrawBatch& batch, bool doubleSided)>
+			RecordBatch;
+	};
+
+	// One piece of work at a point of the frame (section 6.6.10). Registered with
+	// SceneRenderer::AddPassHook between frames, run in insertion order at the point
+	// it was registered for, and released with the renderer that holds it. Main
+	// thread only.
+	class RenderPassHook
+	{
+	public:
+		virtual ~RenderPassHook() = default;
+
+		// Records this hook's work into the frame's command list.
+		virtual void Execute(nvrhi::ICommandList* commandList, const RenderContext& context) = 0;
+
+		// Called when the frame textures are recreated (section 6.14.2), so a hook
+		// that owns render targets can rebuild them.
+		virtual void OnResize(uint32_t internalWidth, uint32_t internalHeight, uint32_t outputWidth, uint32_t outputHeight)
+		{
+			(void)internalWidth;
+			(void)internalHeight;
+			(void)outputWidth;
+			(void)outputHeight;
+		}
+
+		// The name GPU markers and the pass timers show.
+		[[nodiscard]] virtual const char* GetName() const = 0;
 	};
 
 	class SceneRenderer
@@ -156,9 +240,43 @@ namespace Basalt
 		// effect has to read it. Level 0 is half the internal resolution.
 		[[nodiscard]] nvrhi::ITexture* GetBloomLevel(uint32_t level) const;
 
+		// Section 6.6.10: registers a hook at a point of the frame. Hooks at
+		// the same point run in insertion order, and the renderer owns them until it
+		// dies. Between frames only: a hook added during Render would first run in
+		// the next one.
+		//
+		// Returns the hook the renderer now owns, or null when it could not register it.
+		// The caller keeps a pointer, because a hook it has to talk to -- the picker of
+		// section 6.12.2, for one -- cannot also own it.
+		[[nodiscard]] RenderPassHook* AddPassHook(PassHookPoint point, Scope<RenderPassHook> hook);
+
+		// Section 6.6.10: creates or destroys the entity ID target of section
+		// 6.12.1, which recreates the frame textures. The editor turns it on when it
+		// registers an entity ID hook; the runtime never does.
+		void SetEntityIdPassEnabled(bool enabled);
+
+		// The internal resolution: output x RenderScale, at least 64x64 (section
+		// 6.6.1). Public because a caller that maps a screen point onto the frame it drew --
+		// the editor's click picking, section 6.12.2 -- needs it.
+		[[nodiscard]] uint32_t GetInternalWidth() const;
+		[[nodiscard]] uint32_t GetInternalHeight() const;
+
+		// The size the renderer was asked to draw at, before the quality preset's
+		// render scale. A caller mapping a screen point onto the frame it drew -- the
+		// editor's click picking, section 6.12.2 -- needs both this and the internal size.
+		[[nodiscard]] uint32_t GetOutputWidth() const { return m_Specification.OutputWidth; }
+		[[nodiscard]] uint32_t GetOutputHeight() const { return m_Specification.OutputHeight; }
+
 		// The size of the AO chain's own textures, which is half the internal
 		// resolution on every preset but Ultra. Zero when there is no chain.
 		[[nodiscard]] glm::uvec2 GetAmbientOcclusionResolution() const;
+
+		// Section 6.12.1's entity ID target of the frame just rendered: one PickId
+		// per texel at the internal resolution, 0 where nothing pickable was drawn.
+		// Null unless the specification asked for the pass. A caller that reads it
+		// resolves the value through the PickIdToEntity vector of the scene it
+		// rendered, which is why that vector is not copied out.
+		[[nodiscard]] nvrhi::ITexture* GetEntityId() const { return m_Resources.GetEntityId(); }
 
 		// Section 6.8.3's fit of the frame just rendered. The splits, the four
 		// matrices and the fitted spheres, which a test needs to reason about the map
@@ -229,8 +347,6 @@ namespace Basalt
 		static constexpr uint32_t FeedbackOverflow = 0;
 		// The internal resolution: output x RenderScale, at least 64x64
 		// (section 6.6.1).
-		[[nodiscard]] uint32_t GetInternalWidth() const;
-		[[nodiscard]] uint32_t GetInternalHeight() const;
 
 		// Drops and rebuilds the frame textures when any of the four values of
 		// section 6.14.2 changed.
@@ -394,6 +510,10 @@ namespace Basalt
 		// Pass 2 (section 6.6.3). Returns the drawIndexed count it recorded.
 		[[nodiscard]] uint32_t RenderDepthPrepass(nvrhi::ICommandList* commandList);
 
+		// Runs the hooks registered at one point, in insertion order (section
+		// 6.6.10). Builds the frame's RenderContext around them.
+		void RunPassHooks(PassHookPoint point, nvrhi::ICommandList* commandList, const RenderScene& scene);
+
 		// Section 6.10.6's quality row: the counts and limits that every shadow lookup
 		// reads, whatever casts it. They belong to the shadow system rather than to the
 		// cascade fit, because a scene with a shadowing spot and no sun still filters.
@@ -529,6 +649,8 @@ namespace Basalt
 		// handle and never a bare IFramebuffer pointer.
 		nvrhi::FramebufferHandle m_Framebuffer;
 		nvrhi::FramebufferHandle m_ForwardFramebuffer;
+		// Section 6.6.10's hooks, one vector per point.
+		std::array<std::vector<Scope<RenderPassHook>>, 4> m_PassHooks;
 		nvrhi::FramebufferHandle m_TonemapFramebuffer;
 		nvrhi::FramebufferHandle m_OutputFramebuffer;
 		// One per cascade layer, created on demand by GetCascadeFramebuffer: section

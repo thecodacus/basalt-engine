@@ -7,6 +7,7 @@
 #include "../EditorCamera.h"
 #include "../EditorContext.h"
 #include "../GizmoTransform.h"
+#include "../Gizmos/EntityIdPass.h"
 #include "../ImGui/ImGuiLayer.h"
 #include "../ImGui/ImGuiRendererNvrhi.h"
 #include "Basalt/Core/Input.h"
@@ -112,7 +113,18 @@ namespace Basalt::Editor
 		// Section 6.14.1: an editor view never presents, so it cannot disturb the
 		// swapchain the ImGui layer draws to.
 		specification.PresentToBackbuffer = false;
+		// Section 6.12.1: the editor picks by reading an entity ID buffer, so this view
+		// renders one. The runtime never does, and neither does a game.
+		specification.EnableEntityIdPass = true;
 		m_Renderer = std::make_shared<SceneRenderer>(*device, *assets, specification);
+		// Section 6.6.10: the pass itself is the editor's, registered at the point of
+		// the frame right after the prepass wrote the depth it tests against.
+		static_cast<void>(m_Renderer->AddPassHook(Basalt::PassHookPoint::AfterPrepass, std::make_unique<EntityIdPass>()));
+		// Section 6.12.2's readback is a hook of its own, registered after the pass it
+		// copies out of: hooks at one point run in insertion order. The renderer owns it,
+		// so the panel keeps a pointer for the clicks.
+		m_Picker =
+			static_cast<EntityPicker*>(m_Renderer->AddPassHook(Basalt::PassHookPoint::AfterPrepass, std::make_unique<EntityPicker>()));
 		return true;
 	}
 
@@ -162,6 +174,10 @@ namespace Basalt::Editor
 		renderScene.Camera.AspectRatio = height == 0 ? 1.0f : static_cast<float>(width) / static_cast<float>(height);
 
 		m_Renderer->Render(renderScene);
+
+		// Section 6.12.2: the pick a click asked for is polled once per frame, here where
+		// the frame it belongs to has just been rendered.
+		PollPick(context);
 	}
 
 	void ViewportPanel::OnImGuiRender(EditorContext& context)
@@ -358,6 +374,51 @@ namespace Basalt::Editor
 		m_ImageY = itemMin.y;
 		m_ImageWidth = itemMax.x - itemMin.x;
 		m_ImageHeight = itemMax.y - itemMin.y;
+
+		// Section 6.12.2 and 10.3.12: a left click over the image picks the entity under
+		// the cursor. The answer arrives two frames later, so all this frame does is ask
+		// and remember how the click should combine with the selection.
+		//
+		// A click that lands on the gizmo belongs to the gizmo: ImGuizmo has already
+		// taken it, and selecting again would fight the drag.
+		if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGuizmo::IsOver() && !ImGuizmo::IsUsing())
+		{
+			const ImVec2 mouse = ImGui::GetMousePos();
+			const bool ctrl = IsCtrlDown();
+			const bool shift = IsShiftDown();
+			RequestPick(mouse.x - m_ImageX, mouse.y - m_ImageY, ctrl, shift);
+		}
+	}
+
+	void ViewportPanel::RequestPick(float imageX, float imageY, bool ctrl, bool shift)
+	{
+		if (m_Renderer == nullptr || m_Picker == nullptr || imageX < 0.0f || imageY < 0.0f)
+		{
+			return;
+		}
+		// Section 10.3.12: Ctrl adds, Shift toggles, and a click on its own replaces.
+		m_PickMode = ctrl ? SelectionMode::Add : (shift ? SelectionMode::Toggle : SelectionMode::Replace);
+		static_cast<void>(m_Picker->RequestPick(*m_Renderer, static_cast<uint32_t>(imageX), static_cast<uint32_t>(imageY)));
+	}
+
+	void ViewportPanel::PollPick(EditorContext& context)
+	{
+		if (m_Picker == nullptr)
+		{
+			return;
+		}
+		std::optional<UUID> answer = m_Picker->PollResult();
+		if (!answer.has_value())
+		{
+			return;
+		}
+		if (answer->IsValid())
+		{
+			context.GetSelection().Select(*answer, m_PickMode);
+			return;
+		}
+		// Section 6.12.2: the pixel was empty space, which clears the selection.
+		context.GetSelection().Clear();
 	}
 
 	void ViewportPanel::DrawGizmo(EditorContext& context)

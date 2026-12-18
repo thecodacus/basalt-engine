@@ -363,8 +363,13 @@ namespace Basalt
 		[[nodiscard]] uint32_t GetBloomLevelCount() const { return m_BloomLevelCount; }
 		[[nodiscard]] bool HasBloom() const { return m_BloomLevelCount > 0; }
 
+		// R32_UINT, internal size: the entity ID pass of 6.12.1, one PickId per
+		// texel and 0 where nothing pickable was drawn. Null when the set was built
+		// without the pass, which is every runtime frame.
+		[[nodiscard]] nvrhi::ITexture* GetEntityId() const { return m_EntityId; }
+
 		// NOTE (M8.2): BloomChain.
-		// NOTE (M9.1): EntityId, R32_UINT at the internal size, when enabled.
+		// NOTE (M9.6): SelectionMask and the outline target of 6.12.3.
 
 	private:
 		// Creates one row of the section 6.14.2 table and keeps it alive until
@@ -386,6 +391,7 @@ namespace Basalt
 		nvrhi::TextureHandle m_SceneColor;
 		nvrhi::TextureHandle m_Ldr;
 		nvrhi::TextureHandle m_Output;
+		nvrhi::TextureHandle m_EntityId;
 		nvrhi::TextureHandle m_CascadeShadowMap;
 		nvrhi::TextureHandle m_SpotShadowAtlas;
 		nvrhi::TextureHandle m_PointShadowCubes;

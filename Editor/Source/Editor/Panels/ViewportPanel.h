@@ -12,8 +12,8 @@
 // and it runs after that frame opens. It is called RenderView, not RenderScene,
 // because the engine already has a RenderScene.
 //
-// NOTE (M9.6): entity picking, the selection outline, the grid, the world-space
-// icons and the collider and light debug draw.
+// NOTE (M9.6): the selection outline, the grid, the world-space icons and the
+// collider and light debug draw.
 // NOTE (M9.5 gizmo): a drag over several selected entities moves them all by the
 // same world delta in one CompositeCommand (section 10.3.1). That needs a
 // composite that merges into the entry before it, so for now the drag writes the
@@ -22,6 +22,8 @@
 
 #pragma once
 
+#include "../Gizmos/EntityPicker.h"
+#include "../Selection.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Renderer/RenderScene.h"
 #include "EditorPanel.h"
@@ -101,6 +103,26 @@ namespace Basalt::Editor
 		// Creates the scene renderer once there is a device and a project to build it
 		// with. Returns false when either is missing.
 		bool EnsureRenderer(EditorContext& context);
+
+		// Section 6.12.2: asks for the entity under a point of the image, in image
+		// pixels, and remembers how the click should combine with the selection -- the
+		// modifiers of the click, not of the two frames that carry the answer.
+		void RequestPick(float imageX, float imageY, bool ctrl, bool shift);
+
+		// Section 6.12.2's second half: resolves the pick that is ready, if any, and
+		// writes the answer to the selection. Called from RenderView, once per frame,
+		// right after the render the answer belongs to.
+		void PollPick(EditorContext& context);
+
+		// How the next answer combines with the selection: Replace, Add with Ctrl,
+		// Toggle with Shift (section 10.3.12).
+		SelectionMode m_PickMode = SelectionMode::Replace;
+
+		// Section 6.12.2's picker. The renderer owns it -- it is a pass hook, and the copy
+		// of the texel has to be recorded into the frame's own command list -- so the panel
+		// holds a pointer to it, taken when the hook is registered. Null before the first
+		// render.
+		EntityPicker* m_Picker = nullptr;
 
 		// A shared_ptr, not a unique_ptr: the panel is created in EditorLayer.cpp,
 		// which does not know the renderer's type, and shared_ptr destroys an

@@ -59,6 +59,7 @@ namespace Basalt
 		m_SceneColor = nullptr;
 		m_Ldr = nullptr;
 		m_Output = nullptr;
+		m_EntityId = nullptr;
 		m_CascadeShadowMap = nullptr;
 		m_CascadeResolution = 0;
 		m_SpotShadowAtlas = nullptr;
@@ -142,6 +143,18 @@ namespace Basalt
 		if (m_Output == nullptr)
 		{
 			return MakeError(ErrorCode::DeviceError, "the frame output target could not be created");
+		}
+
+		// Section 6.12.1's entity ID target. Cleared to 0 at the start of the pass
+		// rather than here, and created only when the renderer asked for the pass: a
+		// runtime frame never reads it, and 6.14.2 lists it as conditional.
+		if (m_EnableEntityIdPass)
+		{
+			m_EntityId = CreateTexture(gpu, "EntityId", nvrhi::Format::R32_UINT, m_InternalWidth, m_InternalHeight, 1, true);
+			if (m_EntityId == nullptr)
+			{
+				return MakeError(ErrorCode::DeviceError, "the frame entity-id target could not be created");
+			}
 		}
 
 		// Section 6.8.1's cascade map. Sized by the preset rather than by the window,
