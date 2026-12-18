@@ -36,6 +36,11 @@ namespace Basalt::Editor
 
 		void OnImGuiRender(EditorContext& context) override;
 
+		// Section 10.3.5: files dropped on the window are imported into the folder
+		// the grid shows. A `FileDrop` carrying a directory imports every supported
+		// file below it.
+		void OnEvent(EditorContext& context, Event& event) override;
+
 		// One entry of the grid: a folder or a file under it.
 		struct Item
 		{
@@ -87,6 +92,11 @@ namespace Basalt::Editor
 		// Create Folder / Material / Script of section 10.3.5, in the current folder
 		// under a name the folder does not already use.
 		void CreateEntry(EditorContext& context, bool directory, std::string_view baseName);
+
+		// One dropped path: copied into the current folder when its extension is an
+		// asset's, warned about and skipped otherwise. Answers with whether the drop
+		// brought something in.
+		bool ImportDropped(EditorAssetManager& assets, const std::filesystem::path& source);
 
 		// Section 10.3.5: a double click on a scene opens it as the edit scene.
 		static void OpenScene(EditorContext& context, const std::filesystem::path& path);

@@ -6,6 +6,7 @@
 #include "../AssetPipeline/EditorAssetManager.h"
 #include "../EditorContext.h"
 #include "Basalt/Asset/AssetTypes.h"
+#include "Basalt/Core/Events/WindowEvents.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Scene/Scene.h"
@@ -692,6 +693,84 @@ namespace Basalt::Editor
 			return;
 		}
 		m_Selection = target;
+	}
+
+	void ContentBrowserPanel::OnEvent(EditorContext& context, Event& event)
+	{
+		if (event.GetEventType() != EventType::FileDrop) return;
+
+		const auto& drop = static_cast<const FileDropEvent&>(event);
+		if (context.GetAssetManager() == nullptr) return;
+
+		EditorAssetManager& assets = *context.GetAssetManager();
+		// The panel may not have drawn a frame yet, and then it does not know the
+		// folder it shows: a drop before the first frame imports into `Assets`.
+		if (!FileSystem::IsDirectory(m_Folder)) m_Folder = assets.GetAssetsDirectory();
+
+		size_t imported = 0;
+		for (const std::filesystem::path& path : drop.GetPaths())
+		{
+			if (ImportDropped(assets, path)) ++imported;
+		}
+
+		// One rescan for the whole drop: the per-frame import update then starts an
+		// import job for every file it registered (04-AssetSystem.md section 4.3.1),
+		// which is what section 10.3.5's "asset.import jobs" means here.
+		assets.Refresh();
+		if (imported > 0)
+		{
+			BS_CORE_INFO_TAG("Editor", "Imported {} dropped file(s) into '{}'", imported, FileSystem::ToUtf8(m_Folder));
+		}
+		event.Handled = true;
+	}
+
+	bool ContentBrowserPanel::ImportDropped(EditorAssetManager& assets, const std::filesystem::path& source)
+	{
+		if (FileSystem::IsDirectory(source))
+		{
+			// A dropped folder imports everything it holds, at any depth.
+			bool any = false;
+			const Result<std::vector<DirectoryEntry>> entries = FileSystem::ListDirectory(source, true);
+			if (entries.IsError())
+			{
+				BS_CORE_WARN_TAG("Editor", "'{}' could not be read: {}", FileSystem::ToUtf8(source), entries.GetError().Message);
+				return false;
+			}
+			for (const DirectoryEntry& entry : entries.GetValue())
+			{
+				if (!entry.IsDirectory && ImportDropped(assets, entry.Path)) any = true;
+			}
+			return any;
+		}
+
+		if (!FileSystem::Exists(source))
+		{
+			BS_CORE_WARN_TAG("Editor", "'{}' does not exist", FileSystem::ToUtf8(source));
+			return false;
+		}
+
+		const AssetType type = AssetMetaFile::TypeForExtension(source);
+		if (type == AssetType::None)
+		{
+			BS_CORE_WARN_TAG("Editor", "'{}' has no importer and was not imported", FileSystem::ToUtf8(source));
+			return false;
+		}
+
+		const std::filesystem::path target = m_Folder / source.filename();
+		if (FileSystem::Exists(target))
+		{
+			BS_CORE_WARN_TAG("Editor", "'{}' is already in '{}'; the dropped file was not copied", FileSystem::ToUtf8(source.filename()),
+				FileSystem::ToUtf8(m_Folder));
+			return false;
+		}
+
+		const Result<void> copied = FileSystem::Copy(source, target, false);
+		if (copied.IsError())
+		{
+			m_LastError = copied.GetError().Message;
+			return false;
+		}
+		return true;
 	}
 
 	void ContentBrowserPanel::OpenScene(EditorContext& context, const std::filesystem::path& path)

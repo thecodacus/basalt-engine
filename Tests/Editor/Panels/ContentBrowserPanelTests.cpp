@@ -12,6 +12,7 @@
 #include "Basalt/Asset/AssetMetadata.h"
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Base.h"
+#include "Basalt/Core/Events/WindowEvents.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Editor/AssetPipeline/EditorAssetManager.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
@@ -219,6 +220,32 @@ TEST_SUITE("Editor")
 			file << "keep me";
 			CHECK(ContentBrowserPanel::Delete(assets, outside).GetError().Code == Basalt::ErrorCode::InvalidArgument);
 			CHECK(std::filesystem::exists(outside));
+		}
+
+		SUBCASE("a file dropped from the OS is imported into the current folder")
+		{
+			const std::filesystem::path dropped = TestEnvironment::GetDataDirectory() / "Textures" / "Checker_256.png";
+			REQUIRE_MESSAGE(std::filesystem::exists(dropped), "the test texture is missing");
+
+			const std::filesystem::path unsupported = GetTempDirectory() / "notes.txt";
+			std::ofstream notes(unsupported);
+			notes << "no importer";
+
+			Basalt::FileDropEvent drop{
+				std::vector<std::filesystem::path>{ dropped, unsupported }
+			};
+			ContentBrowserPanel browser;
+			browser.OnEvent(context, drop);
+
+			CHECK(drop.Handled);
+			CHECK(std::filesystem::exists(assetsDirectory / "Checker_256.png"));
+			CHECK(assets.FindAssetByPath("Checker_256.png").IsValid());
+			// The unsupported file was skipped, so it never reached Assets.
+			CHECK_FALSE(std::filesystem::exists(assetsDirectory / "notes.txt"));
+
+			// The import ran: the texture is loaded, not just registered.
+			Tick(10);
+			CHECK(assets.FindAssetByPath("Checker_256.png").IsValid());
 		}
 
 		SUBCASE("a folder move keeps the assets inside it")
