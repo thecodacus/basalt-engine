@@ -674,6 +674,13 @@ Every panel is an `EditorPanel` (abstract base class, `Editor/Source/Editor/Pane
 
 Game View, Project Settings, Render Stats, Agent Activity and Editor Preferences start closed. Agent Activity opens automatically on the first RPC request of a session, unless the user has closed it in this project before (a flag in `EditorState.json`).
 
+**Implementation notes (M9.8):** the menu bar and the status bar are `EditorChrome`, which the layer draws around the panels: the menu bar first,
+then the status bar's strip is taken out of the viewport's work area so the dockspace lays the panels out above it, then the panels, then the
+dialogs and the status bar. The Entity menu and the hierarchy's create menu share `EntityFactory`, which turns one `BuiltinEntity` into one
+scene-format document; the menu pushes it through `CreateEntityCommand`, so a created entity is undoable like any other edit. `Export…` is shown
+but refuses: the export pipeline has no editor entry point yet. `Project Settings` and `Editor Preferences` wait for the panels of §10.3.7 and
+§10.3.9, and Copy, Paste, Duplicate and Delete wait for the hierarchy's clipboard to be reachable from outside the panel.
+
 **Main menu bar:**
 
 | Menu | Items |

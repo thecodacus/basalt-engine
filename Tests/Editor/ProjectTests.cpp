@@ -12,10 +12,12 @@
 
 #include "Basalt/Asset/AssetMetadata.h"
 #include "Basalt/Asset/AssetTypes.h"
+#include "Basalt/Asset/BuiltinAssets.h"
 #include "Basalt/Core/Application.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/Scene.h"
 #include "Common/TestEnvironment.h"
 #include "Editor/AssetPipeline/AssetMetaFile.h"
@@ -26,9 +28,11 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
 #include "Editor/EditorSettings.h"
+#include "Editor/EntityFactory.h"
 #include "Editor/SceneTemplate.h"
 
 #include <doctest.h>
+#include <glm/glm.hpp>
 
 #include <filesystem>
 #include <memory>
@@ -37,18 +41,31 @@
 using Basalt::AssetHandle;
 using Basalt::AssetMetadata;
 using Basalt::AssetType;
+using Basalt::AudioSourceComponent;
+using Basalt::BuiltinEntity;
+using Basalt::CameraComponent;
+using Basalt::DirectionalLightComponent;
 using Basalt::EditorSettings;
 using Basalt::Entity;
 using Basalt::ErrorCode;
 using Basalt::FileSystem;
 using Basalt::GizmoMode;
 using Basalt::LoadEditorSettings;
+using Basalt::MakeBuiltinEntityDocument;
+using Basalt::MakeBuiltinEntityName;
+using Basalt::MeshComponent;
+using Basalt::PointLightComponent;
+using Basalt::PostProcessComponent;
 using Basalt::Ref;
 using Basalt::Result;
 using Basalt::SaveEditorSettings;
 using Basalt::Scene;
 using Basalt::SceneTemplate;
 using Basalt::Scope;
+using Basalt::SkyLightComponent;
+using Basalt::SpotLightComponent;
+using Basalt::TextComponent;
+using Basalt::TransformComponent;
 using Basalt::UUID;
 using Basalt::Editor::AssetMetaFile;
 using Basalt::Editor::CommandSource;
@@ -328,6 +345,138 @@ TEST_CASE("Editor: editor settings load, clamp and reset")
 		const bool brokenShowsIcons = broken.IsOk() ? broken.GetValue().ShowIcons : false;
 		CHECK_MESSAGE(brokenShowsIcons, "and the defaults are used");
 	}
+}
+
+TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the entity menu creates the entities it names")
+{
+	Start({});
+
+	EditorLayer& layer = GetEditorLayer();
+	EditorContext& context = layer.GetContext();
+	Scene* scene = context.GetEditScene();
+	REQUIRE_MESSAGE(scene != nullptr, "the fixture has a scene open");
+
+	// Section 10.3's Entity menu, one item at a time, each through the same
+	// CreateEntityCommand the hierarchy's create menu pushes: an entity made from the
+	// menu is an undoable scene edit, not a scene mutation of its own.
+	const Result<Entity> camera = scene->FindEntityByName("Main Camera");
+	REQUIRE_MESSAGE(camera.IsOk(), "the startup scene holds a camera");
+
+	auto Create = [&context, scene](BuiltinEntity kind, const UUID& parent) -> Entity
+	{
+		const std::string name = MakeBuiltinEntityName(*scene, kind);
+		const Result<uint64_t> pushed = PushCommand(
+			context, CreateScope<CreateEntityCommand>(MakeBuiltinEntityDocument(*scene, kind, parent), parent, -1), CommandSource::UI);
+		CHECK_MESSAGE(pushed.IsOk(), "the create command ran");
+		if (!pushed.IsOk()) return Entity{};
+		const Result<Entity> created = scene->FindEntityByName(name);
+		CHECK_MESSAGE(created.IsOk(), (std::string("the created entity is named '") + name + "'").c_str());
+		return created.IsOk() ? created.GetValue() : Entity{};
+	};
+
+	const Entity cube = Create(BuiltinEntity::Cube, UUID::Invalid());
+	CHECK_MESSAGE(cube.IsValid(), "Create Cube made an entity");
+	if (cube.IsValid())
+	{
+		const MeshComponent& mesh = cube.GetComponent<MeshComponent>();
+		CHECK_MESSAGE(mesh.Mesh == UUID(Basalt::BuiltinAssets::MeshCube), "the cube carries the built-in cube mesh");
+		CHECK_MESSAGE(mesh.Materials.size() == 1, "and exactly one material");
+		if (!mesh.Materials.empty())
+		{
+			CHECK_MESSAGE(mesh.Materials[0] == UUID(Basalt::BuiltinAssets::MaterialDefaultLit), "which is the built-in lit one");
+		}
+		CHECK_MESSAGE(cube.GetComponent<TransformComponent>().Translation == glm::vec3(0.0F, 0.0F, 0.0F),
+			"a created entity appears at its parent's origin");
+	}
+
+	// Every kind carries the components its name promises.
+	struct Expectation
+	{
+		BuiltinEntity Kind;
+		std::string_view Name;
+		void (*Check)(const Entity&);
+	};
+
+	const Entity sphere = Create(BuiltinEntity::Sphere, UUID::Invalid());
+	CHECK(sphere.IsValid());
+	if (sphere.IsValid())
+		CHECK_MESSAGE(sphere.GetComponent<MeshComponent>().Mesh == UUID(Basalt::BuiltinAssets::MeshSphere),
+			"the sphere carries the built-in sphere mesh");
+
+	const Entity skyLight = Create(BuiltinEntity::SkyLight, UUID::Invalid());
+	CHECK(skyLight.IsValid());
+	if (skyLight.IsValid())
+	{
+		CHECK_MESSAGE(skyLight.GetComponent<SkyLightComponent>().Environment == UUID(Basalt::BuiltinAssets::EnvironmentDefaultSky),
+			"a sky light carries the built-in sky");
+	}
+
+	const Entity cameraEntity = Create(BuiltinEntity::Camera, UUID::Invalid());
+	CHECK(cameraEntity.IsValid());
+	if (cameraEntity.IsValid())
+	{
+		CHECK_MESSAGE(cameraEntity.HasComponent<CameraComponent>(), "Create Camera made a camera");
+		CHECK_MESSAGE(cameraEntity.HasComponent<PostProcessComponent>(), "and the post process a camera needs to render");
+	}
+
+	const Entity pointLight = Create(BuiltinEntity::PointLight, UUID::Invalid());
+	CHECK(pointLight.IsValid());
+	CHECK_MESSAGE(pointLight.HasComponent<PointLightComponent>(), "Create Point Light made a point light");
+	const Entity spotLight = Create(BuiltinEntity::SpotLight, UUID::Invalid());
+	CHECK(spotLight.IsValid());
+	CHECK_MESSAGE(spotLight.HasComponent<SpotLightComponent>(), "Create Spot Light made a spot light");
+	const Entity directional = Create(BuiltinEntity::DirectionalLight, UUID::Invalid());
+	CHECK(directional.IsValid());
+	CHECK_MESSAGE(directional.HasComponent<DirectionalLightComponent>(), "Create Directional Light made a directional light");
+
+	const Entity audio = Create(BuiltinEntity::AudioSource, UUID::Invalid());
+	CHECK(audio.IsValid());
+	if (audio.IsValid())
+	{
+		CHECK_MESSAGE(audio.GetComponent<AudioSourceComponent>().Clip == UUID(Basalt::BuiltinAssets::AudioSilent),
+			"an audio source carries the silent clip until the user replaces it");
+	}
+	const Entity text = Create(BuiltinEntity::Text, UUID::Invalid());
+	CHECK(text.IsValid());
+	if (text.IsValid())
+	{
+		CHECK_MESSAGE(text.GetComponent<TextComponent>().Font == UUID(Basalt::BuiltinAssets::FontDefault), "text carries the default font");
+	}
+	const Entity empty = Create(BuiltinEntity::Empty, UUID::Invalid());
+	CHECK(empty.IsValid());
+	CHECK_MESSAGE(!empty.HasComponent<MeshComponent>(), "Create Empty made a bare entity");
+
+	// The five remaining primitives.
+	for (const BuiltinEntity kind : { BuiltinEntity::Plane, BuiltinEntity::Capsule, BuiltinEntity::Cylinder, BuiltinEntity::Cone })
+	{
+		const Entity primitive = Create(kind, UUID::Invalid());
+		CHECK(primitive.IsValid());
+		CHECK_MESSAGE(
+			primitive.HasComponent<MeshComponent>(), (std::string(GetBuiltinEntityMenuName(kind)) + " made a mesh entity").c_str());
+	}
+
+	// A second Cube is named "Cube 1" rather than taking the first one's name.
+	const Entity secondCube = Create(BuiltinEntity::Cube, UUID::Invalid());
+	CHECK(secondCube.IsValid());
+	if (secondCube.IsValid()) CHECK_MESSAGE(secondCube.GetName() == "Cube 1", "a second cube is named Cube 1");
+	CHECK_MESSAGE(MakeBuiltinEntityName(*scene, BuiltinEntity::Cube) == "Cube 2", "and the next one is Cube 2");
+
+	// Created under the selection: the parent is the entity the menu was opened on.
+	Entity child = Create(BuiltinEntity::Cube, camera.GetValue().GetUUID());
+	CHECK_MESSAGE(child.IsValid(), "a child cube was created");
+	if (child.IsValid())
+	{
+		const Result<Entity> parent = child.GetParent();
+		CHECK(parent.IsOk());
+		if (parent.IsOk()) CHECK_MESSAGE(parent.GetValue().GetUUID() == camera.GetValue().GetUUID(), "the cube is a child of the camera");
+	}
+
+	// Section 10.4: everything the menu made is undoable, one entry each.
+	const size_t made = scene->GetEntityCount();
+	CHECK(made > 15);
+	for (int step = 0; step < 3; ++step)
+		CHECK_MESSAGE(context.GetUndoStack().Undo(context).IsOk(), "an undo ran");
+	CHECK_MESSAGE(scene->GetEntityCount() == made - 3, "three of the entities the menu made are gone again");
 }
 
 TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: opening a project opens its startup scene")

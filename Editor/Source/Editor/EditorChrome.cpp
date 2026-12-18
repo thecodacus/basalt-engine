@@ -1,0 +1,527 @@
+// The editor chrome; see EditorChrome.h.
+
+#include "EditorChrome.h"
+
+#include "AssetPipeline/EditorAssetManager.h"
+#include "Basalt/Asset/AssetTypes.h"
+#include "Basalt/Asset/BuiltinAssets.h"
+#include "Basalt/Core/Log.h"
+#include "Basalt/Core/Version.h"
+#include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/Scene/Scene.h"
+#include "Commands/CommandUtils.h"
+#include "Commands/HierarchyCommands.h"
+#include "EditorContext.h"
+#include "EditorLayer.h"
+#include "EditorSettings.h"
+#include "EntityFactory.h"
+#include "Panels/EditorPanel.h"
+#include "PlaySession.h"
+#include "Project/Project.h"
+#include "SceneTemplate.h"
+
+#include <imgui.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace Basalt::Editor
+{
+	namespace
+	{
+		// The dialogs are opened by name from a menu item and closed by the same name
+		// in the frame's second half; both halves have to agree, so the names live here.
+		constexpr const char* NewProjectDialog = "BasaltNewProject";
+		constexpr const char* OpenProjectDialog = "BasaltOpenProject";
+		constexpr const char* NewSceneDialog = "BasaltNewScene";
+		constexpr const char* SaveSceneAsDialog = "BasaltSaveSceneAs";
+		constexpr const char* AboutDialog = "BasaltAbout";
+
+		// Section 10.3's default layout: the four panels the editor opens with, and
+		// the five that start closed. Reset Layout puts these back.
+		bool IsDefaultOpenPanel(std::string_view name)
+		{
+			static constexpr std::string_view DefaultOpenPanels[] = { "Hierarchy", "Inspector", "Content Browser", "Viewport" };
+			return std::find(std::begin(DefaultOpenPanels), std::end(DefaultOpenPanels), name) != std::end(DefaultOpenPanels);
+		}
+
+		std::string PlayStateName(PlayState state)
+		{
+			switch (state)
+			{
+				case PlayState::Playing:
+					return "Playing";
+				case PlayState::Paused:
+					return "Paused";
+				case PlayState::Edit:
+					break;
+			}
+			return "Edit";
+		}
+
+		void WarnFailed(const char* action, const Result<void>& result)
+		{
+			if (!result.IsOk()) BS_CORE_WARN_TAG("Editor", "{}: {}", action, result.GetError().Message);
+		}
+
+		template<typename TResult>
+		void WarnFailedValue(const char* action, const Result<TResult>& result)
+		{
+			if (!result.IsOk()) BS_CORE_WARN_TAG("Editor", "{}: {}", action, result.GetError().Message);
+		}
+	} // namespace
+
+	void EditorChrome::DrawMenu(EditorLayer& layer)
+	{
+		if (!ImGui::BeginMainMenuBar()) return;
+
+		EditorContext& context = layer.GetContext();
+		const bool projectOpen = context.IsProjectOpen();
+		Scene* scene = context.GetEditScene();
+		const bool sceneOpen = scene != nullptr;
+
+		DrawFileMenu(layer);
+
+		// --- Edit ---
+		if (ImGui::BeginMenu("Edit"))
+		{
+			UndoStack& undo = context.GetUndoStack();
+			const bool enabled = projectOpen && sceneOpen;
+			if (ImGui::MenuItem("Undo", "Ctrl+Z", false, enabled && undo.CanUndo()))
+			{
+				WarnFailedValue("Undo failed", undo.Undo(context));
+			}
+			if (ImGui::MenuItem("Redo", "Ctrl+Y", false, enabled && undo.CanRedo()))
+			{
+				WarnFailedValue("Redo failed", undo.Redo(context));
+			}
+			ImGui::Separator();
+			// Copy, Paste, Duplicate and Delete act on the selection, which only the
+			// hierarchy knows how to read; they are the hierarchy's own actions and the
+			// menu offers the same four the right-click menu does.
+			if (enabled && scene != nullptr && ImGui::MenuItem("Select All", "Ctrl+A", false, true))
+			{
+				std::vector<UUID> ids;
+				ids.reserve(scene->GetEntitiesInCreationOrder().size());
+				for (Entity entity : scene->GetEntitiesInCreationOrder())
+					ids.push_back(entity.GetUUID());
+				context.GetSelection().Set(ids);
+			}
+			if (ImGui::MenuItem("Deselect", "Escape", false, enabled && !context.GetSelection().IsEmpty()))
+			{
+				context.GetSelection().Clear();
+			}
+			ImGui::Separator();
+			// NOTE (M9.8): Copy, Paste, Duplicate and Delete act on the hierarchy's
+			// clipboard, which HierarchyPanel owns; the menu offers them once that
+			// clipboard is reachable from outside the panel, together with Project
+			// Settings and Editor Preferences, whose panels do not exist yet.
+			ImGui::EndMenu();
+		}
+
+		// --- Entity ---
+		DrawEntityMenu(layer);
+
+		// --- View ---
+		DrawViewMenu(layer);
+
+		// --- Play ---
+		DrawPlayMenu(layer);
+
+		// --- Help ---
+		DrawHelpMenu();
+
+		ImGui::EndMainMenuBar();
+		static_cast<void>(projectOpen);
+		static_cast<void>(sceneOpen);
+	}
+
+	void EditorChrome::ReserveStatusBarSpace() const
+	{
+		ImGuiViewport* viewport = ImGui::GetMainViewport();
+		if (viewport == nullptr) return;
+		// WorkSize is what the dockspace and every default window placement read, and
+		// nothing in ImGui recomputes it inside a frame -- so it is set from the
+		// viewport's size, not taken away from whatever it was. Subtracting per frame
+		// would shrink the work area to nothing within a second.
+		viewport->WorkSize.y = std::max(0.0F, viewport->Size.y - StatusBarHeight);
+	}
+
+	void EditorChrome::DrawStatusBar(EditorLayer& layer, float deltaTime)
+	{
+		DrawNewProjectDialog(layer);
+		DrawOpenProjectDialog(layer);
+		DrawNewSceneDialog(layer);
+		DrawSaveSceneAsDialog(layer);
+		DrawAboutDialog();
+
+		ImGuiViewport* viewport = ImGui::GetMainViewport();
+		if (viewport == nullptr) return;
+
+		ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x, viewport->Pos.y + viewport->Size.y - StatusBarHeight));
+		ImGui::SetNextWindowSize(ImVec2(viewport->Size.x, StatusBarHeight));
+		const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+			ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoSavedSettings |
+			ImGuiWindowFlags_NoBringToFrontOnFocus;
+		if (!ImGui::Begin("##StatusBar", nullptr, flags))
+		{
+			ImGui::End();
+			return;
+		}
+
+		// Section 10.3's five fields, left to right.
+		if (m_Frames > 0 && m_FpsTime > 0.0F) m_Fps = static_cast<float>(m_Frames) / m_FpsTime;
+		m_FpsTime += deltaTime;
+		++m_Frames;
+		if (m_FpsTime >= 0.5F)
+		{
+			m_FpsTime = 0.0F;
+			m_Frames = 0;
+		}
+
+		EditorContext& context = layer.GetContext();
+		ImGui::TextUnformatted(PlayStateName(context.GetPlayState()).c_str());
+		ImGui::SameLine(120.0F);
+
+		// The path is what the user saved to; `*` is section 10.4.1's dirty flag, and
+		// "unsaved" is a scene that was never written to a file at all.
+		const std::string scenePath = FileSystem::ToUtf8(context.GetEditScenePath());
+		std::string sceneLabel = scenePath.empty() ? std::string("No scene") : scenePath;
+		if (context.IsProjectOpen() && context.GetUndoStack().IsDirty()) sceneLabel += " *";
+		ImGui::TextUnformatted(sceneLabel.c_str());
+		ImGui::SameLine(420.0F);
+
+		// NOTE (M9.8): the editor's JSON-RPC server has no endpoint yet, so the field
+		// reads "RPC off" until it does (15-AgentsAndSkills.md section 15.3).
+		ImGui::TextUnformatted("RPC off");
+		ImGui::SameLine(540.0F);
+
+		const size_t jobs = layer.GetRunningJobCount();
+		ImGui::TextUnformatted((jobs > 0 ? "Jobs: " + std::to_string(jobs) : std::string("Jobs: idle")).c_str());
+
+		ImGui::SameLine(viewport->Size.x - 90.0F);
+		ImGui::TextUnformatted((std::to_string(static_cast<int>(m_Fps)) + " FPS").c_str());
+
+		ImGui::End();
+	}
+
+	void EditorChrome::DrawFileMenu(EditorLayer& layer)
+	{
+		if (!ImGui::BeginMenu("File")) return;
+
+		EditorContext& context = layer.GetContext();
+		const bool projectOpen = context.IsProjectOpen();
+
+		if (ImGui::MenuItem("New Project…"))
+		{
+			std::snprintf(m_NewProjectName, sizeof(m_NewProjectName), "%s", "New Project");
+			m_NewProjectPath[0] = '\0';
+			ImGui::OpenPopup(NewProjectDialog);
+		}
+		if (ImGui::MenuItem("Open Project…", "Ctrl+Shift+O"))
+		{
+			m_OpenProjectPath[0] = '\0';
+			ImGui::OpenPopup(OpenProjectDialog);
+		}
+		ImGui::Separator();
+		if (ImGui::MenuItem("Save Project", "Ctrl+S", false, projectOpen))
+		{
+			const Result<EditorLayer::SaveProjectResult> saved = layer.SaveProject();
+			if (saved.IsOk())
+			{
+				layer.GetContext().GetUndoStack().MarkSaved();
+			}
+			else
+			{
+				WarnFailedValue("Save Project failed", saved);
+			}
+		}
+		if (ImGui::MenuItem("Close Project", nullptr, false, projectOpen)) WarnFailed("Close Project failed", layer.CloseProject());
+		ImGui::Separator();
+		if (ImGui::MenuItem("New Scene", "Ctrl+N", false, projectOpen))
+		{
+			std::snprintf(m_NewSceneName, sizeof(m_NewSceneName), "%s", "Untitled");
+			m_NewSceneTemplate = static_cast<int>(SceneTemplate::Default3D);
+			ImGui::OpenPopup(NewSceneDialog);
+		}
+		if (projectOpen)
+		{
+			if (ImGui::BeginMenu("Open Scene…"))
+			{
+				// Every scene the project holds, by the path its metadata names.
+				if (EditorAssetManager* assets = context.GetAssetManager(); assets != nullptr)
+				{
+					for (const auto& [handle, entry] : assets->GetAllMetadata())
+					{
+						if (entry.Type != AssetType::Scene) continue;
+						if (ImGui::MenuItem(entry.Path.c_str(), nullptr, context.GetEditSceneHandle() == handle))
+						{
+							WarnFailed("Open Scene failed", layer.OpenScene(handle));
+						}
+					}
+				}
+				ImGui::EndMenu();
+			}
+		}
+		if (ImGui::MenuItem("Save Scene", nullptr, false, projectOpen && context.GetEditScene() != nullptr))
+		{
+			const Result<AssetHandle> saved = layer.SaveScene();
+			if (saved.IsOk())
+			{
+				layer.GetContext().GetUndoStack().MarkSaved();
+			}
+			else
+			{
+				WarnFailedValue("Save Scene failed", saved);
+			}
+		}
+		if (ImGui::MenuItem("Save Scene As…", "Ctrl+Shift+S", false, projectOpen && context.GetEditScene() != nullptr))
+		{
+			std::snprintf(m_SaveScenePath, sizeof(m_SaveScenePath), "%s", "Scenes/Copy.scene");
+			ImGui::OpenPopup(SaveSceneAsDialog);
+		}
+		ImGui::Separator();
+		// NOTE (M9.8): the export pipeline of 11-ExportAndRuntime.md has no editor
+		// entry point yet, so the item is shown but refuses.
+		if (ImGui::MenuItem("Export…", nullptr, false, false))
+		{
+		}
+		ImGui::Separator();
+		if (ImGui::MenuItem("Exit")) WarnFailed("Exit failed", layer.RequestQuit(true));
+
+		ImGui::EndMenu();
+	}
+
+	void EditorChrome::DrawEntityMenu(EditorLayer& layer)
+	{
+		if (!ImGui::BeginMenu("Entity"))
+		{
+			return;
+		}
+
+		EditorContext& context = layer.GetContext();
+		Scene* editScene = context.GetEditScene();
+		if (editScene == nullptr)
+		{
+			ImGui::EndMenu();
+			return;
+		}
+		const bool enabled = !context.IsPlaying();
+
+		// Section 10.3: the same items as the hierarchy's create menu, and the entity
+		// they create is a child of the active entity when there is one -- which is what
+		// "Create Cube" means while a cube's parent is selected.
+		const UUID parent = enabled ? context.GetSelection().GetActive() : UUID::Invalid();
+
+		for (uint8_t index = 0; index < static_cast<uint8_t>(BuiltinEntity::Text) + 1; ++index)
+		{
+			const BuiltinEntity kind = static_cast<BuiltinEntity>(index);
+			if (!ImGui::MenuItem(GetBuiltinEntityMenuName(kind).data(), nullptr, false, enabled)) continue;
+
+			const Result<uint64_t> pushed = PushCommand(context,
+				CreateScope<CreateEntityCommand>(MakeBuiltinEntityDocument(*editScene, kind, parent), parent, -1), CommandSource::UI);
+			WarnFailedValue("Create failed", pushed);
+		}
+
+		ImGui::EndMenu();
+	}
+
+	void EditorChrome::DrawViewMenu(EditorLayer& layer)
+	{
+		if (!ImGui::BeginMenu("View")) return;
+
+		EditorContext& context = layer.GetContext();
+		for (EditorPanel* panel : layer.GetPanels())
+		{
+			if (panel == nullptr) continue;
+			ImGui::Checkbox(panel->GetName(), &panel->IsOpen);
+		}
+		ImGui::Separator();
+		if (ImGui::MenuItem("Reset Layout"))
+		{
+			for (EditorPanel* panel : layer.GetPanels())
+			{
+				if (panel != nullptr) panel->IsOpen = IsDefaultOpenPanel(panel->GetName());
+			}
+		}
+		ImGui::Separator();
+		ImGui::Checkbox("Show Grid", &context.GetSettings().ShowGrid);
+		ImGui::Checkbox("Show Icons", &context.GetSettings().ShowIcons);
+		// NOTE (M9.8): the colliders need the debug renderer of 06-Renderer.md
+		// section 6.6.8, which does not exist yet.
+		ImGui::BeginDisabled(true);
+		ImGui::Checkbox("Show Colliders", &context.GetSettings().ShowColliders);
+		ImGui::EndDisabled();
+
+		ImGui::EndMenu();
+	}
+
+	void EditorChrome::DrawPlayMenu(EditorLayer& layer)
+	{
+		if (!ImGui::BeginMenu("Play")) return;
+
+		EditorContext& context = layer.GetContext();
+		const bool playing = context.IsPlaying();
+
+		if (ImGui::MenuItem(playing ? "Stop" : "Play", "Ctrl+P"))
+		{
+			const Result<void> result = playing ? layer.StopPlay() : layer.StartPlay(context.GetPlayOptions());
+			WarnFailed(playing ? "Stop failed" : "Play failed", result);
+		}
+		if (ImGui::MenuItem(playing && context.GetPlayState() == PlayState::Paused ? "Resume" : "Pause", "Ctrl+Shift+P", false, playing))
+		{
+			const Result<void> result = context.GetPlayState() == PlayState::Paused ? layer.ResumePlay() : layer.PausePlay();
+			WarnFailed("Pause failed", result);
+		}
+		if (ImGui::MenuItem("Step", "F6", false, true)) WarnFailed("Step failed", layer.StepPlay(1));
+		ImGui::Separator();
+		// Section 10.5.2: Simulate and Deterministic are options the next session
+		// starts with; the toolbar of 10.3.1 offers the same two.
+		PlaySessionOptions options = context.GetPlayOptions();
+		if (ImGui::MenuItem("Simulate", nullptr, options.Simulate))
+		{
+			options.Simulate = !options.Simulate;
+			context.SetPlayOptions(options);
+		}
+		if (ImGui::MenuItem("Deterministic", nullptr, options.Deterministic))
+		{
+			options.Deterministic = !options.Deterministic;
+			context.SetPlayOptions(options);
+		}
+
+		ImGui::EndMenu();
+	}
+
+	void EditorChrome::DrawHelpMenu()
+	{
+		if (!ImGui::BeginMenu("Help")) return;
+		// NOTE (M9.8): there is no "open this folder" platform call yet, so both items
+		// name the folder in the log, where it can be opened by hand.
+		if (ImGui::MenuItem("Open Documentation Folder"))
+		{
+			BS_CORE_INFO_TAG("Editor", "Documentation folder: {}", FileSystem::ToUtf8(std::filesystem::current_path() / "Docs"));
+		}
+		if (ImGui::MenuItem("Open Logs Folder"))
+		{
+			BS_CORE_INFO_TAG("Editor", "Logs folder: {}", FileSystem::ToUtf8(std::filesystem::current_path() / "Logs"));
+		}
+		ImGui::Separator();
+		if (ImGui::MenuItem("About")) ImGui::OpenPopup(AboutDialog);
+		ImGui::EndMenu();
+	}
+
+	void EditorChrome::DrawNewProjectDialog(EditorLayer& layer)
+	{
+		if (!ImGui::BeginPopupModal(NewProjectDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+
+		ImGui::SetNextItemWidth(280.0F);
+		ImGui::InputText("Name", m_NewProjectName, sizeof(m_NewProjectName));
+		ImGui::SetNextItemWidth(280.0F);
+		ImGui::InputText("Directory", m_OpenProjectPath, sizeof(m_OpenProjectPath));
+		ImGui::TextDisabled("The project is created under that directory.");
+
+		if (ImGui::Button("Create", ImVec2(120.0F, 0.0F)))
+		{
+			std::filesystem::path directory = FileSystem::FromUtf8(m_NewProjectPath);
+			// An empty field means "here", which is what a user who only typed a name
+			// expects.
+			if (directory.empty()) directory = std::filesystem::current_path();
+			const Result<void> created = layer.NewProject(directory, m_NewProjectName);
+			if (created.IsOk()) ImGui::CloseCurrentPopup();
+			WarnFailed("New Project failed", created);
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("Cancel", ImVec2(120.0F, 0.0F))) ImGui::CloseCurrentPopup();
+
+		ImGui::EndPopup();
+	}
+
+	void EditorChrome::DrawOpenProjectDialog(EditorLayer& layer)
+	{
+		if (!ImGui::BeginPopupModal(OpenProjectDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+
+		ImGui::SetNextItemWidth(280.0F);
+		ImGui::InputText("Project file", m_OpenProjectPath, sizeof(m_OpenProjectPath));
+		ImGui::TextDisabled("A .bsproj file, or the folder that holds one.");
+
+		if (ImGui::Button("Open", ImVec2(120.0F, 0.0F)))
+		{
+			const Result<void> opened = layer.OpenProject(FileSystem::FromUtf8(m_OpenProjectPath));
+			if (opened.IsOk()) ImGui::CloseCurrentPopup();
+			WarnFailed("Open Project failed", opened);
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("Cancel", ImVec2(120.0F, 0.0F))) ImGui::CloseCurrentPopup();
+
+		ImGui::EndPopup();
+	}
+
+	void EditorChrome::DrawNewSceneDialog(EditorLayer& layer)
+	{
+		if (!ImGui::BeginPopupModal(NewSceneDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+
+		ImGui::SetNextItemWidth(280.0F);
+		ImGui::InputText("Scene name", m_NewSceneName, sizeof(m_NewSceneName));
+		ImGui::SetNextItemWidth(280.0F);
+		ImGui::Combo("Template", &m_NewSceneTemplate, "Empty\0Default 3D\0");
+
+		if (ImGui::Button("Create", ImVec2(120.0F, 0.0F)))
+		{
+			const std::string path = "Scenes/" + std::string(m_NewSceneName) + ".scene";
+			const Result<AssetHandle> created = layer.NewScene(path, static_cast<SceneTemplate>(m_NewSceneTemplate), true, false);
+			if (created.IsOk())
+				ImGui::CloseCurrentPopup();
+			else
+				WarnFailedValue("New Scene failed", created);
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("Cancel", ImVec2(120.0F, 0.0F))) ImGui::CloseCurrentPopup();
+
+		ImGui::EndPopup();
+	}
+
+	void EditorChrome::DrawSaveSceneAsDialog(EditorLayer& layer)
+	{
+		if (!ImGui::BeginPopupModal(SaveSceneAsDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+
+		ImGui::SetNextItemWidth(280.0F);
+		ImGui::InputText("Path", m_SaveScenePath, sizeof(m_SaveScenePath));
+		ImGui::TextDisabled("Assets-relative, and it must end in .scene.");
+
+		if (ImGui::Button("Save As", ImVec2(120.0F, 0.0F)))
+		{
+			const Result<AssetHandle> saved = layer.SaveScene(m_SaveScenePath);
+			if (saved.IsOk())
+			{
+				layer.GetContext().GetUndoStack().MarkSaved();
+				ImGui::CloseCurrentPopup();
+			}
+			else
+			{
+				WarnFailedValue("Save Scene As failed", saved);
+			}
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("Cancel", ImVec2(120.0F, 0.0F))) ImGui::CloseCurrentPopup();
+
+		ImGui::EndPopup();
+	}
+
+	void EditorChrome::DrawAboutDialog()
+	{
+		if (!ImGui::BeginPopupModal(AboutDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+
+		ImGui::TextUnformatted("Basalt Editor");
+		ImGui::TextUnformatted((std::string("Basalt ") + EngineVersionString + " editor").c_str());
+		ImGui::Separator();
+		ImGui::TextUnformatted("A C++20 3D game engine: NVRHI on Vulkan, Jolt physics, Lua 5.4.");
+		ImGui::Spacing();
+		if (ImGui::Button("Close", ImVec2(120.0F, 0.0F))) ImGui::CloseCurrentPopup();
+
+		ImGui::EndPopup();
+	}
+} // namespace Basalt::Editor

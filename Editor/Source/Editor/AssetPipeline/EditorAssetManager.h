@@ -90,6 +90,10 @@ namespace Basalt::Editor
 		// steps (section 4.3.1's IsIdle).
 		[[nodiscard]] bool IsIdle() const;
 
+		// How many imports are in flight or waiting (10-Editor.md section 10.3: the
+		// status bar's job count).
+		[[nodiscard]] size_t GetJobCount() const;
+
 		// Full rescan of `Assets/` (section 4.3.1). Also what RPC
 		// `asset.refresh` runs.
 		AssetRefreshResult Refresh();

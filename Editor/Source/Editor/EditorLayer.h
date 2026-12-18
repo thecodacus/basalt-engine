@@ -15,6 +15,7 @@
 #include "Basalt/Core/Layer.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Core/Time.h"
+#include "EditorChrome.h"
 #include "EditorSettings.h"
 #include "PlaySession.h"
 #include "SceneTemplate.h"
@@ -147,6 +148,10 @@ namespace Basalt::Editor
 		// panel.
 		[[nodiscard]] std::vector<EditorPanel*> GetPanels() const;
 
+		// Section 10.3's status bar: how many asset imports are in flight. Zero with no
+		// project open.
+		[[nodiscard]] size_t GetRunningJobCount() const;
+
 		void OnAttach() override;
 		void OnDetach() override;
 		void OnUpdate(Timestep ts) override;
@@ -157,6 +162,11 @@ namespace Basalt::Editor
 		// The per-frame asset import step of section 4.3.1, split out so the ImGui
 		// frame of section 10.1.1 step 9 runs whether or not a project is open.
 		void UpdateAssetImports();
+
+		// Section 10.3's menu bar, status bar and their dialogs.
+		EditorChrome m_Chrome;
+		// This frame's length, which the status bar's frame rate is computed from.
+		float m_LastDeltaTime = 0.0F;
 
 		// Section 10.1.1 step 5: the scene update, by play state.
 		void UpdateScene(Timestep ts);

@@ -147,6 +147,16 @@ namespace Basalt::Editor
 		return true;
 	}
 
+	size_t EditorAssetManager::GetJobCount() const
+	{
+		size_t count = 0;
+		for (const std::unique_ptr<ImportJob>& job : m_Jobs)
+		{
+			if (job != nullptr && !job->Finished) ++count;
+		}
+		return count;
+	}
+
 	void EditorAssetManager::RegisterImporter(Scope<Importer> importer)
 	{
 		BS_CORE_ASSERT(importer != nullptr, "RegisterImporter needs an importer");

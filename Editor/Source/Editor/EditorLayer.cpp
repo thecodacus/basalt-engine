@@ -450,6 +450,12 @@ namespace Basalt::Editor
 		m_Panels.push_back(std::make_unique<HierarchyPanel>());
 		m_Panels.push_back(std::make_unique<InspectorPanel>());
 		m_Panels.push_back(std::make_unique<ContentBrowserPanel>());
+		// The pointer is kept, not taken from the list later: the list is the order the
+		// panels draw in, and a panel added after the viewport must not change which one
+		// renders.
+		auto viewportPanel = std::make_unique<ViewportPanel>();
+		ViewportPanel* viewport = viewportPanel.get();
+		m_Panels.push_back(std::move(viewportPanel));
 		// Section 10.1.2 puts some operations on this layer rather than on the context
 		// -- the play transport, opening a scene -- and a panel that offers one needs
 		// the pointer (EditorPanel::Layer).
@@ -463,7 +469,6 @@ namespace Basalt::Editor
 		// image and two per frame would acquire two.
 		if (m_ImGuiLayer != nullptr)
 		{
-			ViewportPanel* viewport = static_cast<ViewportPanel*>(m_Panels.back().get());
 			m_ImGuiLayer->SetFrameRenderCallback([this, viewport] { viewport->RenderView(*m_Context); });
 		}
 
@@ -488,6 +493,7 @@ namespace Basalt::Editor
 	{
 		UpdateAssetImports();
 		UpdateScene(ts);
+		m_LastDeltaTime = static_cast<float>(ts.GetSeconds());
 
 		// Section 10.1.1 step 9: the panels draw into the ImGui frame, which the
 		// ImGui layer opens and closes. Headless has no ImGui layer at all (10
@@ -498,6 +504,11 @@ namespace Basalt::Editor
 			OnImGuiRender();
 			m_ImGuiLayer->End();
 		}
+	}
+
+	size_t EditorLayer::GetRunningJobCount() const
+	{
+		return m_Context != nullptr && m_Context->GetAssetManager() != nullptr ? m_Context->GetAssetManager()->GetJobCount() : 0;
 	}
 
 	Result<void> EditorLayer::StartPlay(const PlaySessionOptions& options)
@@ -706,6 +717,12 @@ namespace Basalt::Editor
 
 	void EditorLayer::OnImGuiRender()
 	{
+		// Section 10.3: the menu bar is the first thing in the frame, the status bar's
+		// strip is taken out of the viewport before the panels are laid out in it, and
+		// the dialogs sit on top of everything.
+		m_Chrome.DrawMenu(*this);
+		m_Chrome.ReserveStatusBarSpace();
+
 		// Section 10.3: every open panel draws in creation order, inside the frame the
 		// ImGui layer opened. The panels read the context and own no state of their
 		// own.
@@ -713,6 +730,8 @@ namespace Basalt::Editor
 		{
 			if (panel != nullptr && panel->IsOpen) panel->OnImGuiRender(*m_Context);
 		}
+
+		m_Chrome.DrawStatusBar(*this, static_cast<float>(m_LastDeltaTime));
 	}
 
 	void EditorLayer::OnEvent(Event& event)
