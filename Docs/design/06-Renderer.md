@@ -531,6 +531,7 @@ The cache key is the string `file|entry|NAME=V;NAME=V` with defines sorted by na
 | `t9` | `AmbientOcclusion` | `Texture2D<float4>`, RGBA32_FLOAT (rgb = bent normal, a = visibility), full res; 1×1 white when AO is off |
 | `t10` | `SkyRadiance` | `TextureCube<float4>`, RGBA32F, `RadianceSize²` (default 1024), full mip chain; used by the skybox |
 | `t11` | `ExposureBuffer` | `StructuredBuffer<float>`, 4 entries (§6.10.3) |
+| `t12` | `BloomChain[0]` | `Texture2D<float4>`, RGBA32_FLOAT, half the internal resolution (§6.10.2); read by the tonemap. A black 1×1 when the chain does not exist |
 | `s0` | `LinearClamp` | min/mag/mip linear, address clamp |
 | `s1` | `LinearWrap` | linear, wrap |
 | `s2` | `PointClamp` | point, clamp |
@@ -568,7 +569,7 @@ Draws always use `startInstance = 0` (DXC's `SV_InstanceID` then equals Vulkan's
 Two things the layout item alone does not cover, both found by the validation layer:
 
 - **Every binding set must also carry `nvrhi::BindingSetItem::PushConstants(2, sizeof(DrawConstants))`.** The layout item reserves the range; the *set* item is what makes `setPushConstants` legal, and a set without it makes the call an error ("setPushConstants is only valid when a graphics ... state is set" is what a failed `setGraphicsState` reports next, which hides the real cause).
-- **The layout item slot is the HLSL register number.** Set 0's SRVs are `t0`..`t11` at slots 0..11 and its samplers `s0`..`s3` at slots 0..3; set 1's are `t0`..`t4` and `s0`..`s4`. `BindingSetItem::Texture_SRV(slot, ...)` and `Sampler(slot, ...)` take that same number. `registerSpace` is 0 for set 0 and 1 for set 1, with `registerSpaceIsDescriptorSet = true`.
+- **The layout item slot is the HLSL register number.** Set 0's SRVs are `t0`..`t12` at slots 0..12 and its samplers `s0`..`s3` at slots 0..3; set 1's are `t0`..`t4` and `s0`..`s4`. `BindingSetItem::Texture_SRV(slot, ...)` and `Sampler(slot, ...)` take that same number. `registerSpace` is 0 for set 0 and 1 for set 1, with `registerSpaceIsDescriptorSet = true`.
 
 ### 6.3.6.1 Resource states
 
@@ -1015,7 +1016,12 @@ It runs after `TransformSystem::Update` (chapter 05 §5.8, step 10). For edit-mo
   - `ViewConstants`: `maxVersions = 16` (one write per view per frame, 2 frames in flight, headroom for editor thumbnails);
   - `ShadowConstants`: 8;
   - `ShadowViewConstants`: 128 (≤ 4 cascades + 16 spot tiles + 24 cube faces = 44 writes per frame × 2 frames);
-  - per-pass compute constants: 16.
+  - per-pass compute constants: 16, which covers §6.9.1's seven AO writes per frame
+    over two frames in flight;
+  - `BloomConstants`: 32, because §6.10.2's chain writes `2L - 1` times a frame --
+    one downsample per level plus one upsample per level below the last -- which is
+    11 writes at the deepest allowed chain of L = 6, so 22 versions are live at once
+    across two frames in flight.
 - **Instance capacity:** when the frame needs more instances than the capacity, the buffer is recreated at double size, up to 1,048,576 instances (128 MB). Beyond that, extra items are dropped and `BS_CORE_ERROR_TAG("Renderer", "Instance limit (1048576) exceeded; {} draws dropped", n)` is logged once per second.
 - **Upload mechanics:** `nvrhi::ICommandList::writeBuffer` copies through NVRHI's internal upload ring. Copies run in command order on the single queue, so frame N+1's copy cannot overtake frame N's draws, and one buffer instance per resource is enough.
 - **A volatile constant buffer is written on the command list that binds it**, not on `GetUploadCommandList()`. NVRHI records volatile writes per command list (`m_VolatileBufferStates`) and rejects a binding of a volatile buffer the current list has not written; the engine's own §6.1.7 rule that only the main thread records command lists makes this a one-line change of list, not a threading problem.
@@ -1833,9 +1839,16 @@ Bloom (§6.10.2) → auto exposure (§6.10.3) → tonemap + composite (§6.10.4)
 
 Physically based, threshold-free dual filter (Jimenez 2014).
 
-- **Chain:** `BloomChain`, RGBA16_FLOAT, UAV + SRV, one texture per level. Level k has size `max(1, internal >> (k+1))`, i.e. level 0 is half res.
+- **Chain:** `BloomChain`, RGBA32_FLOAT, UAV + SRV, one texture per level. Level k has size `max(1, internal >> (k+1))`, i.e. level 0 is half res. The format is the full float one, not the half of an earlier draft, for the reason §6.9.1 gives for the AO targets: the chain is written through typed UAVs, whose SPIR-V carries `Rgba32f` as the image's format operand whatever the shader calls the element, and a view of any other format is a validation error whose loads and stores are undefined.
 - **Level count:** `L = clamp(floor(log2(min(W, H))) − 1, 1, 6)`, so 6 at 1080p.
-- **Constants** (`BloomConstants`, 16 B, a separate volatile CB write per dispatch): offset 0 `InvSourceSize` (float2, 1 / source texture size), offset 8 `Padding` (float2, 0).
+- **Constants** (`BloomConstants`, 32 B, a separate volatile CB write per dispatch): offset 0
+  `InvSourceSize` (float2, 1 / source texture size), offset 8 `InvDestSize` (float2), offset 16
+  `DestSize` (float2, the destination in texels), offset 24 `ResultScale` (float), offset 28
+  `Padding` (float). The two sizes travel together because the dispatch is over the destination and
+  the smallest level is clamped to one texel, so the destination is not always exactly half the
+  source; the shader bounds its own threads against `DestSize`. `ResultScale` is where the "bloom =
+  U(0) / L" of the result below happens: 1/L for the finest level's upsample, which is that level's
+  last writer, and 1 for every other dispatch, whose level is read by the one above it.
 
 **Downsample** (`BloomDownsampleCS`, groups 8×8×1, dispatch over the destination): `SceneColor → B0` (with `KARIS = 1`), then `B(k−1) → Bk` (`KARIS = 0`). Per destination texel, with `uv` = its centre, 13 bilinear taps of the source at texel offsets:
 
@@ -1846,9 +1859,11 @@ Physically based, threshold-free dual filter (Jimenez 2014).
 
 Every tap is sanitised first: NaN or Inf → 0.
 
-**Upsample** (`BloomUpsampleCS`), from the smallest level up: `U(L−1) = B(L−1)`; for k = L−2..0, `U(k) = B(k) + Tent(U(k+1))`, computed in place into `Bk`. `Tent` is a 3×3 tent filter, `[1 2 1; 2 4 2; 1 2 1] / 16`, sampling `U(k+1)` bilinearly at offsets of ±1 source texel around the destination texel centre.
+**Upsample** (`BloomUpsampleCS`), from the smallest level up: `U(L−1) = B(L−1)`; for k = L−2..0, `U(k) = B(k) + Tent(U(k+1))`, computed in place into `Bk`. `Tent` is a 3×3 tent filter, `[1 2 1; 2 4 2; 1 2 1] / 16`, sampling `U(k+1)` bilinearly at offsets of ±1 **destination** texel around the destination texel centre. One destination texel is two source texels, so a tap lands on a source texel boundary and bilinear filtering averages a 2×2 block of it: the filter's footprint is three destination texels, which is what a tent over the finer level means. Offsetting by one *source* texel instead would give a 1.5-destination-texel footprint and leave the chain blocky.
 
-**Result:** `bloom = U(0) / L`, consumed by the tonemap pass (§6.10.4). It is skipped (zero bloom) when `PostProcess.Bloom == false`.
+The pass binds the level it writes as a UAV and the level above it as a sampled view, and reads the base back **from the UAV** at the texel the thread also writes. An image is in one layout per dispatch, so a level cannot be both a sampled descriptor and a UAV of the same dispatch (§6.9.1's pyramid splits the same problem two ways); reading its own texel needs no barrier, because no thread reads a neighbour of what it writes.
+
+**Result:** `bloom = U(0) / L`, consumed by the tonemap pass (§6.10.4), which reads level 0 as `t12` of set 0. When `PostProcess.Bloom == false` the pass dispatches nothing at all and the tonemap composites nothing, so the levels may hold anything.
 
 ### 6.10.3 Auto exposure
 
@@ -1978,9 +1993,11 @@ Per pixel:
 The preset caps combine with `RenderSettings` (§6.11) by taking the minimum. Changing the preset recreates the affected `FrameResources` at the next `Render`.
 
 **Implemented so far:** the cascade rows, the spot and point caps and the GTAO row, by
-`SceneRenderer::SetQuality`, `GetShadowPreset` and `GetGtaoPreset`. The Bloom row arrives with
-§6.10.2. `RenderSettings` (§6.11) does not exist yet, so for now `SceneRendererSpecification::Quality`
-is the source of the preset and takes no minimum with anything; `NOTE (M9.8)` records that.
+`SceneRenderer::SetQuality`, `GetShadowPreset` and `GetGtaoPreset`. The Bloom row is "on" at all four
+because §6.10.2's chain depends only on the resolution: it is created at every quality and only
+`PostProcess.Bloom` turns it off. `RenderSettings` (§6.11) does not exist yet, so for now
+`SceneRendererSpecification::Quality` is the source of the preset and takes no minimum with
+anything; `NOTE (M9.8)` records that.
 
 The GTAO row is the slice count and the step count of §6.9.3 together with the pyramid resolution:
 "half res" means `AOResSize = (ceil(W/2), ceil(H/2))` and the pyramid's five levels are built from
@@ -2185,7 +2202,7 @@ Created by `FrameResources::Create(device, internalSize, outputSize, quality, en
 | `Normals` | RG16_SNORM | internal | RT, SRV |
 | `SceneColor` | RGBA16_FLOAT | internal | RT, SRV |
 | `AmbientOcclusion` (+ `AODepthMips`, `AORaw`, `AOPing`) | §6.9.1 | | UAV, SRV |
-| `BloomChain[L]` | RGBA16_FLOAT | §6.10.2 | UAV, SRV |
+| `BloomChain[L]` | RGBA32_FLOAT | §6.10.2 | UAV, SRV |
 | `Ldr` | RGBA8_UNORM | internal | RT, SRV |
 | `Output` | RGBA8_UNORM | output | RT, SRV, copy source |
 | `EntityId` (editor) | R32_UINT | internal | RT, SRV, copy source |

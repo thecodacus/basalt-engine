@@ -45,7 +45,7 @@ namespace Basalt
 		nvrhi::BufferHandle ExposureBuffer;
 		// t4 CascadeShadowMap (a 4-layer D32 array), t5 SpotShadowAtlas, t6
 		// PointShadowCubes (a 4-cube D32 array), t7 SkyPrefiltered, t8 BrdfLut,
-		// t9 AmbientOcclusion and t10 SkyRadiance.
+		// t9 AmbientOcclusion, t10 SkyRadiance and t12 BloomChain[0].
 		nvrhi::TextureHandle CascadeShadowMap;
 		nvrhi::TextureHandle SpotShadowAtlas;
 		nvrhi::TextureHandle PointShadowCubes;
@@ -53,6 +53,7 @@ namespace Basalt
 		nvrhi::TextureHandle BrdfLut;
 		nvrhi::TextureHandle AmbientOcclusion;
 		nvrhi::TextureHandle SkyRadiance;
+		nvrhi::TextureHandle BloomChain;
 	};
 
 	// The four built-in textures of 04-AssetSystem.md section 4.9. They are the
@@ -130,6 +131,12 @@ namespace Basalt
 		// and the upsample and writes an AO image.
 		[[nodiscard]] static nvrhi::BindingLayoutHandle GetGtaoPrefilterLayout();
 		[[nodiscard]] static nvrhi::BindingLayoutHandle GetGtaoLayout();
+		// Pass 9's two layouts (06-Renderer.md section 6.10.2): the downsample has
+		// one source, the upsample two.
+		[[nodiscard]] static nvrhi::BindingLayoutHandle GetBloomDownsampleLayout();
+		[[nodiscard]] static nvrhi::BindingLayoutHandle GetBloomUpsampleLayout();
+		// Set 1 of a post pass: its constants at b0 and the texture it reads at t0.
+		[[nodiscard]] static nvrhi::BindingLayoutHandle GetPostSetLayout();
 		// Pass 14's layout (06-Renderer.md section 6.6.9): Present.hlsl declares one
 		// texture and one sampler in set 0 and no constants, so the blit binds a set
 		// of its own rather than the view set.

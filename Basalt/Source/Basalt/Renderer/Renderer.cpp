@@ -52,6 +52,9 @@ namespace Basalt
 		nvrhi::BindingLayoutHandle ClusterSet;
 		nvrhi::BindingLayoutHandle GtaoPrefilterSet;
 		nvrhi::BindingLayoutHandle GtaoSet;
+		nvrhi::BindingLayoutHandle BloomDownsampleSet;
+		nvrhi::BindingLayoutHandle BloomUpsampleSet;
+		nvrhi::BindingLayoutHandle PostSet;
 		nvrhi::BindingLayoutHandle PresentSet;
 		nvrhi::InputLayoutHandle PositionOnly;
 		nvrhi::InputLayoutHandle Full;
@@ -92,7 +95,7 @@ namespace Basalt
 			// 128: one write per shadow view per frame). It takes the slot after the
 			// push-constant range rather than 2, because 2 is the range's.
 			view.push_back(makeItem(3, nvrhi::ResourceType::VolatileConstantBuffer));
-			// t0..t11 in register order. The four structured buffers and the eight
+			// t0..t12 in register order. The four structured buffers and the nine
 			// textures are different nvrhi resource types, so the table spells each
 			// slot out rather than assuming they match.
 			const nvrhi::ResourceType viewSrv[] = {
@@ -107,12 +110,13 @@ namespace Basalt
 				nvrhi::ResourceType::Texture_SRV,          // t8 BrdfLut
 				nvrhi::ResourceType::Texture_SRV,          // t9 AmbientOcclusion
 				nvrhi::ResourceType::Texture_SRV,          // t10 SkyRadiance
-				nvrhi::ResourceType::StructuredBuffer_SRV  // t11 ExposureBuffer
+				nvrhi::ResourceType::StructuredBuffer_SRV, // t11 ExposureBuffer
+				nvrhi::ResourceType::Texture_SRV           // t12 BloomChain[0]
 			};
 			// The slot of a layout item is the HLSL register number (nvrhi's
-			// ProgrammingGuide, "Binding Layouts"), so t0..t11 are slots 0..11
+			// ProgrammingGuide, "Binding Layouts"), so t0..t12 are slots 0..12
 			// whatever the push-constant slot is.
-			for (uint32_t index = 0; index < 12u; ++index)
+			for (uint32_t index = 0; index < 13u; ++index)
 			{
 				view.push_back(makeItem(index, viewSrv[index]));
 			}
@@ -208,6 +212,51 @@ namespace Basalt
 			gtaoDesc.registerSpaceIsDescriptorSet = true;
 			gtaoDesc.bindings = std::move(gtao);
 			GtaoSet = device->createBindingLayout(gtaoDesc);
+
+			// Pass 9's two layouts (section 6.10.2). Both compute passes read a
+			// constant buffer and a sampler of their own and bind nothing of the
+			// view; the downsample has one source and the upsample two, because it
+			// adds the finer level to the one it writes.
+			std::vector<nvrhi::BindingLayoutItem> bloomDownsample;
+			bloomDownsample.push_back(makeItem(0, nvrhi::ResourceType::VolatileConstantBuffer));
+			bloomDownsample.push_back(makeItem(0, nvrhi::ResourceType::Texture_SRV)); // t0 the source
+			bloomDownsample.push_back(makeItem(0, nvrhi::ResourceType::Sampler));     // s0 LinearClamp
+			bloomDownsample.push_back(makeItem(0, nvrhi::ResourceType::Texture_UAV)); // u0 the level
+			nvrhi::BindingLayoutDesc bloomDownsampleDesc;
+			bloomDownsampleDesc.visibility = nvrhi::ShaderType::Compute;
+			bloomDownsampleDesc.registerSpace = 0;
+			bloomDownsampleDesc.registerSpaceIsDescriptorSet = true;
+			bloomDownsampleDesc.bindings = std::move(bloomDownsample);
+			BloomDownsampleSet = device->createBindingLayout(bloomDownsampleDesc);
+
+			std::vector<nvrhi::BindingLayoutItem> bloomUpsample;
+			bloomUpsample.push_back(makeItem(0, nvrhi::ResourceType::VolatileConstantBuffer));
+			// No sampled view of the level the upsample writes: an image is in one
+			// layout per dispatch, so the shader reads its own base back from the UAV
+			// instead of sampling it. t0 is the finer level above it.
+			bloomUpsample.push_back(makeItem(0, nvrhi::ResourceType::Texture_SRV)); // t0 the finer
+			bloomUpsample.push_back(makeItem(0, nvrhi::ResourceType::Sampler));     // s0 LinearClamp
+			bloomUpsample.push_back(makeItem(0, nvrhi::ResourceType::Texture_UAV)); // u0 the level
+			nvrhi::BindingLayoutDesc bloomUpsampleDesc;
+			bloomUpsampleDesc.visibility = nvrhi::ShaderType::Compute;
+			bloomUpsampleDesc.registerSpace = 0;
+			bloomUpsampleDesc.registerSpaceIsDescriptorSet = true;
+			bloomUpsampleDesc.bindings = std::move(bloomUpsample);
+			BloomUpsampleSet = device->createBindingLayout(bloomUpsampleDesc);
+
+			// Set 1 of a post pass (sections 6.3.6 and 6.10.4): the pass's own
+			// constants at b0 and the one texture it reads at t0. It is not the
+			// material layout, because a post pass reads no material and no sampler
+			// of set 1 -- the samplers of a fullscreen pass are the view's own.
+			std::vector<nvrhi::BindingLayoutItem> post;
+			post.push_back(makeItem(0, nvrhi::ResourceType::VolatileConstantBuffer));
+			post.push_back(makeItem(0, nvrhi::ResourceType::Texture_SRV));
+			nvrhi::BindingLayoutDesc postDesc;
+			postDesc.visibility = nvrhi::ShaderType::All;
+			postDesc.registerSpace = 1;
+			postDesc.registerSpaceIsDescriptorSet = true;
+			postDesc.bindings = std::move(post);
+			PostSet = device->createBindingLayout(postDesc);
 
 			// Pass 14's layout (section 6.6.9): Present.hlsl names one texture and
 			// one sampler in set 0 and reads no constants, so the present pass has
@@ -377,6 +426,10 @@ namespace Basalt
 			// forms the view ForwardLit.hlsl's t9 declares.
 			Dummies.AmbientOcclusion = MakeDummyTexture(device, "AmbientOcclusion", nvrhi::Format::RGBA32_FLOAT, false);
 			Dummies.SkyRadiance = MakeDummyTexture(device, "SkyRadiance", nvrhi::Format::RGBA16_FLOAT, true);
+			// The same format as the chain's levels, so the substitute forms the view
+			// Tonemap.hlsl's t12 declares. Black: no bloom is added to a frame that has
+			// no chain.
+			Dummies.BloomChain = MakeDummyTexture(device, "BloomChain", nvrhi::Format::RGBA32_FLOAT, false);
 
 			Dummies.Lights = MakeDummyBuffer(device, "Lights");
 			Dummies.ClusterLightCounts = MakeDummyBuffer(device, "ClusterLightCounts");
@@ -411,6 +464,7 @@ namespace Basalt
 				{ Dummies.BrdfLut.Get(),          neutralLut,  sizeof(neutralLut),  1 },
 				{ Dummies.SkyRadiance.Get(),      black,       sizeof(black),       6 },
 				{ Dummies.AmbientOcclusion.Get(), opaqueWhite, sizeof(opaqueWhite), 1 },
+				{ Dummies.BloomChain.Get(),       black,       sizeof(black),       1 },
 			};
 
 			// Section 6.3.6 binds every dummy in the set-0 descriptor set every
@@ -878,6 +932,21 @@ namespace Basalt
 	nvrhi::BindingLayoutHandle Renderer::GetGtaoPrefilterLayout()
 	{
 		return s_Impl != nullptr ? s_Impl->GtaoPrefilterSet : nullptr;
+	}
+
+	nvrhi::BindingLayoutHandle Renderer::GetBloomDownsampleLayout()
+	{
+		return s_Impl != nullptr ? s_Impl->BloomDownsampleSet : nullptr;
+	}
+
+	nvrhi::BindingLayoutHandle Renderer::GetBloomUpsampleLayout()
+	{
+		return s_Impl != nullptr ? s_Impl->BloomUpsampleSet : nullptr;
+	}
+
+	nvrhi::BindingLayoutHandle Renderer::GetPostSetLayout()
+	{
+		return s_Impl != nullptr ? s_Impl->PostSet : nullptr;
 	}
 
 	nvrhi::BindingLayoutHandle Renderer::GetPresentLayout()

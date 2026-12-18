@@ -35,7 +35,7 @@
 #define MIP0_DOWNSAMPLE 0
 #define MIP0_FROM_DEPTH 1
 
-// KARIS: first bloom downsample uses the Karis average (06 section 6.10.7).
+// KARIS: first bloom downsample uses the Karis average (06 section 6.10.2).
 #define KARIS_OFF 0
 #define KARIS_ON 1
 

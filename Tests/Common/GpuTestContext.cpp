@@ -268,7 +268,7 @@ namespace Basalt::Testing
 	}
 
 	Image GpuTestContext::CaptureRendererTexture(SceneRenderer& renderer, const SceneRendererFrame& sceneOfFrame, nvrhi::ITexture* texture,
-		uint32_t width, uint32_t height, int frame)
+		uint32_t width, uint32_t height, int frame, nvrhi::ResourceStates priorState)
 	{
 		REQUIRE_MESSAGE(frame >= 1, "CaptureRendererTexture needs at least one frame");
 		REQUIRE_MESSAGE(sceneOfFrame != nullptr, "CaptureRendererTexture needs a frame routine");
@@ -298,12 +298,11 @@ namespace Basalt::Testing
 		const bool isFloatSource = sourceDescription.format == nvrhi::Format::RGBA32_FLOAT;
 		const bool isByteSource = sourceDescription.format == nvrhi::Format::RGBA8_UNORM;
 		// doctest refuses a compound boolean in one of its macros, so the two are
-		// checked separately.
-		REQUIRE_MESSAGE(isFloatSource, "CaptureRendererTexture reads an 8-bit or a 32-bit float image");
-		if (!isFloatSource)
-		{
-			REQUIRE_MESSAGE(isByteSource, "CaptureRendererTexture reads an 8-bit or a 32-bit float image");
-		}
+		// folded into one name first. The encoding below has a branch per format, and
+		// an 8-bit target -- the post chain's Ldr and Output -- is as readable as a
+		// float one.
+		const bool isSupportedFormat = isFloatSource || isByteSource;
+		REQUIRE_MESSAGE(isSupportedFormat, "CaptureRendererTexture reads an 8-bit or a 32-bit float image");
 
 		nvrhi::TextureDesc stagingDesc;
 		stagingDesc.setDebugName("GpuTestContextTextureReadback");
@@ -318,12 +317,12 @@ namespace Basalt::Testing
 			REQUIRE_MESSAGE(commandList != nullptr, "could not create the capture command list");
 			commandList->open();
 			// This command list has no history of the renderer's textures, so it has
-			// to say what state the image is in. It is ShaderResource, not the
-			// UnorderedAccess of the pass that writes it: a frame ends with the
-			// forward pass sampling the AO target at t9, and claiming any other
-			// state emits a barrier whose old layout is wrong, which the validation
-			// layers reject the frame for.
-			commandList->beginTrackingTextureState(texture, nvrhi::TextureSubresourceSet(), nvrhi::ResourceStates::ShaderResource);
+			// to say what state the image is in -- and that is the state the frame's
+			// *last* pass left it in, not the state of the pass that wrote it: a frame
+			// ends with the forward pass sampling the AO target at t9, and claiming any
+			// other state emits a barrier whose old layout is wrong, which the
+			// validation layers reject the frame for.
+			commandList->beginTrackingTextureState(texture, nvrhi::TextureSubresourceSet(), priorState);
 			commandList->copyTexture(staging, nvrhi::TextureSlice(), texture, nvrhi::TextureSlice());
 			commandList->close();
 			device->executeCommandList(commandList);

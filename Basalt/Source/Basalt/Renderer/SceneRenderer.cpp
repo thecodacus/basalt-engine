@@ -21,9 +21,8 @@ namespace Basalt
 {
 	namespace
 	{
-		// The five map slots of section 6.3.6 set 1, and the index of LinearClamp
-		// among the four set-0 samplers of GetViewSamplers().
-		constexpr uint32_t MaterialSlotCount = 5;
+		// The indices of LinearClamp and PointClamp among the four set-0 samplers of
+		// GetViewSamplers().
 		constexpr uint32_t LinearClampSampler = 0;
 		constexpr uint32_t PointClampSampler = 2;
 
@@ -499,6 +498,39 @@ namespace Basalt
 			BS_CORE_ERROR_TAG("Renderer", "the AO constant buffer of '{}' could not be created", m_Specification.DebugName);
 		}
 
+		// Section 6.10.2's b0 BloomConstants: one volatile constant buffer written
+		// once per dispatch, like pass 4's, because the source and destination sizes
+		// change at every level of the chain.
+		nvrhi::BufferDesc bloomConstants;
+		bloomConstants.byteSize = sizeof(BloomConstants);
+		bloomConstants.isConstantBuffer = true;
+		bloomConstants.isVolatile = true;
+		// Section 6.4.7: 2L - 1 writes a frame, 11 at the deepest chain, and two
+		// frames in flight keep 22 of them live at once -- so 32, not the 16 a pass
+		// with fewer dispatches gets.
+		bloomConstants.maxVersions = 32;
+		bloomConstants.debugName = std::format("{}/BloomConstants", m_Specification.DebugName);
+		m_BloomConstants = m_Device->GetDevice()->createBuffer(bloomConstants);
+		if (m_BloomConstants == nullptr)
+		{
+			BS_CORE_ERROR_TAG("Renderer", "the bloom-constant buffer of '{}' could not be created", m_Specification.DebugName);
+		}
+
+		// Section 6.10.4's b0 for the post chain: TonemapConstants, written once per
+		// frame on the frame's command list. It replaces MaterialConstants for a post
+		// pass, which reads a texture and no material.
+		nvrhi::BufferDesc postConstants;
+		postConstants.byteSize = sizeof(TonemapConstants);
+		postConstants.isConstantBuffer = true;
+		postConstants.isVolatile = true;
+		postConstants.maxVersions = 16;
+		postConstants.debugName = std::format("{}/PostConstants", m_Specification.DebugName);
+		m_PostConstants = m_Device->GetDevice()->createBuffer(postConstants);
+		if (m_PostConstants == nullptr)
+		{
+			BS_CORE_ERROR_TAG("Renderer", "the post-constant buffer of '{}' could not be created", m_Specification.DebugName);
+		}
+
 		nvrhi::BufferDesc instances;
 		instances.byteSize = InitialInstanceBytes;
 		instances.structStride = sizeof(InstanceData);
@@ -512,6 +544,11 @@ namespace Basalt
 		{
 			BS_CORE_ERROR_TAG("Renderer", "the instance buffer of '{}' could not be created", m_Specification.DebugName);
 		}
+	}
+
+	nvrhi::ITexture* SceneRenderer::GetBloomLevel(uint32_t level) const
+	{
+		return m_Resources.GetBloomLevel(level);
 	}
 
 	nvrhi::ITexture* SceneRenderer::GetAmbientOcclusion() const
@@ -634,6 +671,11 @@ namespace Basalt
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(9, ambientOcclusion));
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(10, skyRadiance));
 		description.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(11, dummies.ExposureBuffer.Get()));
+		// t12, the finest level of section 6.10.2's bloom chain, which TonemapPS
+		// reads. Like t9 it is a resource that genuinely may not exist: a renderer
+		// whose resource set failed to build has no chain to bind.
+		nvrhi::ITexture* bloom = m_Resources.HasBloom() ? m_Resources.GetBloomLevel(0) : dummies.BloomChain.Get();
+		description.addItem(nvrhi::BindingSetItem::Texture_SRV(12, bloom));
 
 		const std::span<const nvrhi::SamplerHandle> samplers = Renderer::GetViewSamplers();
 		for (uint32_t index = 0; index < samplers.size(); ++index)
@@ -1107,6 +1149,145 @@ namespace Basalt
 
 			// Step 4b, the joint bilateral upsample to the internal resolution.
 			dispatch(m_AoUpsamplePipeline, raw, ambientOcclusion, internalGroupsX, internalGroupsY);
+		}
+
+		commandList->endMarker();
+	}
+
+	// Pass 9 (section 6.10.2): the dual-filter bloom. One downsample per level, then
+	// one upsample per level below the last, each writing the level it reads.
+	void SceneRenderer::RenderBloom(nvrhi::ICommandList* commandList, const RenderScene& scene)
+	{
+		nvrhi::IDevice* device = m_Device->GetDevice();
+		if (!scene.PostProcess.Bloom)
+		{
+			// Section 6.10.2: the chain is skipped, not zeroed. The tonemap reads
+			// BloomEnabled and composites nothing when it is off, so whatever the
+			// levels hold from an earlier frame never reaches the image.
+			return;
+		}
+
+		const uint32_t levels = m_Resources.GetBloomLevelCount();
+		nvrhi::ITexture* source = m_Resources.GetSceneColor();
+		if (levels == 0 || source == nullptr || m_BloomConstants == nullptr || m_Resources.GetBloomLevel(levels - 1) == nullptr)
+		{
+			return;
+		}
+
+		nvrhi::BindingLayoutHandle downsampleLayout = Renderer::GetBloomDownsampleLayout();
+		nvrhi::BindingLayoutHandle upsampleLayout = Renderer::GetBloomUpsampleLayout();
+		if (downsampleLayout == nullptr || upsampleLayout == nullptr)
+		{
+			return;
+		}
+
+		nvrhi::ISampler* sampler = nullptr;
+		const std::span<const nvrhi::SamplerHandle> samplers = Renderer::GetViewSamplers();
+		if (!samplers.empty())
+		{
+			sampler = samplers[LinearClampSampler].Get();
+		}
+
+		commandList->beginMarker("Bloom");
+
+		// Section 6.10.2's "bloom = U(0) / L". The finest level's upsample is the
+		// last writer of level 0 and nothing reads it after that dispatch.
+		constexpr float kChainNormalise = 1.0f;
+		BloomConstants constants{};
+		constants.ResultScale = kChainNormalise;
+		const auto dispatchDownsample = [&](nvrhi::ITexture* from, nvrhi::ITexture* to, uint32_t permutation)
+		{
+			const uint32_t width = to->getDesc().width;
+			const uint32_t height = to->getDesc().height;
+			constants.InvSourceSize =
+				glm::vec2(1.0f / static_cast<float>(from->getDesc().width), 1.0f / static_cast<float>(from->getDesc().height));
+			constants.InvDestSize = glm::vec2(1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height));
+			constants.DestSize = glm::vec2(static_cast<float>(width), static_cast<float>(height));
+			commandList->writeBuffer(m_BloomConstants.Get(), &constants, sizeof(BloomConstants));
+
+			nvrhi::BindingSetDesc description;
+			description.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, m_BloomConstants.Get()));
+			// The source's own format, not one named here: the first dispatch reads
+			// SceneColor, which is half-float, and every dispatch after it reads a level,
+			// which is full float.
+			description.addItem(nvrhi::BindingSetItem::Texture_SRV(0, from, from->getDesc().format));
+			if (sampler != nullptr)
+			{
+				description.addItem(nvrhi::BindingSetItem::Sampler(0, sampler));
+			}
+			description.addItem(nvrhi::BindingSetItem::Texture_UAV(0, to, to->getDesc().format));
+			const nvrhi::BindingSetHandle set = device->createBindingSet(description, downsampleLayout);
+			if (!set)
+			{
+				return;
+			}
+
+			nvrhi::ComputeState state;
+			state.setPipeline(m_BloomDownsamplePipelines[permutation].Get());
+			state.addBindingSet(set.Get());
+			commandList->setComputeState(state);
+			commandList->dispatch((width + 7u) / 8u, (height + 7u) / 8u, 1);
+		};
+
+		// Down: SceneColor into level 0 with the Karis average, then every level into
+		// the one below it.
+		dispatchDownsample(source, m_Resources.GetBloomLevel(0), 1u);
+		for (uint32_t level = 1; level < levels; ++level)
+		{
+			dispatchDownsample(m_Resources.GetBloomLevel(level - 1), m_Resources.GetBloomLevel(level), 0u);
+		}
+
+		// Up: the coarsest level is its own finest, and every level below it adds a
+		// tent of the level above. Each dispatch writes the level it reads as its
+		// base and samples the next one finer, so no texel is read as a neighbour of
+		// the texel it writes.
+		const auto dispatchUpsample = [&](uint32_t level)
+		{
+			nvrhi::ITexture* destination = m_Resources.GetBloomLevel(level);
+			nvrhi::ITexture* finer = m_Resources.GetBloomLevel(level + 1);
+			const uint32_t width = destination->getDesc().width;
+			const uint32_t height = destination->getDesc().height;
+			constants.InvSourceSize = glm::vec2(
+				1.0f / static_cast<float>(destination->getDesc().width), 1.0f / static_cast<float>(destination->getDesc().height));
+			constants.InvDestSize = constants.InvSourceSize;
+			constants.DestSize = glm::vec2(static_cast<float>(width), static_cast<float>(height));
+			constants.ResultScale = level == 0u ? 1.0f / static_cast<float>(levels) : kChainNormalise;
+			commandList->writeBuffer(m_BloomConstants.Get(), &constants, sizeof(BloomConstants));
+
+			nvrhi::BindingSetDesc description;
+			description.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, m_BloomConstants.Get()));
+			description.addItem(nvrhi::BindingSetItem::Texture_SRV(0, finer, finer->getDesc().format));
+			if (sampler != nullptr)
+			{
+				description.addItem(nvrhi::BindingSetItem::Sampler(0, sampler));
+			}
+			description.addItem(nvrhi::BindingSetItem::Texture_UAV(0, destination, destination->getDesc().format));
+			const nvrhi::BindingSetHandle set = device->createBindingSet(description, upsampleLayout);
+			if (!set)
+			{
+				return;
+			}
+
+			nvrhi::ComputeState state;
+			state.setPipeline(m_BloomUpsamplePipeline.Get());
+			state.addBindingSet(set.Get());
+			commandList->setComputeState(state);
+			commandList->dispatch((width + 7u) / 8u, (height + 7u) / 8u, 1);
+		};
+
+		// The finest level is its own result. A chain of one level has nothing finer
+		// to add to it, and would read the level it writes as both base and
+		// neighbour, so it stops.
+		if (levels > 1u)
+		{
+			for (uint32_t level = levels - 2u;; --level)
+			{
+				dispatchUpsample(level);
+				if (level == 0u)
+				{
+					break;
+				}
+			}
 		}
 
 		commandList->endMarker();
@@ -2356,7 +2537,9 @@ namespace Basalt
 		key.State.blendState.setRenderTarget(0, nvrhi::BlendState::RenderTarget().disableBlend());
 		key.State.depthStencilState.setDepthTestEnable(false);
 		key.State.rasterState.setCullMode(nvrhi::RasterCullMode::None);
-		key.BindingLayouts = { Renderer::GetViewSetLayout(), Renderer::GetMaterialSetLayout() };
+		// A post pass reads no material, so set 1 is its own constants and its input
+		// texture rather than the material layout (section 6.3.6).
+		key.BindingLayouts = { Renderer::GetViewSetLayout(), Renderer::GetPostSetLayout() };
 		key.FramebufferInfo = framebufferInfo;
 		return pipelines->GetGraphics(key);
 	}
@@ -2409,17 +2592,19 @@ namespace Basalt
 	// sample the image while it is still in its attachment layout.
 	nvrhi::BindingSetHandle SceneRenderer::RecordPostInput(nvrhi::ITexture* source)
 	{
-		if (source == nullptr || GetPostConstants() == nullptr)
+		if (source == nullptr || m_PostConstants == nullptr)
 		{
 			return nullptr;
 		}
 
+		// Set 1 of a post pass is its own layout: the pass's constants and the one
+		// texture it reads. It binds no sampler and no material, so unlike the mesh
+		// passes there is nothing here that needs a substitute.
 		nvrhi::BindingSetDesc description;
 		description.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, m_PostConstants.Get()));
 		description.addItem(nvrhi::BindingSetItem::Texture_SRV(0, source));
-		BindPostFallbacks(description);
 
-		nvrhi::BindingSetHandle set = m_Device->GetDevice()->createBindingSet(description, Renderer::GetMaterialSetLayout());
+		nvrhi::BindingSetHandle set = m_Device->GetDevice()->createBindingSet(description, Renderer::GetPostSetLayout());
 		if (!set)
 		{
 			BS_CORE_ERROR_TAG("Renderer", "the post input set of '{}' could not be created", m_Specification.DebugName);
@@ -2429,63 +2614,6 @@ namespace Basalt
 		// (BindingSetDesc::trackLiveness), so the previous frame's set stays alive
 		// until then even though this overwrites the member.
 		return set;
-	}
-
-	// t1..t4 and s0..s4 of a post input set: the fallbacks of section 6.3.6 for
-	// the four map slots the pass does not read, and the LinearClamp sampler of set
-	// 0 for all five, because a post pass samples only its input, with the sampler
-	// its own shader names.
-	void SceneRenderer::BindPostFallbacks(nvrhi::BindingSetDesc& description) const
-	{
-		static constexpr BuiltInTexture Fallbacks[MaterialSlotCount] = { BuiltInTexture::White, BuiltInTexture::White,
-			BuiltInTexture::FlatNormal, BuiltInTexture::White, BuiltInTexture::White };
-
-		const std::span<const nvrhi::SamplerHandle> samplers = Renderer::GetViewSamplers();
-		for (uint32_t slot = 1; slot < MaterialSlotCount; ++slot)
-		{
-			const Texture2D* texture = Renderer::GetBuiltInTexture(Fallbacks[slot]);
-			if (texture == nullptr || texture->GetTexture() == nullptr)
-			{
-				continue;
-			}
-			description.addItem(nvrhi::BindingSetItem::Texture_SRV(slot, texture->GetTexture()));
-		}
-
-		if (!samplers.empty())
-		{
-			for (uint32_t slot = 0; slot < MaterialSlotCount; ++slot)
-			{
-				description.addItem(nvrhi::BindingSetItem::Sampler(slot, samplers[LinearClampSampler].Get()));
-			}
-		}
-	}
-
-	nvrhi::IBuffer* SceneRenderer::GetPostConstants()
-	{
-		if (m_PostConstants)
-		{
-			return m_PostConstants.Get();
-		}
-
-		nvrhi::BufferDesc description;
-		description.byteSize = sizeof(MaterialConstants);
-		description.isConstantBuffer = true;
-		// Static, like the material constants of section 6.4.7: written once through
-		// the upload command list and then left in the constant-buffer state.
-		description.initialState = nvrhi::ResourceStates::ConstantBuffer;
-		description.keepInitialState = true;
-		description.debugName = std::format("{}/PostConstants", m_Specification.DebugName);
-		m_PostConstants = m_Device->GetDevice()->createBuffer(description);
-		if (!m_PostConstants)
-		{
-			BS_CORE_ERROR_TAG("Renderer", "the post constants of '{}' could not be created", m_Specification.DebugName);
-			return nullptr;
-		}
-		m_PostConstantData = MaterialConstants{};
-		nvrhi::ICommandList* uploads = m_Device->GetUploadCommandList();
-		uploads->writeBuffer(m_PostConstants.Get(), &m_PostConstantData, sizeof(m_PostConstantData));
-		m_Device->SubmitUploadCommandList();
-		return m_PostConstants.Get();
 	}
 
 	// Records one fullscreen pass: the triangle of section 6.3.8 over `framebuffer`
@@ -2529,8 +2657,18 @@ namespace Basalt
 		return true;
 	}
 
-	void SceneRenderer::RenderTonemap(nvrhi::ICommandList* commandList)
+	void SceneRenderer::RenderTonemap(nvrhi::ICommandList* commandList, const RenderScene& scene)
 	{
+		// Section 6.10.4's step 2 settings. A post pass binds nothing of set 0, so
+		// they travel in a constant buffer of set 1, written here on the frame's
+		// command list.
+		m_PostConstantData.BloomEnabled = scene.PostProcess.Bloom ? 1u : 0u;
+		m_PostConstantData.BloomIntensity = scene.PostProcess.BloomIntensity;
+		if (m_PostConstants != nullptr)
+		{
+			commandList->writeBuffer(m_PostConstants.Get(), &m_PostConstantData, sizeof(TonemapConstants));
+		}
+
 		nvrhi::IFramebuffer* framebuffer = GetTonemapFramebuffer();
 		const nvrhi::BindingSetHandle input = RecordPostInput(m_Resources.GetSceneColor());
 		if (framebuffer == nullptr || !input)
@@ -2541,7 +2679,7 @@ namespace Basalt
 		commandList->beginMarker("Tonemap");
 
 		// Section 6.10.4 with the M5.7 temporary tonemapper. NOTE (M8.4): the four
-		// tonemappers, TonemapConstants and the exposure.
+		// tonemappers and the exposure of step 3.
 		// TONEMAPPER_LINEAR of Common/Permutations.hlsli, which is the value of
 		// TonemapperType::Linear.
 		RecordFullscreenPass(commandList,
@@ -3031,6 +3169,36 @@ namespace Basalt
 			description.addBindingLayout(gtaoLayout.Get());
 			m_AoUpsamplePipeline = device->createComputePipeline(description);
 		}
+
+		// Pass 9's three compute pipelines (section 6.10.2). BloomDownsampleCS is
+		// built twice, once per permutation of its KARIS axis.
+		nvrhi::BindingLayoutHandle bloomDownsampleLayout = Renderer::GetBloomDownsampleLayout();
+		nvrhi::BindingLayoutHandle bloomUpsampleLayout = Renderer::GetBloomUpsampleLayout();
+		if (bloomDownsampleLayout == nullptr || bloomUpsampleLayout == nullptr)
+		{
+			return;
+		}
+		for (uint32_t permutation = 0; permutation < 2u; ++permutation)
+		{
+			// The KARIS axis of Shaders.cfg: 1 weights the first level's boxes by
+			// their luminance, 0 averages them.
+			const ShaderDefine karisDefine{ .Name = "KARIS", .Value = static_cast<int32_t>(permutation) };
+			const std::vector<ShaderDefine> karisDefines{ karisDefine };
+			if (nvrhi::ShaderHandle downsample = shaders->Get("Bloom", "BloomDownsampleCS", nvrhi::ShaderType::Compute, karisDefines))
+			{
+				nvrhi::ComputePipelineDesc description;
+				description.CS = downsample.Get();
+				description.addBindingLayout(bloomDownsampleLayout.Get());
+				m_BloomDownsamplePipelines[permutation] = device->createComputePipeline(description);
+			}
+		}
+		if (nvrhi::ShaderHandle upsample = shaders->Get("Bloom", "BloomUpsampleCS", nvrhi::ShaderType::Compute))
+		{
+			nvrhi::ComputePipelineDesc description;
+			description.CS = upsample.Get();
+			description.addBindingLayout(bloomUpsampleLayout.Get());
+			m_BloomUpsamplePipeline = device->createComputePipeline(description);
+		}
 	}
 
 	void SceneRenderer::UpdateClusterGrid(const RenderScene& scene)
@@ -3238,6 +3406,17 @@ namespace Basalt
 				commandList->beginTrackingTextureState(m_Resources.GetAoPing(), entire, nvrhi::ResourceStates::Common);
 				commandList->beginTrackingTextureState(m_Resources.GetAmbientOcclusion(), entire, nvrhi::ResourceStates::Common);
 			}
+			// Section 6.10.2's chain joins them. nvrhi forgets a texture's state when
+			// the command list is submitted, and the frame ends with the tonemap
+			// sampling level 0, so every level is declared here rather than by the
+			// pass that writes it.
+			if (m_Resources.HasBloom())
+			{
+				for (uint32_t level = 0; level < m_Resources.GetBloomLevelCount(); ++level)
+				{
+					commandList->beginTrackingTextureState(m_Resources.GetBloomLevel(level), entire, nvrhi::ResourceStates::Common);
+				}
+			}
 			commandList->beginTrackingTextureState(m_Resources.GetSceneColor(), entire, nvrhi::ResourceStates::Common);
 			commandList->beginTrackingTextureState(m_Resources.GetLdr(), entire, nvrhi::ResourceStates::Common);
 			commandList->beginTrackingTextureState(m_Resources.GetOutput(), entire, nvrhi::ResourceStates::Common);
@@ -3278,10 +3457,13 @@ namespace Basalt
 		// drew and pass 6 painted behind.
 		const uint32_t transparentDraws = RenderForwardTransparent(commandList);
 
-		// Pass 11 and pass 12: the tonemap and the resolve into Output. Passes 9
-		// and 10 (bloom and exposure) do not exist yet, so the tonemap runs on
-		// SceneColor as it is.
-		RenderTonemap(commandList);
+		// Pass 9: the bloom chain (section 6.10.2). It reads SceneColor, which the
+		// transparent pass has just finished writing.
+		RenderBloom(commandList, scene);
+
+		// Pass 11 and pass 12: the tonemap and the resolve into Output. Pass 10
+		// (exposure) arrives in M8.3, so the tonemap runs on SceneColor as it is.
+		RenderTonemap(commandList, scene);
 		RenderAntiAliasing(commandList);
 
 		// Pass 14 exists only in the runtime (section 6.6.1).

@@ -19,6 +19,7 @@
 #include <glm/glm.hpp>
 #include <nvrhi/nvrhi.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -159,6 +160,38 @@ namespace Basalt
 	// Section 6.9.1: AODepthMips is a five-level mip chain, so the smallest working
 	// resolution the chain can serve is 16 texels wide and tall.
 	constexpr uint32_t GtaoMipCount = 5;
+
+	// Section 6.10.2: L = clamp(floor(log2(min(W, H))) - 1, 1, 6), so six levels at
+	// 1080p and one at an internal resolution whose smaller side is under 4 texels.
+	constexpr uint32_t BloomMaxLevels = 6;
+
+	[[nodiscard]] constexpr uint32_t GetBloomLevelCountFor(uint32_t internalWidth, uint32_t internalHeight)
+	{
+		const uint32_t smaller = internalWidth < internalHeight ? internalWidth : internalHeight;
+		if (smaller == 0)
+		{
+			return 0;
+		}
+		uint32_t levels = 0;
+		uint32_t side = smaller;
+		while (side > 1u)
+		{
+			side >>= 1u;
+			++levels;
+		}
+		// levels is floor(log2(smaller)) + 1, so the spec's floor(log2) - 1 is this
+		// minus two, and a 1-texel side has no log2 at all.
+		const int32_t wanted = static_cast<int32_t>(levels) - 2;
+		return static_cast<uint32_t>(std::clamp(wanted, 1, static_cast<int32_t>(BloomMaxLevels)));
+	}
+
+	// Section 6.10.2: level k is max(1, internal >> (k + 1)), so level 0 is half the
+	// internal resolution.
+	[[nodiscard]] constexpr uint32_t GetBloomLevelExtent(uint32_t extent, uint32_t level)
+	{
+		const uint32_t shift = level + 1u;
+		return shift >= 32u ? 1u : std::max(1u, extent >> shift);
+	}
 
 	// The resolution of the AO chain for a quality and an internal resolution. It
 	// is a property of the preset rather than of the created set, so a caller that
@@ -315,6 +348,17 @@ namespace Basalt
 		// Whether the AO chain was built at all, which is the preset's answer.
 		[[nodiscard]] bool HasGtao() const { return m_AmbientOcclusion != nullptr; }
 
+		// Section 6.10.2's BloomChain: one RGBA16_FLOAT texture per level, half the
+		// internal resolution at level 0 and half of that at every step down. The
+		// tonemap pass reads level 0 (set 0's t12); the upsample reads and writes the
+		// rest in place. Null when the set was never created.
+		[[nodiscard]] nvrhi::ITexture* GetBloomLevel(uint32_t level) const
+		{
+			return level < m_BloomChain.size() ? m_BloomChain[level].Get() : nullptr;
+		}
+		[[nodiscard]] uint32_t GetBloomLevelCount() const { return m_BloomLevelCount; }
+		[[nodiscard]] bool HasBloom() const { return m_BloomLevelCount > 0; }
+
 		// NOTE (M8.2): BloomChain.
 		// NOTE (M9.1): EntityId, R32_UINT at the internal size, when enabled.
 
@@ -345,6 +389,10 @@ namespace Basalt
 		// The refcounted handles, so a resize cannot drop a texture that an
 		// in-flight command list still reads.
 		std::vector<nvrhi::TextureHandle> m_Textures;
+		// Kept in order so GetBloomLevel(k) is the k-th level and nothing has to
+		// recompute the sizes to find one.
+		std::vector<nvrhi::TextureHandle> m_BloomChain;
+		uint32_t m_BloomLevelCount = 0;
 		bool m_PendingStateDeclaration = false;
 		std::string m_DebugName = "SceneRenderer";
 

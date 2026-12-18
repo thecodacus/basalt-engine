@@ -178,11 +178,13 @@ namespace
 		{
 			desc.addItem(MakeLayoutItem(slot, nvrhi::ResourceType::StructuredBuffer_SRV));
 		}
-		// Sampled textures: the shadow maps and the IBL / sky textures (t4-t10).
+		// Sampled textures: the shadow maps, the IBL / sky textures and the bloom
+		// chain's finest level (t4-t10 and t12).
 		for (uint32_t slot = 4; slot <= 10; ++slot)
 		{
 			desc.addItem(MakeLayoutItem(slot, nvrhi::ResourceType::Texture_SRV));
 		}
+		desc.addItem(MakeLayoutItem(12, nvrhi::ResourceType::Texture_SRV));
 		// Samplers s0-s3.
 		for (uint32_t slot = 0; slot <= 3; ++slot)
 		{
@@ -343,6 +345,33 @@ namespace
 		return device->createBindingLayout(desc);
 	}
 
+	// Section 6.10.2's two entry points. They differ in the sampled view they read --
+	// the downsample's source level, the upsample's finer one -- and both write a level
+	// through a typed UAV, so each needs the layout the renderer builds for it.
+	nvrhi::BindingLayoutHandle CreateBloomDownsampleLayout(nvrhi::IDevice* device)
+	{
+		nvrhi::BindingLayoutDesc desc;
+		desc.setVisibility(nvrhi::ShaderType::Compute);
+		desc.setRegisterSpaceAndDescriptorSet(0);
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::ConstantBuffer)); // b0 BloomConstants
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Texture_SRV));    // t0 the source level
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Sampler));        // s0 LinearClamp
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Texture_UAV));    // u0 the level below
+		return device->createBindingLayout(desc);
+	}
+
+	nvrhi::BindingLayoutHandle CreateBloomUpsampleLayout(nvrhi::IDevice* device)
+	{
+		nvrhi::BindingLayoutDesc desc;
+		desc.setVisibility(nvrhi::ShaderType::Compute);
+		desc.setRegisterSpaceAndDescriptorSet(0);
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::ConstantBuffer)); // b0 BloomConstants
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Texture_SRV));    // t0 the finer level
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Sampler));        // s0 LinearClamp
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Texture_UAV));    // u0 the level, read and written
+		return device->createBindingLayout(desc);
+	}
+
 	nvrhi::BindingLayoutHandle CreateShProjectLayout(nvrhi::IDevice* device)
 	{
 		nvrhi::BindingLayoutDesc desc;
@@ -419,6 +448,8 @@ namespace
 		nvrhi::BindingLayoutHandle brdfLutLayout = CreateBrdfLutLayout(device);
 		nvrhi::BindingLayoutHandle gtaoPrefilterLayout = CreateGtaoPrefilterLayout(device);
 		nvrhi::BindingLayoutHandle gtaoResolveLayout = CreateGtaoResolveLayout(device);
+		nvrhi::BindingLayoutHandle bloomDownsampleLayout = CreateBloomDownsampleLayout(device);
+		nvrhi::BindingLayoutHandle bloomUpsampleLayout = CreateBloomUpsampleLayout(device);
 		nvrhi::InputLayoutHandle meshInputLayout = CreateMeshInputLayout(device);
 
 		// The shared fullscreen vertex shader, paired with every post-processing
@@ -468,6 +499,14 @@ namespace
 					else if (entry.File == "GTAOResolve.hlsl")
 					{
 						desc.bindingLayouts.push_back(gtaoResolveLayout);
+					}
+					else if (entry.Entry == "BloomDownsampleCS")
+					{
+						desc.bindingLayouts.push_back(bloomDownsampleLayout);
+					}
+					else if (entry.Entry == "BloomUpsampleCS")
+					{
+						desc.bindingLayouts.push_back(bloomUpsampleLayout);
 					}
 					else if (entry.Entry == "ShProjectCS")
 					{

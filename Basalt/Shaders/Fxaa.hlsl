@@ -5,8 +5,8 @@
 // RenderScale resample when the internal resolution differs from the output.
 // FXAA 3.11 arrives in M8.5.
 
-#include "Common/Bindings.hlsli"
 #include "Common/Permutations.hlsli"
+#include "Common/PostBindings.hlsli"
 
 struct FxaaPSInput
 {
@@ -16,10 +16,10 @@ struct FxaaPSInput
 
 float4 FxaaPS(FxaaPSInput input) : SV_Target0
 {
-	// Ldr is bound in the BaseColorMap slot of set 1, as every pass of the post
-	// chain does.
+	// Ldr is bound in the PostInput slot of set 1, as every pass of the post chain
+	// does.
 	//
 	// NOTE (M8.5): FXAA 3.11 PC Quality, preset 29 (Lottes 2011), for FXAA_ON.
 	// It reads the luma the tonemap pass left in .a and branches on FXAA here.
-	return BaseColorMap.Sample(LinearClamp, input.UV);
+	return PostInput.Sample(LinearClamp, input.UV);
 }

@@ -347,6 +347,44 @@ namespace Basalt
 	static_assert(offsetof(GTAOConstants, NearClip) == 80);
 	static_assert(offsetof(GTAOConstants, FarClip) == 84);
 
+	// cbuffer b0, space0, 32 bytes. The bloom chain of section 6.10.2 reads this, one
+	// write per dispatch: every dispatch has its own source and destination size. The
+	// section says 16 bytes with only InvSourceSize, which works only while the shader
+	// can derive the destination size from the source's; the upsampler bounds its
+	// dispatch with the destination and the smallest level is clamped to 1 texel, so
+	// the two are not always in a 2:1 relation. Both travel instead. ResultScale is
+	// the section's own "bloom = U(0) / L": the upsample of the finest level is the
+	// last writer of that level and nothing reads it afterwards, so it applies the
+	// division the section places on the result, and every other dispatch sets it to
+	// one because a coarser level feeds the next one up.
+	struct alignas(16) BloomConstants
+	{
+		glm::vec2 InvSourceSize; // 0: 1 / the source texture's size
+		glm::vec2 InvDestSize;   // 8: 1 / the destination's
+		glm::vec2 DestSize;      // 16: the destination in texels, as floats
+		float ResultScale;       // 24: 1 / L for the finest level's upsample, else 1
+		float Padding;           // 28
+	};
+	static_assert(sizeof(BloomConstants) == 32);
+	static_assert(offsetof(BloomConstants, InvSourceSize) == 0);
+	static_assert(offsetof(BloomConstants, InvDestSize) == 8);
+	static_assert(offsetof(BloomConstants, DestSize) == 16);
+	static_assert(offsetof(BloomConstants, ResultScale) == 24);
+
+	// cbuffer b0, space1, 16 bytes: the two fields of section 6.10.4's table that
+	// exist so far. A post pass binds this at set 1's b0 in place of the material
+	// constants, because it reads a texture and no material at all.
+	struct alignas(16) TonemapConstants
+	{
+		uint32_t BloomEnabled; // 0: 0 or 1
+		float BloomIntensity;  // 4: 0..1, the lerp of step 2
+		glm::vec2 Padding;     // 8
+							   // NOTE (M8.4): the tonemapper selection, the exposure and the vignette.
+	};
+	static_assert(sizeof(TonemapConstants) == 16);
+	static_assert(offsetof(TonemapConstants, BloomEnabled) == 0);
+	static_assert(offsetof(TonemapConstants, BloomIntensity) == 4);
+
 	// 32 bytes.
 	struct alignas(16) ClusterAABB
 	{

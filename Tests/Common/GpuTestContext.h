@@ -115,8 +115,14 @@ namespace Basalt::Testing
 		// The texture is copied as it is, so an RGBA8 target comes back with no
 		// encoding applied -- unlike CaptureScene, which encodes SceneColor's linear
 		// half floats on the CPU.
+		// `priorState` is the layout the frame's last pass leaves the texture in, which
+		// is not a property of the texture: it is ShaderResource for a target some pass
+		// samples afterwards -- the AO target the forward pass reads at t9 -- and
+		// RenderTarget for one the frame ends by drawing into, such as Output when
+		// nothing presents it. Declaring the wrong one emits a barrier whose old layout
+		// is wrong, which the validation layers reject the whole frame for.
 		Image CaptureRendererTexture(SceneRenderer& renderer, const SceneRendererFrame& sceneOfFrame, nvrhi::ITexture* texture,
-			uint32_t width, uint32_t height, int frame = 60);
+			uint32_t width, uint32_t height, int frame = 60, nvrhi::ResourceStates priorState = nvrhi::ResourceStates::ShaderResource);
 
 		// Compares `image` with Tests/Goldens/<goldenName>.png using the
 		// current golden mode (13 sections 13.2.2 and 13.5.3). On a mismatch

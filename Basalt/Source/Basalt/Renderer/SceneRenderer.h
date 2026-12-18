@@ -151,6 +151,11 @@ namespace Basalt
 		// until the first successful Render.
 		[[nodiscard]] nvrhi::ITexture* GetAmbientOcclusion() const;
 
+		// Pass 9's chain of section 6.10.2, exposed because the tonemap composites it
+		// into the image and a test that wants to see the chain itself rather than its
+		// effect has to read it. Level 0 is half the internal resolution.
+		[[nodiscard]] nvrhi::ITexture* GetBloomLevel(uint32_t level) const;
+
 		// The size of the AO chain's own textures, which is half the internal
 		// resolution on every preset but Ultra. Zero when there is no chain.
 		[[nodiscard]] glm::uvec2 GetAmbientOcclusionResolution() const;
@@ -292,7 +297,7 @@ namespace Basalt
 		// resolution, which is also the RenderScale resample. Pass 14 (section
 		// 6.6.9): Output into the swapchain, which only the runtime's renderer
 		// does.
-		void RenderTonemap(nvrhi::ICommandList* commandList);
+		void RenderTonemap(nvrhi::ICommandList* commandList, const RenderScene& scene);
 		void RenderAntiAliasing(nvrhi::ICommandList* commandList);
 		void RenderPresent(nvrhi::ICommandList* commandList);
 
@@ -315,13 +320,6 @@ namespace Basalt
 		// Pass 14's pipeline and its single-binding set (section 6.6.9).
 		[[nodiscard]] nvrhi::GraphicsPipelineHandle GetPresentPipeline();
 		[[nodiscard]] nvrhi::BindingSetHandle RecordPresentInput(nvrhi::ITexture* source);
-
-		// The section 6.3.6 fallbacks the post input set needs for the map slots a
-		// post pass does not read.
-		void BindPostFallbacks(nvrhi::BindingSetDesc& description) const;
-
-		// The zeroed MaterialConstants of a post input set, created on first use.
-		[[nodiscard]] nvrhi::IBuffer* GetPostConstants();
 
 		// One fullscreen pass: the triangle of section 6.3.8 into `framebuffer` at
 		// the given size, reading `input`. `bindView` binds this frame's view set
@@ -434,6 +432,9 @@ namespace Basalt
 		// dispatch. One marker covers both.
 		void RenderLightCulling(nvrhi::ICommandList* commandList);
 
+		// Pass 9, the dual-filter bloom of section 6.10.2.
+		void RenderBloom(nvrhi::ICommandList* commandList, const RenderScene& scene);
+
 		// Pass 4 (section 6.9): the depth prefilter, the horizon search, the two
 		// denoise passes and the upsample. One marker covers all of them, and the
 		// whole pass is skipped when the preset has no GTAO or the scene turned it
@@ -462,7 +463,8 @@ namespace Basalt
 			float Distance = 0.0f;
 		};
 
-		MaterialConstants m_PostConstantData{};
+		// Section 6.10.4's constants for the post chain, written once per frame.
+		TonemapConstants m_PostConstantData{};
 		// The volatile view-constant buffer's storage, one entry per frame in
 		// flight so that two frames never write the same one (section 6.4.7).
 		std::array<ViewConstants, GraphicsDevice::FramesInFlight> m_ViewConstantData{};
@@ -535,6 +537,11 @@ namespace Basalt
 		nvrhi::ComputePipelineHandle m_AoMainPipeline;
 		nvrhi::ComputePipelineHandle m_AoDenoisePipeline;
 		nvrhi::ComputePipelineHandle m_AoUpsamplePipeline;
+
+		// Pass 9's pipelines, and the pass-9 constants of section 6.10.2.
+		nvrhi::ComputePipelineHandle m_BloomDownsamplePipelines[2];
+		nvrhi::ComputePipelineHandle m_BloomUpsamplePipeline;
+		nvrhi::BufferHandle m_BloomConstants;
 		// The volatile b0 of the four dispatches, and the CPU copy written into it.
 		// One buffer rather than one per frame in flight, because it is written on
 		// the frame's command list exactly like ShadowConstants.

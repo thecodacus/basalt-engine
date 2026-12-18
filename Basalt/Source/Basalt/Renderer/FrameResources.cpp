@@ -69,6 +69,8 @@ namespace Basalt
 		m_AoRaw = nullptr;
 		m_AoPing = nullptr;
 		m_AmbientOcclusion = nullptr;
+		m_BloomChain.clear();
+		m_BloomLevelCount = 0;
 		m_AoWidth = 0;
 		m_AoHeight = 0;
 		m_Device = nullptr;
@@ -238,7 +240,30 @@ namespace Basalt
 			}
 		}
 
-		// NOTE (M8.2): BloomChain. NOTE (M9.1): EntityId when enabled.
+		// Section 6.10.2: the bloom chain. Level 0 is half the internal resolution and
+		// every level below it half the one above, down to one texel. The level count
+		// depends only on the resolution, not on the quality preset: 6.10.6 gives Bloom
+		// "on" at all four, and a chain nobody composites costs a few megabytes.
+		m_BloomLevelCount = GetBloomLevelCountFor(m_InternalWidth, m_InternalHeight);
+		for (uint32_t level = 0; level < m_BloomLevelCount; ++level)
+		{
+			const uint32_t levelWidth = GetBloomLevelExtent(m_InternalWidth, level);
+			const uint32_t levelHeight = GetBloomLevelExtent(m_InternalHeight, level);
+			// RGBA32_FLOAT, not the half of section 6.10.2: the chain is written through
+			// typed UAVs, and a typed one's SPIR-V carries Rgba32f as the image's format
+			// operand whatever the shader calls the element. Section 6.9.1 records the
+			// same rule for the AO targets, and on a driver that checks it a half-float
+			// view of a Rgba32f store reads and writes garbage.
+			nvrhi::ITexture* bloomLevel = CreateComputeTexture(
+				gpu, std::format("BloomChain{}", level).c_str(), nvrhi::Format::RGBA32_FLOAT, levelWidth, levelHeight, 1);
+			if (bloomLevel == nullptr)
+			{
+				return MakeError(ErrorCode::DeviceError, "a bloom chain level could not be created");
+			}
+			m_BloomChain.emplace_back(bloomLevel);
+		}
+
+		// NOTE (M9.1): EntityId when enabled.
 
 		// Section 6.2.4: this set has no history, and the passes may not use a
 		// texture whose prior state nvrhi does not know. The declaration belongs on

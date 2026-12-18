@@ -2,14 +2,27 @@
 // FullscreenVS (Common/Fullscreen.hlsl) over the SceneColor, into Ldr.
 //
 // M5.7 delivers the temporary output of 16-ImplementationPlan.md: the linear
-// clamp of step 4 and the encoding of steps 6 to 8. Bloom (step 2), the exposure
-// (step 3) and the vignette (step 5) arrive with post-processing in M8, and with
-// them TonemapConstants, which is why this pass binds no constant buffer.
+// clamp of step 4 and the encoding of steps 6 to 8. M8.2 adds the bloom composite
+// (step 2) and with it the first two fields of TonemapConstants. The exposure
+// (step 3) and the vignette (step 5) arrive in M8.3 and M8.4.
 
-#include "Common/Bindings.hlsli"
 #include "Common/ColorSpace.hlsli"
 #include "Common/Math.hlsli"
 #include "Common/Permutations.hlsli"
+#include "Common/PostBindings.hlsli"
+
+// cbuffer b0, space1, 16 bytes (section 6.10.4). A post pass binds its own
+// constants here in place of MaterialConstants, because it reads no material.
+cbuffer TonemapConstants : register(b0, space1)
+{
+	uint BloomEnabled;
+	float BloomIntensity;
+	float2 Padding;
+};
+
+// The bloom chain's finest level: t12 of set 0, next to the occlusion and the
+// exposure buffer, because a post pass reads it through the frame's view.
+Texture2D<float4> BloomChain : register(t12, space0);
 
 struct TonemapPSInput
 {
@@ -19,9 +32,19 @@ struct TonemapPSInput
 
 float4 TonemapPS(TonemapPSInput input) : SV_Target0
 {
-	// Step 1. The pass input is bound in the BaseColorMap slot of set 1, like
+	// Step 1. The pass input is bound in the PostInput slot of set 1, like
 	// every other fullscreen pass of the post chain.
-	const float3 hdr = BaseColorMap.Sample(PointClamp, input.UV).rgb;
+	float3 hdr = PostInput.Sample(PointClamp, input.UV).rgb;
+
+	// Step 2: the finest level of the bloom chain, mixed in rather than added, so an
+	// intensity of 1 gives a pixel its own glow instead of blowing it out. The pass
+	// binds a black 1x1 when the scene turned bloom off, so the branch is not the
+	// only thing that makes this a no-op then.
+	if (BloomEnabled != 0u)
+	{
+		const float3 bloom = BloomChain.Sample(LinearClamp, input.UV).rgb;
+		hdr = lerp(hdr, bloom, saturate(BloomIntensity));
+	}
 
 	// Step 4. The temporary tonemapper is the linear clamp; M8.4 replaces the
 	// three non-linear branches below with ACES, AgX and Khronos PBR Neutral.
