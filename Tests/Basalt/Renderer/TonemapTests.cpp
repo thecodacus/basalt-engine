@@ -387,6 +387,11 @@ TEST_SUITE("Gpu")
 					renderScene.PostProcess.Bloom = false;
 					renderScene.PostProcess.Vignette = testCase.Vignette;
 					renderScene.PostProcess.ToneMapper = tonemapper;
+					// The picture is read back from Output, which is FXAA's target, and
+					// the filter moves a pixel or two at every edge of the scene's
+					// planes. What is measured here is the curve, so section 6.10.7's
+					// pass is pinned to its copy half.
+					renderScene.PostProcess.AA = AntiAliasingMode::None;
 					renderScene.ResetTemporalState = true;
 					return renderScene;
 				};

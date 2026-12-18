@@ -529,11 +529,12 @@ namespace Basalt
 			BS_CORE_ERROR_TAG("Renderer", "the bloom-constant buffer of '{}' could not be created", m_Specification.DebugName);
 		}
 
-		// Section 6.10.4's b0 for the post chain: TonemapConstants, written once per
-		// frame on the frame's command list. It replaces MaterialConstants for a post
-		// pass, which reads a texture and no material.
+		// Section 6.10.4's b0 for the post chain: the tonemap's four fields and then
+		// section 6.10.7's two, written once per frame on the frame's command list.
+		// It replaces MaterialConstants for a post pass, which reads a texture and
+		// no material.
 		nvrhi::BufferDesc postConstants;
-		postConstants.byteSize = sizeof(TonemapConstants);
+		postConstants.byteSize = sizeof(PostPassConstants);
 		postConstants.isConstantBuffer = true;
 		postConstants.isVolatile = true;
 		postConstants.maxVersions = 16;
@@ -2698,13 +2699,16 @@ namespace Basalt
 		// Section 6.10.4's step 2 settings. A post pass binds nothing of set 0, so
 		// they travel in a constant buffer of set 1, written here on the frame's
 		// command list.
-		m_PostConstantData.BloomEnabled = scene.PostProcess.Bloom ? 1u : 0u;
-		m_PostConstantData.BloomIntensity = scene.PostProcess.BloomIntensity;
-		m_PostConstantData.Vignette = scene.PostProcess.Vignette;
-		m_PostConstantData.DebugView = 0u; // Section 6.17's views arrive with M8.6.
+		m_PostConstantData.Tonemap.BloomEnabled = scene.PostProcess.Bloom ? 1u : 0u;
+		m_PostConstantData.Tonemap.BloomIntensity = scene.PostProcess.BloomIntensity;
+		m_PostConstantData.Tonemap.Vignette = scene.PostProcess.Vignette;
+		m_PostConstantData.Tonemap.DebugView = 0u; // Section 6.17's views arrive with M8.6.
+		m_PostConstantData.Fxaa.InputTexelSize = { 1.0f / static_cast<float>(GetInternalWidth()),
+			1.0f / static_cast<float>(GetInternalHeight()) };
+		m_PostConstantData.Fxaa.Unused = { 0.0f, 0.0f };
 		if (m_PostConstants != nullptr)
 		{
-			commandList->writeBuffer(m_PostConstants.Get(), &m_PostConstantData, sizeof(TonemapConstants));
+			commandList->writeBuffer(m_PostConstants.Get(), &m_PostConstantData, sizeof(PostPassConstants));
 		}
 
 		nvrhi::IFramebuffer* framebuffer = GetTonemapFramebuffer();
@@ -2728,7 +2732,7 @@ namespace Basalt
 		commandList->endMarker();
 	}
 
-	void SceneRenderer::RenderAntiAliasing(nvrhi::ICommandList* commandList)
+	void SceneRenderer::RenderAntiAliasing(nvrhi::ICommandList* commandList, const RenderScene& scene)
 	{
 		nvrhi::IFramebuffer* framebuffer = GetOutputFramebuffer();
 		const nvrhi::BindingSetHandle input = RecordPostInput(m_Resources.GetLdr());
@@ -2739,13 +2743,18 @@ namespace Basalt
 
 		commandList->beginMarker("AntiAliasing");
 
-		// Section 6.10.7: FXAA off, so this is a bilinear copy, which is also the
-		// RenderScale resample whenever the two resolutions differ. NOTE (M8.5):
-		// FXAA 3.11.
-		// FXAA_OFF of Common/Permutations.hlsli. AntiAliasingMode numbers its values
-		// the other way round, so the permutation value is written here rather than
-		// cast from the enum.
-		RecordFullscreenPass(commandList, GetPostPipeline("Fxaa.hlsl", "FxaaPS", "FXAA", 0), framebuffer,
+		// Section 6.10.7's choice is a permutation for the same reason the
+		// tonemapper's is: FXAA off has to stay a plain bilinear copy so that the
+		// RenderScale resample is not filtered, and a scene that never turns it on
+		// should not pay for the search. The shader reads the texture it searches in
+		// the same slot the tonemap's input sat in, so the texel size written above
+		// is this pass's too.
+		// FxaaPermutationOff and FxaaPermutationOn of ShaderInterop.h, which are
+		// Common/Permutations.hlsli's two values. AntiAliasingMode has no values in
+		// common with them, so the permutation is chosen rather than cast.
+		const int32_t fxaa = scene.PostProcess.AA == AntiAliasingMode::FXAA ? static_cast<int32_t>(FxaaPermutationOn)
+																			: static_cast<int32_t>(FxaaPermutationOff);
+		RecordFullscreenPass(commandList, GetPostPipeline("Fxaa.hlsl", "FxaaPS", "FXAA", fxaa), framebuffer,
 			static_cast<float>(m_Resources.GetOutputWidth()), static_cast<float>(m_Resources.GetOutputHeight()), input);
 
 		commandList->endMarker();
@@ -3760,7 +3769,7 @@ namespace Basalt
 
 		// Pass 11 and pass 12: the tonemap and the resolve into Output.
 		RenderTonemap(commandList, scene);
-		RenderAntiAliasing(commandList);
+		RenderAntiAliasing(commandList, scene);
 
 		// Pass 14 exists only in the runtime (section 6.6.1).
 		if (m_Specification.PresentToBackbuffer)

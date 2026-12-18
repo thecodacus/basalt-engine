@@ -2020,12 +2020,19 @@ forward pass binds the 1×1 white occlusion substitute and `RenderAmbientOcclusi
 ### 6.10.7 Anti-aliasing and resample (`FxaaPS` → `Output`)
 
 `Output` is RGBA8_UNORM at output resolution. The pass runs at output resolution and samples `Ldr` (internal resolution) with `LinearClamp`.
-- **`FXAA = 1`** (`PostProcess.AntiAliasing == FXAA`): FXAA 3.11 PC "Quality" path, preset 29 (Lottes 2011), ported to HLSL in `Fxaa.hlsl`:
-  - `fxaaQualityRcpFrame = 1 / internalSize`;
-  - `fxaaQualitySubpix = 0.75`;
-  - `fxaaQualityEdgeThreshold = 0.166`;
-  - `fxaaQualityEdgeThresholdMin = 0.0833`;
-  - luma is read from `.a`.
+
+**Constants.** The pass reads the post chain's one set-1 `b0`: `PostPassConstants` of `ShaderInterop.h`, 32 bytes -- §6.10.4's four tonemap fields, then `InputTexelSize` (float2, 1 / the internal texture's size) and 8 bytes of padding. A cbuffer's members start at their own offset zero, so `Fxaa.hlsl` names the tonemap's four fields to get past them. `RenderTonemap` writes the whole buffer once a frame and the FXAA pass binds it as it stands; the pass rewrites nothing.
+
+- **`FXAA = 1`** (`PostProcess.AA == FXAA`): the filter of FXAA 3.11's PC "Quality" path (Lottes 2011), ported to HLSL in `Fxaa.hlsl`. Per output pixel:
+  1. Read the neighbourhood's five lumina -- the centre and the four diagonal neighbours -- from the `.a` channel the tonemapper wrote, and their `lumaMin`, `lumaMax` and `lumaRange`.
+  2. **Early out** unless `lumaRange ≥ max(fxaaQualityEdgeThresholdMin, lumaMax * fxaaQualityEdgeThreshold)`, with `fxaaQualityEdgeThreshold = 0.166` and `fxaaQualityEdgeThresholdMin = 0.0833`. The two thresholds are the section's named constants; the min keeps dark detail from being skipped for being dark.
+  3. **Direction.** `dir = (-((NW + NE) - (SW + SE)), (NW + SW) - (NE + SE))`, then `dirReduce = max((NW + NE + SW + SE) * 0.25 * fxaaQualityEdgeThreshold, 1/128)` and `rcpDirMin = 1 / (min(|dir.x|, |dir.y|) + dirReduce)`. The step along the edge is `clamp(dir * rcpDirMin, ±2) * fxaaQualityRcpFrame`, where `fxaaQualityRcpFrame = 1 / internalSize`: the search never looks further than two texels either way.
+  4. **Blur.** The centre and the taps at ±1 and ±2 steps, each dropped if its own luma falls outside `[lumaMin, lumaMax]` -- which is what stops the filter mixing across a boundary it was only asked to soften. The average of what survives is `blurred`.
+  5. **Blend.** `deviation = |blurred.a - lumaCentre| / max(lumaRange, 1e-5)` and `blend = saturate(lerp(fxaaQualitySubpix, 1, 1 - deviation))`, with `fxaaQualitySubpix = 0.75`; the pixel is `lerp(centre.rgb, blurred.rgb, blend)` and keeps the centre's alpha.
+
+  A subpixel blend that *shrinks* with `deviation` would undo the filter in exactly the case it exists for: at a hard edge the blur legitimately reaches the opposite extreme, `deviation` reaches 1 and the blend would reach 0. So `fxaaQualitySubpix` is the **least** the pixel moves, and no pixel is ever replaced outright.
+
+  **A 45° boundary is the method's blind spot**, not this port's. The gradient is built from the four diagonal neighbours, and for a boundary at exactly 45° opposite pairs of them sit symmetrically about it, so the gradient cancels, no direction is found and nothing is filtered. This is true of FXAA quality as published; scenes are not usually made of nothing but 45° edges.
 - **`FXAA = 0`:** a bilinear copy.
 
 When `RenderScale = 1`, the pass is a 1:1 filter. Otherwise FXAA runs on the internal-resolution neighbourhood around the output pixel's UV, which doubles as the upscale.

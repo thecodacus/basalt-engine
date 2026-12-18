@@ -388,6 +388,37 @@ namespace Basalt
 	static_assert(offsetof(TonemapConstants, Vignette) == 8);
 	static_assert(offsetof(TonemapConstants, DebugView) == 12);
 
+	// The rest of the post chain's constant buffer: what section 6.10.7's FXAA pass
+	// needs and section 6.10.4's table does not. One buffer carries both passes'
+	// fields -- a post pass reads a texture and no material, so set 1's b0 has a
+	// single binding, and giving the anti-aliasing pass its own register would mean
+	// a second layout item every other post pass ignores.
+	//
+	// The size of the texture in the pass's input slot, in texels: the anti-aliasing
+	// pass searches neighbours in that texture, not in the one it writes.
+	struct alignas(16) FxaaConstants
+	{
+		glm::vec2 InputTexelSize; // 0 within this struct: 1 / the input texture's size
+		glm::vec2 Unused;         // 8: 0
+	};
+	static_assert(sizeof(FxaaConstants) == 16);
+	static_assert(offsetof(FxaaConstants, InputTexelSize) == 0);
+
+	// Common/Permutations.hlsli's two FXAA values. AntiAliasingMode lists its own
+	// values the other way round -- FXAA is its zero -- so the permutation is asked
+	// for by these names rather than by a cast.
+	constexpr uint32_t FxaaPermutationOff = 0;
+	constexpr uint32_t FxaaPermutationOn = 1;
+
+	// The whole buffer, in the order the two passes' fields appear.
+	struct PostPassConstants
+	{
+		TonemapConstants Tonemap;
+		FxaaConstants Fxaa;
+	};
+	static_assert(sizeof(PostPassConstants) == 32);
+	static_assert(offsetof(PostPassConstants, Fxaa) == sizeof(TonemapConstants));
+
 	// cbuffer b0, space0, 48 bytes. Section 6.10.3's two dispatches share it: the
 	// histogram reads the luminance range, the adaptation reads the percentile
 	// cuts, the adaptation parameters and the mode. Both are written once a frame

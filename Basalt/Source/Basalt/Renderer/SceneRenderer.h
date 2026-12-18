@@ -305,7 +305,7 @@ namespace Basalt
 		// 6.6.9): Output into the swapchain, which only the runtime's renderer
 		// does.
 		void RenderTonemap(nvrhi::ICommandList* commandList, const RenderScene& scene);
-		void RenderAntiAliasing(nvrhi::ICommandList* commandList);
+		void RenderAntiAliasing(nvrhi::ICommandList* commandList, const RenderScene& scene);
 		void RenderPresent(nvrhi::ICommandList* commandList);
 
 		// The pipeline of one fullscreen post pass: the shared triangle vertex
@@ -480,7 +480,7 @@ namespace Basalt
 		};
 
 		// Section 6.10.4's constants for the post chain, written once per frame.
-		TonemapConstants m_PostConstantData{};
+		PostPassConstants m_PostConstantData{};
 		// The volatile view-constant buffer's storage, one entry per frame in
 		// flight so that two frames never write the same one (section 6.4.7).
 		std::array<ViewConstants, GraphicsDevice::FramesInFlight> m_ViewConstantData{};

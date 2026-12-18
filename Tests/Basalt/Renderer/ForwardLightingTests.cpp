@@ -663,6 +663,10 @@ TEST_SUITE("Gpu")
 				// leaves at zero, so every capture starts from the same snapped frame
 				// and stays there.
 				renderScene.PostProcess.ToneMapper = tonemapper;
+				// Read back from Output, whose last writer is section 6.10.7's pass:
+				// the filter softens the materials' edges, and a golden of one
+				// tonemapper should not depend on the other.
+				renderScene.PostProcess.AA = AntiAliasingMode::None;
 				return renderScene;
 			};
 
