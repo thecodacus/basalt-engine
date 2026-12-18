@@ -1277,6 +1277,12 @@ Sphere–AABB test (centre c, radius r, box min/max): `d² = Σ over x, y, z of 
 | Direction | perspective: `worldFar = mul(float4(ndc, 0, 1), InverseViewProjection)`; `dir = normalize(worldFar.xyz / worldFar.w − CameraPosition)`. Orthographic: `dir = camera forward` for every pixel, so the sky is a uniform colour (documented behaviour). |
 | Colour | `SkyboxBlur == 0`: `SkyRadiance.SampleLevel(LinearClamp, RotateY(dir), 0)`. Otherwise: `SkyPrefiltered.SampleLevel(LinearClamp, RotateY(dir), SkyboxBlur × PrefilteredMaxMip)`. Multiplied by `SkyIntensity`. |
 
+> **Implementation note.** An environment map the IBL pass never filled — sizes only, no cube maps — is not an
+> environment: `Scene::BuildRenderScene` publishes `Environment.Map` only for a map with cube data
+> (`EnvironmentMap::HasCubeData`), so the pass does not run and the camera's clear colour shows instead of a sky
+> sampled from an unbound texture. The built-in `DefaultSky` is such a map until something can cook it
+> (04-AssetSystem.md §4.2.2), and the sky light of a new project points at it.
+
 ### 6.6.7 Forward transparent
 
 - Blend items one at a time, back to front.
