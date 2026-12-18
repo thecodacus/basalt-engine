@@ -19,9 +19,10 @@
 Texture2D<uint> EntityId : register(t0, space1);
 StructuredBuffer<uint> SelectionMask : register(t1, space1);
 
-// Section 6.12.3's nine offsets, in internal texels: the four direct neighbours, the
-// four two-steps-out and the four diagonals. The two-step ones are what keeps the
-// ring unbroken where a silhouette runs diagonally.
+// Section 6.12.3's offsets, in internal texels: the four direct neighbours first, then
+// the four two-steps-out and the four diagonals. Only the orange ring may use the wider
+// set -- a descendant's ring is drawn from the four direct neighbours alone -- so the
+// first four are what `index < 4` means below.
 static const int2 NeighbourOffsets[12] =
 {
 	int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1),
@@ -60,7 +61,12 @@ float4 OutlinePS(FullscreenVSOutput input) : SV_Target0
 		}
 		const uint mask = SelectionMask[EntityId.Load(int3(sample, 0))];
 		anySelected |= mask == 1u;
-		anyDescendant |= mask == 2u;
+		// The yellow ring is the narrower of the two, so it looks at the four direct
+		// neighbours only (section 6.12.3).
+		if (index < 4)
+		{
+			anyDescendant |= mask == 2u;
+		}
 	}
 
 	// Section 6.12.3: orange at alpha 1 for a selected neighbour, yellow at 0.8 for a
