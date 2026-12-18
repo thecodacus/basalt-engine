@@ -999,6 +999,11 @@ Built-ins are created in code by `BuiltinAssets::Register(AssetManagerBase&, Gra
 > **Implementation note.** The registry above is the handle-to-path mapping, so the file-backed built-ins carry no
 > `.meta` of their own: their derived-data key is computed from the source file's bytes (§4.5).
 >
+> The default is an outdoor photograph and not a neutral studio: this environment is what every new project looks at
+> first, and a photograph of a studio *room* renders as a grey box with walls and a ceiling in it, which reads as a
+> rendering bug however faithfully it is drawn. A neutral environment for authoring materials is a project's decision
+> (§4.4.3 imports any HDRI).
+>
 > `DefaultSky` is cooked by `EditorAssetManager::CookDefaultSky`, which `EditorAssetManager::Initialize` calls after
 > it registers the importers: it decodes `engine://Resources/HDRIs/DefaultSky.hdr` with the environment-map
 > importer's CPU half (§4.4.3) at the sizes of the row below, runs §6.7.2's GPU stage through the shader library
@@ -1024,7 +1029,7 @@ Built-ins are created in code by `BuiltinAssets::Register(AssetManagerBase&, Gra
 | `0000000000000005` | `engine://Meshes/Capsule` | Mesh | along Y, radius 0.5, cylinder half-height 0.5 (total height 2.0, matching the `CapsuleCollider` defaults); 32 segments, 8 rings per hemisphere |
 | `0000000000000006` | `engine://Meshes/Cylinder` | Mesh | along Y, radius 0.5, height 1.0, centred; 32 segments; capped (separate cap vertices with ±Y normals) |
 | `0000000000000007` | `engine://Meshes/Cone` | Mesh | along Y, base radius 0.5 at y = −0.5, apex at y = +0.5; 32 segments; capped base |
-| `000000000000000f` | `engine://HDRIs/DefaultSky` | EnvironmentMap | `Basalt/Resources/HDRIs/DefaultSky.hdr`: Poly Haven "studio_small_09", 1K, CC0; default settings |
+| `000000000000000f` | `engine://HDRIs/DefaultSky` | EnvironmentMap | `Basalt/Resources/HDRIs/DefaultSky.hdr`: Poly Haven "kloofendal_48d_partly_cloudy_puresky", 1K, CC0; default settings |
 | `0000000000000010` | `engine://Materials/DefaultLit` | Material | Lit, BaseColor (1,1,1,1), Metallic 0, Roughness 0.5 |
 | `0000000000000011` | `engine://Materials/DefaultUnlit` | Material | Unlit, BaseColor (1,1,1,1) |
 | `0000000000000012` | `engine://Materials/ErrorMaterial` | Material | Unlit, BaseColor (1, 0, 1, 1) |

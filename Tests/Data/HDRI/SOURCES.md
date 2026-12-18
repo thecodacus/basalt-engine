@@ -15,14 +15,19 @@ download can be checked against them. Both are 1024x512, the 2:1
 equirectangular shape 04-AssetSystem.md section 4.4.3 requires, and the
 `Asset: hdr and exr import as environment maps` test reads both dimensions back.
 
-`TestStudio_1k.hdr` is the same source asset as the engine's default sky: the
-built-in `engine://HDRIs/DefaultSky` of 04-AssetSystem.md section 4.9 is
-`Basalt/Resources/HDRIs/DefaultSky.hdr`, "studio_small_09, 1K, CC0" as well, and
-that copy is byte for byte this one -- same MD5, checked in
-`Basalt/Resources/HDRIs/SOURCES.md`. The editor cooks it into the built-in asset at
-start-up, so the IBL golden of 13-Testing.md section 13.3 (`Renderer: golden ibl`,
-DamagedHelmet under `TestStudio_1k.hdr`) and the editor's default look come from the
-same image.
+`TestOutdoor_1k.exr` and the engine's default sky are two different assets of the same
+family, both CC0 from Poly Haven. The built-in `engine://HDRIs/DefaultSky` of
+04-AssetSystem.md section 4.9 is `Basalt/Resources/HDRIs/DefaultSky.hdr`, the
+*puresky* variant `kloofendal_48d_partly_cloudy_puresky` at 1K: the same sky with the
+photographer's ground removed, so a skybox built from it draws one horizon and nothing
+under it. This fixture keeps the ground, because an import test wants an image with a
+sun in it and terrain below the horizon, which is what the plain asset has.
+
+`TestStudio_1k.hdr` has no engine counterpart. The studio used to be the built-in sky,
+and it was replaced because a photograph of a studio *room* reads as a grey box however
+faithfully it is drawn; the IBL golden of 13-Testing.md section 13.3
+(`Renderer: golden ibl`, DamagedHelmet under `TestStudio_1k.hdr`) is unaffected, because
+a golden renders the fixture it names and not the built-in.
 
 Neither file is edited after the download: the tests were written against these
 bytes, and a re-download that changes one is a change to review, not to commit

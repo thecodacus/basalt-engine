@@ -1915,6 +1915,11 @@ namespace Basalt::Testing
 			if (initialised.IsError()) FAIL(initialised.GetError().Message);
 			REQUIRE(initialised.IsOk());
 
+			// Section 4.9's row names the file, and the resource copy step is a stamp-guarded
+			// directory copy, so a stale bin directory would cook nothing and say nothing.
+			CHECK_MESSAGE(std::filesystem::exists(executableDirectory / "Resources" / "HDRIs" / "DefaultSky.hdr"),
+				"the engine ships no Basalt/Resources/HDRIs/DefaultSky.hdr beside the executable");
+
 			const Basalt::Ref<Basalt::EnvironmentMap> sky =
 				assets->GetAsset<Basalt::EnvironmentMap>(Basalt::AssetHandle(Basalt::BuiltinAssets::EnvironmentDefaultSky));
 			REQUIRE_MESSAGE(sky != nullptr, "the built-in environment map is registered");

@@ -597,7 +597,7 @@ A binding object has exactly the fields of the binding JSON schema in [§3.6.4](
       "Components": {
         "Transform": { "Translation": [0, 2, 8], "Rotation": [-0.0871557, 0, 0, 0.9961947] },
         "Camera": {},
-        "PostProcess": {}
+        "PostProcess": { "ExposureCompensation": 1 }
       }
     },
     {
@@ -614,7 +614,7 @@ A binding object has exactly the fields of the binding JSON schema in [§3.6.4](
       "Name": "Sky Light",
       "Parent": null,
       "Components": {
-        "SkyLight": { "Environment": "000000000000000f", "_path": "engine://Environments/DefaultSky" }
+        "SkyLight": { "Environment": "000000000000000f", "Intensity": 1.33, "_path": "engine://Environments/DefaultSky" }
       }
     }
   ]
@@ -624,6 +624,17 @@ A binding object has exactly the fields of the binding JSON schema in [§3.6.4](
    - The camera is pitched −10° (looking slightly down at the origin), with default perspective settings: FOV 60°, near 0.1, far 1000, `Primary`.
    - The light is yaw 30° then pitch −50°, intensity 3, with shadows.
    - `000000000000000f` is `DefaultSky`'s fixed built-in handle ([§4.2](04-AssetSystem.md)).
+   - `SkyLight.Intensity` is 1.33 and `PostProcess.ExposureCompensation` is 1, both above
+     the component defaults of §6.4.3. The built-in sky is a photograph, and a
+     photograph of a sky measures near middle grey at its zenith, so a frame metered to
+     0.18 ([06-Renderer.md §6.10.3](06-Renderer.md)) renders the first thing a new
+     project sees at 40 % and reads as flat; the third of a stop the sky is worth next
+     to the sun's default 3, and the half stop of exposure compensation, are what make
+     it look like daylight. The exposure is the lever that shows, because auto exposure
+     follows a change in the sky's own radiance straight back down; the intensity is what
+     makes the sky worth more next to the sun. Both are scene values in the template, so
+     a project edits or removes them like any other setting, and neither is an engine
+     default.
    - The `Empty` template has `"Entities": []`.
 
 3. `Assets/Scenes/Main.scene.meta`: `{ "Format": "AssetMeta", "Version": 1, "Handle": "<new>", "Type": "Scene", "ImporterVersion": 1, "Settings": {} }`.
@@ -849,7 +860,7 @@ The Inspector shows the **active selection** (or the selected asset, if the Cont
 
 **Thumbnails:**
 - Meshes, materials, prefabs, model prefabs and environment maps are rendered offscreen at 256² by `ThumbnailRenderer`: an isolated `RenderScene` with the asset framed by a 30° yaw / −20° pitch camera. A material is drawn on the built-in sphere; a prefab (which is also what a model file resolves to, [04-AssetSystem.md §4.4.4](04-AssetSystem.md)) is instantiated with `SceneSerializer::DeserializeEntities`; an environment map is its own skybox.
-- Lighting: `DefaultSky` plus one directional key light behind and above the camera, turned slightly to one side, and `SceneSettings.AmbientColor` at 0.04 linear. `DefaultSky` is the error asset until its HDRI import lands ([04-AssetSystem.md §4.9](04-AssetSystem.md)), so a metal/roughness material lit by it alone is black; the key light is what makes the thumbnail a picture today, and the sky starts contributing when the asset has content. Exposure is manual at EV 0 with bloom, AO and FXAA off, so the same asset always renders the same pixels.
+- Lighting: `DefaultSky` plus one directional key light behind and above the camera, turned slightly to one side, and `SceneSettings.AmbientColor` at 0.04 linear. `DefaultSky` is the outdoor environment of [04-AssetSystem.md §4.9](04-AssetSystem.md), which the editor cooks at start-up, so a metal/roughness material is lit by it and by the key light; a process with no device (a thumbnail renderer under `--null-gpu`) gets sizes only and no sky, and the key light is what makes the thumbnail a picture there. Exposure is manual at EV 0 with bloom, AO and FXAA off, so the same asset always renders the same pixels.
 - A render takes **two frames**: the renderer records the frame and a copy of `Output` into a staging texture without waiting, and the pixels are collected `FramesUntilReadable` (2) frames later with one `waitForIdle`, which is §6.12.2 step 3's schedule and why. Only one render is ever in flight, so the wait finds a GPU that finished long ago.
 - The copy reads `Output`, whose alpha is luminance (§6.6.9); the thumbnail is opaque, so alpha is set to 1 before the pixels are used.
 - An asset with nothing to draw -- the empty prefab of §4.9, a prefab whose meshes are all missing -- gets **no** thumbnail, and the item draws its type's icon. A thumbnail that failed once is not retried until the asset's key changes, so a browser over a folder of undecodable files decodes each once.

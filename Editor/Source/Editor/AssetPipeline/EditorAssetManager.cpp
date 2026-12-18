@@ -1561,7 +1561,12 @@ namespace Basalt::Editor
 		const uint32_t radianceSize = sky->GetRadianceSize();
 		const uint32_t prefilteredSize = sky->GetPrefilteredSize();
 		SanitiseReport report;
-		Result<DecodedRadiance> decoded = EnvironmentMapImporter::DecodeRadiance(bytes.GetValue(), ".hdr", /*fireflyClamp =*/64.0f, report);
+		// The extension picks the decoder, exactly as it does for a file the user
+		// imports (section 4.4.2), so the built-in may ship as a Radiance or an OpenEXR
+		// file without this function knowing which.
+		const std::string extension = FileSystem::ToUtf8(source.extension());
+		Result<DecodedRadiance> decoded =
+			EnvironmentMapImporter::DecodeRadiance(bytes.GetValue(), extension, /*fireflyClamp =*/64.0f, report);
 		if (decoded.IsError())
 		{
 			BS_CORE_WARN("the built-in sky could not be decoded: {}", decoded.GetError().Message);
