@@ -11,11 +11,16 @@
 // to Platform/ per 14 section 14.5, so the FileSystem delegates its fsync,
 // process id and Unicode-safe file opens here.
 //
-// NOTE: the rest of section 3.14 (ShowMessageBox, MoveToTrash,
-// OpenWithDefaultApplication, GetUserDataDirectory, GetUserConfigDirectory)
-// arrives with the milestones that need it.
+// MoveToTrash lands here with the content browser (M9.4), which is what deletes
+// a user asset without hard-deleting it.
+//
+// NOTE: the rest of section 3.14 (ShowMessageBox, OpenWithDefaultApplication,
+// GetUserDataDirectory, GetUserConfigDirectory) arrives with the milestones that
+// need it.
 
 #pragma once
+
+#include "Basalt/Core/Result.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -69,5 +74,22 @@ namespace Basalt
 		// closes; nullptr on failure. Unicode-safe on Windows like
 		// OpenFileForWrite (03 section 3.8.3 OpenRead; 14 section 14.3.2).
 		static std::FILE* OpenFileForRead(const std::filesystem::path& path);
+
+		// Moves a file or a directory to the OS recycle bin (03 section 3.14):
+		// Windows IFileOperation with FOFX_RECYCLEONDELETE, macOS
+		// -[NSFileManager trashItemAtURL:resultingItemURL:error:], and on Linux
+		// the freedesktop.org Trash spec -- into $XDG_DATA_HOME/Trash/files with a
+		// matching .trashinfo in Trash/info. A user asset is never hard-deleted, so
+		// this is what the editor's Delete uses.
+		[[nodiscard]] static Result<void> MoveToTrash(const std::filesystem::path& path);
 	};
-}
+
+#if defined(BS_PLATFORM_MACOS)
+	// The Cocoa half of MoveToTrash (03 section 3.14), implemented in
+	// PlatformUtilsMac.mm and linked with Foundation and AppKit.
+	namespace PlatformMac
+	{
+		[[nodiscard]] Result<void> MoveToTrash(const std::filesystem::path& path);
+	} // namespace PlatformMac
+#endif
+} // namespace Basalt

@@ -116,6 +116,12 @@ if(BS_ENABLE_PROFILING)
 	target_link_libraries(Basalt PRIVATE Tracy::TracyClient)
 endif()
 
+if(APPLE)
+	# The Trash call of 03 section 3.14 is Objective-C++ (14 section 14.5).
+	target_sources(Basalt PRIVATE Source/Basalt/Platform/PlatformUtilsMac.mm)
+	target_link_libraries(Basalt PRIVATE "-framework Foundation" "-framework AppKit")
+endif()
+
 if(WIN32)
 	# Delay-loading the Vulkan loader means a machine without it gets the
 	# engine's own "Vulkan is not installed" message box instead of a Windows
