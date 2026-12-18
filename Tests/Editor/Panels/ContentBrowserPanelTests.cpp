@@ -15,6 +15,7 @@
 #include "Basalt/Core/Events/WindowEvents.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Editor/AssetPipeline/EditorAssetManager.h"
+#include "Editor/AssetPipeline/ThumbnailCache.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
@@ -22,6 +23,7 @@
 #include <doctest.h>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <nvrhi/nvrhi.h>
 
 #include <cstdlib>
 #include <filesystem>
@@ -36,6 +38,7 @@ using Basalt::Result;
 using Basalt::Editor::ContentBrowserPanel;
 using Basalt::Editor::EditorAssetManager;
 using Basalt::Editor::EditorContext;
+using Basalt::Editor::ThumbnailCache;
 using Basalt::Json::Document;
 using Basalt::Testing::HeadlessEditorFixture;
 
@@ -246,6 +249,67 @@ TEST_SUITE("Editor")
 			// The import ran: the texture is loaded, not just registered.
 			Tick(10);
 			CHECK(assets.FindAssetByPath("Checker_256.png").IsValid());
+		}
+
+		SUBCASE("a texture gets a thumbnail that is cached as a PNG")
+		{
+			const std::filesystem::path dropped = TestEnvironment::GetDataDirectory() / "Textures" / "Checker_256.png";
+			REQUIRE_MESSAGE(std::filesystem::exists(dropped), "the test texture is missing");
+
+			Basalt::FileDropEvent drop{ std::vector<std::filesystem::path>{ dropped } };
+			ContentBrowserPanel browser;
+			browser.OnEvent(context, drop);
+			Tick(10);
+
+			const Basalt::AssetHandle handle = assets.FindAssetByPath("Checker_256.png");
+			REQUIRE_MESSAGE(handle.IsValid(), "the dropped texture was not registered");
+			const Basalt::AssetMetadata* metadata = assets.GetMetadata(handle);
+			REQUIRE_MESSAGE(metadata != nullptr, "the dropped texture has no metadata");
+
+			// Section 10.3.5: two per frame at most, so a single request needs two
+			// updates before the texture exists.
+			ThumbnailCache& thumbnails = context.GetThumbnails();
+			thumbnails.Request(assets, *metadata);
+			CHECK_EQ(thumbnails.PendingCount(), 1u);
+			CHECK(thumbnails.Get(assets, *metadata) == nullptr);
+			thumbnails.Update();
+			CHECK_EQ(thumbnails.PendingCount(), 0u);
+
+			// The PNG is under `Cache/Thumbnails`, named after the handle and the
+			// derived-data key, and the cache now holds a texture for the handle.
+			const std::filesystem::path directory = thumbnails.GetDirectory();
+			CHECK_EQ(FileSystem::ToUtf8(directory), FileSystem::ToUtf8(assetsDirectory.parent_path() / "Cache" / "Thumbnails"));
+			uint32_t pngCount = 0;
+			for (const auto& entry : std::filesystem::directory_iterator(directory))
+			{
+				if (entry.path().extension() == ".png") ++pngCount;
+			}
+			CHECK_EQ(pngCount, 1u);
+
+			nvrhi::ITexture* texture = thumbnails.Get(assets, *metadata);
+			if (context.GetDevice() == nullptr)
+			{
+				// --null-gpu decodes and writes but holds no textures.
+				CHECK(texture == nullptr);
+			}
+			else
+			{
+				REQUIRE_MESSAGE(texture != nullptr, "the cache built no texture for the thumbnail");
+				CHECK(texture->getDesc().width == ThumbnailCache::ThumbnailSize);
+				CHECK(texture->getDesc().height == ThumbnailCache::ThumbnailSize);
+				CHECK(thumbnails.Has(handle));
+			}
+
+			// A type the cache does not render yet has no thumbnail at all.
+			ThumbnailCache other{ context.GetDevice() };
+			other.SetDirectory(directory);
+			Basalt::AssetMetadata asScript;
+			asScript.Handle = handle;
+			asScript.Type = Basalt::AssetType::Script;
+			asScript.Path = "Checker_256.png";
+			CHECK(other.Get(assets, asScript) == nullptr);
+			other.Update();
+			CHECK_EQ(other.PendingCount(), 0u);
 		}
 
 		SUBCASE("a folder move keeps the assets inside it")

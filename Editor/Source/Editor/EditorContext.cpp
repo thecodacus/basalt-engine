@@ -7,8 +7,12 @@
 
 namespace Basalt::Editor
 {
-	EditorContext::EditorContext(ThreadPool& pool, GraphicsDevice* device) : m_Pool(pool), m_Device(device)
+	EditorContext::EditorContext(ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer)
+		: m_Pool(pool),
+		  m_Device(device),
+		  m_ImGuiLayer(imguiLayer)
 	{
+		m_Thumbnails = std::make_unique<ThumbnailCache>(device);
 	}
 
 	EditorContext::~EditorContext()
@@ -20,11 +24,21 @@ namespace Basalt::Editor
 	{
 		m_Project = std::move(project);
 		m_Assets = std::move(assets);
+
+		// Section 10.3.5 caches thumbnails next to the derived data, so the cache
+		// directory is a sibling of it.
+		if (m_Assets != nullptr)
+		{
+			const std::filesystem::path derivedData = m_Assets->GetDerivedDataCache().GetDirectory();
+			m_Thumbnails->SetDirectory(derivedData.empty() ? std::filesystem::path{} : derivedData.parent_path() / "Thumbnails");
+		}
 	}
 
 	void EditorContext::ClearActiveProject()
 	{
 		StopFileWatcher();
+		// The thumbnails belong to the project that is closing.
+		m_Thumbnails->SetDirectory({});
 		m_Assets.reset();
 		// Section 10.1.1 step 5 closes the scenes with the project, and the undo
 		// stack of section 10.4.1 rule 6 is cleared with them: its entries name

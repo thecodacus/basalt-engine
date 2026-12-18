@@ -939,6 +939,14 @@ namespace Basalt::Editor
 		return meta.GetValue().SubAssets;
 	}
 
+	uint64_t EditorAssetManager::DerivedDataKeyOf(const AssetMetadata& metadata) const
+	{
+		// The importer's own version is what the import path uses, so the thumbnail
+		// key has to be the same number (section 4.5).
+		if (const Importer* importer = FindImporter(metadata.Type)) return ComputeKeyFor(metadata, importer->GetVersion());
+		return ComputeKeyFor(metadata, metadata.ImporterVersion);
+	}
+
 	uint64_t EditorAssetManager::ComputeKeyFor(const AssetMetadata& metadata, uint32_t importerVersion) const
 	{
 		// Section 4.5's key. The settings are the compact dump of what the

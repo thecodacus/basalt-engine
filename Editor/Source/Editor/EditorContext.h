@@ -12,6 +12,7 @@
 #pragma once
 
 #include "AssetPipeline/EditorAssetManager.h"
+#include "AssetPipeline/ThumbnailCache.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Clock.h"
 #include "Basalt/Core/Result.h"
@@ -31,13 +32,18 @@ namespace Basalt
 
 namespace Basalt::Editor
 {
+	class ImGuiLayer;
+
 	class EditorContext
 	{
 	public:
 		// The context does not own the pool or the device; the application that
 		// created them outlives it. `device` may be null under --null-gpu
 		// (01-Architecture.md section 1.7).
-		EditorContext(ThreadPool& pool, GraphicsDevice* device);
+		// `imguiLayer` is what section 10.3.5's thumbnails are drawn through: the
+		// backend turns an engine texture into an ImTextureID and nothing else can.
+		// Null under --null-gpu, where no panel shows an image.
+		EditorContext(ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer = nullptr);
 		~EditorContext();
 
 		EditorContext(const EditorContext&) = delete;
@@ -89,16 +95,25 @@ namespace Basalt::Editor
 		EditorAssetManager* GetAssetManager() const { return m_Assets.get(); }
 
 		GraphicsDevice* GetDevice() const { return m_Device; }
+		// Null under --null-gpu.
+		ImGuiLayer* GetImGuiLayer() const { return m_ImGuiLayer; }
 		ThreadPool& GetThreadPool() { return m_Pool; }
+
+		// Section 10.3.5's thumbnail cache, owned here because its life is the
+		// editor's: SetActiveProject points it at the new project's
+		// `Cache/Thumbnails` and ClearActiveProject empties it.
+		ThumbnailCache& GetThumbnails() { return *m_Thumbnails; }
 
 	private:
 		ThreadPool& m_Pool;
 		GraphicsDevice* m_Device;
+		ImGuiLayer* m_ImGuiLayer = nullptr;
 		// NOTE (M9): EditSceneHandle, EditScenePath, RuntimeScene, State,
 		// PlayOptions, PendingStepFrames, Camera, Gizmo, Settings, Commands, Jobs
 		// and Dispatcher.
 		Ref<Project> m_Project;
 		Scope<EditorAssetManager> m_Assets;
+		std::unique_ptr<ThumbnailCache> m_Thumbnails;
 		Ref<Scene> m_EditScene;
 		UndoStack m_Undo;
 		Selection m_Selection;

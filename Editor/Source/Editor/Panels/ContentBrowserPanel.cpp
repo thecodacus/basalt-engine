@@ -4,7 +4,10 @@
 
 #include "../AssetPipeline/AssetMetaFile.h"
 #include "../AssetPipeline/EditorAssetManager.h"
+#include "../AssetPipeline/ThumbnailCache.h"
 #include "../EditorContext.h"
+#include "../ImGui/ImGuiLayer.h"
+#include "../ImGui/ImGuiRendererNvrhi.h"
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Events/WindowEvents.h"
 #include "Basalt/Core/Log.h"
@@ -64,6 +67,26 @@ namespace Basalt::Editor
 
 		// A path relative to the assets directory, the form the registry and the asset
 		// logs use.
+		// The registry entry of a grid item, or null for a file the project does not
+		// know. A folder never has one.
+		const Basalt::AssetMetadata* MetadataOf(const EditorContext& context, const ContentBrowserPanel::Item& item)
+		{
+			EditorAssetManager* assets = context.GetAssetManager();
+			if (assets == nullptr || item.IsDirectory || item.Handle == Basalt::AssetHandle(0)) return nullptr;
+			return assets->GetMetadata(item.Handle);
+		}
+
+		// The ImTextureID of an engine texture, or 0 -- which ImGui reads as "not
+		// uploaded" -- when there is no backend to ask.
+		ImTextureID TextureIdOf(const EditorContext& context, nvrhi::ITexture* texture)
+		{
+			ImGuiLayer* layer = context.GetImGuiLayer();
+			if (layer == nullptr || texture == nullptr) return static_cast<ImTextureID>(0);
+			ImGuiRendererNvrhi* renderer = layer->GetRenderer();
+			if (renderer == nullptr) return static_cast<ImTextureID>(0);
+			return renderer->GetTextureID(texture);
+		}
+
 		std::string AssetsRelative(const std::filesystem::path& assetsDirectory, const std::filesystem::path& path)
 		{
 			const std::string base = FileSystem::ToUtf8(assetsDirectory);
@@ -204,7 +227,8 @@ namespace Basalt::Editor
 		return assets.TrashSource(std::filesystem::absolute(item));
 	}
 
-	std::vector<ContentBrowserPanel::Item> ContentBrowserPanel::ListFolder(const std::filesystem::path& folder) const
+	std::vector<ContentBrowserPanel::Item> ContentBrowserPanel::ListFolder(
+		EditorAssetManager& assets, const std::filesystem::path& folder) const
 	{
 		std::vector<Item> items;
 		const Result<std::vector<DirectoryEntry>> entries = FileSystem::ListDirectory(folder, false);
@@ -219,7 +243,11 @@ namespace Basalt::Editor
 			item.Path = entry.Path;
 			item.Name = name;
 			item.IsDirectory = entry.IsDirectory;
-			if (!entry.IsDirectory) item.Type = AssetMetaFile::TypeForExtension(entry.Path);
+			if (!entry.IsDirectory)
+			{
+				item.Type = AssetMetaFile::TypeForExtension(entry.Path);
+				item.Handle = assets.FindAssetByPath(AssetsRelative(assets.GetAssetsDirectory(), entry.Path));
+			}
 			items.push_back(std::move(item));
 		}
 
@@ -228,7 +256,7 @@ namespace Basalt::Editor
 	}
 
 	std::vector<ContentBrowserPanel::Item> ContentBrowserPanel::SearchRecursively(
-		const std::filesystem::path& folder, std::string_view text) const
+		EditorAssetManager& assets, const std::filesystem::path& folder, std::string_view text) const
 	{
 		std::vector<Item> matches;
 		const Result<std::vector<DirectoryEntry>> entries = FileSystem::ListDirectory(folder, true);
@@ -246,6 +274,7 @@ namespace Basalt::Editor
 			item.Path = entry.Path;
 			item.Name = name;
 			item.Type = AssetMetaFile::TypeForExtension(entry.Path);
+			item.Handle = assets.FindAssetByPath(AssetsRelative(assets.GetAssetsDirectory(), entry.Path));
 			matches.push_back(std::move(item));
 		}
 
@@ -275,6 +304,10 @@ namespace Basalt::Editor
 		}
 		if (!FileSystem::IsDirectory(m_TreeFolder)) m_TreeFolder = assetsDirectory;
 
+		// Section 10.3.5: at most two thumbnails are built per frame, in the order
+		// they become visible, which is the order the grid draws them below.
+		context.GetThumbnails().Update();
+
 		DrawToolbar(context);
 
 		const float treeWidth = ImGui::GetContentRegionAvail().x * 0.28f;
@@ -284,7 +317,8 @@ namespace Basalt::Editor
 
 		ImGui::SameLine();
 		ImGui::BeginChild("Items", ImVec2(0.0f, 0.0f), false);
-		const std::vector<Item> items = m_SearchText.empty() ? ListFolder(m_Folder) : SearchRecursively(m_Folder, m_SearchText);
+		const std::vector<Item> items =
+			m_SearchText.empty() ? ListFolder(*assets, m_Folder) : SearchRecursively(*assets, m_Folder, m_SearchText);
 		DrawGrid(context, items);
 		ImGui::EndChild();
 
@@ -395,7 +429,7 @@ namespace Basalt::Editor
 			return;
 		}
 
-		for (const Item& item : ListFolder(folder))
+		for (const Item& item : ListFolder(assets, folder))
 		{
 			if (!item.IsDirectory) continue;
 			DrawTreeFolder(context, assets, item.Path, depth + 1);
@@ -464,8 +498,17 @@ namespace Basalt::Editor
 			}
 		}
 
-		// The thumbnail: a tinted square with the item's first letter until the
-		// ThumbnailRenderer lands (NOTE at the top of this file).
+		// Section 10.3.5: a thumbnail when the cache has one for this asset, and the
+		// tinted square with the item's first letter otherwise -- which is also what a
+		// type the ThumbnailRenderer has not landed for draws (NOTE at the top of this
+		// file).
+		nvrhi::ITexture* thumbnail = nullptr;
+		if (const Basalt::AssetMetadata* metadata = MetadataOf(context, item))
+		{
+			thumbnail = context.GetThumbnails().Get(*context.GetAssetManager(), *metadata);
+		}
+		const ImTextureID thumbnailId = TextureIdOf(context, thumbnail);
+
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
 		const ImVec4 tint = item.IsDirectory ? ImVec4(0.63f, 0.63f, 0.63f, 1.0f) : TypeTint(item.Type);
 		const ImU32 fill = ImGui::ColorConvertFloat4ToU32(ImVec4(tint.x, tint.y, tint.z, 0.35f));
@@ -474,6 +517,14 @@ namespace Basalt::Editor
 		drawList->AddRectFilled(cellStart, cellEnd, fill, 4.0f);
 		if (selected) drawList->AddRect(cellStart, cellEnd, ImGui::GetColorU32(ImGuiCol_ButtonActive), 4.0f, 2.0f);
 		drawList->AddRect(cellStart, cellEnd, border, 4.0f, 1.0f);
+
+		if (thumbnailId != static_cast<ImTextureID>(0))
+		{
+			// The whole cell, so a wide or tall texture keeps its aspect ratio inside
+			// it: the cache already letterboxed it into a square.
+			ImGui::SetCursorScreenPos(cellStart);
+			ImGui::Image(thumbnailId, ImVec2(cellSize, cellSize), ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f));
+		}
 
 		const std::string initial = item.Name.empty() ? std::string("?") : item.Name.substr(0, 1);
 		const ImVec2 textSize = ImGui::CalcTextSize(initial.c_str());
@@ -660,7 +711,7 @@ namespace Basalt::Editor
 		EditorAssetManager* assets = context.GetAssetManager();
 		if (assets == nullptr) return;
 
-		const std::vector<Item> existing = ListFolder(m_Folder);
+		const std::vector<Item> existing = ListFolder(*assets, m_Folder);
 		const std::string name = UniqueName(existing, baseName);
 		const std::filesystem::path target = m_Folder / FileSystem::FromUtf8(name);
 

@@ -8,10 +8,14 @@
 // and no more: the folder it shows, the selection, the search text and the
 // thumbnail size.
 //
-// NOTE (M9.4b): the thumbnails. Section 10.3.5 wants a 256 px offscreen render per
-// asset, at most two per frame, cached under `Cache/Thumbnails`. Until the
-// ThumbnailRenderer lands every item draws the icon its type has, which is also
-// what a texture that has not been rendered yet draws.
+// Section 10.3.5's thumbnails come from the ThumbnailCache: a texture draws a
+// letterboxed 256 px copy of itself, cached as a PNG under `Cache/Thumbnails` and
+// at most two built per frame in the order they become visible.
+//
+// NOTE (M9.4b): the rendered thumbnails. Meshes, materials, prefabs and environment
+// maps are meant to be drawn offscreen by a ThumbnailRenderer; until it lands those
+// items draw the icon their type has, which is also what a texture that has not been
+// built yet draws.
 
 #pragma once
 
@@ -50,6 +54,9 @@ namespace Basalt::Editor
 			// The asset type the file's extension implies, or None for a file whose
 			// extension the project does not know.
 			Basalt::AssetType Type = Basalt::AssetType::None;
+			// The registry entry of the file, or 0 for one the project does not know
+			// yet: a file that has not been scanned, or one whose import failed.
+			Basalt::AssetHandle Handle = Basalt::AssetHandle(0);
 		};
 
 		// The folder the grid shows. Public so a test and the RPC layer can point the
@@ -102,9 +109,10 @@ namespace Basalt::Editor
 		static void OpenScene(EditorContext& context, const std::filesystem::path& path);
 
 		// The entries of a folder, folders first and then by name, case-insensitive.
-		[[nodiscard]] std::vector<Item> ListFolder(const std::filesystem::path& folder) const;
+		[[nodiscard]] std::vector<Item> ListFolder(EditorAssetManager& assets, const std::filesystem::path& folder) const;
 		// Every file under `folder` whose name holds the search text.
-		[[nodiscard]] std::vector<Item> SearchRecursively(const std::filesystem::path& folder, std::string_view text) const;
+		[[nodiscard]] std::vector<Item> SearchRecursively(
+			EditorAssetManager& assets, const std::filesystem::path& folder, std::string_view text) const;
 
 		std::filesystem::path m_Folder;
 		std::filesystem::path m_TreeFolder;

@@ -166,6 +166,13 @@ namespace Basalt::Editor
 		// calls above move with it.
 		[[nodiscard]] std::filesystem::path MetaPathOf(const std::filesystem::path& source) const;
 
+		// Section 4.5's key for `metadata` as it stands: the type, the version of the
+		// importer that handles its type (or the version the `.meta` recorded when the
+		// asset was last imported), the source hash, the settings and the sub-assets.
+		// Derived data and derived thumbnails are named after it, so a changed asset
+		// never reads what an older version produced.
+		[[nodiscard]] uint64_t DerivedDataKeyOf(const AssetMetadata& metadata) const;
+
 		const Project& GetProject() const { return *m_Project; }
 		const std::filesystem::path& GetAssetsDirectory() const { return m_AssetsDirectory; }
 
