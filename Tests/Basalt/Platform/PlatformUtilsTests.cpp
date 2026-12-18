@@ -32,6 +32,33 @@ namespace
 		return std::string{ std::istreambuf_iterator<char>{ file }, std::istreambuf_iterator<char>{} };
 	}
 
+	// Points $XDG_CONFIG_HOME at a directory for the duration of a test case, the
+	// same way as the data home below.
+	class ScopedConfigHome
+	{
+	public:
+#if defined(BS_PLATFORM_LINUX)
+		explicit ScopedConfigHome(const std::filesystem::path& directory)
+		{
+			if (const char* previous = std::getenv("XDG_CONFIG_HOME")) m_Previous = previous;
+			::setenv("XDG_CONFIG_HOME", FileSystem::ToUtf8(directory).c_str(), 1);
+		}
+
+		~ScopedConfigHome()
+		{
+			if (m_Previous.empty())
+			{
+				::unsetenv("XDG_CONFIG_HOME");
+				return;
+			}
+			::setenv("XDG_CONFIG_HOME", m_Previous.c_str(), 1);
+		}
+#endif
+
+	private:
+		std::string m_Previous;
+	};
+
 	// Points $XDG_DATA_HOME at a directory for the duration of a test case.
 	class ScopedDataHome
 	{
@@ -134,4 +161,30 @@ TEST_CASE("Platform: move to trash moves the file and writes a trash info")
 #endif
 
 	(void)FileSystem::RemoveAll(scratch);
+}
+
+TEST_CASE("Platform: the user data and config directories follow the environment")
+{
+	Basalt::Testing::TestEnvironment environment;
+
+	const std::filesystem::path scratch =
+		std::filesystem::temp_directory_path() / ("BasaltConfigDirs-" + std::to_string(PlatformUtils::GetProcessId()));
+	REQUIRE(FileSystem::CreateDirectories(scratch).IsOk());
+
+#if defined(BS_PLATFORM_LINUX)
+	// $XDG_DATA_HOME and $XDG_CONFIG_HOME win when set (03-CoreSystems.md
+	// section 3.14), and the .local/share and .config fallbacks apply when they
+	// are not.
+	{
+		ScopedDataHome dataGuard{ scratch / "data" };
+		ScopedConfigHome configGuard{ scratch / "config" };
+		CHECK_MESSAGE(PlatformUtils::GetUserDataDirectory() == scratch / "data", "the data directory follows XDG_DATA_HOME");
+		CHECK_MESSAGE(PlatformUtils::GetUserConfigDirectory() == scratch / "config", "and the config one XDG_CONFIG_HOME");
+	}
+
+	ScopedDataHome emptyData{ "" };
+	ScopedConfigHome emptyConfig{ "" };
+	CHECK_MESSAGE(PlatformUtils::GetUserDataDirectory().filename() == "share", "an empty variable falls back to ~/.local/share");
+	CHECK_MESSAGE(PlatformUtils::GetUserConfigDirectory().filename() == ".config", "and the config directory to ~/.config");
+#endif
 }

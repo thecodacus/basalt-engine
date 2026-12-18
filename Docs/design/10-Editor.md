@@ -1325,3 +1325,10 @@ Location: `<UserConfigDir>/BasaltEditor/RecentProjects.json`.
 - `Projects` holds at most 10 absolute `.bsproj` paths, newest first. Opening a project moves it to the front.
 - The launcher (§10.3.11) reads it.
 - An invalid file is replaced by an empty list, with `Warn`.
+
+**Implementation notes (M9.8):** `Editor/Source/Editor/Project/RecentProjects.h` is the whole
+store -- `LoadRecentProjects`, `SaveRecentProjects`, `RememberProject` (what `OpenProject` calls) and `ForgetProject` (what the launcher's
+Remove uses). Entries are normalised with `weakly_canonical`, so opening the same project through another path moves one entry. The
+launcher of section 10.3.11 reads the same functions. `PlatformUtils::GetUserConfigDirectory` (03-CoreSystems.md section 3.14) is the
+directory it lives in, and `BasaltEditorTests` points `$XDG_CONFIG_HOME` at its results directory so a test run never touches the
+machine's list.

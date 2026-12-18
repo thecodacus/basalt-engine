@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <ctime>
 #include <fstream>
 #include <thread>
@@ -256,6 +257,64 @@ namespace Basalt
 		}
 	} // namespace
 #endif
+
+	namespace
+	{
+		// The home directory, for the fallbacks below: $HOME on macOS and Linux,
+		// %USERPROFILE% on Windows. Empty when neither is set, and every caller
+		// here treats that as "no directory".
+		std::filesystem::path HomeDirectory()
+		{
+#if defined(BS_PLATFORM_WINDOWS)
+			const char* userProfile = std::getenv("USERPROFILE");
+#else
+			const char* userProfile = std::getenv("HOME");
+#endif
+			if (userProfile == nullptr || userProfile[0] == '\0') return {};
+			return std::filesystem::path{ userProfile };
+		}
+
+		// A directory from the environment, or an empty path when the variable is
+		// unset or empty.
+		std::filesystem::path EnvironmentDirectory(const char* name)
+		{
+			const char* value = std::getenv(name);
+			if (value == nullptr || value[0] == '\0') return {};
+			return std::filesystem::path{ value };
+		}
+	} // namespace
+
+	std::filesystem::path PlatformUtils::GetUserDataDirectory()
+	{
+#if defined(BS_PLATFORM_WINDOWS)
+		const std::filesystem::path localAppData = EnvironmentDirectory("LOCALAPPDATA");
+		if (!localAppData.empty()) return localAppData;
+#else
+		std::filesystem::path xdgDataHome = EnvironmentDirectory("XDG_DATA_HOME");
+		if (!xdgDataHome.empty()) return xdgDataHome;
+#endif
+#if defined(BS_PLATFORM_MACOS)
+		return HomeDirectory() / "Library" / "Application Support";
+#else
+		return HomeDirectory() / ".local" / "share";
+#endif
+	}
+
+	std::filesystem::path PlatformUtils::GetUserConfigDirectory()
+	{
+#if defined(BS_PLATFORM_WINDOWS)
+		const std::filesystem::path appData = EnvironmentDirectory("APPDATA");
+		if (!appData.empty()) return appData;
+#else
+		std::filesystem::path xdgConfigHome = EnvironmentDirectory("XDG_CONFIG_HOME");
+		if (!xdgConfigHome.empty()) return xdgConfigHome;
+#endif
+#if defined(BS_PLATFORM_MACOS)
+		return HomeDirectory() / "Library" / "Application Support";
+#else
+		return HomeDirectory() / ".config";
+#endif
+	}
 
 	Result<void> PlatformUtils::MoveToTrash(const std::filesystem::path& path)
 	{

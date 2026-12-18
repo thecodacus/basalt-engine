@@ -26,6 +26,7 @@
 #include "Panels/RenderStatsPanel.h"
 #include "Panels/ViewportPanel.h"
 #include "Project/Project.h"
+#include "Project/RecentProjects.h"
 
 #include <imgui.h>
 
@@ -67,6 +68,7 @@ namespace Basalt::Editor
 		// Taken before the move: a moved-from Result holds nothing, and the settings
 		// of section 10.7.1 are read from the project's directory below.
 		const std::filesystem::path projectDirectory = opened.GetValue()->GetDirectory();
+		const std::filesystem::path projectFilePath = opened.GetValue()->GetFilePath();
 
 		m_Context->SetActiveProject(std::move(opened).GetValue(), std::move(assets));
 
@@ -88,6 +90,12 @@ namespace Basalt::Editor
 		// hot reload. It starts after the first scan so the scan, not the watcher,
 		// registers what is already on disk.
 		m_Context->StartFileWatcher(m_FileClock);
+
+		// Section 10.7.3: opening a project moves it to the front of the per-user
+		// recent list, which the launcher of section 10.3.11 shows. A list this
+		// machine cannot write does not stop the project from opening.
+		const Result<bool> remembered = RememberProject(projectFilePath);
+		if (remembered.IsError()) BS_CORE_WARN_TAG("Editor", "RecentProjects.json was not updated: {}", remembered.GetError().Message);
 		return {};
 	}
 

@@ -11,6 +11,7 @@
 #include <doctest.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -53,6 +54,14 @@ int main(int argc, char** argv)
 		std::fprintf(stderr, "error: --death-test is available in BasaltTests only\n");
 		return 2;
 	}
+
+	// The per-user configuration directory (03-CoreSystems.md section 3.14) is
+	// where the editor keeps RecentProjects.json (10-Editor.md section 10.7.3).
+	// Opening a project updates that list, so a test run points it at the test
+	// results directory instead of the machine's real one.
+#if defined(BS_PLATFORM_LINUX)
+	::setenv("XDG_CONFIG_HOME", (std::string(BS_TEST_RESULTS_DIR) + "/UserConfig").c_str(), 1);
+#endif
 
 	// Engine logging, to <build>/test-results/BasaltEditorTests.log.
 	{

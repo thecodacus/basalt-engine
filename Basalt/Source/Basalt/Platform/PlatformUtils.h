@@ -14,9 +14,9 @@
 // MoveToTrash lands here with the content browser (M9.4), which is what deletes
 // a user asset without hard-deleting it.
 //
-// NOTE: the rest of section 3.14 (ShowMessageBox, OpenWithDefaultApplication,
-// GetUserDataDirectory, GetUserConfigDirectory) arrives with the milestones that
-// need it.
+// GetUserDataDirectory and GetUserConfigDirectory land here with the editor's
+// recent-projects list (M9.8); the rest of section 3.14 (ShowMessageBox,
+// OpenWithDefaultApplication) arrives with the milestones that need it.
 
 #pragma once
 
@@ -49,6 +49,15 @@ namespace Basalt
 		// (03 section 3.14).
 		static std::filesystem::path GetExecutablePath();
 		static std::filesystem::path GetExecutableDirectory();
+
+		// The per-user data and configuration directories (03 section 3.14):
+		// Windows %LOCALAPPDATA% and %APPDATA%; macOS ~/Library/Application
+		// Support for both; Linux $XDG_DATA_HOME (or ~/.local/share) and
+		// $XDG_CONFIG_HOME (or ~/.config). The editor's RecentProjects.json and
+		// the derived-data cache live under them. The directory is not created:
+		// a caller that writes a file there creates what it needs.
+		static std::filesystem::path GetUserDataDirectory();
+		static std::filesystem::path GetUserConfigDirectory();
 
 		// Whether a debugger is attached (03 section 3.14): Windows
 		// IsDebuggerPresent; macOS sysctl P_TRACED; Linux a non-zero
