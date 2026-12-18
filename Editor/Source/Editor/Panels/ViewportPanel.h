@@ -12,8 +12,9 @@
 // and it runs after that frame opens. It is called RenderView, not RenderScene,
 // because the engine already has a RenderScene.
 //
-// NOTE (M9.6): the selection outline, the grid, the world-space icons and the
-// collider and light debug draw.
+// NOTE (M9.6): the world-space icons and the collider and light debug draw. The
+// picking, the readback and the outline are pass hooks of the renderer
+// (section 6.12.1 to 6.12.3), not drawing of this panel.
 // NOTE (M9.5 gizmo): a drag over several selected entities moves them all by the
 // same world delta in one CompositeCommand (section 10.3.1). That needs a
 // composite that merges into the entry before it, so for now the drag writes the
@@ -39,6 +40,11 @@ namespace Basalt
 	class GraphicsDevice;
 	class SceneRenderer;
 } // namespace Basalt
+
+namespace Basalt::Editor
+{
+	class SelectionOutlinePass;
+} // namespace Basalt::Editor
 
 namespace Basalt::Editor
 {
@@ -123,6 +129,11 @@ namespace Basalt::Editor
 		// holds a pointer to it, taken when the hook is registered. Null before the first
 		// render.
 		EntityPicker* m_Picker = nullptr;
+
+		// Section 6.12.3's outline. Owned by the renderer like the picker's, and fed the
+		// selection's mask every frame from RenderView, which is where the frame's pick
+		// table is in hand.
+		SelectionOutlinePass* m_Outline = nullptr;
 
 		// A shared_ptr, not a unique_ptr: the panel is created in EditorLayer.cpp,
 		// which does not know the renderer's type, and shared_ptr destroys an

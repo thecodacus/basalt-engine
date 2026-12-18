@@ -8,6 +8,7 @@
 #include "../EditorContext.h"
 #include "../GizmoTransform.h"
 #include "../Gizmos/EntityIdPass.h"
+#include "../Gizmos/SelectionOutline.h"
 #include "../ImGui/ImGuiLayer.h"
 #include "../ImGui/ImGuiRendererNvrhi.h"
 #include "Basalt/Core/Input.h"
@@ -125,6 +126,11 @@ namespace Basalt::Editor
 		// so the panel keeps a pointer for the clicks.
 		m_Picker =
 			static_cast<EntityPicker*>(m_Renderer->AddPassHook(Basalt::PassHookPoint::AfterPrepass, std::make_unique<EntityPicker>()));
+		// Section 6.12.3's outline runs after the frame's post chain, over the image the
+		// user sees. Section 6.6.1 names the three editor hooks at this point in this
+		// order, so the outline is registered last of the two that exist so far.
+		m_Outline = static_cast<SelectionOutlinePass*>(
+			m_Renderer->AddPassHook(Basalt::PassHookPoint::AfterTonemap, std::make_unique<SelectionOutlinePass>()));
 		return true;
 	}
 
@@ -172,6 +178,13 @@ namespace Basalt::Editor
 		renderScene.Camera.FarClip = camera.GetSettings().FarClip;
 		renderScene.DebugView = m_DebugView;
 		renderScene.Camera.AspectRatio = height == 0 ? 1.0f : static_cast<float>(width) / static_cast<float>(height);
+
+		// Section 6.12.3: the outline's mask is built from the selection and the scene's
+		// hierarchy before the frame that will draw it.
+		if (m_Outline != nullptr)
+		{
+			m_Outline->Update(*scene, renderScene, context.GetSelection());
+		}
 
 		m_Renderer->Render(renderScene);
 

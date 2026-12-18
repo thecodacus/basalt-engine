@@ -247,6 +247,20 @@ namespace
 		return device->createBindingLayout(desc);
 	}
 
+	// Editor/Outline.hlsl declares set 1 of its own: the entity ID buffer at t0 and the
+	// selection's mask at t1 (06 section 6.12.3). Neither matches the material layout,
+	// so it needs its own, over set 0 of section 6.3.6 which the shared fullscreen
+	// vertex stage does not read.
+	nvrhi::BindingLayoutHandle CreateOutlineLayout(nvrhi::IDevice* device)
+	{
+		nvrhi::BindingLayoutDesc desc;
+		desc.setVisibility(nvrhi::ShaderType::Pixel);
+		desc.setRegisterSpaceAndDescriptorSet(1);
+		desc.addItem(MakeLayoutItem(0, nvrhi::ResourceType::Texture_SRV));
+		desc.addItem(MakeLayoutItem(1, nvrhi::ResourceType::StructuredBuffer_SRV));
+		return device->createBindingLayout(desc);
+	}
+
 	// One compute layout for every compute entry in the config that writes a
 	// buffer. Each pass shader declares a pass-local cbuffer at b0 and a
 	// RWStructuredBuffer<float> at u0; ShaderInteropTest.hlsl instead reads the ten
@@ -482,6 +496,7 @@ namespace
 		nvrhi::BindingLayoutHandle materialLayout = CreateMaterialLayout(device);
 		nvrhi::BindingLayoutHandle presentLayout = CreatePresentLayout(device);
 		nvrhi::BindingLayoutHandle imguiLayout = CreateImGuiLayout(device);
+		nvrhi::BindingLayoutHandle outlineLayout = CreateOutlineLayout(device);
 		nvrhi::BindingLayoutHandle computeLayout = CreateStubComputeLayout(device);
 		nvrhi::BindingLayoutHandle iblComputeLayout = CreateIblComputeLayout(device);
 		nvrhi::BindingLayoutHandle shProjectLayout = CreateShProjectLayout(device);
@@ -582,6 +597,13 @@ namespace
 					// The editor's ImGui shaders are in the editor config, which
 					// this test walks with the engine prefixes (CreateImGuiLayout).
 					desc.bindingLayouts.push_back(imguiLayout);
+				}
+				else if (entry.File == "Outline.hlsl")
+				{
+					// Section 6.12.3's outline reads the entity ID buffer and the
+					// selection's mask, both of set 1 (CreateOutlineLayout).
+					desc.bindingLayouts.push_back(viewLayout);
+					desc.bindingLayouts.push_back(outlineLayout);
 				}
 				else
 				{

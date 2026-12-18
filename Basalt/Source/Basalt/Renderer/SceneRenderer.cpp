@@ -456,7 +456,16 @@ namespace Basalt
 		}
 		for (RenderPassHook* hook : hooks)
 		{
+			// Section 6.6.1: a hook's row of the pass table uses the hook's name for its
+			// marker, which is what RenderDoc, the device-lost breadcrumb and the
+			// statistics of a frame all key on. The renderer records it rather than the
+			// hook, because the marker belongs to the list the renderer owns.
+			const char* name = hook->GetName() != nullptr ? hook->GetName() : "PassHook";
+			commandList->beginMarker(name);
+			const nvrhi::TimerQueryHandle timer = BeginPassTimer(commandList, name);
 			hook->Execute(commandList, context);
+			EndPassTimer(commandList, timer);
+			commandList->endMarker();
 		}
 	}
 

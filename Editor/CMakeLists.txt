@@ -27,6 +27,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/EditorCamera.cpp
 	Source/Editor/Gizmos/EntityIdPass.cpp
 	Source/Editor/Gizmos/EntityPicker.cpp
+	Source/Editor/Gizmos/SelectionOutline.cpp
 	Source/Editor/GizmoTransform.cpp
 	Source/Editor/Panels/ContentBrowserPanel.cpp
 	Source/Editor/Panels/HierarchyPanel.cpp
