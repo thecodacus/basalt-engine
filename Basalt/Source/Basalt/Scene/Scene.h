@@ -219,6 +219,17 @@ namespace Basalt
 		// cache owns them (04-AssetSystem.md section 4.3).
 		void BuildRenderScene(RenderScene& out, AssetManagerBase* assets, uint32_t outputWidth, uint32_t outputHeight);
 
+		// Puts one entity's camera into an already extracted RenderScene
+		// (docs/design/11-AgentControl.md section 11.4.12: a frame from a named
+		// camera rather than from the scene's primary one). That entity's post-process
+		// chain comes with it, because both live on one entity and a frame lit for one
+		// camera and graded for another is not a frame anybody asked for.
+		//
+		// False, leaving `out` untouched, when the entity is gone, inactive or has no
+		// CameraComponent. The projection keeps `out`'s aspect: the size of the target
+		// is not the camera's business.
+		bool SetRenderCamera(RenderScene& out, Entity camera);
+
 		// Running <-> Paused (section 5.1.2). A paused scene still runs its
 		// frame, with DeltaTime frozen to 0 and only the PausedUpdate scripts
 		// called (section 5.8.1 step 2); an Edit scene has nothing to pause.

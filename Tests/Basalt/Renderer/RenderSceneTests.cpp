@@ -408,6 +408,48 @@ TEST_SUITE("Renderer")
 		CHECK(renderScene.Camera.IsOrthographic == false);
 	}
 
+	TEST_CASE("Renderer: extraction takes a named camera and its own chain")
+	{
+		Basalt::Testing::TestEnvironment env;
+
+		SceneFixture fixture(1);
+		// The primary camera looks from z = 10 and grades the frame with a bright
+		// exposure; the other looks from x = 5 and asks for a dark one.
+		AddCamera(fixture, glm::vec3(0.0f, 0.0f, 10.0f));
+		Basalt::Entity second = fixture.Scene.CreateEntity("Side");
+		auto& secondCamera = second.AddComponent<Basalt::CameraComponent>();
+		secondCamera.FieldOfView = 90.0f;
+		auto& secondTransform = second.GetOrAddComponent<Basalt::TransformComponent>();
+		secondTransform.Translation = glm::vec3(5.0f, 0.0f, 0.0f);
+		auto& secondPost = second.AddComponent<Basalt::PostProcessComponent>();
+		secondPost.Vignette = 0.75f;
+		fixture.Scene.NotifyTransformChanged(second);
+
+		Basalt::RenderScene renderScene = fixture.Extract();
+		REQUIRE(renderScene.Camera.Position.z == doctest::Approx(10.0f));
+		const Basalt::RenderScene before = renderScene;
+
+		CHECK(fixture.Scene.SetRenderCamera(renderScene, second));
+		CHECK_MESSAGE(renderScene.Camera.Position.x == doctest::Approx(5.0f), "the named camera's position");
+		CHECK_MESSAGE(renderScene.Camera.Position.z == doctest::Approx(0.0f), "and not the primary one");
+		CHECK_MESSAGE(renderScene.Camera.VerticalFov == doctest::Approx(90.0f * 3.14159265f / 180.0f), "and its field of view");
+		CHECK_MESSAGE(
+			renderScene.Camera.AspectRatio == doctest::Approx(before.Camera.AspectRatio), "the projection keeps the target's aspect");
+		CHECK_MESSAGE(renderScene.Camera.View != before.Camera.View, "the view is the named camera's");
+		CHECK_MESSAGE(renderScene.PostProcess.Vignette == doctest::Approx(0.75f), "the chain comes with the camera");
+
+		// An entity that cannot render is refused, and the frame it was given is left
+		// as it was rather than half replaced.
+		// Every entity has the always-present components of section 5.2.1, so a plain
+		// one is an entity with no camera.
+		Basalt::Entity plain = fixture.Scene.CreateEntity("Plain");
+		const Basalt::RenderScene untouched = renderScene;
+		CHECK_FALSE(fixture.Scene.SetRenderCamera(renderScene, plain));
+		CHECK_FALSE(fixture.Scene.SetRenderCamera(renderScene, Basalt::Entity{}));
+		CHECK(renderScene.Camera.View == untouched.Camera.View);
+		CHECK(renderScene.PostProcess.Vignette == untouched.PostProcess.Vignette);
+	}
+
 	TEST_CASE("Renderer: extraction skips a non-finite transform")
 	{
 		Basalt::Testing::TestEnvironment env;

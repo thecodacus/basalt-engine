@@ -939,6 +939,12 @@ It runs after `TransformSystem::Update` (chapter 05 §5.8, step 10). For edit-mo
    - `View = inverse(WorldTransform)` with the scale removed. `Forward` = −Z of the world rotation.
    - Projection via §6.1.2; `aspect` = output width / height.
    - Field conversion: `FieldOfView` degrees → radians, clamped [1°, 179°]; `NearClip` clamped ≥ 0.001; `FarClip` clamped ≥ `NearClip + 0.01`.
+   > **NOTE (implementation, M10.12).** A frame from a camera that is not the scene's
+   > primary one is `Scene::SetRenderCamera(RenderScene&, Entity)` (11-AgentControl.md
+   > §11.4.12's `viewport.screenshot` names one): it re-runs step 1 for that entity and
+   > step 5 for its own `PostProcessComponent`, keeping the target's aspect. It returns
+   > false, changing nothing, when the entity has no `CameraComponent`.
+
 2. **Meshes.** For each active entity with `MeshComponent` + `WorldTransformComponent` whose `Mesh` handle resolves to a loaded `Mesh`:
    - if `World` has a NaN/Inf element, skip the entity (Warn once per entity UUID);
    - otherwise, for each submesh `i`, the material is the first of these that resolves:

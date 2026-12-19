@@ -66,6 +66,51 @@ namespace Basalt
 		{
 			return value < low ? low : (value > high ? high : value);
 		}
+		// Section 6.4.4 step 1, from one entity's camera: what the frustum looks like
+		// and where it is. `aspect` is the target's, never a stored default.
+		void FillCamera(RenderCamera& out, const CameraComponent& camera, const glm::mat4& world, float aspect)
+		{
+			const glm::mat4 rigid = StripScale(world);
+
+			out.View = glm::inverse(rigid);
+			// -Z of the world rotation: a camera looks down its own negative Z.
+			out.Forward = -glm::normalize(glm::vec3(rigid[2]));
+			out.Position = glm::vec3(world[3]);
+			out.IsOrthographic = camera.Projection == ProjectionType::Orthographic;
+
+			// Field conversion with the clamps of step 1: degrees to radians,
+			// then the near and far limits.
+			const float fovDegrees = ClampField(camera.FieldOfView, 1.0f, 179.0f);
+			const float nearClip = std::max(camera.NearClip, 0.001f);
+			const float farClip = std::max(camera.FarClip, nearClip + 0.01f);
+
+			out.VerticalFov = fovDegrees * DegreesToRadiansFactor;
+			out.OrthographicHeight = camera.OrthographicSize;
+			out.NearClip = nearClip;
+			out.FarClip = farClip;
+			out.ClearColor = camera.ClearColor;
+
+			out.Projection = camera.Projection == ProjectionType::Orthographic
+				? Math::OrthographicReversedZ(camera.OrthographicSize, aspect, nearClip, farClip)
+				: Math::PerspectiveReversedZ(out.VerticalFov, aspect, nearClip, farClip);
+		}
+
+		// Step 5. The chain is the camera entity's own (section 11.4.12).
+		void FillPostProcess(RenderPostProcess& out, const PostProcessComponent& post)
+		{
+			out.Exposure = post.Exposure;
+			out.ExposureCompensation = post.ExposureCompensation;
+			out.ManualExposure = post.ManualExposure;
+			out.AdaptationSpeed = post.AdaptationSpeed;
+			out.Bloom = post.Bloom;
+			out.BloomIntensity = post.BloomIntensity;
+			out.AmbientOcclusion = post.AmbientOcclusion;
+			out.AORadius = post.AORadius;
+			out.AOIntensity = post.AOIntensity;
+			out.ToneMapper = post.Tonemapper;
+			out.AA = post.AntiAliasing;
+			out.Vignette = post.Vignette;
+		}
 
 		// The pick id of an entity, added once per entity (section 6.4.4 step
 		// 2). Section 6.4.3 makes index 0 of the table invalid, so the table
@@ -198,37 +243,13 @@ namespace Basalt
 		}
 		else
 		{
-			const CameraComponent& camera = *primaryCamera;
-			const glm::mat4 world = cameraWorld;
-			const glm::mat4 rigid = StripScale(world);
-
-			out.Camera.View = glm::inverse(rigid);
-			// -Z of the world rotation: a camera looks down its own negative Z.
-			out.Camera.Forward = -glm::normalize(glm::vec3(rigid[2]));
-			out.Camera.Position = glm::vec3(world[3]);
-			out.Camera.IsOrthographic = camera.Projection == ProjectionType::Orthographic;
-
-			// Field conversion with the clamps of step 1: degrees to radians,
-			// then the near and far limits.
-			const float fovDegrees = ClampField(camera.FieldOfView, 1.0f, 179.0f);
-			const float nearClip = std::max(camera.NearClip, 0.001f);
-			const float farClip = std::max(camera.FarClip, nearClip + 0.01f);
 			// The aspect is the viewport's, never a stored default: a scene
 			// rendered into two viewports of different shapes needs two
 			// projections. A zero-sized viewport keeps the default instead of
 			// producing an infinite aspect.
 			const float aspect =
 				outputHeight > 0u ? static_cast<float>(outputWidth) / static_cast<float>(outputHeight) : out.Camera.AspectRatio;
-
-			out.Camera.VerticalFov = fovDegrees * DegreesToRadiansFactor;
-			out.Camera.OrthographicHeight = camera.OrthographicSize;
-			out.Camera.NearClip = nearClip;
-			out.Camera.FarClip = farClip;
-			out.Camera.ClearColor = camera.ClearColor;
-
-			out.Camera.Projection = camera.Projection == ProjectionType::Orthographic
-				? Math::OrthographicReversedZ(camera.OrthographicSize, aspect, nearClip, farClip)
-				: Math::PerspectiveReversedZ(out.Camera.VerticalFov, aspect, nearClip, farClip);
+			FillCamera(out.Camera, *primaryCamera, cameraWorld, aspect);
 		}
 
 		// NOTE (M10): ProjectSettings carries SceneSettings.AmbientColor, so the
@@ -461,22 +482,32 @@ namespace Basalt
 
 		if (primaryPostProcess != nullptr)
 		{
-			const PostProcessComponent& post = *primaryPostProcess;
-			out.PostProcess.Exposure = post.Exposure;
-			out.PostProcess.ExposureCompensation = post.ExposureCompensation;
-			out.PostProcess.ManualExposure = post.ManualExposure;
-			out.PostProcess.AdaptationSpeed = post.AdaptationSpeed;
-			out.PostProcess.Bloom = post.Bloom;
-			out.PostProcess.BloomIntensity = post.BloomIntensity;
-			out.PostProcess.AmbientOcclusion = post.AmbientOcclusion;
-			out.PostProcess.AORadius = post.AORadius;
-			out.PostProcess.AOIntensity = post.AOIntensity;
-			out.PostProcess.ToneMapper = post.Tonemapper;
-			out.PostProcess.AA = post.AntiAliasing;
-			out.PostProcess.Vignette = post.Vignette;
+			FillPostProcess(out.PostProcess, *primaryPostProcess);
 		}
 
 		// Step 7: DebugView stays Lit. NOTE (M9): the editor viewport setting
 		// sets it; the runtime is always Lit.
+	}
+
+	bool Scene::SetRenderCamera(RenderScene& out, Entity camera)
+	{
+		if (!camera.IsValid() || !camera.IsActive() || !camera.HasComponent<CameraComponent>())
+		{
+			return false;
+		}
+
+		// The target's aspect, which the caller chose when it made the target.
+		const float aspect = out.Camera.AspectRatio;
+		FillCamera(out.Camera, camera.GetComponent<CameraComponent>(), GetWorldTransform(camera), aspect);
+		out.Camera.AspectRatio = aspect;
+
+		// The chain of the entity that will be looked through, if it has one: the
+		// primary camera's chain describes a frame this is not.
+		const PostProcessComponent* postProcess = camera.TryGetComponent<PostProcessComponent>();
+		if (postProcess != nullptr)
+		{
+			FillPostProcess(out.PostProcess, *postProcess);
+		}
+		return true;
 	}
 }
