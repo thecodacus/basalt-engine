@@ -263,7 +263,10 @@ namespace Basalt::Editor
 #else
 			localtime_r(&seconds, &parts);
 #endif
-			char stamp[32] = { 0 };
+			// Wide enough for the worst case GCC computes rather than the one that
+			// happens: the six int fields of `struct tm` are not bounded by the format,
+			// and -Wformat-truncation is an error here.
+			char stamp[96] = { 0 };
 			std::snprintf(stamp, sizeof(stamp), "%04d%02d%02d-%02d%02d%02d-%03llu", parts.tm_year + 1900, parts.tm_mon + 1, parts.tm_mday,
 				parts.tm_hour, parts.tm_min, parts.tm_sec, static_cast<unsigned long long>(milliseconds));
 			return stamp;
