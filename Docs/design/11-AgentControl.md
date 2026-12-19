@@ -1505,20 +1505,39 @@ At least one of `Position`, `Button` or `Scroll` is required.
 
 ### 11.4.12 `viewport`
 
-> **NOTE (implementation, M10.6).** The four commands that change no pixels are
-> registered: `viewport.getCamera`, `viewport.setCamera`, `viewport.focus` and
-> `viewport.setDebugView`. The image commands are not, because they need a render at
-> a size and into a target the viewport panel does not have: the panel renders into
-> the offscreen target its ImGui image comes from and defers a resize to the next
-> frame (10-Editor.md §10.3.1), so "exactly this many physical pixels" is a piece of
-> machinery of its own rather than a readback of whatever size the panel happens to
-> be. `viewport.pick` needs the same entity-id render at a chosen size. They come
-> next, rather than a screenshot of the panel's current size that answers `Width`
-> with something it was not asked for.
+> **NOTE (implementation, M10.6/M10.8).** Five commands are registered:
+> `viewport.getCamera`, `viewport.setCamera`, `viewport.focus`, `viewport.setDebugView`
+> and `viewport.screenshot`. The three image commands that stay out — `viewport.pick`,
+> `viewport.captureSequence` and `viewport.captureRenderDoc` — each need a render the
+> panel cannot be asked for on the spot: a pick needs the entity-id target at the pixel
+> a client names, a sequence needs the simulation advanced between captures, and a
+> RenderDoc capture needs a marker inside one frame. `viewport.screenshot` needs none of
+> that: one frame at a chosen size is all it takes (§11.4.12's algorithm, below).
 
 **`viewport.screenshot`**: flags P, F.
 
-> **NOTE (implementation, M10.6).** Not registered yet — see the note above.
+> **NOTE (implementation, M10.8).** Registered, with four differences from the algorithm
+> below, each of which is smaller rather than larger than the promise:
+>
+> - **Flag F is not set.** The handler runs at the top of `EditorLayer::OnUpdate`, before
+>   any command list is open (§11.6.1), so the capture is one extra render *between*
+>   frames and never spans one. A client that tolerates `Pending` sees an answer; a client
+>   that does not, is told the truth rather than made to wait for a continuation.
+> - **The frame is rendered by the viewport panel's own renderer**, resized to the size
+>   asked for and resized back inside the same handler, rather than by a second renderer of
+>   its own. Nothing is presented at the capture size: the next frame renders at the size
+>   the panel measures.
+> - **The pixels come from `Output`, not `Ldr`.** `Output` is the image the panel shows —
+>   after the tonemapper and the anti-aliasing pass — and it is already at the output size,
+>   where `Ldr` is at the internal one and would need a resample of its own (§6.6.1).
+> - **The PNG is encoded on the main thread**, where the pixels already are. At 1280×720
+>   stb_image_write costs a few milliseconds, which is less than the frame the capture just
+>   rendered.
+>
+> Two details the table below does not spell out: the post-process chain follows a *named*
+> camera (`Scene::SetRenderCamera` re-runs §6.4.4's step 5 for that entity, because the
+> camera and its grading live on one entity), and a `Camera` that is a bare UUID string is
+> an entity like `{ "ID": … }` is (§11.3.2), so the two names are tried first.
 
 | Param | Type | Req | Default | Rules |
 |---|---|---|---|---|
@@ -1537,7 +1556,8 @@ At least one of `Position`, `Button` or `Scroll` is required.
   4. The continuation polls the frame fence each frame (never blocking), then maps and copies the pixels.
   5. A worker encodes the PNG (stb_image_write); the request completes when the file exists.
 - `.basalt/screenshots/` keeps at most 500 files; the oldest are deleted.
-- Result: `{ PngPath (absolute), Width, Height, Frame, PngBase64? }`.
+- Result: `{ PngPath (absolute), Width, Height, Frame, PngBase64? }`. `Bytes` — the size of
+  the file on disk — is returned as well, so a client can show it without reading it.
 - Errors: `InvalidState` (`--null-gpu`), `NotFound` ("no primary camera", entity without `Camera`).
 
 ```json

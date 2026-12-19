@@ -192,6 +192,77 @@ TEST_SUITE("Editor")
 			CHECK(MeanAbsDifference(first, second) > 0.5);
 		}
 
+		SUBCASE("a capture renders at the size asked for and leaves the panel alone")
+		{
+			panel.SetImageSize(ImageWidth, ImageHeight);
+			RenderOneFrame(panel, context);
+
+			// Section 11.4.12's whole point: a picture of exactly these pixels, which is
+			// not the size the panel happens to be.
+			Basalt::Editor::ViewportCaptureSpecification capture;
+			capture.Width = 320;
+			capture.Height = 200;
+			capture.Camera = Basalt::Editor::CaptureCamera::Editor;
+			const std::optional<std::vector<uint8_t>> pixels = panel.Capture(context, capture);
+			REQUIRE_MESSAGE(pixels.has_value(), "the capture came back empty");
+			CHECK(pixels->size() == static_cast<size_t>(320) * 200 * 4);
+
+			// Not a clear: the scene has a cube, a sun and a sky.
+			size_t nonBlack = 0;
+			for (size_t offset = 0; offset < pixels->size(); offset += 4)
+			{
+				if ((*pixels)[offset] != 0 || (*pixels)[offset + 1] != 0 || (*pixels)[offset + 2] != 0) ++nonBlack;
+			}
+			CHECK_MESSAGE(nonBlack > pixels->size() / 16, "the capture drew almost nothing");
+
+			// The panel shows the operator its own frame next, at its own size.
+			REQUIRE(panel.GetSceneRenderer() != nullptr);
+			CHECK(panel.GetSceneRenderer()->GetOutputWidth() == ImageWidth);
+			CHECK(panel.GetSceneRenderer()->GetOutputHeight() == ImageHeight);
+		}
+
+		SUBCASE("a capture can be taken from a named camera")
+		{
+			panel.SetImageSize(ImageWidth, ImageHeight);
+			RenderOneFrame(panel, context);
+
+			// The scene's own camera, marked primary, standing where the operator's
+			// camera is not: the two frames differ, which is all a named camera means.
+			Entity cameraEntity = scene->CreateEntity("CaptureCamera");
+			auto& view = cameraEntity.AddComponent<Basalt::CameraComponent>();
+			view.Primary = true;
+			view.FieldOfView = 30.0f;
+			auto& cameraTransform = cameraEntity.GetOrAddComponent<TransformComponent>();
+			cameraTransform.Translation = glm::vec3(0.0f, 6.0f, 12.0f);
+			scene->NotifyTransformChanged(cameraEntity);
+			Basalt::TransformSystem::Update(*scene);
+
+			Basalt::Editor::ViewportCaptureSpecification fromScene;
+			fromScene.Width = 160;
+			fromScene.Height = 100;
+			fromScene.Camera = Basalt::Editor::CaptureCamera::Entity;
+			fromScene.CameraEntity = cameraEntity;
+			const std::optional<std::vector<uint8_t>> named = panel.Capture(context, fromScene);
+			REQUIRE(named.has_value());
+			CHECK(named->size() == static_cast<size_t>(160) * 100 * 4);
+
+			// The editor camera is somewhere else entirely, so the two frames differ:
+			// that is what "from a named camera" means, and a capture that ignored the
+			// name would produce this one twice.
+			Basalt::Editor::ViewportCaptureSpecification fromEditor = fromScene;
+			fromEditor.Camera = Basalt::Editor::CaptureCamera::Editor;
+			const std::optional<std::vector<uint8_t>> other = panel.Capture(context, fromEditor);
+			CHECK(other.has_value());
+			CHECK_MESSAGE(other->size() == named->size(), "the same size, because the size is asked for");
+			CHECK_MESSAGE(*other != *named, "the editor camera and the named camera agree on nothing");
+
+			// An entity with no camera keeps the scene's camera, which the scene refuses
+			// to replace, so the capture is still a frame.
+			Entity plain = scene->CreateEntity("NotACamera");
+			fromScene.CameraEntity = plain;
+			CHECK(panel.Capture(context, fromScene).has_value());
+		}
+
 		if (Basalt::Editor::EditorAssetManager* openAssets = context.GetAssetManager()) openAssets->Shutdown();
 		Basalt::Renderer::Shutdown();
 	}

@@ -29,13 +29,17 @@
 #include "../Selection.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Renderer/RenderScene.h"
+#include "Basalt/Scene/Entity.h"
 #include "EditorPanel.h"
 
 #include <glm/glm.hpp>
 #include <nvrhi/nvrhi.h>
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <vector>
 
 namespace Basalt
 {
@@ -52,6 +56,36 @@ namespace Basalt::Editor
 
 namespace Basalt::Editor
 {
+	// Section 11.4.12's `Camera` for a capture.
+	enum class CaptureCamera
+	{
+		// The panel's own choice: the editor camera in Edit and with Simulate on, the
+		// scene's primary camera otherwise.
+		Panel,
+		// The editor camera, whatever state the editor is in.
+		Editor,
+		// A named entity's camera, with its own post-process chain.
+		Entity,
+	};
+
+	// Section 11.4.12's `viewport.screenshot`: one frame of the viewport at a size that
+	// is asked for rather than measured.
+	struct ViewportCaptureSpecification
+	{
+		// Physical pixels of the PNG (section 11.3.1), which is what makes this a
+		// capture rather than a copy of whatever size the panel happens to be.
+		uint32_t Width = 1280;
+		uint32_t Height = 720;
+		// Section 11.4.12's `Overlays`: the grid, the icons and the selection outline.
+		// False leaves a picture of the scene alone.
+		bool Overlays = false;
+		// Section 6.17's view, for this frame only.
+		Basalt::DebugViewMode DebugView = Basalt::DebugViewMode::Lit;
+		CaptureCamera Camera = CaptureCamera::Panel;
+		// `CaptureCamera::Entity`: the entity to look through.
+		Basalt::Entity CameraEntity;
+	};
+
 	class ViewportPanel final : public EditorPanel
 	{
 	public:
@@ -66,6 +100,15 @@ namespace Basalt::Editor
 
 		// The scene image, or null before the first successful render.
 		[[nodiscard]] nvrhi::ITexture* GetImage() const;
+
+		// Section 11.4.12's `viewport.screenshot`: the view this panel shows, rendered
+		// into a target of exactly `capture`'s size, as RGBA8 top-left first. The panel
+		// renders at its own size again before returning, so no frame is ever presented
+		// at the capture's size and nothing the operator sees changes.
+		//
+		// Empty when there is no device, no project or no scene -- which is also what a
+		// null-GPU editor has -- rather than an image of nothing.
+		[[nodiscard]] std::optional<std::vector<uint8_t>> Capture(EditorContext& context, const ViewportCaptureSpecification& capture);
 
 		// The renderer the panel owns, or null before the first render. An RPC that
 		// asks for an image of the viewport (10-Editor.md section 10.9) and the tests
@@ -108,6 +151,17 @@ namespace Basalt::Editor
 		// Creates the scene renderer once there is a device and a project to build it
 		// with. Returns false when either is missing.
 		bool EnsureRenderer(EditorContext& context);
+
+		// The frame the panel renders: the active scene extracted at `width`x`height`,
+		// the camera it is looking through (an override when `camera` is valid), the
+		// debug view and the overlay visibility of section 10.7.1 unless `overlays` says
+		// otherwise. This is RenderView's first half, and a capture is its second.
+		bool BuildView(EditorContext& context, uint32_t width, uint32_t height, Basalt::DebugViewMode debugView, bool overlays,
+			CaptureCamera camera, Basalt::Entity cameraEntity, Basalt::RenderScene& out);
+
+		// The panel's output copied to the CPU, section 6.12.2's readback: the copy rides
+		// a command list of its own, because the render executed its own list already.
+		bool ReadOutput(EditorContext& context, std::vector<uint8_t>& pixels);
 
 		// Section 6.12.2: asks for the entity under a point of the image, in image
 		// pixels, and remembers how the click should combine with the selection -- the

@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -4986,6 +4987,79 @@ TEST_CASE("Rpc: viewport camera succeeds")
 	debug["Mode"] = "Overdraw";
 	CHECK(fixture.Call("viewport.setDebugView", &debug).Status == 200);
 	CHECK(fixture.Call("viewport.getCamera").ResultJson()["DebugView"] == "Overdraw");
+}
+
+TEST_CASE("Rpc: viewport screenshot writes a PNG at the size asked for")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+
+	const Basalt::Editor::Project* project = fixture.GetEditorLayer().GetContext().GetActiveProject();
+	REQUIRE(project != nullptr);
+
+	// Section 11.4.12: a picture of exactly these physical pixels, from the camera the
+	// caller names, with the PNG in the project and its bytes on request.
+	Json::Document params = Json::Document::object();
+	params["Width"] = 64;
+	params["Height"] = 48;
+	params["Camera"] = "Editor";
+	params["ReturnBase64"] = true;
+	const Basalt::Testing::RpcConnection::Reply shot = fixture.Call("viewport.screenshot", &params);
+	CHECK_MESSAGE(shot.ErrorCode() == 0, "the shot said " << shot.ErrorJson().dump());
+	REQUIRE(shot.ResultJson().contains("PngPath"));
+	CHECK(shot.ResultJson()["Width"] == 64);
+	CHECK(shot.ResultJson()["Height"] == 48);
+	CHECK(shot.ResultJson()["Frame"].get<std::int64_t>() >= 0);
+	CHECK(shot.ResultJson()["Bytes"].get<std::int64_t>() > 0);
+
+	const std::filesystem::path path(shot.ResultJson()["PngPath"].get<std::string>());
+	std::ifstream file(path, std::ios::binary);
+	REQUIRE_MESSAGE(file.is_open(), "the PNG is where the answer says it is");
+	std::uint8_t header[24] = {};
+	file.read(reinterpret_cast<char*>(header), sizeof(header));
+	CHECK(header[0] == 0x89);
+	CHECK(header[1] == 'P');
+	CHECK(header[2] == 'N');
+	CHECK(header[3] == 'G');
+	// The IHDR of a PNG carries the size in big-endian, which is the part of the
+	// section an agent cares about: it asked for 64 by 48.
+	CHECK(((static_cast<uint32_t>(header[16]) << 24) | (static_cast<uint32_t>(header[17]) << 16) |
+			  (static_cast<uint32_t>(header[18]) << 8) | header[19]) == 64u);
+	CHECK(((static_cast<uint32_t>(header[20]) << 24) | (static_cast<uint32_t>(header[21]) << 16) |
+			  (static_cast<uint32_t>(header[22]) << 8) | header[23]) == 48u);
+
+	// The bytes are the picture, so a client with no filesystem can still show it.
+	CHECK(shot.ResultJson()["PngBase64"].get<std::string>().length() > 88);
+
+	// The scene's own camera, and an entity by name, are both cameras like any other.
+	Json::Document game = Json::Document::object();
+	game["Width"] = 32;
+	game["Height"] = 32;
+	game["Camera"] = "Game";
+	CHECK(fixture.Call("viewport.screenshot", &game).ErrorCode() == 0);
+
+	const UUID entity = PushOneEntity(fixture.GetEditorLayer().GetContext(), "ShotCamera");
+	Json::Document named = Json::Document::object();
+	named["Width"] = 32;
+	named["Height"] = 32;
+	named["Camera"] = Json::FromUUID(entity);
+	CHECK(fixture.Call("viewport.screenshot", &named).ErrorCode() == 0);
+
+	// Without a Path the picture lands where section 10.2.1 keeps them.
+	Json::Document defaulted = Json::Document::object();
+	defaulted["Width"] = 16;
+	defaulted["Height"] = 16;
+	const Basalt::Testing::RpcConnection::Reply stamp = fixture.Call("viewport.screenshot", &defaulted);
+	CHECK(stamp.ErrorCode() == 0);
+	CHECK(std::filesystem::path(stamp.ResultJson()["PngPath"].get<std::string>()).parent_path() ==
+		project->GetDirectory() / ".basalt" / "screenshots");
+
+	// A name that is not a PNG would write a PNG under a name that lies about it.
+	Json::Document wrong = Json::Document::object();
+	wrong["Width"] = 16;
+	wrong["Height"] = 16;
+	wrong["Path"] = "shots/picture.jpg";
+	CHECK(fixture.Call("viewport.screenshot", &wrong).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
 }
 
 TEST_CASE("Rpc: viewport rejects invalid params")

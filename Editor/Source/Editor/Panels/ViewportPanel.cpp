@@ -29,6 +29,8 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cstring>
+#include <optional>
 
 namespace Basalt::Editor
 {
@@ -197,70 +199,181 @@ namespace Basalt::Editor
 		m_MeasuredHeight = std::max(1u, height);
 	}
 
-	void ViewportPanel::RenderView(EditorContext& context)
+	bool ViewportPanel::BuildView(EditorContext& context, uint32_t width, uint32_t height, Basalt::DebugViewMode debugView,
+		const bool overlays, const CaptureCamera camera, const Basalt::Entity cameraEntity, Basalt::RenderScene& out)
 	{
-		if (!EnsureRenderer(context)) return;
-
 		// Section 10.1.2's GetActiveScene: the runtime scene while playing, the edit
 		// scene otherwise, so a play session shows what the game sees.
 		Scene* scene = context.GetActiveScene();
 		EditorAssetManager* assets = context.GetAssetManager();
-		if (scene == nullptr || assets == nullptr) return;
+		if (scene == nullptr || assets == nullptr) return false;
 
-		// The size the panel measured, which is last frame's: section 10.3.1 defers a
-		// resize to the next frame, and a target being recreated is not one to read.
-		const uint32_t width = std::max(1u, m_MeasuredWidth);
-		const uint32_t height = std::max(1u, m_MeasuredHeight);
 		m_Renderer->SetOutputSize(width, height);
-		// The camera projects with the panel's aspect, so a panel that is dragged wider
+		// The camera projects with the target's aspect, so a panel that is dragged wider
 		// does not stretch the view.
 		context.GetCamera().SetViewportSize(width, height);
 
-		Basalt::RenderScene renderScene;
-		scene->BuildRenderScene(renderScene, assets, width, height);
+		scene->BuildRenderScene(out, assets, width, height);
+		out.DebugView = debugView;
+		out.Camera.AspectRatio = height == 0 ? 1.0f : static_cast<float>(width) / static_cast<float>(height);
 
 		// Section 10.3.1: in Edit, and in play mode with Simulate on, the viewport
 		// renders with the editor camera. Without Simulate it renders with the scene's
-		// primary camera, which BuildRenderScene has already put into renderScene.
-		const bool useEditorCamera = !context.IsPlaying() || context.GetPlayOptions().Simulate;
-		if (useEditorCamera)
+		// primary camera, which BuildRenderScene has already put into out.
+		const bool editorCamera = camera == CaptureCamera::Editor ||
+			(camera == CaptureCamera::Panel && (!context.IsPlaying() || context.GetPlayOptions().Simulate));
+		if (camera == CaptureCamera::Entity)
 		{
-			EditorCamera& camera = context.GetCamera();
-			renderScene.Camera.View = camera.GetViewMatrix();
-			renderScene.Camera.Projection = camera.GetProjectionMatrix();
-			renderScene.Camera.Position = camera.GetPosition();
-			renderScene.Camera.Forward = camera.GetForward();
-			renderScene.Camera.IsOrthographic = false;
-			renderScene.Camera.VerticalFov = camera.GetSettings().FieldOfView * 0.017453292519943295f;
-			renderScene.Camera.NearClip = camera.GetSettings().NearClip;
-			renderScene.Camera.FarClip = camera.GetSettings().FarClip;
+			// Section 11.4.12's named camera. An entity with no camera keeps the scene's,
+			// which is what SetRenderCamera refuses to change.
+			scene->SetRenderCamera(out, cameraEntity);
 		}
-		renderScene.DebugView = m_DebugView;
-		renderScene.Camera.AspectRatio = height == 0 ? 1.0f : static_cast<float>(width) / static_cast<float>(height);
+		else if (editorCamera)
+		{
+			EditorCamera& view = context.GetCamera();
+			out.Camera.View = view.GetViewMatrix();
+			out.Camera.Projection = view.GetProjectionMatrix();
+			out.Camera.Position = view.GetPosition();
+			out.Camera.Forward = view.GetForward();
+			out.Camera.IsOrthographic = false;
+			out.Camera.VerticalFov = view.GetSettings().FieldOfView * 0.017453292519943295f;
+			out.Camera.NearClip = view.GetSettings().NearClip;
+			out.Camera.FarClip = view.GetSettings().FarClip;
+		}
 
 		// Section 10.3's View menu and section 10.7.1's toggles: the passes are the
-		// renderer's, so the panel is what applies the setting every frame.
-		if (m_Grid != nullptr) m_Grid->SetVisible(context.GetSettings().ShowGrid);
-		if (m_IconsId != nullptr) m_IconsId->SetVisible(context.GetSettings().ShowIcons);
-		if (m_IconsVisible != nullptr) m_IconsVisible->SetVisible(context.GetSettings().ShowIcons);
+		// renderer's, so the panel is what applies the setting every frame. A capture
+		// without overlays asks for the scene alone, and the next frame puts the
+		// settings back.
+		const bool showOverlays = overlays && context.GetSettings().ShowGrid;
+		const bool showIcons = overlays && context.GetSettings().ShowIcons;
+		if (m_Grid != nullptr) m_Grid->SetVisible(showOverlays);
+		if (m_IconsId != nullptr) m_IconsId->SetVisible(showIcons);
+		if (m_IconsVisible != nullptr) m_IconsVisible->SetVisible(showIcons);
 
 		// Section 6.12.4: the icons are collected before the frame that draws them, both
 		// because their size follows the camera just set above and because the pick ids
 		// they append are the ones this frame's readback resolves against.
 		if (m_IconsId != nullptr)
 		{
-			m_IconsId->Update(*scene, renderScene);
+			m_IconsId->Update(*scene, out);
 		}
 		if (m_IconsVisible != nullptr)
 		{
-			m_IconsVisible->Update(*scene, renderScene);
+			m_IconsVisible->Update(*scene, out);
 		}
 
 		// Section 6.12.3: the outline's mask is built from the selection and the scene's
 		// hierarchy before the frame that will draw it.
 		if (m_Outline != nullptr)
 		{
-			m_Outline->Update(*scene, renderScene, context.GetSelection());
+			m_Outline->Update(*scene, out, context.GetSelection());
+		}
+		return true;
+	}
+
+	bool ViewportPanel::ReadOutput(EditorContext& context, std::vector<uint8_t>& pixels)
+	{
+		Basalt::GraphicsDevice* device = context.GetDevice();
+		nvrhi::ITexture* output = m_Renderer->GetOutput();
+		if (device == nullptr || output == nullptr) return false;
+
+		const uint32_t width = m_Renderer->GetOutputWidth();
+		const uint32_t height = m_Renderer->GetOutputHeight();
+		if (width == 0 || height == 0) return false;
+
+		nvrhi::TextureDesc description;
+		description.setDebugName("ViewportCaptureReadback");
+		description.setWidth(width);
+		description.setHeight(height);
+		description.setFormat(nvrhi::Format::RGBA8_UNORM);
+		// A ref-counted handle, so the copy is released when this returns.
+		const nvrhi::StagingTextureHandle staging = device->GetDevice()->createStagingTexture(description, nvrhi::CpuAccessMode::Read);
+		if (staging == nullptr) return false;
+
+		// The copy of this frame's output, on a command list of its own: the render above
+		// executed its own list, so both submissions ride the same queue in order and the
+		// copy sees the frame. This list has never seen the output, so it says what state
+		// the output pass leaves it in (06-Renderer.md section 6.6.9).
+		const nvrhi::CommandListHandle commandList = device->GetDevice()->createCommandList();
+		if (commandList == nullptr) return false;
+		commandList->open();
+		commandList->beginTrackingTextureState(output, nvrhi::TextureSubresourceSet(), nvrhi::ResourceStates::Common);
+		commandList->copyTexture(staging, nvrhi::TextureSlice(), output, nvrhi::TextureSlice());
+		commandList->close();
+		device->GetDevice()->executeCommandList(commandList);
+		device->GetDevice()->waitForIdle();
+
+		size_t rowPitch = 0;
+		void* mapped = device->GetDevice()->mapStagingTexture(staging, nvrhi::TextureSlice(), nvrhi::CpuAccessMode::Read, &rowPitch);
+		if (mapped == nullptr)
+		{
+			return false;
+		}
+
+		pixels.resize(static_cast<size_t>(width) * height * 4);
+		const uint8_t* source = static_cast<const uint8_t*>(mapped);
+		for (uint32_t row = 0; row < height; ++row)
+		{
+			std::memcpy(&pixels[static_cast<size_t>(row) * width * 4], source + row * rowPitch, static_cast<size_t>(width) * 4);
+		}
+		// The output pass stores luminance in alpha (06-Renderer.md section 6.6.9), which
+		// is the exposure the post chain used. A PNG of the viewport is an opaque picture.
+		for (size_t offset = 3; offset < pixels.size(); offset += 4)
+		{
+			pixels[offset] = 255;
+		}
+		device->GetDevice()->unmapStagingTexture(staging);
+		return true;
+	}
+
+	std::optional<std::vector<uint8_t>> ViewportPanel::Capture(EditorContext& context, const ViewportCaptureSpecification& capture)
+	{
+		if (!EnsureRenderer(context)) return std::nullopt;
+
+		// What the panel shows next frame, put back before returning: an operator who
+		// asked for a 4096-pixel picture did not ask to see one for a frame.
+		const uint32_t panelWidth = std::max(1u, m_MeasuredWidth);
+		const uint32_t panelHeight = std::max(1u, m_MeasuredHeight);
+		const Basalt::DebugViewMode viewBefore = m_DebugView;
+
+		Basalt::RenderScene renderScene;
+		if (!BuildView(context, capture.Width, capture.Height, capture.DebugView, capture.Overlays, capture.Camera, capture.CameraEntity,
+				renderScene))
+		{
+			return std::nullopt;
+		}
+
+		m_Renderer->Render(renderScene);
+		std::vector<uint8_t> pixels;
+		const bool read = ReadOutput(context, pixels);
+
+		// Back to the panel's own frame, whether the capture worked or not.
+		m_DebugView = viewBefore;
+		if (m_Renderer != nullptr) m_Renderer->SetOutputSize(panelWidth, panelHeight);
+		context.GetCamera().SetViewportSize(panelWidth, panelHeight);
+
+		if (!read)
+		{
+			BS_CORE_WARN_TAG("Editor", "the viewport capture of {}x{} could not be read back", capture.Width, capture.Height);
+			return std::nullopt;
+		}
+		return pixels;
+	}
+
+	void ViewportPanel::RenderView(EditorContext& context)
+	{
+		if (!EnsureRenderer(context)) return;
+
+		// The size the panel measured, which is last frame's: section 10.3.1 defers a
+		// resize to the next frame, and a target being recreated is not one to read.
+		const uint32_t width = std::max(1u, m_MeasuredWidth);
+		const uint32_t height = std::max(1u, m_MeasuredHeight);
+
+		Basalt::RenderScene renderScene;
+		if (!BuildView(context, width, height, m_DebugView, /*overlays=*/true, CaptureCamera::Panel, /*cameraEntity=*/{}, renderScene))
+		{
+			return;
 		}
 
 		m_Renderer->Render(renderScene);
