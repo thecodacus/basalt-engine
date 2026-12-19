@@ -79,6 +79,26 @@ namespace Basalt::Editor
 		[[nodiscard]] bool Has(AssetHandle handle) const;
 		[[nodiscard]] size_t PendingCount() const { return m_Pending.size(); }
 
+		// Section 11.4.7's `asset.thumbnail`, which answers with a path rather than with
+		// pixels: the PNG this cache holds for `metadata`, or an empty path when there is
+		// none yet -- a type it does not render, a file it cannot decode, one still in the
+		// queue, or one that belongs to an older version of the asset and is being
+		// rebuilt. Whether the asset *can* have a thumbnail is `CanRender`.
+		[[nodiscard]] std::filesystem::path ThumbnailPathOf(EditorAssetManager& assets, const AssetMetadata& metadata) const;
+
+		// Reads the PNG at `source`, rescales it to a square of `size` and writes it
+		// beside it under a name that carries the size, so a caller that asked for
+		// something other than `ThumbnailSize` gets a file of the size it asked for
+		// without this cache holding one file per requested size. Empty when the source
+		// cannot be read or decoded or the write fails; the rescale is stb's, the same one
+		// `Build` uses, so a thumbnail never looks different at another size.
+		[[nodiscard]] std::filesystem::path WriteScaledCopy(const std::filesystem::path& source, uint32_t size);
+
+		// Section 11.4.7's `InvalidState` for `--null-gpu` and for a type this cache has
+		// nothing to say about: true when the cache could ever have a thumbnail for
+		// `metadata`.
+		[[nodiscard]] static bool CanRender(AssetType type);
+
 		// Releases every texture. Safe to call twice.
 		void Shutdown();
 

@@ -52,6 +52,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Rpc/SchemaBuilder.cpp
 	Source/Editor/Rpc/SchemaValidator.cpp
 	Source/Editor/Rpc/Handlers/EditorCommands.cpp
+	Source/Editor/Rpc/Handlers/AssetReadCommands.cpp
 	Source/Editor/Rpc/Handlers/AssetRef.cpp
 	Source/Editor/Rpc/Handlers/ComponentCommands.cpp
 	Source/Editor/Rpc/Handlers/ComponentReflection.cpp

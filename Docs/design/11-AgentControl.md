@@ -1038,6 +1038,13 @@ capsule collider is `NotFound` ("'X' has no collider to fit"), as is one with no
 { "Assets": [ { "Handle": "aa00000000000001", "Path": "Materials/I.mat", "Type": "Material", "Loaded": true, "Parent": null } ] }
 ```
 
+**NOTE (implementation, M10.5):** an omitted `Glob` is `**` in effect. The table's default is spelled `*`, but `*`
+does not cross a `/` and the example above lists `Materials/I.mat` from a call that names no `Glob`, so the two
+together can only mean "everything under the folder" when the parameter is left out. A pattern the caller spelled
+out is matched by the letter: `Materials/*` reaches `Materials/Red.mat` and stops there, `Materials/**` reaches
+everything below it. `Folder` is a directory prefix, so `Materials` reaches `Materials/Pieces` and not
+`Materials2`.
+
 **`asset.info`**: flag P. Params: `Asset` (AssetRef).
 - Result: `{ Handle, Path, Type, ImporterVersion, Settings: object, SubAssets: { key: UUID }, Dependencies: [UUID], Dependents: [UUID], Loaded: bool, ImportStatus: "Ok"|"Failed"|"Pending", ImportError: string|null }`.
 

@@ -92,6 +92,53 @@ namespace Basalt::Editor
 		return m_Directory / FileSystem::FromUtf8(name);
 	}
 
+	std::filesystem::path ThumbnailCache::ThumbnailPathOf(EditorAssetManager& assets, const AssetMetadata& metadata) const
+	{
+		if (m_Directory.empty() || !HasThumbnail(metadata.Type)) return {};
+
+		const uint64_t key = assets.DerivedDataKeyOf(metadata);
+		const auto entry = m_Entries.find(metadata.Handle);
+		// A thumbnail of an older version of the asset is on its way out: `Get` drops it
+		// and `Request` queues the new one, so answering with the stale file would give an
+		// agent a picture of an asset that is no longer there.
+		if (entry != m_Entries.end() && entry->second.Key != key) return {};
+
+		std::filesystem::path candidate = PathFor(metadata, key);
+		if (!FileSystem::Exists(candidate)) return {};
+		return candidate;
+	}
+
+	std::filesystem::path ThumbnailCache::WriteScaledCopy(const std::filesystem::path& source, const uint32_t size)
+	{
+		const Result<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(source);
+		if (bytes.IsError()) return {};
+
+		int width = 0;
+		int height = 0;
+		int channels = 0;
+		unsigned char* decoded = stbi_load_from_memory(
+			bytes.GetValue().data(), static_cast<int>(bytes.GetValue().size()), &width, &height, &channels, STBI_rgb_alpha);
+		if (decoded == nullptr) return {};
+
+		const size_t targetBytes = static_cast<size_t>(size) * static_cast<size_t>(size) * 4;
+		std::vector<uint8_t> scaled(targetBytes);
+		stbir_resize(decoded, width, height, 0, scaled.data(), static_cast<int>(size), static_cast<int>(size), 0, STBIR_RGBA,
+			STBIR_TYPE_UINT8, STBIR_EDGE_CLAMP, STBIR_FILTER_MITCHELL);
+		stbi_image_free(decoded);
+
+		// The size is in the name because the cache's own file is named after the derived
+		// data key and holds exactly `ThumbnailSize`: two sizes of one asset are two files,
+		// and a request for a size the cache never built does not invalidate anything.
+		std::filesystem::path target = source.parent_path() / (FileSystem::ToUtf8(source.stem()) + "-" + std::to_string(size) + ".png");
+		if (!WritePng(target, scaled.data(), size, size)) return {};
+		return target;
+	}
+
+	bool ThumbnailCache::CanRender(const AssetType type)
+	{
+		return HasThumbnail(type);
+	}
+
 	nvrhi::ITexture* ThumbnailCache::Get(EditorAssetManager& assets, const AssetMetadata& metadata)
 	{
 		if (m_Directory.empty() || !HasThumbnail(metadata.Type)) return nullptr;

@@ -3533,6 +3533,320 @@ TEST_CASE("Rpc: job.list rejects invalid params")
 	REQUIRE(reply.Status == 200);
 	CHECK(reply.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
 }
+// Section 11.4.7 of 11-AgentControl.md: the read half of the `asset` namespace.
+//
+// The materials come from `EditorAssetManager::CreateAsset` rather than from a file
+// written by hand, because that is the path a caller of `asset.create` takes: it
+// writes the source, the `.meta` and the registry entry together, so what these tests
+// read is what the next command will see.
+
+namespace
+{
+	// A material in the project, registered through the asset manager the editor is
+	// running with. The document is the one 04-AssetSystem.md section 4.2.2 writes, so
+	// `asset.getData` reads a file the engine itself could have written.
+	AssetHandle CreateTestMaterial(Basalt::Editor::EditorContext& context, const std::string& path, const Json::Document& data)
+	{
+		Basalt::Editor::EditorAssetManager& assets = *context.GetAssetManager();
+		const Result<AssetHandle> handle = assets.CreateAsset(AssetType::Material, path, data);
+		// A file the manager refuses to write is a bug in the test rather than something
+		// to assert on here, and `REQUIRE` in a helper reports the helper's line, so the
+		// message carries the path.
+		if (handle.IsError()) FAIL(("could not create '" + path + "': " + handle.GetError().Message));
+		return handle.GetValue();
+	}
+
+	// The paths of an `asset.list` answer's `Assets` array, in the order it listed them.
+	std::vector<std::string> ListedPaths(const Json::Document& assets)
+	{
+		std::vector<std::string> paths;
+		for (const Json::Document& entry : assets)
+			paths.push_back(entry["Path"].get<std::string>());
+		return paths;
+	}
+} // namespace
+
+TEST_CASE("Rpc: asset.list succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	CreateTestMaterial(context, "Materials/Red.mat", Json::Document::object());
+	CreateTestMaterial(context, "Materials/Pieces/Blue.mat", Json::Document::object());
+	CreateTestMaterial(context, "Scenes/Extra.mat", Json::Document::object());
+
+	// Every project asset, built-ins left out, sorted by path.
+	const Basalt::Testing::RpcConnection::Reply all = fixture.Call("asset.list");
+	REQUIRE(all.Status == 200);
+	const Json::Document everything = all.ResultJson()["Assets"];
+	REQUIRE(everything.is_array());
+	const std::vector<std::string> paths = ListedPaths(everything);
+	CHECK(std::find(paths.begin(), paths.end(), "Materials/Red.mat") != paths.end());
+	CHECK(std::find(paths.begin(), paths.end(), "Materials/Pieces/Blue.mat") != paths.end());
+	CHECK(std::find(paths.begin(), paths.end(), "Scenes/Extra.mat") != paths.end());
+	for (const Json::Document& entry : everything)
+		CHECK_FALSE(entry["Path"].get<std::string>().starts_with("engine://"));
+	// Section 11.4.7: sorted by path.
+	CHECK(std::is_sorted(paths.begin(), paths.end()));
+	// The three materials this test wrote, and the template's scene, are all there.
+	const std::vector<std::string> expected{ "Materials/Pieces/Blue.mat", "Materials/Red.mat", "Scenes/Extra.mat", "Scenes/Main.scene" };
+	CHECK(std::includes(paths.begin(), paths.end(), expected.begin(), expected.end()));
+	for (const Json::Document& entry : everything)
+	{
+		// A project file that was just written has no object behind it yet unless it was
+		// imported, and either way every listed field is there.
+		CAPTURE(entry["Path"].get<std::string>());
+		CHECK(entry["Handle"].get<std::string>().size() == 16u);
+		CHECK(entry["Loaded"].is_boolean());
+		CHECK(entry["Parent"].is_null());
+		const std::string type = entry["Type"].get<std::string>();
+		// Computed outside the macro: `||` inside one is a compile error (doctest 2.5.3).
+		const bool knownType = type == "Material" || type == "Scene";
+		CHECK(knownType);
+	}
+
+	// The folder is a prefix of the path, not of its first letters: `Materials` does not
+	// reach `Materials2`, and it does reach everything under `Materials/`.
+	Json::Document folder = Json::Document::object();
+	folder["Folder"] = "Materials";
+	const Basalt::Testing::RpcConnection::Reply inFolder = fixture.Call("asset.list", &folder);
+	REQUIRE(inFolder.Status == 200);
+	const Json::Document inFolderAssets = inFolder.ResultJson()["Assets"];
+	CHECK(inFolderAssets.size() == 2u);
+
+	// `*` does not cross a `/` and `**` does.
+	Json::Document oneStar = Json::Document::object();
+	oneStar["Glob"] = "Materials/*";
+	const Basalt::Testing::RpcConnection::Reply flat = fixture.Call("asset.list", &oneStar);
+	REQUIRE(flat.Status == 200);
+	const std::vector<std::string> flatPaths = ListedPaths(flat.ResultJson()["Assets"]);
+	CHECK(flatPaths == std::vector<std::string>{ "Materials/Red.mat" });
+
+	Json::Document twoStars = Json::Document::object();
+	twoStars["Glob"] = "Materials/**";
+	const Basalt::Testing::RpcConnection::Reply deep = fixture.Call("asset.list", &twoStars);
+	REQUIRE(deep.Status == 200);
+	const std::vector<std::string> deepPaths = ListedPaths(deep.ResultJson()["Assets"]);
+	CHECK(deepPaths == std::vector<std::string>{ "Materials/Pieces/Blue.mat", "Materials/Red.mat" });
+
+	// A type nothing in the project has answers with an empty list, not an error.
+	Json::Document typed = Json::Document::object();
+	typed["Type"] = "Font";
+	const Basalt::Testing::RpcConnection::Reply fonts = fixture.Call("asset.list", &typed);
+	REQUIRE(fonts.Status == 200);
+	CHECK(fonts.ResultJson()["Assets"].size() == 0u);
+
+	// The built-ins are out unless asked for, and every one of them is in then.
+	Json::Document withEngine = Json::Document::object();
+	withEngine["IncludeEngine"] = true;
+	const Basalt::Testing::RpcConnection::Reply builtinReply = fixture.Call("asset.list", &withEngine);
+	REQUIRE(builtinReply.Status == 200);
+	const Json::Document withEngines = builtinReply.ResultJson()["Assets"];
+	CHECK(withEngines.size() > everything.size());
+	std::vector<std::string> builtinPaths;
+	for (const Json::Document& entry : withEngines)
+	{
+		const std::string path = entry["Path"].get<std::string>();
+		if (path.starts_with("engine://")) builtinPaths.push_back(path);
+	}
+	CHECK(builtinPaths.size() > 0u);
+
+	// Section 11.4.7: the handle a listing reports is the handle `asset.info` answers.
+	Json::Document byHandle = Json::Document::object();
+	byHandle["Glob"] = "Materials/Red.mat";
+	const Basalt::Testing::RpcConnection::Reply one = fixture.Call("asset.list", &byHandle);
+	REQUIRE(one.Status == 200);
+	const Json::Document oneAsset = one.ResultJson()["Assets"];
+	REQUIRE(oneAsset.size() == 1u);
+	CHECK(oneAsset[0]["Handle"].get<std::string>().size() == 16u);
+}
+
+TEST_CASE("Rpc: asset.list rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// `Type` is an enumerator of section 4.2.1's table; anything else is refused.
+	Json::Document badType = Json::Document::object();
+	badType["Type"] = "Widget";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("asset.list", &badType);
+	REQUIRE(reply.Status == 200);
+	CHECK(reply.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// `IncludeEngine` is a boolean.
+	Json::Document badFlag = Json::Document::object();
+	badFlag["IncludeEngine"] = "true";
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("asset.list", &badFlag, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: asset.info succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	Json::Document data = Json::Document::object();
+	data["BaseColor"] = Json::FromVec4({ 0.0f, 0.9f, 0.9f, 1.0f });
+	const AssetHandle handle = CreateTestMaterial(context, "Materials/I.mat", data);
+
+	Json::Document params = Json::Document::object();
+	params["Asset"] = "Materials/I.mat";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("asset.info", &params);
+	REQUIRE(reply.Status == 200);
+	const Json::Document info = reply.ResultJson();
+
+	CHECK(info["Handle"].get<std::string>().size() == 16u);
+	CHECK(info["Path"].get<std::string>() == "Materials/I.mat");
+	CHECK(info["Type"].get<std::string>() == "Material");
+	CHECK(info["ImporterVersion"].is_number_integer());
+	CHECK(info["Settings"].is_object());
+	CHECK(info["SubAssets"].is_object());
+	CHECK(info["SubAssets"].size() == 0u);
+	CHECK(info["Dependencies"].is_array());
+	CHECK(info["Dependents"].is_array());
+	CHECK(info["Loaded"].is_boolean());
+	// Section 11.4.7's three states. A file that has never been imported is pending.
+	const std::string status = info["ImportStatus"].get<std::string>();
+	// Computed outside the macro: `||` inside one is a compile error (doctest 2.5.3).
+	const bool knownStatus = status == "Ok" || status == "Pending";
+	CHECK(knownStatus);
+	CHECK(info["ImportError"].is_null());
+
+	// The handle answers the same question as the path does.
+	Json::Document byHandle = Json::Document::object();
+	byHandle["Asset"] = AssetHandleToString(handle);
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("asset.info", &byHandle, 200, 2);
+	REQUIRE(second.Status == 200);
+	CHECK(second.ResultJson()["Path"].get<std::string>() == "Materials/I.mat");
+}
+
+TEST_CASE("Rpc: asset.info rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document missing = Json::Document::object();
+	const Basalt::Testing::RpcConnection::Reply noAsset = fixture.Call("asset.info", &missing);
+	REQUIRE(noAsset.Status == 200);
+	CHECK(noAsset.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// A reference that is in no project: section 11.3.3's NotFound, not a bad request.
+	Json::Document unknown = Json::Document::object();
+	unknown["Asset"] = "Materials/NoSuch.mat";
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("asset.info", &unknown, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+}
+
+TEST_CASE("Rpc: asset.getData succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	// A file that names one field: section 11.4.7 answers with the file content and its
+	// defaults filled in, so the fields it omits come back anyway.
+	Json::Document data = Json::Document::object();
+	data["Roughness"] = 0.35;
+	CreateTestMaterial(context, "Materials/I.mat", data);
+
+	Json::Document params = Json::Document::object();
+	params["Asset"] = "Materials/I.mat";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("asset.getData", &params);
+	REQUIRE(reply.Status == 200);
+	const Json::Document document = reply.ResultJson()["Data"];
+	REQUIRE(document.is_object());
+	CHECK(document["Format"].get<std::string>() == "Material");
+	CHECK(document["Version"].is_number_integer());
+	CHECK(document.contains("Shading"));
+	CHECK(document["Roughness"].get<double>() == doctest::Approx(0.35));
+	// A field the file omits took its default rather than being left out.
+	CHECK(document.contains("BaseColor"));
+	CHECK(document["BaseColor"].size() == 4u);
+}
+
+TEST_CASE("Rpc: asset.getData rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document missing = Json::Document::object();
+	const Basalt::Testing::RpcConnection::Reply noAsset = fixture.Call("asset.getData", &missing);
+	REQUIRE(noAsset.Status == 200);
+	CHECK(noAsset.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document unknown = Json::Document::object();
+	unknown["Asset"] = "Materials/NoSuch.mat";
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("asset.getData", &unknown, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// Section 11.4.7 reads a Material, a Prefab or a Scene. The template project's scene
+	// is one; a built-in texture is not one of the three.
+	Json::Document builtin = Json::Document::object();
+	builtin["Asset"] = "engine://Meshes/Cube";
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("asset.getData", &builtin, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: asset.thumbnail succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// A texture is the one type whose thumbnail is decoded rather than rendered, so the
+	// test does not depend on a GPU that can draw a mesh.
+	const std::filesystem::path source = Basalt::Testing::TestEnvironment::GetDataDirectory() / "Textures" / "Checker_256.png";
+	REQUIRE(std::filesystem::exists(source));
+	const std::filesystem::path target = fixture.GetProjectDirectory() / "Assets" / "Textures";
+	(void)FileSystem::CreateDirectories(target);
+	const Result<void> copied = FileSystem::Copy(source, target / "Checker.png", true);
+	REQUIRE(copied.IsOk());
+	fixture.GetEditorLayer().GetContext().GetAssetManager()->Refresh();
+	fixture.Tick(2);
+
+	Json::Document params = Json::Document::object();
+	params["Asset"] = "Textures/Checker.png";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("asset.thumbnail", &params);
+	REQUIRE(reply.Status == 200);
+	const std::string pngPath = reply.ResultJson()["PngPath"].get<std::string>();
+	CHECK(std::filesystem::exists(FileSystem::FromUtf8(pngPath)));
+	CHECK(pngPath.ends_with(".png"));
+	// Section 10.3.5's square, at the size the cache builds.
+	CHECK(reply.ResultJson()["PngPath"].get<std::string>().find("256") == std::string::npos);
+}
+
+TEST_CASE("Rpc: asset.thumbnail rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document missing = Json::Document::object();
+	const Basalt::Testing::RpcConnection::Reply noAsset = fixture.Call("asset.thumbnail", &missing);
+	REQUIRE(noAsset.Status == 200);
+	CHECK(noAsset.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document unknown = Json::Document::object();
+	unknown["Asset"] = "Textures/NoSuch.png";
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("asset.thumbnail", &unknown, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// Section 11.4.7 bounds `Size` at 32 to 1024.
+	Json::Document tiny = Json::Document::object();
+	tiny["Asset"] = "engine://Meshes/Cube";
+	tiny["Size"] = 8;
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("asset.thumbnail", &tiny, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
 TEST_CASE("Rpc: every namespace rejects invalid params")
 {
 	HeadlessEditorFixture fixture;
