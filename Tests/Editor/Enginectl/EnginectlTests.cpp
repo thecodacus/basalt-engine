@@ -182,6 +182,34 @@ TEST_CASE("Enginectl: argument parsing maps to requests")
 		CHECK(parsed.Params.at("Parent").get<std::string>() == "Root/Block");
 	}
 
+	SUBCASE("screenshot's flags become the command's own params")
+	{
+		const ParseResult parsed =
+			ParseArgs({ "screenshot", "--camera", "Game", "--size", "720x900", "--out", "/tmp/tetris.png", "--debug-view", "Wireframe" });
+		CHECK_MESSAGE(parsed.Error.empty(), parsed.Error);
+		CHECK(parsed.SubcommandKind == Basaltctl::Subcommand::Screenshot);
+		CHECK(parsed.Camera == "Game");
+		CHECK(parsed.Out == "/tmp/tetris.png");
+		CHECK(parsed.Params.at("Width").get<int>() == 720);
+		CHECK(parsed.Params.at("Height").get<int>() == 900);
+		CHECK(parsed.Params.at("DebugView").get<std::string>() == "Wireframe");
+		// The two names are what the command knows; an entity is named the way section
+		// 11.3.2 names one, and a path is a path rather than a name.
+		CHECK(ParseArgs({ "screenshot", "--camera", "Editor" }).Params.at("Camera") == "Editor");
+		CHECK(ParseArgs({ "screenshot", "--camera", "Root/Camera" }).Params.at("Camera").at("Path") == "Root/Camera");
+		CHECK(ParseArgs({ "screenshot", "--camera", "MainCamera" }).Params.at("Camera").at("Name") == "MainCamera");
+
+		// A size the command would refuse is refused here, where the reason is readable.
+		const ParseResult tooSmall = ParseArgs({ "screenshot", "--size", "8x8" });
+		CHECK(!tooSmall.Error.empty());
+		CHECK(tooSmall.Exit == Basaltctl::ExitCode::Usage);
+		const ParseResult malformed = ParseArgs({ "screenshot", "--size", "720" });
+		CHECK(!malformed.Error.empty());
+		CHECK(malformed.Exit == Basaltctl::ExitCode::Usage);
+		// Nothing written means nothing sent: the command's own default is used.
+		CHECK(ParseArgs({ "screenshot" }).Params.empty());
+	}
+
 	SUBCASE("a dotted flag sets a nested value")
 	{
 		const ParseResult parsed =
@@ -356,6 +384,39 @@ TEST_CASE("Enginectl: exit codes")
 		REQUIRE_MESSAGE(ran, "basaltctl ran");
 		if (status != 0) ReportOutput(status);
 		CHECK(status == 0);
+	}
+
+	SUBCASE("screenshot writes a PNG where it says")
+	{
+		const std::filesystem::path out = environment.GetTempDirectory() / "ctl-shot.png";
+		std::filesystem::remove(out);
+
+		int status = -1;
+		RunCtl({ "--project", project, "screenshot", "--camera", "Editor", "--size", "96x64", "--out", Basalt::FileSystem::ToUtf8(out) },
+			status);
+		REQUIRE_MESSAGE(ran, "basaltctl ran");
+		if (status != 0) ReportOutput(status);
+		CHECK_MESSAGE(status == 0, "the shot was taken");
+
+		std::ifstream file(out, std::ios::binary);
+		REQUIRE_MESSAGE(file.is_open(), "the PNG is where --out pointed");
+		std::uint8_t header[24] = {};
+		file.read(reinterpret_cast<char*>(header), sizeof(header));
+		CHECK(header[0] == 0x89);
+		CHECK(header[1] == 'P');
+		CHECK(header[2] == 'N');
+		CHECK(header[3] == 'G');
+		CHECK(((static_cast<uint32_t>(header[16]) << 24) | (static_cast<uint32_t>(header[17]) << 16) |
+				  (static_cast<uint32_t>(header[18]) << 8) | header[19]) == 96u);
+		CHECK(((static_cast<uint32_t>(header[20]) << 24) | (static_cast<uint32_t>(header[21]) << 16) |
+				  (static_cast<uint32_t>(header[22]) << 8) | header[23]) == 64u);
+
+		// A size the command would refuse never reaches the editor.
+		int badSize = -1;
+		RunCtl({ "--project", project, "screenshot", "--size", "4x4" }, badSize);
+		REQUIRE_MESSAGE(ran, "basaltctl ran");
+		if (badSize != 2) ReportOutput(badSize);
+		CHECK(badSize == 2);
 	}
 
 	SUBCASE("an RPC error leaves 1")

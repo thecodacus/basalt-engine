@@ -172,6 +172,55 @@ namespace Basaltctl
 			out = std::strtod(start, &end);
 			return end != nullptr && *end == '\0' && std::isfinite(out);
 		}
+		// Section 11.5.2's `--camera`: the two names the command knows, or an entity.
+		// A UUID is a string the schema accepts as an EntityRef; anything with a slash
+		// is a path in the scene and anything else is a name, which is what an agent
+		// that read the hierarchy types.
+		nlohmann::json ToCameraRef(const std::string& text)
+		{
+			if (text == "Editor" || text == "Game") return text;
+			if (text.size() == 36 && std::count(text.begin(), text.end(), '-') == 4) return text;
+			if (text.find('/') != std::string::npos)
+				return nlohmann::json{
+					{ "Path", text }
+				};
+			return nlohmann::json{
+				{ "Name", text }
+			};
+		}
+
+		// Section 11.5.2's `--size WxH`, in the physical pixels section 11.4.12 asks
+		// for. The default is the command's own, so nothing is sent for it unless the
+		// caller wrote one.
+		bool ParseScreenshotSize(const std::string& text, ParseResult& result)
+		{
+			if (text.empty()) return true;
+
+			const std::size_t separator = text.find_first_of("xX*");
+			if (separator == std::string::npos || separator == 0 || separator + 1 >= text.size())
+			{
+				result.Error = "--size is WIDTHxHEIGHT in physical pixels";
+				result.Exit = ExitCode::Usage;
+				return false;
+			}
+
+			const std::string widthText = text.substr(0, separator);
+			const std::string heightText = text.substr(separator + 1);
+			double width = 0.0;
+			double height = 0.0;
+			if (!ParseNumber(widthText, width) || !ParseNumber(heightText, height) || width < 16.0 || width > 8192.0 || height < 16.0 ||
+				height > 8192.0)
+			{
+				result.Error = "--size is between 16x16 and 8192x8192";
+				result.Exit = ExitCode::Usage;
+				return false;
+			}
+
+			result.Params["Width"] = static_cast<int>(width);
+			result.Params["Height"] = static_cast<int>(height);
+			return true;
+		}
+
 		nlohmann::json ParseCallParams(const std::vector<std::string>& rest, std::string& outError)
 		{
 			// `call <method> [<json> | @file.json]`: the params are one argument of
@@ -682,6 +731,29 @@ namespace Basaltctl
 					result.Json = true;
 					continue;
 				}
+				// Section 11.5.2's screenshot flags. They belong to `screenshot` and
+				// nowhere else, so on the other subcommands they stay positionals, which
+				// is what an unrecognised word is.
+				if (lower == "screenshot" && (word == "--out" || word == "--camera" || word == "--size" || word == "--debug-view"))
+				{
+					if (index + 1 >= rest.size())
+					{
+						result.Error = word + " needs a value";
+						result.Exit = ExitCode::Usage;
+						return result;
+					}
+					const std::string& value = rest[index + 1];
+					if (word == "--out")
+						result.Out = value;
+					else if (word == "--camera")
+						result.Camera = value;
+					else if (word == "--size")
+						result.Size = value;
+					else
+						result.DebugView = value;
+					++index;
+					continue;
+				}
 				if (word == "--project" || word == "--editor" || word == "--endpoint" || word == "--token" || word == "--name")
 				{
 					if (index + 1 >= rest.size())
@@ -738,6 +810,21 @@ namespace Basaltctl
 				result.Error = "new needs --name";
 				result.Exit = ExitCode::Usage;
 				return result;
+			}
+			if (lower == "screenshot")
+			{
+				if (!ParseScreenshotSize(result.Size, result))
+				{
+					return result;
+				}
+				if (!result.Camera.empty())
+				{
+					result.Params["Camera"] = ToCameraRef(result.Camera);
+				}
+				if (!result.DebugView.empty())
+				{
+					result.Params["DebugView"] = result.DebugView;
+				}
 			}
 			return result;
 		}

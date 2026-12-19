@@ -187,12 +187,14 @@ namespace
 				   "  stop [--force] [--kill]                 ask the editor to quit\n"
 				   "  call <method> [<json> | @file.json]     one raw request\n"
 				   "  <namespace> <verb> [--Param value ...]  a registered command\n"
+				   "  screenshot [--camera <C>] [--size WxH] [--out <f>] [--debug-view <V>]\n"
+				   "                                      a PNG of the viewport, and where it went\n"
 				   "  logs [--follow] [--level <L>] [--tag <T>]... [--json]\n"
 				   "  events [--follow] [--type <T>]...\n"
 				   "  commands [<namespace>] [--schemas]      the registered commands\n"
 				   "  mcp [--project <p>] [--windowed]        a Model Context Protocol server\n"
 				   "\n"
-				   "not implemented yet: batch, screenshot, test, export.\n"
+				   "not implemented yet: batch, test, export.\n"
 				   "\n"
 				   "exit codes: 0 success, 1 the editor refused, 2 usage, 3 no editor, 4 timeout.\n",
 			stdout);
@@ -434,10 +436,49 @@ int main(int argc, char** argv)
 			return static_cast<int>(outcome.Exit);
 		}
 
+		case Basaltctl::Subcommand::Screenshot:
+		{
+			// Section 11.5.2: `viewport.screenshot`, and `--out` is where the picture
+			// ends up. The editor writes it, so an absolute `--out` is simply the path
+			// the command is asked for; without one the editor picks its own name under
+			// `.basalt/screenshots` and the answer says which.
+			nlohmann::json params = parsed.Params;
+			if (!parsed.Out.empty())
+			{
+				std::filesystem::path out(parsed.Out);
+				if (!out.is_absolute())
+				{
+					out = std::filesystem::current_path() / out;
+				}
+				params["Path"] = Basaltctl::ToPathString(out);
+			}
+
+			const Basaltctl::CallOutcome outcome = client.Call("viewport.screenshot", params);
+			if (!outcome.Ok)
+			{
+				PrintError(outcome.Error);
+				return 1;
+			}
+			if (parsed.Json)
+			{
+				Print(outcome.Result, parsed.Pretty);
+				return 0;
+			}
+
+			const std::string path = outcome.Result.contains("PngPath") ? outcome.Result["PngPath"].get<std::string>() : std::string();
+			if (path.empty())
+			{
+				std::cerr << "basaltctl: the editor answered without a picture\n";
+				return 1;
+			}
+			std::cout << path << "\n";
+			return 0;
+		}
+
 		default:
-			// `batch`, `screenshot`, `test` and `export` need machinery of their own:
-			// a batch file runner, a viewport capture, the test runner of §11.4.19 and
-			// the exporter. They are not faked here; the parser already accepted them.
+			// `batch`, `test` and `export` need machinery of their own:
+			// a batch file runner, the test runner of §11.4.19 and the exporter. They
+			// are not faked here; the parser already accepted them.
 			std::cerr << "basaltctl: not implemented yet\n";
 			return 2;
 	}

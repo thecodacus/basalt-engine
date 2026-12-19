@@ -2079,11 +2079,18 @@ If none is found → exit 3.
 | `basaltctl mcp [--project <p>] [--windowed]` | MCP server (§11.5.6) | MCP on stdout |
 
 > **NOTE (implementation, M10.8).** Of the table above, `version`, `status`, `call`,
-> `commands`, the generated `<namespace> <verb>` form, `logs`, `events`, `mcp` and the
-> `start`/`new`/`stop` algorithms of §11.5.5 are implemented. `batch`, `screenshot`, `test`
-> and `export` are not: each needs machinery that does not exist yet (a client-side batch
-> file runner, a viewport capture command, the test runner of §11.4.19 and the exporter). The
-> parser accepts all four and the executable says so and exits 2 rather than pretending.
+> `commands`, the generated `<namespace> <verb>` form, `logs`, `events`, `mcp`, `screenshot`
+> and the `start`/`new`/`stop` algorithms of §11.5.5 are implemented. `batch`, `test` and
+> `export` are not: each needs machinery that does not exist yet (a client-side batch file
+> runner, the test runner of §11.4.19 and the exporter). The parser accepts all three and the
+> executable says so and exits 2 rather than pretending.
+>
+> `screenshot` asks the editor for the picture rather than copying one afterwards: `--out`
+> becomes the command's `Path` when it is absolute and the process's working directory
+> otherwise, so a relative name lands next to the caller and not somewhere inside the editor.
+> `--camera` accepts the two names, a UUID, a scene path or a name, and is sent as the
+> EntityRef shape each of those needs (§11.3.2). The path the picture went to is the only
+> thing printed, so `--out` is what a script reads.
 > Details of the implemented part worth recording:
 >
 > - **`start` spawns the editor with `--rpc-port 0`,** which is how BasaltEditor's option

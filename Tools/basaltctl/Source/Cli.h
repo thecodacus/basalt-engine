@@ -100,7 +100,9 @@ namespace Basaltctl
 		std::string Name;
 		std::string Out;
 		std::string Camera;
-		std::string Size = "1280x720";
+		// `screenshot --size WxH`, empty when the caller wrote none: the command's own
+		// default is then used rather than a copy of it sent as a parameter.
+		std::string Size;
 		std::string DebugView;
 		// `commands [<namespace>]`.
 		std::string Namespace;

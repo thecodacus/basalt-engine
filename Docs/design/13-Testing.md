@@ -764,8 +764,8 @@ Cross-cutting tests:
 
 | Test name | Given | When | Then |
 |---|---|---|---|
-| `Enginectl: argument parsing maps to requests` | the CLI parser, with no server | `basaltctl entity create --Name Block --Components '<json>'` and a flag of every schema type are parsed | each produces the expected JSON-RPC request |
-| `Enginectl: exit codes` | a headless editor; then none | a successful call, an RPC error, a usage error and a call with no running editor are made | the exit codes are 0, 1, 2 and 3 |
+| `Enginectl: argument parsing maps to requests` | the CLI parser, with no server | `basaltctl entity create --Name Block --Components '<json>'` and a flag of every schema type are parsed, `screenshot`'s `--camera`/`--size`/`--out`/`--debug-view` and two sizes the command would refuse | each produces the expected JSON-RPC request; a camera becomes the name, the path, the entity name or the UUID the schema wants; a bad size is a usage error; a `screenshot` with no flags sends no parameters at all |
+| `Enginectl: exit codes` | a headless editor; then none | a successful call, `screenshot --size 96x64 --out <file>`, a size of 4x4, an RPC error, a usage error and a call with no running editor are made | the exit codes are 0, 1, 2 and 3; the PNG the CLI asked for is on disk at the size asked for |
 | `Enginectl: mcp tools list matches registry` | `basaltctl mcp` against a headless editor | `tools/list` is requested | the tools are `engine_<namespace>_<verb>` for every registered command, with identical schemas |
 | `Enginectl: mcp call round trip` | `basaltctl mcp` against a headless editor | `tools/call` for `engine_entity_create`, an invalid call, the screenshot tool, and `resources/read` for the agent guide | the entity is created; the invalid call returns `isError: true`; the screenshot returns image content; the guide is returned |
 | `Enginectl: mcp protocol revisions` | `basaltctl mcp` | `initialize` is sent with each protocol revision listed in [11-AgentControl.md §11.5.6](11-AgentControl.md) | each handshake succeeds and reports the negotiated revision |
