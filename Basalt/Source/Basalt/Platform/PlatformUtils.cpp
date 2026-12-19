@@ -348,7 +348,10 @@ namespace Basalt
 			return MakeError(
 				ErrorCode::IoError, "MoveToTrash: IFileOperation could not be created (0x{:08x})", static_cast<unsigned long>(created));
 		}
-		operation->SetOperationFlags(FOFX_RECYCLEONDELETE | FOFX_NOXPACK | FOFX_NOCOPYHEADER | FOFX_RENAME);
+		// The flags of 03-CoreSystems.md section 3.14. FOFX_NOXPACK and
+		// FOFX_NOCOPYHEADER are not in the SDK -- nothing by those names exists on
+		// IFileOperation -- so they are not here; MSVC stopped the build on both.
+		operation->SetOperationFlags(FOFX_RECYCLEONDELETE | FOFX_RENAME);
 		operation->SetProgressTitle(L"Moving to recycle bin");
 
 		// The shell takes a pidl list; SHCreateItemFromParsingName builds one from a

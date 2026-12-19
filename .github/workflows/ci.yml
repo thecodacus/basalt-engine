@@ -127,6 +127,9 @@ jobs:
     container: ghcr.io/${{ github.repository_owner }}/engine-ci:2026.12.5
     env:
       ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:strict_string_checks=1
+      # Leak suppressions go to LSAN_OPTIONS: ASan's own parser only knows its
+      # four interceptor and ODR types and refuses the file with a `leak:` line.
+      LSAN_OPTIONS: suppressions=${{ github.workspace }}/Tools/ci/asan-suppressions.txt
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
     steps:
       - name: Check out

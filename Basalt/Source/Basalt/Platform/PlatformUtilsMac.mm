@@ -20,7 +20,10 @@ namespace Basalt::PlatformMac
 	Result<void> MoveToTrash(const std::filesystem::path& path)
 	{
 		NSError* error = nullptr;
-		const NSString* source = [NSString stringWithUTF8String:path.string().c_str()]; // check-allow: string()
+		// Not `const NSString*`: fileURLWithPath: takes an NSString*, and in
+		// Objective-C++ dropping the qualifier on the way in is an error, not a
+		// warning (-Werror turns the diagnostic into the build stopping).
+		NSString* const source = [NSString stringWithUTF8String:path.string().c_str()]; // check-allow: string()
 		NSURL* resultingUrl = nil;
 		const BOOL moved = [[NSFileManager defaultManager] trashItemAtURL:[NSURL fileURLWithPath:source]
 													  resultingItemURL:&resultingUrl

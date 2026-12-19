@@ -5013,7 +5013,11 @@ TEST_CASE("Rpc: log.poll succeeds")
 	const Basalt::Testing::RpcConnection::Reply again = fixture.Call("log.poll", &after);
 	CHECK(again.Status == 200);
 	CHECK(again.ResultJson()["Next"].get<int64_t>() >= cursor);
-	for (const Json::Document& record : again.ResultJson()["Records"])
+	// A named document: ResultJson() returns by value, so a range over a subscript
+	// of it would iterate the map of a document that is already gone (ASan caught
+	// exactly that here).
+	const Json::Document repeated = again.ResultJson()["Records"];
+	for (const Json::Document& record : repeated)
 	{
 		CHECK(record["Seq"].get<int64_t>() > cursor);
 	}

@@ -75,6 +75,11 @@ namespace Basalt::Testing
 			// `reply.result`, or `reply.error` when there is one. The name is not
 			// `Result`: a member of that name would be what `Result<T>` resolves to
 			// inside this class.
+			//
+			// It parses and returns by value, so a subscript of the call names memory
+			// that dies at the end of that expression: `reply.ResultJson()["Records"]`
+			// may be read inside the expression, but a loop or a reference over it has
+			// to bind a named document first (ASan found one that did not).
 			[[nodiscard]] Json::Document ResultJson() const
 			{
 				const Json::Document parsed = Parsed();
