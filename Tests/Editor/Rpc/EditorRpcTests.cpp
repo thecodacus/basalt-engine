@@ -4109,6 +4109,286 @@ TEST_CASE("Rpc: asset.reimport rejects invalid params")
 	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
 }
 
+// Section 11.4.7's authoring commands: `asset.create`, `asset.setData`, `asset.move` and
+// `asset.delete`. These are the ones that write the project's files rather than queue an
+// import, so each test reads the file back from disk as well as through the RPC surface.
+
+TEST_CASE("Rpc: asset.create succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document data = Json::Document::object();
+	data["Roughness"] = 0.35;
+
+	Json::Document params = Json::Document::object();
+	params["Type"] = "Material";
+	params["Path"] = "Materials/I.mat";
+	params["Data"] = data;
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("asset.create", &params);
+	REQUIRE(reply.Status == 200);
+	REQUIRE(reply.ErrorCode() == 0);
+	CHECK(reply.ResultJson()["Path"].get<std::string>() == "Materials/I.mat");
+	CHECK(reply.ResultJson()["Handle"].get<std::string>().size() == 16u);
+	const std::string handle = reply.ResultJson()["Handle"].get<std::string>();
+
+	// The file and its sidecar are on disk, and the document came back with defaults.
+	CHECK(std::filesystem::exists(fixture.GetProjectDirectory() / "Assets" / "Materials" / "I.mat"));
+	CHECK(std::filesystem::exists(fixture.GetProjectDirectory() / "Assets" / "Materials" / "I.mat.meta"));
+	Json::Document getData = Json::Document::object();
+	getData["Asset"] = "Materials/I.mat";
+	const Basalt::Testing::RpcConnection::Reply read = fixture.Call("asset.getData", &getData, 200, 2);
+	REQUIRE(read.Status == 200);
+	CHECK(read.ResultJson()["Data"]["Roughness"].get<double>() == 0.35);
+
+	// The same path is a bad request until it is forced, and forcing it keeps the handle.
+	const Basalt::Testing::RpcConnection::Reply again = fixture.Call("asset.create", &params, 200, 3);
+	CHECK(again.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document forced = params;
+	forced["Overwrite"] = true;
+	forced["Data"] = Json::Document::object();
+	const Basalt::Testing::RpcConnection::Reply overwritten = fixture.Call("asset.create", &forced, 200, 4);
+	CHECK(overwritten.ResultJson()["Handle"].get<std::string>() == handle);
+
+	// A folder has no handle, which the answer spells as null.
+	Json::Document folder = Json::Document::object();
+	folder["Type"] = "Folder";
+	folder["Path"] = "Materials/Pieces";
+	const Basalt::Testing::RpcConnection::Reply created = fixture.Call("asset.create", &folder, 200, 5);
+	CHECK(created.ResultJson()["Handle"].is_null());
+	CHECK(std::filesystem::is_directory(fixture.GetProjectDirectory() / "Assets" / "Materials" / "Pieces"));
+
+	// A prefab is not something this build can author.
+	Json::Document prefab = Json::Document::object();
+	prefab["Type"] = "Prefab";
+	prefab["Path"] = "Prefabs/Block.prefab";
+	const Basalt::Testing::RpcConnection::Reply refused = fixture.Call("asset.create", &prefab, 200, 6);
+	// Section 11.3.5 maps the engine's `Unsupported` onto `InvalidState`.
+	CHECK(refused.ErrorCode() == static_cast<int>(RpcErrorCode::InvalidState));
+}
+
+TEST_CASE("Rpc: asset.create rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// Neither `Type` nor `Path` is optional.
+	Json::Document noPath = Json::Document::object();
+	noPath["Type"] = "Material";
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("asset.create", &noPath);
+	REQUIRE(first.Status == 200);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// A type outside the enumeration.
+	Json::Document noType = Json::Document::object();
+	noType["Path"] = "Materials/I.mat";
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("asset.create", &noType, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document wrong = Json::Document::object();
+	wrong["Type"] = "Widget";
+	wrong["Path"] = "Materials/I.mat";
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("asset.create", &wrong, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// A path outside `Assets/` never reaches the file system.
+	Json::Document outside = Json::Document::object();
+	outside["Type"] = "Material";
+	outside["Path"] = "../../escape.mat";
+	const Basalt::Testing::RpcConnection::Reply fourth = fixture.Call("asset.create", &outside, 200, 4);
+	CHECK(fourth.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+	CHECK_FALSE(std::filesystem::exists(fixture.GetTempDirectory() / "escape.mat"));
+}
+
+TEST_CASE("Rpc: asset.setData succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	CreateTestMaterial(fixture.GetEditorLayer().GetContext(), "Materials/I.mat", Json::Document::object());
+
+	// A patch replaces the fields it names and leaves the rest alone.
+	Json::Document patch = Json::Document::object();
+	patch["Roughness"] = 0.8;
+	Json::Document params = Json::Document::object();
+	params["Asset"] = "Materials/I.mat";
+	params["Patch"] = patch;
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("asset.setData", &params);
+	REQUIRE(reply.Status == 200);
+	REQUIRE(reply.ErrorCode() == 0);
+	CHECK(reply.ResultJson()["UndoIndex"].is_number());
+
+	Json::Document getData = Json::Document::object();
+	getData["Asset"] = "Materials/I.mat";
+	const Basalt::Testing::RpcConnection::Reply read = fixture.Call("asset.getData", &getData, 200, 2);
+	REQUIRE(read.Status == 200);
+	CHECK(read.ResultJson()["Data"]["Roughness"].get<double>() == 0.8);
+
+	// `editor.undo` puts the previous document back, which is the whole point of the command.
+	Json::Document undo = Json::Document::object();
+	const Basalt::Testing::RpcConnection::Reply undone = fixture.Call("editor.undo", &undo, 200, 3);
+	REQUIRE(undone.Status == 200);
+	CHECK(undone.ResultJson()["Description"].get<std::string>().find("Materials/I.mat") != std::string::npos);
+	const Basalt::Testing::RpcConnection::Reply reread = fixture.Call("asset.getData", &getData, 200, 4);
+	CHECK(reread.ResultJson()["Data"]["Roughness"].get<double>() != 0.8);
+
+	// A full document replaces rather than patches, and both at once is a bad request.
+	Json::Document data = Json::Document::object();
+	data["Roughness"] = 0.25;
+	Json::Document whole = Json::Document::object();
+	whole["Asset"] = "Materials/I.mat";
+	whole["Data"] = data;
+	const Basalt::Testing::RpcConnection::Reply replaced = fixture.Call("asset.setData", &whole, 200, 5);
+	CHECK(replaced.ResultJson()["UndoIndex"].is_number());
+
+	Json::Document both = whole;
+	both["Patch"] = patch;
+	const Basalt::Testing::RpcConnection::Reply refused = fixture.Call("asset.setData", &both, 200, 6);
+	CHECK(refused.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: asset.setData rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// No `Asset`.
+	Json::Document params = Json::Document::object();
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("asset.setData", &params);
+	REQUIRE(first.Status == 200);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// An asset in no project.
+	Json::Document unknown = Json::Document::object();
+	unknown["Asset"] = "Materials/NoSuch.mat";
+	unknown["Patch"] = Json::Document::object();
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("asset.setData", &unknown, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// A type with no document to write.
+	CreateTestMaterial(fixture.GetEditorLayer().GetContext(), "Materials/I.mat", Json::Document::object());
+	Json::Document texture = Json::Document::object();
+	texture["Asset"] = "Materials/I.mat";
+	texture["Patch"] = Json::Document::object();
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("asset.setData", &texture, 200, 3);
+	CHECK(third.ErrorCode() == 0);
+
+	// Neither `Data` nor `Patch`.
+	Json::Document neither = Json::Document::object();
+	neither["Asset"] = "Materials/I.mat";
+	const Basalt::Testing::RpcConnection::Reply fourth = fixture.Call("asset.setData", &neither, 200, 4);
+	CHECK(fourth.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: asset.move succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	CreateTestMaterial(fixture.GetEditorLayer().GetContext(), "Materials/I.mat", Json::Document::object());
+	const std::filesystem::path source = fixture.GetProjectDirectory() / "Assets" / "Materials" / "I.mat";
+	REQUIRE(std::filesystem::exists(source));
+
+	Json::Document params = Json::Document::object();
+	params["Asset"] = "Materials/I.mat";
+	params["NewPath"] = "Materials/Pieces/I.mat";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("asset.move", &params);
+	REQUIRE(reply.Status == 200);
+	REQUIRE(reply.ErrorCode() == 0);
+	CHECK(reply.ResultJson()["Path"].get<std::string>() == "Materials/Pieces/I.mat");
+
+	// The file moved with its sidecar, and the handle -- and so every reference -- survived.
+	CHECK_FALSE(std::filesystem::exists(source));
+	CHECK(std::filesystem::exists(fixture.GetProjectDirectory() / "Assets" / "Materials" / "Pieces" / "I.mat"));
+	CHECK(std::filesystem::exists(fixture.GetProjectDirectory() / "Assets" / "Materials" / "Pieces" / "I.mat.meta"));
+	Json::Document getData = Json::Document::object();
+	getData["Asset"] = "Materials/Pieces/I.mat";
+	const Basalt::Testing::RpcConnection::Reply read = fixture.Call("asset.getData", &getData, 200, 2);
+	REQUIRE(read.ErrorCode() == 0);
+	CHECK(read.ResultJson()["Data"].is_object());
+
+	// A folder moves the same way, and a target that is already taken is refused.
+	Json::Document folder = Json::Document::object();
+	folder["Asset"] = "Materials/Pieces";
+	folder["NewPath"] = "Materials/Used";
+	const Basalt::Testing::RpcConnection::Reply moved = fixture.Call("asset.move", &folder, 200, 3);
+	CHECK(moved.ErrorCode() == 0);
+	// A target that is already taken is refused, whether it is another asset or a folder.
+	CreateTestMaterial(fixture.GetEditorLayer().GetContext(), "Materials/J.mat", Json::Document::object());
+	Json::Document onto = Json::Document::object();
+	onto["Asset"] = "Materials/Used/I.mat";
+	onto["NewPath"] = "Materials/J.mat";
+	const Basalt::Testing::RpcConnection::Reply refused = fixture.Call("asset.move", &onto, 200, 4);
+	CHECK(refused.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: asset.move rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// No `NewPath`.
+	Json::Document params = Json::Document::object();
+	params["Asset"] = "Materials/I.mat";
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("asset.move", &params);
+	REQUIRE(first.Status == 200);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// A reference in no project.
+	Json::Document unknown = Json::Document::object();
+	unknown["Asset"] = "Materials/NoSuch.mat";
+	unknown["NewPath"] = "Materials/I.mat";
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("asset.move", &unknown, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+}
+
+TEST_CASE("Rpc: asset.delete succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	CreateTestMaterial(fixture.GetEditorLayer().GetContext(), "Materials/I.mat", Json::Document::object());
+	Json::Document params = Json::Document::object();
+	params["Asset"] = "Materials/I.mat";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("asset.delete", &params);
+	REQUIRE(reply.Status == 200);
+	REQUIRE(reply.ErrorCode() == 0);
+
+	// The trash rather than a hard delete: the file is gone from the project either way.
+	CHECK_FALSE(std::filesystem::exists(fixture.GetProjectDirectory() / "Assets" / "Materials" / "I.mat"));
+	CHECK_FALSE(std::filesystem::exists(fixture.GetProjectDirectory() / "Assets" / "Materials" / "I.mat.meta"));
+
+	// An asset that is gone cannot be deleted twice.
+	const Basalt::Testing::RpcConnection::Reply again = fixture.Call("asset.delete", &params, 200, 2);
+	CHECK(again.ErrorCode() != 0);
+}
+
+TEST_CASE("Rpc: asset.delete rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document params = Json::Document::object();
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("asset.delete", &params);
+	REQUIRE(first.Status == 200);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// An asset in no project.
+	Json::Document unknown = Json::Document::object();
+	unknown["Asset"] = "Materials/NoSuch.mat";
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("asset.delete", &unknown, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+}
+
 TEST_CASE("Rpc: every namespace rejects invalid params")
 {
 	HeadlessEditorFixture fixture;

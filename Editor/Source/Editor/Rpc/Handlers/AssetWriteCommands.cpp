@@ -1,15 +1,18 @@
 // The project-changing half of the `asset` RPC namespace, Editor/Source/Editor/Rpc/
-// Handlers/AssetWriteCommands.h: section 11.4.7's `asset.refresh`, `asset.import` and
-// `asset.reimport`.
+// Handlers/AssetWriteCommands.h: section 11.4.7's `asset.refresh`, `asset.import`,
+// `asset.reimport`, `asset.create`, `asset.setData`, `asset.move` and `asset.delete`.
 
 #include "AssetWriteCommands.h"
 
 #include "../../AssetPipeline/EditorAssetManager.h"
+#include "../../Commands/AssetCommands.h"
+#include "../../Commands/CommandUtils.h"
 #include "../../EditorContext.h"
 #include "../../Jobs/JobManager.h"
 #include "../CommandRegistry.h"
 #include "../RpcError.h"
 #include "../SchemaBuilder.h"
+#include "AssetDocument.h"
 #include "AssetRef.h"
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Log.h"
@@ -249,6 +252,234 @@ namespace Basalt::Editor
 			result["JobID"] = SubmitImportJob(context, handle.GetValue()).ToString();
 			return RpcHandlerResult::Ok(std::move(result));
 		}
+		// Section 11.4.7's authoring commands. The manager writes the files; what follows
+		// is only the part of the contract that lives on the wire -- which types have a
+		// document, what an overwrite means, and what a caller is told about what would be
+		// broken.
+
+		// Section 11.4.7: `Type` is Material, Prefab or Folder, and only the first two name
+		// an asset. A folder has no handle, which the answer spells as null rather than as
+		// an absent field, so a caller can read one shape either way.
+		RpcHandlerResult AssetCreate(EditorContext& context, const Json::Document& params)
+		{
+			EditorAssetManager* assets = context.GetAssetManager();
+			if (assets == nullptr) return RpcHandlerResult::Failed(MakeError(ErrorCode::InvalidState, "no project is open"));
+
+			const std::string type = params.at("Type").get<std::string>();
+			const std::string path = params.at("Path").get<std::string>();
+			const bool overwrite = params.contains("Overwrite") ? params.at("Overwrite").get<bool>() : false;
+			const Json::Document data = params.contains("Data") ? params.at("Data") : Json::Document::object();
+
+			const std::filesystem::path folder = assets->GetAssetsDirectory() / FileSystem::FromUtf8(path);
+			if (!assets->IsInsideAssetsDirectory(folder))
+			{
+				return RpcHandlerResult::Failed(
+					MakeError(ErrorCode::ValidationFailed, "'{}' is not inside the project's Assets folder", path));
+			}
+
+			if (type == "Folder")
+			{
+				const Result<void> created = FileSystem::CreateDirectories(folder);
+				if (created.IsError()) return RpcHandlerResult::Failed(MakeError(created.GetError().Code, "'{}' cannot be created", path));
+
+				Json::Document result = Json::Document::object();
+				result["Handle"] = Json::Document();
+				result["Path"] = path;
+				return RpcHandlerResult::Ok(std::move(result));
+			}
+
+			if (type != "Material")
+			{
+				// Section 5.6's prefab authoring has no reader or writer in this build, so a
+				// prefab cannot be created, read or replaced -- the same answer
+				// `asset.getData` gives for one.
+				return RpcHandlerResult::Failed(MakeError(ErrorCode::Unsupported, "prefab authoring is not implemented yet"));
+			}
+
+			const Result<AssetHandle> created = assets->CreateAsset(AssetType::Material, path, data);
+			if (created.IsError())
+			{
+				// Section 11.3.5 maps `AlreadyExists` onto `ValidationFailed`; `Overwrite` is
+				// the caller's way past it.
+				if (created.GetError().Code != ErrorCode::AlreadyExists || !overwrite) return RpcHandlerResult::Failed(created.GetError());
+
+				// An overwrite keeps the identity of what it replaces (as `asset.import`'s does):
+				// the handle and the `.meta` stay, and the contents are written over them.
+				const AssetHandle existing = assets->FindAssetByPath(path);
+				if (existing == AssetHandle(0))
+				{
+					// The file is there and the registry does not know it, so the project is out
+					// of step with the disk and nothing is written over it.
+					return RpcHandlerResult::Failed(MakeError(ErrorCode::InvalidState, "'{}' exists but is not registered", path));
+				}
+				const Result<void> written = assets->SetAssetData(existing, data);
+				if (written.IsError()) return RpcHandlerResult::Failed(written.GetError());
+
+				Json::Document result = Json::Document::object();
+				result["Handle"] = Json::FromUUID(existing);
+				result["Path"] = path;
+				return RpcHandlerResult::Ok(std::move(result));
+			}
+
+			Json::Document result = Json::Document::object();
+			result["Handle"] = Json::FromUUID(created.GetValue());
+			result["Path"] = path;
+			return RpcHandlerResult::Ok(std::move(result));
+		}
+
+		RpcHandlerResult AssetSetData(EditorContext& context, const Json::Document& params)
+		{
+			EditorAssetManager* assets = context.GetAssetManager();
+			if (assets == nullptr) return RpcHandlerResult::Failed(MakeError(ErrorCode::InvalidState, "no project is open"));
+
+			const Result<AssetHandle> handle = ResolveAssetRef(*assets, params.at("Asset").get<std::string>(), "Asset");
+			if (handle.IsError()) return RpcHandlerResult::Failed(handle.GetError());
+
+			const AssetMetadata* metadata = assets->GetMetadata(handle.GetValue());
+			if (metadata == nullptr) return RpcHandlerResult::FailedWith(RpcNotFound("Asset", params.at("Asset").get<std::string>()));
+
+			// Section 11.4.7: exactly one of `Data` and `Patch`. A caller that sent both did
+			// not say which one wins, and one that sent neither has nothing to write.
+			const bool hasData = params.contains("Data");
+			const bool hasPatch = params.contains("Patch");
+			if (hasData == hasPatch)
+			{
+				return RpcHandlerResult::FailedWith(RpcValidationFailed({
+					{ hasData ? "Data" : "Patch",
+                     hasData ? "Data and Patch are mutually exclusive" : "exactly one of Data and Patch is required" }
+                }));
+			}
+
+			// What is read is what is written back, so an overwrite that names one field leaves
+			// the rest of the file at the value it had rather than at the codec's default.
+			const Result<Json::Document> read = ReadAssetDocument(*assets, *metadata);
+			if (read.IsError()) return RpcHandlerResult::Failed(read.GetError());
+			const Json::Document oldData = read.GetValue()["Data"];
+
+			Json::Document newData = Json::Document::object();
+			if (hasData)
+			{
+				newData = params.at("Data");
+			}
+			else
+			{
+				const Result<Json::Document> merged = Json::MergePatch(oldData, params.at("Patch"));
+				if (merged.IsError()) return RpcHandlerResult::Failed(merged.GetError());
+				newData = merged.GetValue();
+			}
+
+			auto command = CreateScope<SetAssetDataCommand>(handle.GetValue(), metadata->Path, oldData, std::move(newData));
+			const Result<uint64_t> index = PushCommand(context, std::move(command), CommandSource::Rpc);
+			if (index.IsError()) return RpcHandlerResult::Failed(index.GetError());
+
+			Json::Document result = Json::Document::object();
+			result["UndoIndex"] = index.GetValue();
+			return RpcHandlerResult::Ok(std::move(result));
+		}
+
+		// Section 11.4.7's `Asset` is an AssetRef *or* a folder path, and the difference is
+		// what the file system says: an asset resolves through the registry, a folder does
+		// not resolve to anything and is only a directory.
+		RpcHandlerResult AssetMove(EditorContext& context, const Json::Document& params)
+		{
+			EditorAssetManager* assets = context.GetAssetManager();
+			if (assets == nullptr) return RpcHandlerResult::Failed(MakeError(ErrorCode::InvalidState, "no project is open"));
+
+			const std::string reference = params.at("Asset").get<std::string>();
+			const std::string newPath = params.at("NewPath").get<std::string>();
+
+			std::filesystem::path from;
+			const Result<AssetHandle> handle = ResolveAssetRef(*assets, reference, "Asset");
+			if (handle.IsOk())
+			{
+				const AssetMetadata* metadata = assets->GetMetadata(handle.GetValue());
+				if (metadata == nullptr) return RpcHandlerResult::FailedWith(RpcNotFound("Asset", reference));
+				from = assets->GetAssetsDirectory() / FileSystem::FromUtf8(metadata->Path);
+			}
+			else
+			{
+				const std::filesystem::path folder = assets->GetAssetsDirectory() / FileSystem::FromUtf8(reference);
+				if (!FileSystem::IsDirectory(folder) || !assets->IsInsideAssetsDirectory(folder))
+					return RpcHandlerResult::Failed(handle.GetError());
+				from = folder;
+			}
+
+			const std::filesystem::path to = assets->GetAssetsDirectory() / FileSystem::FromUtf8(newPath);
+			if (!assets->IsInsideAssetsDirectory(to))
+			{
+				return RpcHandlerResult::Failed(
+					MakeError(ErrorCode::ValidationFailed, "'{}' is not inside the project's Assets folder", newPath));
+			}
+			// Section 11.4.7: the target must not exist. `MoveSource` would refuse it too, but
+			// saying so before moving is what keeps a refused move from half-happening.
+			if (FileSystem::Exists(to))
+			{
+				return RpcHandlerResult::Failed(MakeError(ErrorCode::ValidationFailed, "'{}' already exists", newPath));
+			}
+			// The folder is made when it is not there: `asset.create` writes a document into a
+			// folder that does not exist yet, and a move into a new folder has to work the same
+			// way rather than fail with the file system's own error.
+			const Result<void> made = FileSystem::CreateDirectories(to.parent_path());
+			if (made.IsError()) return RpcHandlerResult::Failed(made.GetError());
+
+			const Result<void> moved = assets->MoveSource(from, to);
+			if (moved.IsError()) return RpcHandlerResult::Failed(moved.GetError());
+
+			Json::Document result = Json::Document::object();
+			result["Path"] = newPath;
+			return RpcHandlerResult::Ok(std::move(result));
+		}
+
+		RpcHandlerResult AssetDelete(EditorContext& context, const Json::Document& params)
+		{
+			EditorAssetManager* assets = context.GetAssetManager();
+			if (assets == nullptr) return RpcHandlerResult::Failed(MakeError(ErrorCode::InvalidState, "no project is open"));
+
+			const std::string reference = params.at("Asset").get<std::string>();
+			const bool force = params.contains("Force") ? params.at("Force").get<bool>() : false;
+
+			std::filesystem::path source;
+			const Result<AssetHandle> handle = ResolveAssetRef(*assets, reference, "Asset");
+			if (handle.IsOk())
+			{
+				const AssetMetadata* metadata = assets->GetMetadata(handle.GetValue());
+				if (metadata == nullptr) return RpcHandlerResult::FailedWith(RpcNotFound("Asset", reference));
+
+				// Section 11.4.7: deleting something something else refers to is refused with
+				// the list of what would break, unless the caller forced it.
+				if (!force)
+				{
+					const std::vector<AssetHandle>& dependents = assets->GetDependents(handle.GetValue());
+					if (!dependents.empty())
+					{
+						Json::Document list = Json::Document::array();
+						for (const AssetHandle dependent : dependents)
+						{
+							const AssetMetadata* dependentMetadata = assets->GetMetadata(dependent);
+							list.push_back(
+								dependentMetadata != nullptr ? Json::Document(dependentMetadata->Path) : Json::FromUUID(dependent));
+						}
+						RpcErrorObject error = MakeRpcError(RpcErrorCode::ValidationFailed,
+							"'" + metadata->Path + "' is referenced by " + std::to_string(dependents.size()) + " asset(s)");
+						error.Data["Dependents"] = std::move(list);
+						return RpcHandlerResult::FailedWith(std::move(error));
+					}
+				}
+				source = assets->GetAssetsDirectory() / FileSystem::FromUtf8(metadata->Path);
+			}
+			else
+			{
+				const std::filesystem::path folder = assets->GetAssetsDirectory() / FileSystem::FromUtf8(reference);
+				if (!FileSystem::IsDirectory(folder) || !assets->IsInsideAssetsDirectory(folder))
+					return RpcHandlerResult::Failed(handle.GetError());
+				source = folder;
+			}
+
+			const Result<void> trashed = assets->TrashSource(source);
+			if (trashed.IsError()) return RpcHandlerResult::Failed(trashed.GetError());
+			return RpcHandlerResult::Ok(Json::Document::object());
+		}
+
 	} // namespace
 
 	void RegisterAssetWriteCommands(CommandRegistry& registry)
@@ -310,5 +541,74 @@ namespace Basalt::Editor
 		info.Example["Asset"] = "Textures/Logo.png";
 		info.ResultSchema = jobResult;
 		registry.Register(info, &AssetReimport);
+
+		info = RpcCommandInfo{};
+		info.Method = "asset.create";
+		info.Description = "Creates a material or an empty folder under Assets/.";
+		info.Flags = static_cast<RpcCommandFlags>(static_cast<uint32_t>(RpcCommandFlag::Mutating) |
+			static_cast<uint32_t>(RpcCommandFlag::RequiresProject) | static_cast<uint32_t>(RpcCommandFlag::EditOnly));
+		info.ParamsSchema = ParamsSchemaBuilder()
+								.Enum("Type", { "Material", "Prefab", "Folder" }, true)
+								.AssetsPath("Path", true)
+								.Add("Data", Schema::FreeFormObject())
+								.Boolean("Overwrite")
+								.Build();
+		info.Example = Json::Document::object();
+		info.Example["Type"] = "Material";
+		info.Example["Path"] = "Materials/I.mat";
+		Json::Document createResult = Json::Document::object();
+		createResult["type"] = "object";
+		createResult["properties"] = Json::Document::object();
+		createResult["properties"]["Handle"] = Schema::Nullable(Schema::Uuid());
+		createResult["properties"]["Path"] = Schema::AssetsPath();
+		info.ResultSchema = createResult;
+		registry.Register(info, &AssetCreate);
+
+		info = RpcCommandInfo{};
+		info.Method = "asset.setData";
+		info.Description = "Writes or patches a material or scene document. Undoable.";
+		info.Flags = static_cast<RpcCommandFlags>(static_cast<uint32_t>(RpcCommandFlag::Mutating) |
+			static_cast<uint32_t>(RpcCommandFlag::Undoable) | static_cast<uint32_t>(RpcCommandFlag::RequiresProject) |
+			static_cast<uint32_t>(RpcCommandFlag::EditOnly) | static_cast<uint32_t>(RpcCommandFlag::AllowedInAtomicBatch));
+		info.ParamsSchema =
+			ParamsSchemaBuilder().Asset("Asset", true).Add("Data", Schema::FreeFormObject()).Add("Patch", Schema::FreeFormObject()).Build();
+		info.Example = Json::Document::object();
+		info.Example["Asset"] = "Materials/I.mat";
+		Json::Document patch = Json::Document::object();
+		patch["Roughness"] = 0.2;
+		info.Example["Patch"] = std::move(patch);
+		Json::Document setDataResult = Json::Document::object();
+		setDataResult["type"] = "object";
+		setDataResult["properties"] = Json::Document::object();
+		setDataResult["properties"]["UndoIndex"] = Schema::Integer(0, std::numeric_limits<std::int64_t>::max());
+		info.ResultSchema = setDataResult;
+		registry.Register(info, &AssetSetData);
+
+		info = RpcCommandInfo{};
+		info.Method = "asset.move";
+		info.Description = "Moves an asset or a folder under Assets/, keeping its handle.";
+		info.Flags = static_cast<RpcCommandFlags>(static_cast<uint32_t>(RpcCommandFlag::Mutating) |
+			static_cast<uint32_t>(RpcCommandFlag::RequiresProject) | static_cast<uint32_t>(RpcCommandFlag::EditOnly));
+		info.ParamsSchema = ParamsSchemaBuilder().Asset("Asset", true).AssetsPath("NewPath", true).Build();
+		info.Example = Json::Document::object();
+		info.Example["Asset"] = "Materials/I.mat";
+		info.Example["NewPath"] = "Materials/Pieces/I.mat";
+		Json::Document moveResult = Json::Document::object();
+		moveResult["type"] = "object";
+		moveResult["properties"] = Json::Document::object();
+		moveResult["properties"]["Path"] = Schema::AssetsPath();
+		info.ResultSchema = moveResult;
+		registry.Register(info, &AssetMove);
+
+		info = RpcCommandInfo{};
+		info.Method = "asset.delete";
+		info.Description = "Moves an asset or a folder to the OS trash.";
+		info.Flags = static_cast<RpcCommandFlags>(static_cast<uint32_t>(RpcCommandFlag::Mutating) |
+			static_cast<uint32_t>(RpcCommandFlag::RequiresProject) | static_cast<uint32_t>(RpcCommandFlag::EditOnly));
+		info.ParamsSchema = ParamsSchemaBuilder().Asset("Asset", true).Boolean("Force").Build();
+		info.Example = Json::Document::object();
+		info.Example["Asset"] = "Materials/I.mat";
+		info.ResultSchema = Json::Document::object();
+		registry.Register(info, &AssetDelete);
 	}
 } // namespace Basalt::Editor

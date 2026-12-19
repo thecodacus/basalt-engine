@@ -714,6 +714,14 @@ Cross-cutting tests:
 | `Rpc: asset.import rejects invalid params` | a running editor | a missing source, a `.txt`, then an existing target with and without `Overwrite` | `NotFound`, `ValidationFailed`, then `ValidationFailed` and a job that keeps the handle -- §11.4.7 keeps identity across an overwrite |
 | `Rpc: asset.reimport succeeds` | a running editor | an imported asset reimported with `Settings` | a job that succeeds, and `asset.info` reads the merged setting back |
 | `Rpc: asset.reimport rejects invalid params` | a running editor | no `Asset`, an unknown path, then a `Settings` that is not an object | `ValidationFailed`, `NotFound`, then `ValidationFailed` |
+| `Rpc: asset.create succeeds` | a running editor | a material with one field, then the same call twice, then a folder, then a prefab | a handle and a file on disk, `ValidationFailed` then the same handle when forced, a folder whose `Handle` is null, then `InvalidState` -- §11.3.5 maps the engine's `Unsupported` |
+| `Rpc: asset.create rejects invalid params` | a running editor | no `Path`, no `Type`, `Type` of `"Widget"`, then a path outside `Assets/` | `ValidationFailed` every time, and nothing written outside the project |
+| `Rpc: asset.setData succeeds` | a running editor with one material | a patch, then `editor.undo`, then a full document, then both at once | the patched value, the previous value after the undo, and `ValidationFailed` for `Data` and `Patch` together -- §11.4.7 makes them mutually exclusive |
+| `Rpc: asset.setData rejects invalid params` | a running editor | no `Asset`, an unknown path, then neither `Data` nor `Patch` | `ValidationFailed`, `NotFound`, then `ValidationFailed` |
+| `Rpc: asset.move succeeds` | a running editor with two materials | a file into a folder that does not exist yet, then a folder, then a move onto another asset | the file and its `.meta` moved with the handle intact, the folder's assets still resolving, and `ValidationFailed` for the taken target |
+| `Rpc: asset.move rejects invalid params` | a running editor | no `NewPath`, then a reference in no project | `ValidationFailed`, then `NotFound` |
+| `Rpc: asset.delete succeeds` | a running editor with one material | `asset.delete`, then the same call again | the file and its `.meta` gone from the project, and a second delete is not a success |
+| `Rpc: asset.delete rejects invalid params` | a running editor | no `Asset`, then a reference in no project | `ValidationFailed`, then `NotFound` |
 
 | `Editor: creating an entity under a parent puts it there` | the command fixture's scene | `CreateEntityCommand` with a parent | the entity is under that parent with its own local transform, and undo takes it away |
 | `Rpc: every namespace rejects invalid params` | every command in a running editor's registry | each is sent with one unknown parameter | every one answers `ValidationFailed`, and no handler runs -- which is why `editor.quit` can be in this list |

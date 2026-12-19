@@ -403,6 +403,23 @@ Implements every `AssetManagerBase` operation, plus the operations below. All ar
 | Hot reload | `AddReloadListener(callback(AssetHandle)) → CallbackID`, `RemoveReloadListener(CallbackID)` | callbacks run on the main thread after `ReplaceContents` (§4.7) |
 | Importers | `RegisterImporter(Scope<Importer>)` | called once per importer during `Initialize` |
 
+**NOTE (implementation, M10.5):** two rows above name methods the manager does not have, because the operations
+they describe turned out to be about paths rather than about handles.
+
+`MoveAsset` and `DeleteAsset` are implemented as `MoveSource(path, path)` and `TrashSource(path)`: the content
+browser moves and deletes *folders*, which an `AssetHandle` cannot name, and a folder's assets keep their handles
+either way (§4.1). Moving or trashing a folder rescans -- what moved with it are assets whose paths changed.
+A move also re-paths the registry entries of everything that moved, by handle, because `RegisterMetadata` keeps a
+**loaded** asset's metadata whole (§4.3.3) and so cannot follow a path on its own.
+
+`ImportExternalFile` answers `Result<{ Handle, Path, Job }>` rather than a bare job id: `asset.import` returns the
+job, and the caller needs the handle and the path to name the asset afterwards. It also takes the target file name
+and an `overwrite` flag, which §11.4.7's `Name` and `Overwrite` ask for, and it keeps the copied file when the
+import fails so `asset.reimport` can fix it.
+
+The dependent check `DeleteAsset` describes is made by the `asset.delete` command rather than by the manager, which
+moves what it is told to move.
+
 `AssetRefreshResult`: `Added`, `Removed` (now `Missing`), `Changed` (source hash differs from `SourceHash`) — each an `AssetHandle` array — and `Warnings` (string array: handle collisions, corrupt `.meta` files).
 
 **Initialize order:**

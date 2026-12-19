@@ -1576,8 +1576,46 @@ namespace Basalt::Editor
 			}
 		}
 
-		// A folder, or a file whose extension is not an asset's, needs no rescan.
-		if (AssetMetaFile::TypeForExtension(absoluteTo) != AssetType::None) Refresh();
+		// A file whose extension is not an asset's needs no rescan. A folder does: what moved
+		// with it are assets whose paths changed, and a registry that still indexes the old
+		// ones resolves references to files that are not there.
+		const bool rescanned = FileSystem::IsDirectory(absoluteTo) || AssetMetaFile::TypeForExtension(absoluteTo) != AssetType::None;
+		if (rescanned) Refresh();
+
+		// A move of something already loaded is the one case the rescan cannot fix on its
+		// own: `RegisterMetadata` keeps a cached object's metadata whole, so the entry keeps
+		// the path the file no longer has and the new one is not indexed at all. Section 4.1
+		// says a move keeps the handle, so what has to follow it is the path -- of every asset
+		// that moved, which for a folder is everything under it.
+		std::vector<std::filesystem::path> movedFiles;
+		movedFiles.push_back(absoluteTo);
+		if (FileSystem::IsDirectory(absoluteTo))
+		{
+			movedFiles.clear();
+			if (const Result<std::vector<DirectoryEntry>> listing = FileSystem::ListDirectory(absoluteTo, true); listing.IsOk())
+			{
+				for (const DirectoryEntry& file : listing.GetValue())
+				{
+					if (!file.IsDirectory && AssetMetaFile::TypeForExtension(file.Path) != AssetType::None) movedFiles.push_back(file.Path);
+				}
+			}
+		}
+
+		for (const std::filesystem::path& movedFile : movedFiles)
+		{
+			const Result<AssetMetaFile> movedMeta = AssetMetaFile::ReadFile(MetaPathFor(movedFile));
+			if (movedMeta.IsError()) continue;
+			const AssetHandle handle = movedMeta.GetValue().Handle;
+			const std::string path = FileSystem::ToUtf8(std::filesystem::relative(movedFile, m_AssetsDirectory));
+			uint64_t hash = 0;
+			if (const Result<uint64_t> hashed = FileSystem::HashFile(movedFile); hashed.IsOk()) hash = hashed.GetValue();
+			(void)UpdateAssetMetadata(handle,
+				[path, hash](AssetMetadata& entry)
+				{
+					entry.Path = path;
+					entry.SourceHash = hash;
+				});
+		}
 		return {};
 	}
 
@@ -1607,7 +1645,9 @@ namespace Basalt::Editor
 			if (trashedMeta.IsError()) return trashedMeta;
 		}
 
-		if (AssetMetaFile::TypeForExtension(absolute) != AssetType::None) Refresh();
+		// As in `MoveSource`: a folder's contents moved out of the project with it.
+		const bool rescanned = FileSystem::IsDirectory(absolute) || AssetMetaFile::TypeForExtension(absolute) != AssetType::None;
+		if (rescanned) Refresh();
 		return {};
 	}
 

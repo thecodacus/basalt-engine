@@ -220,6 +220,11 @@ namespace Basalt::Editor
 		// calls above move with it.
 		[[nodiscard]] std::filesystem::path MetaPathOf(const std::filesystem::path& source) const;
 
+		// Whether `path` is the assets directory or something inside it -- the range the
+		// content browser's moves and deletes stay within, and the check the RPC authoring
+		// commands make on a path a caller named before handing it to those calls.
+		[[nodiscard]] bool IsInsideAssetsDirectory(const std::filesystem::path& path) const;
+
 		// Section 4.5's key for `metadata` as it stands: the type, the version of the
 		// importer that handles its type (or the version the `.meta` recorded when the
 		// asset was last imported), the source hash, the settings and the sub-assets.
@@ -248,10 +253,6 @@ namespace Basalt::Editor
 		Ref<Asset> LoadAssetObject(AssetHandle handle) override;
 
 	private:
-		// Whether an absolute path is the assets directory or something inside it,
-		// the range the content browser's moves and deletes stay within.
-		[[nodiscard]] bool IsInsideAssetsDirectory(const std::filesystem::path& path) const;
-
 		// One source file as the scan sees it: where it is, what type its
 		// extension implies and what its `.meta` said.
 		struct ScanEntry

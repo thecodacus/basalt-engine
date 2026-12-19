@@ -19,6 +19,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/AssetPipeline/TextureImporter.cpp
 	Source/Editor/EditorApplication.cpp
 	Source/Editor/Commands/ComponentCommands.cpp
+	Source/Editor/Commands/AssetCommands.cpp
 	Source/Editor/Commands/CompositeCommand.cpp
 	Source/Editor/Commands/SceneCommands.cpp
 	Source/Editor/Commands/ProjectCommands.cpp
@@ -53,6 +54,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Rpc/SchemaValidator.cpp
 	Source/Editor/Rpc/Handlers/EditorCommands.cpp
 	Source/Editor/Rpc/Handlers/AssetReadCommands.cpp
+	Source/Editor/Rpc/Handlers/AssetDocument.cpp
 	Source/Editor/Rpc/Handlers/AssetWriteCommands.cpp
 	Source/Editor/Rpc/Handlers/AssetRef.cpp
 	Source/Editor/Rpc/Handlers/ComponentCommands.cpp
