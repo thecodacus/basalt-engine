@@ -54,6 +54,19 @@ namespace Basalt::Editor
 		}
 
 		Entity entity = createdEntities.front();
+		if (m_Parent.IsValid())
+		{
+			// The command's parent is not in the entity data, so the serializer did not
+			// wire it: an entity created under a selection has to end up under it with
+			// its own local transform, not the parent's world pose folded in.
+			const Entity parent = scene.FindEntityByUUID(m_Parent);
+			if (!parent.IsValid())
+			{
+				return MakeError(ErrorCode::NotFound, "the parent {} is not in the edit scene", m_Parent.ToString());
+			}
+			const Result<void> parented = scene.SetParent(entity, parent, false);
+			if (parented.IsError()) return parented.GetError();
+		}
 		BS_RETURN_IF_ERROR(SetSiblingIndexSafe(scene, entity, m_SiblingIndex));
 		return {};
 	}

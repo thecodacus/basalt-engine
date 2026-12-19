@@ -38,6 +38,9 @@ namespace Basalt::Editor
 		// them in the `Clamped` list of section 11.4.6, and the caller cannot see what
 		// the registry decided on its behalf any other way.
 		[[nodiscard]] const std::vector<std::string>& GetClampedFields() const { return m_Clamped; }
+		// Which component they belong to: a caller that created an entity with four
+		// components reads the lists of four commands and has to say which is which.
+		[[nodiscard]] const std::string& GetComponentName() const { return m_Component; }
 
 	private:
 		std::string m_Component;

@@ -15,11 +15,11 @@ namespace Basalt::Editor
 		return result;
 	}
 
-	RpcHandlerResult RpcHandlerResult::Failed(Error error)
+	RpcHandlerResult RpcHandlerResult::Failed(const Error& error)
 	{
 		RpcHandlerResult result;
 		result.Status = RpcStatus::Completed;
-		result.Value = std::move(error);
+		result.Value = error;
 		return result;
 	}
 

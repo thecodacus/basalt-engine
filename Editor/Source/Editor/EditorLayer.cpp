@@ -36,6 +36,7 @@
 #include "Rpc/Handlers/ComponentCommands.h"
 #include "Rpc/Handlers/EditorCommands.h"
 #include "Rpc/Handlers/EngineCommands.h"
+#include "Rpc/Handlers/EntityCommands.h"
 #include "Rpc/Handlers/ProjectCommands.h"
 #include "Rpc/Handlers/SceneCommands.h"
 #include "Rpc/Handlers/SelectionCommands.h"
@@ -681,6 +682,7 @@ namespace Basalt::Editor
 		RegisterEditorCommands(*m_Commands, *this);
 		RegisterProjectCommands(*m_Commands, *this);
 		RegisterComponentCommands(*m_Commands);
+		RegisterEntityCommands(*m_Commands, *this);
 		RegisterSceneCommands(*m_Commands, *this);
 		RegisterSelectionCommands(*m_Commands);
 		m_RpcDispatcher = std::make_unique<RpcDispatcher>(*m_Context, *m_Commands);

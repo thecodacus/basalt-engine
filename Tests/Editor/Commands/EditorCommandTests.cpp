@@ -147,6 +147,26 @@ namespace
 
 TEST_SUITE("Editor")
 {
+	TEST_CASE("Editor: creating an entity under a parent puts it there")
+	{
+		// Section 10.4.2: the hierarchy creates an entity under the current selection,
+		// and the command's parent parameter is what that selection is.
+		CommandFixture fixture;
+		const UUID createdID(0x1a0b0c0d0e0f1011ULL);
+		Push(fixture.GetUndo(), fixture.Context,
+			Basalt::Scope<EditorCommand>{ new CreateEntityCommand(EntityData(createdID, "Child"), fixture.ID("Other"), -1) });
+
+		Entity child = fixture.GetScene().FindEntityByUUID(createdID);
+		REQUIRE(child.IsValid());
+		CHECK(child.GetParent().GetUUID() == fixture.ID("Other"));
+		// Its own local transform, not the parent's world pose folded into it.
+		CHECK(child.GetComponent<Basalt::TransformComponent>().Translation == glm::vec3(0.0f));
+
+		// Undo takes the entity away, and the parent is untouched.
+		REQUIRE(fixture.GetUndo().Undo(fixture.Context).IsOk());
+		CHECK_FALSE(fixture.GetScene().FindEntityByUUID(createdID).IsValid());
+	}
+
 	TEST_CASE("Editor: every command undoes and redoes exactly")
 	{
 		// One entry per command type of section 10.4.2, each building its command

@@ -65,6 +65,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Renderer/TextureGpu.cpp
 	Source/Basalt/Renderer/UploadContext.cpp
 	Source/Basalt/Scene/ComponentRegistration.cpp
+	Source/Basalt/Scene/EulerAngles.cpp
 	Source/Basalt/Scene/Entity.cpp
 	Source/Basalt/Scene/NameRules.cpp
 	Source/Basalt/Scene/Scene.cpp

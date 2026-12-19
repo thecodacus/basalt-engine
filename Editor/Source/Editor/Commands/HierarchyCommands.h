@@ -76,6 +76,11 @@ namespace Basalt::Editor
 		[[nodiscard]] Result<void> Undo(EditorContext& context) override;
 		[[nodiscard]] std::string GetDescription() const override;
 
+		// Per copy, pre-order; generated at the first Execute so that a redo makes
+		// the same UUIDs (section 10.4.1 rule 7). Readable after the command has run,
+		// which is how section 11.4.5's `IDs` names the roots of the copies.
+		[[nodiscard]] const std::vector<std::vector<UUID>>& GetCreatedIDs() const { return m_CreatedIDs; }
+
 	private:
 		uint32_t m_Count = 1;
 		glm::vec3 m_Offset{ 0.0f, 0.0f, 0.0f };

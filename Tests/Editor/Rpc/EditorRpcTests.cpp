@@ -13,6 +13,7 @@
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Scene/Components.h"
+#include "Basalt/Scene/EulerAngles.h"
 #include "Common/TestEnvironment.h"
 #include "Editor/AutosaveService.h"
 #include "Editor/Commands/CommandUtils.h"
@@ -59,6 +60,17 @@ namespace
 			PushCommand(context, CreateScope<CreateEntityCommand>(std::move(entityData), UUID::Invalid(), 0), CommandSource::Rpc);
 		CHECK(pushed.IsOk());
 		return id;
+	}
+
+	// Writes fields onto a component the entity already has, which is how a test sets
+	// the Transform of an entity it created: Transform is Required, so there is no
+	// "add" for it.
+	void SetOneComponentFields(
+		Basalt::Editor::EditorContext& context, UUID entity, std::string_view component, const Json::Document& fields)
+	{
+		const Result<uint64_t> set =
+			PushCommand(context, CreateScope<SetComponentFieldsCommand>(entity, std::string(component), fields), CommandSource::Rpc);
+		CHECK(set.IsOk());
 	}
 
 	// One component onto one entity through the editor's own command, which is how the
@@ -2356,6 +2368,646 @@ TEST_CASE("Rpc: scene.recoverAutosave rejects invalid params")
 	// No reference at all.
 	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("scene.recoverAutosave", nullptr, 200, 2);
 	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: entity.create succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const size_t before = context.GetEditScene()->GetEntityCount();
+
+	Json::Document params = Json::Document::object();
+	params["Name"] = "Ground";
+	Json::Document components = Json::Document::object();
+	Json::Document transform = Json::Document::object();
+	transform["Translation"] = Json::Document::array({ 0.0, -0.5, 0.0 });
+	transform["EulerAngles"] = Json::Document::array({ 0.0, 90.0, 0.0 });
+	transform["Scale"] = Json::Document::array({ 20.0, 1.0, 20.0 });
+	components["Transform"] = std::move(transform);
+	params["Components"] = std::move(components);
+	params["Tag"] = "Static";
+
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("entity.create", &params);
+	if (reply.Status != 200) CAPTURE(reply.Body);
+	REQUIRE(reply.Status == 200);
+
+	const Json::Document result = reply.ResultJson();
+	const std::string id = result["ID"].get<std::string>();
+	CHECK(id.size() == 16);
+	// The Name rules of 5.2.2 ran, and the Path shows the name the entity has.
+	CHECK(result["Path"].get<std::string>() == "Ground");
+	CHECK(result["UndoIndex"].is_number());
+	CHECK(result["Clamped"].size() == 0);
+
+	// The entity is in the scene with the values that were asked for: `EulerAngles`
+	// became the rotation it describes, and the tag is on it.
+	const Entity entity = EditEntity(context, Basalt::UUID::FromString(id).GetValue());
+	CHECK(entity.IsValid());
+	CHECK(entity.GetName() == "Ground");
+	CHECK(entity.GetComponent<TagComponent>().Tag == "Static");
+	const glm::quat rotation = entity.GetComponent<TransformComponent>().Rotation;
+	CHECK(Basalt::EulerDegreesFromQuat(rotation).y == doctest::Approx(90.0f).epsilon(0.01f));
+
+	// One undo entry took the whole create back.
+	REQUIRE(context.GetUndoStack().Undo(context));
+	const Basalt::UUID created = Basalt::UUID::FromString(id).GetValue();
+	CHECK_FALSE(context.GetEditScene()->FindEntityByUUID(created).IsValid());
+	CHECK(context.GetEditScene()->GetEntityCount() == before);
+}
+
+TEST_CASE("Rpc: entity.create rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const size_t before = context.GetEditScene()->GetEntityCount();
+
+	// An unknown component.
+	Json::Document unknown = Json::Document::object();
+	unknown["Name"] = "Nope";
+	unknown["Components"] = Json::Document({
+		{ "FutureComponent", Json::Document::object() }
+    });
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("entity.create", &unknown);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// An unknown field of a component that exists.
+	Json::Document unknownField = Json::Document::object();
+	unknownField["Components"] = Json::Document({
+		{ "Camera", Json::Document({ { "FocalLength", 50.0 } }) }
+    });
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("entity.create", &unknownField, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// Rotation and EulerAngles together.
+	Json::Document both = Json::Document::object();
+	Json::Document transform = Json::Document::object();
+	transform["Rotation"] = Json::Document::array({ 0.0, 0.0, 0.0, 1.0 });
+	transform["EulerAngles"] = Json::Document::array({ 0.0, 90.0, 0.0 });
+	both["Components"] = Json::Document({
+		{ "Transform", std::move(transform) }
+    });
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("entity.create", &both, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// A RigidBody and a CharacterController on one entity.
+	Json::Document conflicting = Json::Document::object();
+	conflicting["Components"] = Json::Document::object();
+	conflicting["Components"]["RigidBody"] = Json::Document::object();
+	conflicting["Components"]["CharacterController"] = Json::Document::object();
+	const Basalt::Testing::RpcConnection::Reply fourth = fixture.Call("entity.create", &conflicting, 200, 4);
+	CHECK(fourth.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// A parent nothing in the scene is.
+	Json::Document missingParent = Json::Document::object();
+	missingParent["Parent"] = Json::Document("0000000000000000");
+	const Basalt::Testing::RpcConnection::Reply fifth = fixture.Call("entity.create", &missingParent, 200, 5);
+	CHECK(fifth.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	CHECK(context.GetEditScene()->GetEntityCount() == before);
+}
+
+TEST_CASE("Rpc: entity.createMany succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const size_t before = context.GetEditScene()->GetEntityCount();
+
+	Json::Document frame = Json::Document::object();
+	frame["Key"] = "frame";
+	frame["Name"] = "Frame";
+
+	Json::Document wall = Json::Document::object();
+	wall["Name"] = "Left Wall";
+	wall["Parent"] = Json::Document({
+		{ "Key", "frame" }
+    });
+	Json::Document wallTransform = Json::Document::object();
+	wallTransform["Translation"] = Json::Document::array({ -1.0, 9.5, 0.0 });
+	wall["Components"] = Json::Document({
+		{ "Transform", std::move(wallTransform) }
+    });
+
+	Json::Document params = Json::Document::object();
+	params["Entities"] = Json::Document::array({ frame, wall });
+
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("entity.createMany", &params);
+	if (reply.Status != 200) CAPTURE(reply.Body);
+	REQUIRE(reply.Status == 200);
+
+	const Json::Document ids = reply.ResultJson()["IDs"];
+	REQUIRE(ids.size() == 2);
+	CHECK(ids[0].get<std::string>().size() == 16);
+	// The key names the entity the batch created, so a later call can parent to it.
+	CHECK(reply.ResultJson()["Keys"]["frame"].get<std::string>() == ids[0].get<std::string>());
+
+	// The child is under the parent, and both are in the scene.
+	CHECK(context.GetEditScene()->GetEntityCount() == before + 2);
+	Entity child = EditEntity(context, Basalt::UUID::FromString(ids[1].get<std::string>()).GetValue());
+	CHECK(child.IsValid());
+	CHECK(child.GetName() == "Left Wall");
+	CHECK(child.GetParent().GetName() == "Frame");
+
+	// One undo entry for the whole batch.
+	REQUIRE(context.GetUndoStack().Undo(context));
+	CHECK(context.GetEditScene()->GetEntityCount() == before);
+}
+
+TEST_CASE("Rpc: entity.createMany rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const size_t before = context.GetEditScene()->GetEntityCount();
+
+	// Nothing at all, and an empty batch.
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("entity.createMany", nullptr);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document empty = Json::Document::object();
+	empty["Entities"] = Json::Document::array();
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("entity.createMany", &empty, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// A key that names an entry later in the same call, and one that names nothing.
+	Json::Document forward = Json::Document::object();
+	Json::Document firstEntry = Json::Document::object();
+	firstEntry["Name"] = "First";
+	firstEntry["Parent"] = Json::Document({
+		{ "Key", "second" }
+    });
+	Json::Document secondEntry = Json::Document::object();
+	secondEntry["Key"] = "second";
+	secondEntry["Name"] = "Second";
+	forward["Entities"] = Json::Document::array({ firstEntry, secondEntry });
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("entity.createMany", &forward, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// A duplicate key.
+	Json::Document duplicate = Json::Document::object();
+	Json::Document one = Json::Document::object();
+	one["Key"] = "same";
+	Json::Document two = Json::Document::object();
+	two["Key"] = "same";
+	duplicate["Entities"] = Json::Document::array({ one, two });
+	const Basalt::Testing::RpcConnection::Reply fourth = fixture.Call("entity.createMany", &duplicate, 200, 4);
+	CHECK(fourth.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// An invalid entry in the middle: the batch reports where, and nothing was made.
+	Json::Document partial = Json::Document::object();
+	Json::Document good = Json::Document::object();
+	good["Name"] = "Good";
+	Json::Document bad = Json::Document::object();
+	bad["Components"] = Json::Document({
+		{ "NotAComponent", Json::Document::object() }
+    });
+	partial["Entities"] = Json::Document::array({ good, bad });
+	const Basalt::Testing::RpcConnection::Reply fifth = fixture.Call("entity.createMany", &partial, 200, 5);
+	CHECK(fifth.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+	const Json::Document errors = fifth.ErrorJson()["data"]["Errors"];
+	REQUIRE(errors.size() == 1);
+	CHECK(errors[0]["Path"].get<std::string>() == "Entities[1]");
+	CHECK(context.GetEditScene()->GetEntityCount() == before);
+}
+
+TEST_CASE("Rpc: entity.destroy succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID parent = PushOneEntity(context, "Doomed");
+	PushOneEntity(context, "DoomedChild", parent);
+	PushOneEntity(context, "DoomedGrandchild", EditEntity(context, parent).GetChildren().front().GetUUID());
+	const size_t before = context.GetEditScene()->GetEntityCount();
+
+	Json::Document params = Json::Document::object();
+	params["Entity"] = NamedEntity("Doomed");
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("entity.destroy", &params);
+	if (reply.Status != 200) CAPTURE(reply.Body);
+	REQUIRE(reply.Status == 200);
+
+	// The reply counts the subtree, which is why the scene lost three.
+	CHECK(reply.ResultJson()["Destroyed"].get<std::int64_t>() == 3);
+	CHECK(context.GetEditScene()->GetEntityCount() == before - 3);
+
+	REQUIRE(context.GetUndoStack().Undo(context));
+	CHECK(context.GetEditScene()->GetEntityCount() == before);
+	// The subtree came back with its hierarchy: the grandchild is still under the child.
+	Entity restored = EditEntity(context, parent);
+	REQUIRE(restored.IsValid());
+	REQUIRE(restored.GetChildren().size() == 1);
+	CHECK(restored.GetChildren().front().GetChildren().size() == 1);
+}
+
+TEST_CASE("Rpc: entity.destroy rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document missing = Json::Document::object();
+	missing["Entity"] = Json::Document("0000000000000000");
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("entity.destroy", &missing);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("entity.destroy", nullptr, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// Two forms of one reference.
+	Json::Document two = Json::Document::object();
+	two["Entity"] = Json::Document({
+		{ "Name", "Main Camera" },
+        { "Path", "Main Camera" }
+    });
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("entity.destroy", &two, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: entity.duplicate succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID source = PushOneEntity(context, "Block");
+	Json::Document transform = Json::Document::object();
+	transform["Translation"] = Json::Document::array({ 1.0, 2.0, 3.0 });
+	SetOneComponentFields(context, source, "Transform", transform);
+	const size_t before = context.GetEditScene()->GetEntityCount();
+
+	Json::Document params = Json::Document::object();
+	params["Entity"] = NamedEntity("Block");
+	params["Count"] = 2;
+	params["Offset"] = Json::Document::array({ 0.0, 0.0, 2.0 });
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("entity.duplicate", &params);
+	if (reply.Status != 200) CAPTURE(reply.Body);
+	REQUIRE(reply.Status == 200);
+
+	const Json::Document ids = reply.ResultJson()["IDs"];
+	REQUIRE(ids.size() == 2);
+	CHECK(context.GetEditScene()->GetEntityCount() == before + 2);
+
+	// Section 10.4.2: copy i sits (i + 1) x Offset away, so the copies are 2 and 4
+	// along Z from a source at 3.
+	Entity firstCopy = EditEntity(context, Basalt::UUID::FromString(ids[0].get<std::string>()).GetValue());
+	Entity secondCopy = EditEntity(context, Basalt::UUID::FromString(ids[1].get<std::string>()).GetValue());
+	REQUIRE(firstCopy.IsValid());
+	REQUIRE(secondCopy.IsValid());
+	CHECK(firstCopy.GetComponent<TransformComponent>().Translation.z == doctest::Approx(5.0f));
+	CHECK(secondCopy.GetComponent<TransformComponent>().Translation.z == doctest::Approx(7.0f));
+
+	REQUIRE(context.GetUndoStack().Undo(context));
+	CHECK(context.GetEditScene()->GetEntityCount() == before);
+}
+
+TEST_CASE("Rpc: entity.duplicate rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document missing = Json::Document::object();
+	missing["Entity"] = Json::Document("0000000000000000");
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("entity.duplicate", &missing);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// Count is 1-1000.
+	Json::Document zero = Json::Document::object();
+	zero["Entity"] = NamedEntity("Main Camera");
+	zero["Count"] = 0;
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("entity.duplicate", &zero, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document tooMany = Json::Document::object();
+	tooMany["Entity"] = NamedEntity("Main Camera");
+	tooMany["Count"] = 1001;
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("entity.duplicate", &tooMany, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: entity.get succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID parent = PushOneEntity(context, "Board");
+	const UUID child = PushOneEntity(context, "Piece", parent);
+	PushOneComponent(context, child, "BoxCollider");
+
+	Json::Document params = Json::Document::object();
+	params["Entity"] = NamedEntity("Board");
+	params["IncludeWorld"] = true;
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("entity.get", &params);
+	if (reply.Status != 200) CAPTURE(reply.Body);
+	REQUIRE(reply.Status == 200);
+
+	const Json::Document result = reply.ResultJson();
+	CHECK(result["Name"].get<std::string>() == "Board");
+	CHECK(result["Path"].get<std::string>() == "Board");
+	CHECK(result["Tag"].get<std::string>() == "");
+	CHECK(result["Active"].get<bool>() == true);
+	CHECK(result["ActiveInHierarchy"].get<bool>() == true);
+	CHECK(result["Parent"].is_null());
+	REQUIRE(result["Children"].size() == 1);
+
+	// Every field of every component, defaults included, plus the computed
+	// EulerAngles on the Transform.
+	const Json::Document components = result["Components"];
+	REQUIRE(components.contains("Transform"));
+	CHECK(components["Transform"]["Scale"].size() == 3);
+	CHECK(components["Transform"]["EulerAngles"].size() == 3);
+	CHECK(components["Transform"]["Translation"].size() == 3);
+	// The header is beside Components, not inside it.
+	CHECK_FALSE(components.contains("ID"));
+	CHECK_FALSE(components.contains("Relationship"));
+	CHECK_FALSE(components.contains("Inactive"));
+
+	REQUIRE(result["World"].is_object());
+	CHECK(result["World"]["Position"].size() == 3);
+	CHECK(result["World"]["Rotation"].size() == 4);
+
+	// A filter returns only the components asked for, on the entity that has one.
+	Json::Document filtered = Json::Document::object();
+	filtered["Entity"] = NamedEntity("Piece");
+	filtered["Components"] = Json::Document::array({ Json::Document("BoxCollider") });
+	const Basalt::Testing::RpcConnection::Reply narrow = fixture.Call("entity.get", &filtered, 200, 2);
+	REQUIRE(narrow.Status == 200);
+	CHECK(narrow.ResultJson()["Components"].contains("BoxCollider"));
+	CHECK_FALSE(narrow.ResultJson()["Components"].contains("Camera"));
+
+	// The child's parent is the Board, and its path shows it.
+	const Basalt::Testing::RpcConnection::Reply asChild = fixture.Call("entity.get", &filtered, 200, 3);
+	CHECK(asChild.ResultJson()["Path"].get<std::string>() == "Board/Piece");
+}
+
+TEST_CASE("Rpc: entity.get rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document missing = Json::Document::object();
+	missing["Entity"] = Json::Document("0000000000000000");
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("entity.get", &missing);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("entity.get", nullptr, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document play = Json::Document::object();
+	play["Entity"] = NamedEntity("Main Camera");
+	play["Context"] = "Play";
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("entity.get", &play, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::InvalidState));
+}
+
+TEST_CASE("Rpc: entity.rename succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	PushOneEntity(context, "Old Name");
+
+	Json::Document params = Json::Document::object();
+	params["Entity"] = NamedEntity("Old Name");
+	// The Name rules replace '/' with '_', so the entity is named what it can be.
+	params["Name"] = "New/Name";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("entity.rename", &params);
+	if (reply.Status != 200) CAPTURE(reply.Body);
+	REQUIRE(reply.Status == 200);
+
+	CHECK(reply.ResultJson()["Path"].get<std::string>() == "New_Name");
+
+	// The entity the scene holds is named the normalised name, and one undo takes it back.
+	bool found = false;
+	for (const Entity entity : context.GetEditScene()->GetEntitiesInCreationOrder())
+	{
+		if (entity.GetName() == "New_Name") found = true;
+	}
+	CHECK(found);
+
+	REQUIRE(context.GetUndoStack().Undo(context));
+	found = false;
+	for (const Entity entity : context.GetEditScene()->GetEntitiesInCreationOrder())
+	{
+		if (entity.GetName() == "Old Name") found = true;
+	}
+	CHECK(found);
+}
+
+TEST_CASE("Rpc: entity.rename rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document missing = Json::Document::object();
+	missing["Entity"] = Json::Document("0000000000000000");
+	missing["Name"] = "Whatever";
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("entity.rename", &missing);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// No name to rename to.
+	Json::Document noName = Json::Document::object();
+	noName["Entity"] = NamedEntity("Main Camera");
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("entity.rename", &noName, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: entity.setParent succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID frame = PushOneEntity(context, "Frame");
+	Json::Document frameTransform = Json::Document::object();
+	frameTransform["Translation"] = Json::Document::array({ 5.0, 0.0, 0.0 });
+	SetOneComponentFields(context, frame, "Transform", frameTransform);
+	const UUID floor = PushOneEntity(context, "Floor");
+	Json::Document floorTransform = Json::Document::object();
+	floorTransform["Translation"] = Json::Document::array({ 1.0, 0.0, 0.0 });
+	SetOneComponentFields(context, floor, "Transform", floorTransform);
+
+	Json::Document params = Json::Document::object();
+	params["Entity"] = NamedEntity("Floor");
+	params["Parent"] = NamedEntity("Frame");
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("entity.setParent", &params);
+	if (reply.Status != 200) CAPTURE(reply.Body);
+	REQUIRE(reply.Status == 200);
+
+	CHECK(reply.ResultJson()["Path"].get<std::string>() == "Frame/Floor");
+	// KeepWorld is true by default, so the world position is the one it had: the new
+	// parent is 5 along X, and the local translation gave up that 5.
+	Entity child = EditEntity(context, floor);
+	CHECK(child.GetComponent<TransformComponent>().Translation.x == doctest::Approx(-4.0f));
+	CHECK(child.GetParent().GetUUID() == frame);
+
+	// Null makes it a root again.
+	Json::Document toRoot = Json::Document::object();
+	toRoot["Entity"] = NamedEntity("Floor");
+	toRoot["Parent"] = nullptr;
+	const Basalt::Testing::RpcConnection::Reply rooted = fixture.Call("entity.setParent", &toRoot, 200, 2);
+	REQUIRE(rooted.Status == 200);
+	CHECK(rooted.ResultJson()["Path"].get<std::string>() == "Floor");
+	CHECK_FALSE(EditEntity(context, floor).GetParent().IsValid());
+}
+
+TEST_CASE("Rpc: entity.setParent rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// No Parent at all: the parameter is required, null included.
+	Json::Document noParent = Json::Document::object();
+	noParent["Entity"] = NamedEntity("Main Camera");
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("entity.setParent", &noParent);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// A parent that names nothing.
+	Json::Document missing = Json::Document::object();
+	missing["Entity"] = NamedEntity("Main Camera");
+	missing["Parent"] = Json::Document("0000000000000000");
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("entity.setParent", &missing, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// An entity cannot be its own parent.
+	Json::Document itself = Json::Document::object();
+	itself["Entity"] = NamedEntity("Main Camera");
+	itself["Parent"] = NamedEntity("Main Camera");
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("entity.setParent", &itself, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: entity.setActive succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID entity = PushOneEntity(context, "Toggle");
+
+	Json::Document params = Json::Document::object();
+	params["Entity"] = NamedEntity("Toggle");
+	params["Active"] = false;
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("entity.setActive", &params);
+	if (reply.Status != 200) CAPTURE(reply.Body);
+	REQUIRE(reply.Status == 200);
+	CHECK(reply.ResultJson()["UndoIndex"].is_number());
+
+	// The Inactive tag is what an entity's own activity is, and the scene says so.
+	CHECK_FALSE(EditEntity(context, entity).IsActiveSelf());
+
+	Json::Document back = Json::Document::object();
+	back["Entity"] = NamedEntity("Toggle");
+	back["Active"] = true;
+	REQUIRE(fixture.Call("entity.setActive", &back, 200, 2).Status == 200);
+	CHECK(EditEntity(context, entity).IsActiveSelf());
+
+	REQUIRE(context.GetUndoStack().Undo(context));
+	CHECK_FALSE(EditEntity(context, entity).IsActiveSelf());
+}
+
+TEST_CASE("Rpc: entity.setActive rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document missing = Json::Document::object();
+	missing["Entity"] = Json::Document("0000000000000000");
+	missing["Active"] = false;
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("entity.setActive", &missing);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// Active is required and is a boolean.
+	Json::Document noActive = Json::Document::object();
+	noActive["Entity"] = NamedEntity("Main Camera");
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("entity.setActive", &noActive, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document text = Json::Document::object();
+	text["Entity"] = NamedEntity("Main Camera");
+	text["Active"] = "no";
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("entity.setActive", &text, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: entity.setTag succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID entity = PushOneEntity(context, "Tagged");
+
+	Json::Document params = Json::Document::object();
+	params["Entity"] = NamedEntity("Tagged");
+	params["Tag"] = "Static";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("entity.setTag", &params);
+	if (reply.Status != 200) CAPTURE(reply.Body);
+	REQUIRE(reply.Status == 200);
+
+	CHECK(EditEntity(context, entity).GetComponent<TagComponent>().Tag == "Static");
+	// The query namespace finds it by the tag it was just given.
+	Json::Document query = Json::Document::object();
+	query["Tag"] = "Static";
+	const Basalt::Testing::RpcConnection::Reply found = fixture.Call("scene.query", &query, 200, 2);
+	REQUIRE(found.Status == 200);
+	CHECK(found.ResultJson()["Total"].get<std::int64_t>() == 1);
+
+	Json::Document cleared = Json::Document::object();
+	cleared["Entity"] = NamedEntity("Tagged");
+	cleared["Tag"] = "";
+	REQUIRE(fixture.Call("entity.setTag", &cleared, 200, 3).Status == 200);
+	CHECK(EditEntity(context, entity).GetComponent<TagComponent>().Tag == "");
+}
+
+TEST_CASE("Rpc: entity.setTag rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document missing = Json::Document::object();
+	missing["Entity"] = Json::Document("0000000000000000");
+	missing["Tag"] = "Static";
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("entity.setTag", &missing);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// A tag longer than section 11.4.5's 64 characters.
+	Json::Document longTag = Json::Document::object();
+	longTag["Entity"] = NamedEntity("Main Camera");
+	longTag["Tag"] = std::string(65, 'x');
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("entity.setTag", &longTag, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// No tag at all.
+	Json::Document noTag = Json::Document::object();
+	noTag["Entity"] = NamedEntity("Main Camera");
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("entity.setTag", &noTag, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
 }
 
 TEST_CASE("Rpc: every namespace rejects invalid params")

@@ -15,6 +15,7 @@
 #include "Basalt/Core/Log.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Components.h"
+#include "Basalt/Scene/EulerAngles.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Serialization/JsonUtils.h"
 
@@ -465,7 +466,7 @@ namespace Basalt::Editor
 
 				const uint64_t key = entity.GetUUID().GetValue() ^ (static_cast<uint64_t>(descriptor.Id) << 32);
 				const bool dragging = m_EulerDragging.contains(key);
-				glm::vec3 degrees = dragging ? m_EulerCache[key] : glm::degrees(glm::eulerAngles(rotation));
+				glm::vec3 degrees = dragging ? m_EulerCache[key] : Basalt::EulerDegreesFromQuat(rotation);
 				bool changed = false;
 				for (int index = 0; index < 3; ++index)
 				{
@@ -481,7 +482,7 @@ namespace Basalt::Editor
 				{
 					m_EulerCache[key] = degrees;
 					m_EulerDragging.insert(key);
-					const glm::quat edited = glm::quat(glm::radians(degrees));
+					const glm::quat edited = Basalt::QuatFromEulerDegrees(degrees);
 					Basalt::Json::Document array = Basalt::Json::Document::array();
 					array.push_back(edited.x);
 					array.push_back(edited.y);

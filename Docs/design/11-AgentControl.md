@@ -879,6 +879,27 @@ Every `entity.*` command takes `Context` (default per §11.3.4). Mutations in `P
 { "UndoIndex": 19 }
 ```
 
+**NOTE (implementation, M10.4):** four decisions this namespace left open:
+
+- **A create is one undo entry.** `entity.create` and every entry of `entity.createMany` build a single
+  `CompositeCommand` — the create, one command per component, the tag and the active flag — so an agent that
+  undoes once gets its entity back whole rather than unwinding a component at a time. `CompositeCommand`
+  already rolls back in reverse order when a step fails, which is what "nothing is created on error" means for
+  the failures validation cannot see, and it names the step that failed in the message.
+- **A batch fixes its IDs up front.** [10-Editor.md §10.4.1](10-Editor.md) rule 7 lets a scene fix an entity's
+  UUID from its data, so `entity.createMany` chooses every UUID before it creates anything. That is what makes
+  `{ "Parent": { "Key": … } }` work: entry 3 can name entry 1 because the UUIDs exist already.
+- **A Required component is written, not added.** `Transform` is on an entity the moment it exists, so
+  `"Components": { "Transform": … }` writes that component's fields instead of putting a second one beside it.
+  The Play path does the same thing through the registry's `Has`/`TryGet`.
+- **The Euler convention has one home.** `Transform.EulerAngles` is a computed property
+  ([05-ECS-Scene.md §5.3.1](05-ECS-Scene.md)), so `entity.create` folds it into `Rotation` and `entity.get`
+  computes it back with the engine's own `QuatFromEulerDegrees` / `EulerDegreesFromQuat` rather than a second
+  copy of the convention in the editor.
+
+In Play (`Context: Play`) the same specs are applied straight to the play scene through the component
+registry, and the result carries no `UndoIndex` — §11.3.4's rule that a play-context write is not undoable.
+
 ### 11.4.6 `component`
 
 `component.add`, `component.remove`, `component.get` and `component.set` take `Context` (default per §11.3.4).

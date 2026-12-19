@@ -9,6 +9,7 @@
 
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Reflection/ReflectMacros.h"
+#include "Basalt/Scene/EulerAngles.h"
 #include "Basalt/Scene/SceneSerializer.h"
 #include "Basalt/Scene/TransformSystem.h"
 #include "Common/TestEnvironment.h"
@@ -43,6 +44,34 @@ namespace Basalt
 
 TEST_SUITE("Unit")
 {
+	TEST_CASE("Scene: Euler degrees follow the convention of 5.3.1")
+	{
+		// Section 5.3.1: q = AngleAxis(yaw, +Y) * AngleAxis(pitch, +X) * AngleAxis(roll, +Z),
+		// in degrees, and the triple comes back out again.
+		const std::pair<glm::vec3, glm::vec3> cases[] = {
+			{ { 0.0f, 0.0f, 0.0f },      { 0.0f, 0.0f, 0.0f }      },
+			{ { 30.0f, 45.0f, 0.0f },    { 30.0f, 45.0f, 0.0f }    },
+			{ { -60.0f, 180.0f, 90.0f }, { -60.0f, 180.0f, 90.0f } },
+			{ { 0.0f, -135.0f, 0.0f },   { 0.0f, -135.0f, 0.0f }   },
+			{ { 10.0f, 0.0f, -170.0f },  { 10.0f, 0.0f, -170.0f }  },
+		};
+
+		for (const auto& [degrees, expected] : cases)
+		{
+			CAPTURE(degrees);
+			const glm::quat fromSpec = glm::angleAxis(glm::radians(degrees.y), glm::vec3(0.0f, 1.0f, 0.0f)) *
+				glm::angleAxis(glm::radians(degrees.x), glm::vec3(1.0f, 0.0f, 0.0f)) *
+				glm::angleAxis(glm::radians(degrees.z), glm::vec3(0.0f, 0.0f, 1.0f));
+			const glm::quat built = Basalt::QuatFromEulerDegrees(degrees);
+			CHECK(glm::dot(built, fromSpec) == doctest::Approx(1.0f).epsilon(0.0001f));
+
+			const glm::vec3 back = Basalt::EulerDegreesFromQuat(built);
+			CHECK(back.x == doctest::Approx(expected.x).epsilon(0.001f));
+			CHECK(back.y == doctest::Approx(expected.y).epsilon(0.001f));
+			CHECK(back.z == doctest::Approx(expected.z).epsilon(0.001f));
+		}
+	}
+
 	TEST_CASE("Scene: create entity has required components")
 	{
 		Basalt::Testing::TestEnvironment env;

@@ -91,7 +91,10 @@ namespace Basalt::Editor
 		// The ways a handler answers. Written out here so a handler reads as
 		// `return RpcHandlerResult::Failed(...);`.
 		[[nodiscard]] static RpcHandlerResult Ok(Json::Document value);
-		[[nodiscard]] static RpcHandlerResult Failed(Error error);
+		// Takes the engine error by reference: a handler has one and copies it into the
+		// result, so a by-value parameter would move it in and copy it again, and the
+		// analyser reads that copy out of `Result`'s variant as an uninitialised code.
+		[[nodiscard]] static RpcHandlerResult Failed(const Error& error);
 		// A failure whose wire form is not the mapping of an engine code: a code
 		// that exists only on the wire, or one that carries data of its own.
 		[[nodiscard]] static RpcHandlerResult FailedWith(RpcErrorObject error);

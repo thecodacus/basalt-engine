@@ -342,8 +342,13 @@ namespace Basalt::Editor
 		BS_TRY_ASSIGN(editScene, EditScene(context));
 		CaptureName(*editScene);
 
-		// Section 5.2.2: the tag is trimmed like a name and holds at most 64 bytes.
-		m_NewTag = SanitizeName(m_NewTag);
+		// Section 5.2.2's table gives the tag "the same trimming as Name" and at most 64
+		// bytes -- not the rest of the Name rules. SanitizeName also replaces '/' with
+		// '_' and turns an empty string into "Entity", which would make clearing a tag
+		// impossible: the entity would end up tagged "Entity" instead of untagged.
+		const size_t first = m_NewTag.find_first_not_of(" \t\r\n");
+		const size_t last = m_NewTag.find_last_not_of(" \t\r\n");
+		m_NewTag = first == std::string::npos ? std::string{} : m_NewTag.substr(first, last - first + 1);
 		if (m_NewTag.size() > 64)
 		{
 			return MakeError(ErrorCode::OutOfRange, "a tag holds at most 64 characters");
