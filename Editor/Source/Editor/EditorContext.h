@@ -15,6 +15,7 @@
 #include "AssetPipeline/ThumbnailCache.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Clock.h"
+#include "Basalt/Core/Input.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Platform/FileWatcher.h"
@@ -28,6 +29,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <vector>
 
 namespace Basalt
 {
@@ -160,6 +162,23 @@ namespace Basalt::Editor
 		size_t GetPendingStepFrames() const { return m_PendingStepFrames; }
 		void SetPendingStepFrames(size_t frames) { m_PendingStepFrames = frames; }
 
+		// Section 11.4.11: an injected event that releases a key, button or action the
+		// session has already pressed. `input.key` and its relatives inject the press
+		// and answer at once -- they do not advance frames -- so the release waits here
+		// for the frame the caller asked for and EditorLayer injects it after that
+		// frame's scene update. A session that stops drops them: nothing is left to
+		// release them in.
+		struct InputRelease
+		{
+			InjectedEvent Event;
+			// The session frame the event applies at; 0 means "as soon as the next
+			// frame is simulated".
+			uint64_t Frame = 0;
+		};
+
+		std::vector<InputRelease>& GetPendingInput() { return m_PendingInput; }
+		const std::vector<InputRelease>& GetPendingInput() const { return m_PendingInput; }
+
 		// Section 10.4: the undo stack of this editor. Main thread only, like the
 		// rest of the context.
 		UndoStack& GetUndoStack() { return m_Undo; }
@@ -226,6 +245,7 @@ namespace Basalt::Editor
 		PlayState m_PlayState = PlayState::Edit;
 		PlaySessionOptions m_PlayOptions;
 		size_t m_PendingStepFrames = 0;
+		std::vector<InputRelease> m_PendingInput;
 		EditorCamera m_Camera;
 		// Section 10.7.1's settings, read when a project opens.
 		EditorSettings m_Settings;

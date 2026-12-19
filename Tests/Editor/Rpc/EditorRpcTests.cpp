@@ -4536,3 +4536,155 @@ TEST_CASE("Rpc: play rejects invalid params")
 	const Basalt::Testing::RpcConnection::Reply last = fixture.Call("play.stop");
 	CHECK(last.Status == 200);
 }
+
+// ---------------------------------------------------------------------------
+// Section 11.4.11: the input commands. They inject into the engine's input
+// system and never advance frames, so every one of them is followed by a run of
+// frames to see the injection take.
+// ---------------------------------------------------------------------------
+TEST_CASE("Rpc: input.key succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	const Json::Document paused = PlayParams("StartPaused", true);
+	const Basalt::Testing::RpcConnection::Reply started = fixture.Call("play.start", &paused);
+	REQUIRE(started.Status == 200);
+
+	Json::Document tap = Json::Document::object();
+	tap["Key"] = "Space";
+	const Basalt::Testing::RpcConnection::Reply tapped = fixture.Call("input.key", &tap);
+	CHECK(tapped.Status == 200);
+	CHECK(tapped.ResultJson()["AppliesAtFrame"] == 1);
+
+	// The press is in the collector; the release the tap scheduled goes in once the
+	// frame it belongs to has been simulated.
+	const Json::Document three = PlayParams("Frames", 3);
+	const Basalt::Testing::RpcConnection::Reply ran = fixture.Call("play.runFrames", &three);
+	CHECK(ran.Status == 200);
+	CHECK(ran.ResultJson()["Frame"] == 3);
+
+	Json::Document held = Json::Document::object();
+	held["Key"] = "Escape";
+	held["Mode"] = "Press";
+	CHECK(fixture.Call("input.key", &held).Status == 200);
+	const Json::Document two = PlayParams("Frames", 2);
+	CHECK(fixture.Call("play.step", &two).Status == 200);
+
+	Json::Document released = held;
+	released["Mode"] = "Release";
+	CHECK(fixture.Call("input.key", &released).Status == 200);
+	CHECK(fixture.Call("play.stop").Status == 200);
+}
+
+TEST_CASE("Rpc: input.mouse and input.gamepad succeed")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	const Json::Document paused = PlayParams("StartPaused", true);
+	REQUIRE(fixture.Call("play.start", &paused).Status == 200);
+
+	Json::Document moved = Json::Document::object();
+	moved["Position"] = Json::Document::array({ 360, 450 });
+	CHECK(fixture.Call("input.mouse", &moved).Status == 200);
+
+	Json::Document clicked = Json::Document::object();
+	clicked["Button"] = "Left";
+	clicked["Mode"] = "Tap";
+	CHECK(fixture.Call("input.mouse", &clicked).Status == 200);
+	const Json::Document two = PlayParams("Frames", 2);
+	CHECK(fixture.Call("play.runFrames", &two).Status == 200);
+
+	Json::Document scrolled = Json::Document::object();
+	scrolled["Scroll"] = Json::Document::array({ 0, -1 });
+	CHECK(fixture.Call("input.mouse", &scrolled).Status == 200);
+
+	Json::Document axis = Json::Document::object();
+	axis["Axis"] = "LeftX";
+	axis["Value"] = -1.0;
+	const Basalt::Testing::RpcConnection::Reply pushed = fixture.Call("input.gamepad", &axis);
+	CHECK(pushed.Status == 200);
+	// The session is at frame 2 after the run above, so the next frame is 3.
+	CHECK(pushed.ResultJson()["AppliesAtFrame"] == 3);
+
+	Json::Document button = Json::Document::object();
+	button["Button"] = "A";
+	button["Mode"] = "Press";
+	CHECK(fixture.Call("input.gamepad", &button).Status == 200);
+	CHECK(fixture.Call("play.stop").Status == 200);
+}
+
+TEST_CASE("Rpc: input.sequence succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	const Json::Document paused = PlayParams("StartPaused", true);
+	REQUIRE(fixture.Call("play.start", &paused).Status == 200);
+
+	Json::Document first = Json::Document::object();
+	first["Frame"] = 0;
+	first["Command"] = "input.key";
+	Json::Document keyParams = Json::Document::object();
+	keyParams["Key"] = "Space";
+	first["Params"] = keyParams;
+
+	Json::Document second = Json::Document::object();
+	second["Frame"] = 4;
+	second["Command"] = "input.key";
+	Json::Document releaseParams = Json::Document::object();
+	releaseParams["Key"] = "Space";
+	releaseParams["Mode"] = "Release";
+	second["Params"] = releaseParams;
+
+	Json::Document sequence = Json::Document::object();
+	sequence["Steps"] = Json::Document::array({ first, second });
+	const Basalt::Testing::RpcConnection::Reply answered = fixture.Call("input.sequence", &sequence);
+	CHECK(answered.Status == 200);
+	CAPTURE(answered.Body);
+	CHECK(answered.ResultJson()["FirstFrame"] == 1);
+	CHECK(answered.ResultJson()["LastFrame"] == 5);
+	CHECK(fixture.GetEditorLayer().GetContext().GetPendingInput().empty());
+	CHECK(fixture.Call("play.stop").Status == 200);
+}
+
+TEST_CASE("Rpc: input rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	const Json::Document paused = PlayParams("StartPaused", true);
+	REQUIRE(fixture.Call("play.start", &paused).Status == 200);
+
+	Json::Document none = Json::Document::object();
+	CHECK(fixture.Call("input.key", &none).ErrorCode() != 0);
+
+	Json::Document unknown = Json::Document::object();
+	unknown["Key"] = "NoSuchKey";
+	CHECK(fixture.Call("input.key", &unknown).ErrorCode() != 0);
+
+	Json::Document badMode = Json::Document::object();
+	badMode["Key"] = "Space";
+	badMode["Mode"] = "Hold";
+	CHECK(fixture.Call("input.key", &badMode).ErrorCode() != 0);
+
+	Json::Document tooMany = Json::Document::object();
+	tooMany["Key"] = "Space";
+	tooMany["Frames"] = 100001;
+	CHECK(fixture.Call("input.key", &tooMany).ErrorCode() != 0);
+
+	// At least one of Position, Button or Scroll.
+	CHECK(fixture.Call("input.mouse").ErrorCode() != 0);
+
+	// The action has to be one the project defines.
+	Json::Document action = Json::Document::object();
+	action["Action"] = "NoSuchAction";
+	CHECK(fixture.Call("input.action", &action).ErrorCode() != 0);
+
+	Json::Document axisWithoutValue = Json::Document::object();
+	axisWithoutValue["Axis"] = "LeftX";
+	CHECK(fixture.Call("input.gamepad", &axisWithoutValue).ErrorCode() != 0);
+
+	Json::Document steps = Json::Document::object();
+	steps["Steps"] = Json::Document::array();
+	CHECK(fixture.Call("input.sequence", &steps).ErrorCode() != 0);
+
+	CHECK(fixture.Call("play.stop").Status == 200);
+}

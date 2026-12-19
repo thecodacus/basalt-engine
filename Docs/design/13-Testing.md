@@ -726,6 +726,10 @@ Cross-cutting tests:
 | `Rpc: play.state reports the session` | a running editor | `play.state`, a start, `play.step` of 5, `play.state`, a stop | Edit at frame 0 with a scale of 1, then Paused at frame 5 with `FramesRun` 5 and no script errors |
 | `Rpc: play.setTimeScale reports the previous scale` | a running editor with a session | `play.setTimeScale` to 4, then `play.state` | `Previous` 1, and the state reports 4 |
 | `Rpc: play rejects invalid params` | a running editor | the session commands with no session, `Frames` 0, a scale over 100, then `play.waitUntil` | every one is rejected: a session command without a session, a range the schema bounds, and `Unsupported` for the chunk |
+| `Rpc: input.key succeeds` | a running editor with a session | a `Tap`, a run of frames, a `Press`, a step, then a `Release` | each answers with the frame it applies at, the frames run, and the scheduled releases are all injected |
+| `Rpc: input.mouse and input.gamepad succeed` | a running editor with a session | a position, a tapped button, a scroll, a gamepad axis and a pressed button | every one answers with the frame it applies at |
+| `Rpc: input.sequence succeeds` | a running editor with a session | two steps at frames 0 and 4 with `Advance` | `FirstFrame` 1 and `LastFrame` 5, and nothing left pending once the last step has been simulated |
+| `Rpc: input rejects invalid params` | a running editor with a session | no params, an unknown key or action, a bad `Mode`, `Frames` over 100000, a mouse call with nothing in it, an axis with no value, an empty step list | every one is rejected |
 
 | `Editor: creating an entity under a parent puts it there` | the command fixture's scene | `CreateEntityCommand` with a parent | the entity is under that parent with its own local transform, and undo takes it away |
 | `Rpc: every namespace rejects invalid params` | every command in a running editor's registry | each is sent with one unknown parameter | every one answers `ValidationFailed`, and no handler runs -- which is why `editor.quit` can be in this list |

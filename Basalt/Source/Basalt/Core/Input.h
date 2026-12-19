@@ -125,7 +125,7 @@ namespace Basalt
 		KeyCode Key = KeyCode::Space;
 		MouseButton Mouse = MouseButton::Left;
 		// MouseMove: absolute position in viewport pixels; Scroll: offsets.
-		glm::vec2 Vector;
+		glm::vec2 Vector{ 0.0f, 0.0f };
 		// Gamepad kinds: slot 0..3.
 		uint32_t Gamepad = 0;
 		GamepadButton Button = GamepadButton::A;

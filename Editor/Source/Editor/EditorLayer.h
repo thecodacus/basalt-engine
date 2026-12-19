@@ -271,6 +271,8 @@ namespace Basalt::Editor
 
 		// Section 10.1.1 step 5: the scene update, by play state.
 		void UpdateScene(Timestep ts);
+		// Section 11.4.11: injects the input releases whose frame has been simulated.
+		void ReleaseDueInput();
 
 		// Section 10.3.12's shortcuts that need no panel: redo's second binding,
 		// save, select all, delete and frame the selection. Runs from OnEvent, so it

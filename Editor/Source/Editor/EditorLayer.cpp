@@ -39,6 +39,7 @@
 #include "Rpc/Handlers/EditorCommands.h"
 #include "Rpc/Handlers/EngineCommands.h"
 #include "Rpc/Handlers/EntityCommands.h"
+#include "Rpc/Handlers/InputCommands.h"
 #include "Rpc/Handlers/JobCommands.h"
 #include "Rpc/Handlers/PlayCommands.h"
 #include "Rpc/Handlers/ProjectCommands.h"
@@ -692,6 +693,7 @@ namespace Basalt::Editor
 		RegisterJobCommands(*m_Commands);
 		RegisterAssetReadCommands(*m_Commands);
 		RegisterAssetWriteCommands(*m_Commands);
+		RegisterInputCommands(*m_Commands, *this);
 		RegisterPlayCommands(*m_Commands, *this);
 		m_RpcDispatcher = std::make_unique<RpcDispatcher>(*m_Context, *m_Commands);
 		m_RpcServer = std::make_unique<RpcServer>();
@@ -997,6 +999,9 @@ namespace Basalt::Editor
 		// and the PlayStateChanged event.
 		context.SetPlayState(PlayState::Edit);
 		context.SetPendingStepFrames(0);
+		// Section 11.4.11: an injected press the session never got to release has
+		// nothing left to be released in.
+		context.GetPendingInput().clear();
 		context.GetSelection().Validate(*context.GetEditScene());
 		return {};
 	}
@@ -1079,6 +1084,34 @@ namespace Basalt::Editor
 				break;
 			}
 		}
+		ReleaseDueInput();
+	}
+
+	void EditorLayer::ReleaseDueInput()
+	{
+		// Section 11.4.11: `input.key` and its relatives inject the press and answer at
+		// once, so their release is scheduled on the context and injected once the frame
+		// it was asked for has been simulated. Injecting here means the collector picks
+		// it up at the next BeginFrame, which is the frame after the one that released.
+		EditorContext& context = *m_Context;
+		if (context.GetPendingInput().empty()) return;
+
+		const Scene* scene = context.GetRuntimeScene().get();
+		const uint64_t frame = scene != nullptr ? scene->GetTime().FrameCount : 0;
+		std::vector<InjectedEvent> due;
+		auto& pending = context.GetPendingInput();
+		for (auto it = pending.begin(); it != pending.end();)
+		{
+			if (it->Frame != 0 && frame < it->Frame)
+			{
+				++it;
+				continue;
+			}
+			due.push_back(it->Event);
+			it = pending.erase(it);
+		}
+		for (const InjectedEvent& event : due)
+			Input::Inject(event);
 	}
 
 	void EditorLayer::UpdateAssetImports()

@@ -1477,6 +1477,17 @@ At least one of `Position`, `Button` or `Scroll` is required.
 { "AppliesAtFrame": 121 }
 ```
 
+> **NOTE (implementation, M10.6).** A `Tap` injects its press at once and schedules
+> its release on the context (`EditorContext::GetPendingInput`), because these commands
+> do not advance frames and so cannot wait for the frame that releases it; the editor
+> injects what is due after each frame's scene update, and stopping a session drops what
+> is still pending -- nothing is left to release it in. `AppliesAtFrame` is the frame the
+> session will simulate next, read from the runtime scene's own frame count. An unknown
+> key, button, axis or action is `NotFound`, and `input.action` needs the action to be
+> one the open project defines. `Advance` is the one part of the namespace that
+> moves the session on: the frames the steps are spread over are queued through
+> `play.step`'s own mechanism and the command answers when that queue empties.
+
 **`input.sequence`**: flag F (completes when the last step has been applied).
 
 | Param | Type | Req | Rules |
