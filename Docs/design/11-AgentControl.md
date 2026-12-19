@@ -223,7 +223,7 @@ While continuations are pending, other requests keep executing normally.
 - `EditorLayer` owns the `CommandRegistry`, the `RpcDispatcher` and the `RpcServer`, starts the server in `OnAttach` and stops it in `OnDetach` (`BeginShutdown`, then `CancelAll`, then the objects are reset before the context they borrow goes away). `OnUpdate` runs `ProcessQueue()` before the scene update and `UpdateContinuations()` after it.
 - `--no-rpc`, `--rpc-port <0..65535>` and `--rpc-info-file <path>` are parsed by `EditorApp.cpp` and read into `EditorLayer::RpcOptions` before the layer is pushed, because pushing it is what starts the server. A server that will not start exits 3; an explicit port in use exits 4 (§11.2.2). `--rpc-port 0` means "pick one", the same as leaving it out.
 - `params._timeoutMs` is stripped and clamped to 1000–3600000 on the HTTP thread, and the deadline is what `Enqueue` carries.
-- Schema validation of `Params` against `RpcCommandInfo::ParamsSchema` is **not** implemented yet; every request reaches its handler unchecked. It arrives with the command handlers of M10.3, which is also when the registry stops being empty. Until then `CommandRegistry::GetUncalledMethods` is the list of commands no test has exercised.
+- The registry holds only the commands written so far; `CommandRegistry::GetUncalledMethods` is the list of commands no test has exercised, and the coverage gate of [13-Testing.md §13.6](13-Testing.md) reads it.
 - The Busy hook (`RpcDispatcher::SetBusyCheck`) exists and is tested, but nothing installs it: the rules above need the job system of M10.5/M10.6, and a rule that refuses everything until then would be worse than none.
 - `CommandRegistry::Register` copies the method name out of the info *before* moving the info into the map. `emplace(info.Method, Entry{ std::move(info), … })` reads the key and moves its source in unsequenced order, which stores an empty method name and makes every registered command unfindable.
 
@@ -261,6 +261,13 @@ While continuations are pending, other requests keep executing normally.
 
 **Validation:**
 - Every params schema has `"additionalProperties": false`, so an unknown parameter → `ValidationFailed`.
+
+**NOTE (implementation, M10.2):** the schemas are built by `SchemaBuilder`, which spells out the types in the table above once, and checked by `SchemaValidator` on the HTTP thread before a request is queued (§11.2.4 step 6), so a request the handler could not have run never reaches the main thread and the agent gets every problem in one reply.
+
+The dialect is JSON Schema draft 2020-12 restricted to what a params schema needs: `type`, `properties`, `required`, `additionalProperties`, `enum`, `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`, `items`, `minItems`, `maxItems` and `anyOf`. That set is not a convention but a contract in both directions -- `CheckSchema` rejects a schema that uses a keyword outside it, because a schema the engine serves is also the schema the generated reference and the MCP tool list show, and a keyword it ignores would be a rule promised to the agent and never enforced. `Rpc: schemas the engine cannot enforce are a test failure` runs `CheckSchema` over every schema the builders produce, and `Rpc: schemas match registry` over every schema a running editor serves.
+
+Four rules of the table above have no JSON Schema spelling and are `x-basalt-*` markers checked by name: finite numbers in a `Vec` (NaN and infinity are not valid JSON numbers at all), a zero-length `Quat`, the colour and alpha ranges of a `Color`, and the three rules of an `AssetsPath`. A `Fields` object is a marker too, because its properties come from reflection at run time and no static schema can name them.
+
 - Out-of-range values in **params** → `ValidationFailed`.
 - Out-of-range values in **component fields** (`component.set`, `Fields` objects) are clamped to the reflected `Range` and reported in the result (`Clamped`). This matches the inspector.
 

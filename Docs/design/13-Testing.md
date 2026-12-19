@@ -143,6 +143,8 @@ Vulkan validation messages are logged under tag `Vulkan` at `Error` level ([03-C
 | call raw (method, params) | Sends the request and returns either the result or the error, without asserting. |
 | call job (method, params) | Sends a job-returning command, then waits with `job.wait` (`TimeoutMs` 600000). The test fails unless the job succeeds. Returns the job's result. |
 
+**NOTE (implementation, M10.2):** the client is `RpcConnection` -- a port and a token, nothing else -- which `RpcTestClient` extends with a server of its own and `HeadlessEditorFixture::GetRpc()` points at the server an already-running editor started. A test that drives a fixture therefore sends from a helper thread and ticks the editor itself: the handler runs on the main thread, so a request sent from the test thread waits for a queue only the test thread runs.
+
 **NOTE (implementation, M10.1):** `Tests/Editor/Common/RpcTestClient.h` exists and starts a real server on an ephemeral port with its own context, registry, queue and instance directory. It has `call raw` only; the other three operations need commands to call and jobs to wait for. Two details it has to work around, both of which the transport tests depend on: a request whose handler runs on the main thread cannot be sent from the test thread and ticked afterwards (the server waits for the handler, so the test would sit until the request timed out) — `RunConcurrent` sends from a helper thread and ticks on the test thread; and the `Host` header has to be settable per request, which means the client must not add one of its own.
 
 ### 13.2.5 `FakeClock` and test utilities
@@ -591,6 +593,11 @@ Cross-cutting tests:
 | `Rpc: play context writes are not undoable` | play mode running | `component.set` with `Context = Play` is called | nothing is added to `editor.history` |
 | `Rpc: long requests are frame sliced` | a synthetic handler that takes 3 ms on the `FakeClock` | 500 such requests are queued | at most 3 run per frame (within the 8 ms budget), and all complete in FIFO order |
 | `Rpc: schemas match registry` | the command registry | `engine.listCommands` is called | it returns every registered command, and every schema validates against the JSON Schema 2020-12 meta-schema |
+| `Rpc: invalid params never reach the main thread` | a command with a params schema | one request is valid, one has an unknown parameter and an out-of-range value, one omits a required parameter | the first runs; the other two get `ValidationFailed` with one `data.Errors` entry per problem and the handler never runs |
+| `Rpc: the editor serves its own command list` | a `HeadlessEditorFixture` editor | `engine.listCommands` is sent to the server the editor started for itself | every registered command comes back, every schema passes `CheckSchema`, and the running editor's registry is the one that answered |
+| `Rpc: params schemas accept what they describe` | the schemas of [11-AgentControl.md §11.3.1](11-AgentControl.md) | each accepts what it describes and rejects what it must not | a UUID in upper case, a two-component `Vec3`, a zero `Quat`, an `AssetsPath` with `..` and a `perspective` where `Perspective` belongs are all refused |
+| `Rpc: params validation names every problem at once` | a schema with four properties | params wrong in four of them, including an unknown parameter | four entries come back, each with the `Path` of the parameter it is about |
+| `Rpc: schemas the engine cannot enforce are a test failure` | every schema the builders produce, and four broken ones | each is checked with `CheckSchema` | the built ones are clean; an unknown keyword, a `required` with no property, a pattern that does not compile and a non-boolean marker are each refused |
 
 **Enginectl** (`Tests/Editor/Enginectl/`). All rows are [Editor].
 
