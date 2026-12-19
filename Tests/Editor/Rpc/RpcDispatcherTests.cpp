@@ -101,6 +101,10 @@ TEST_CASE("Rpc: long requests are frame sliced")
 	Basalt::ThreadPool pool{ 1 };
 	Basalt::Editor::EditorContext context{ pool, nullptr };
 	Basalt::Editor::CommandRegistry registry;
+	// These commands exist to exercise the dispatcher -- the queue, the busy check,
+	// the frame continuations -- so they are not part of the command surface the
+	// coverage gate of 13-Testing.md section 13.6.3 counts.
+	registry.SetCoverageTracked(false);
 	RpcDispatcher dispatcher{ context, registry, &clock };
 
 	std::vector<std::int64_t> order;
@@ -175,6 +179,10 @@ TEST_CASE("Rpc: the queue runs requests in order and answers once")
 	Basalt::ThreadPool pool{ 1 };
 	Basalt::Editor::EditorContext context{ pool, nullptr };
 	Basalt::Editor::CommandRegistry registry;
+	// These commands exist to exercise the dispatcher -- the queue, the busy check,
+	// the frame continuations -- so they are not part of the command surface the
+	// coverage gate of 13-Testing.md section 13.6.3 counts.
+	registry.SetCoverageTracked(false);
 	RpcDispatcher dispatcher{ context, registry };
 
 	std::vector<std::int64_t> order;
@@ -205,6 +213,10 @@ TEST_CASE("Rpc: a cancelled request never runs")
 	Basalt::ThreadPool pool{ 1 };
 	Basalt::Editor::EditorContext context{ pool, nullptr };
 	Basalt::Editor::CommandRegistry registry;
+	// These commands exist to exercise the dispatcher -- the queue, the busy check,
+	// the frame continuations -- so they are not part of the command surface the
+	// coverage gate of 13-Testing.md section 13.6.3 counts.
+	registry.SetCoverageTracked(false);
 	RpcDispatcher dispatcher{ context, registry };
 
 	int ran = 0;
@@ -239,6 +251,10 @@ TEST_CASE("Rpc: preconditions answer InvalidState, Busy and MethodNotFound")
 	Basalt::ThreadPool pool{ 1 };
 	Basalt::Editor::EditorContext context{ pool, nullptr };
 	Basalt::Editor::CommandRegistry registry;
+	// These commands exist to exercise the dispatcher -- the queue, the busy check,
+	// the frame continuations -- so they are not part of the command surface the
+	// coverage gate of 13-Testing.md section 13.6.3 counts.
+	registry.SetCoverageTracked(false);
 	RpcDispatcher dispatcher{ context, registry };
 
 	const auto alwaysOk = [](Basalt::Editor::EditorContext&, const Json::Document&)
@@ -322,6 +338,10 @@ TEST_CASE("Rpc: pausing the agent queues everything and continuations still run"
 	Basalt::ThreadPool pool{ 1 };
 	Basalt::Editor::EditorContext context{ pool, nullptr };
 	Basalt::Editor::CommandRegistry registry;
+	// These commands exist to exercise the dispatcher -- the queue, the busy check,
+	// the frame continuations -- so they are not part of the command surface the
+	// coverage gate of 13-Testing.md section 13.6.3 counts.
+	registry.SetCoverageTracked(false);
 	RpcDispatcher dispatcher{ context, registry };
 
 	int ran = 0;
@@ -353,6 +373,10 @@ TEST_CASE("Rpc: continuations complete over frames")
 	Basalt::ThreadPool pool{ 1 };
 	Basalt::Editor::EditorContext context{ pool, nullptr };
 	Basalt::Editor::CommandRegistry registry;
+	// These commands exist to exercise the dispatcher -- the queue, the busy check,
+	// the frame continuations -- so they are not part of the command surface the
+	// coverage gate of 13-Testing.md section 13.6.3 counts.
+	registry.SetCoverageTracked(false);
 	RpcDispatcher dispatcher{ context, registry };
 
 	// A handler that answers on the third frame: the shape `play.runFrames` has.
@@ -393,6 +417,10 @@ TEST_CASE("Rpc: shutdown answers everything with Busy")
 	Basalt::ThreadPool pool{ 1 };
 	Basalt::Editor::EditorContext context{ pool, nullptr };
 	Basalt::Editor::CommandRegistry registry;
+	// These commands exist to exercise the dispatcher -- the queue, the busy check,
+	// the frame continuations -- so they are not part of the command surface the
+	// coverage gate of 13-Testing.md section 13.6.3 counts.
+	registry.SetCoverageTracked(false);
 	RpcDispatcher dispatcher{ context, registry };
 
 	registry.Register(MakeInfo("s.work", 0),
@@ -419,6 +447,10 @@ TEST_CASE("Rpc: a handler that throws does not take the editor with it")
 	Basalt::ThreadPool pool{ 1 };
 	Basalt::Editor::EditorContext context{ pool, nullptr };
 	Basalt::Editor::CommandRegistry registry;
+	// These commands exist to exercise the dispatcher -- the queue, the busy check,
+	// the frame continuations -- so they are not part of the command surface the
+	// coverage gate of 13-Testing.md section 13.6.3 counts.
+	registry.SetCoverageTracked(false);
 	RpcDispatcher dispatcher{ context, registry };
 
 	registry.Register(MakeInfo("boom", 0), [](Basalt::Editor::EditorContext&, const Json::Document&) -> RpcHandlerResult

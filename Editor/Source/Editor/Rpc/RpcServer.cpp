@@ -5,6 +5,7 @@
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/Version.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "RpcCoverage.h"
 #include "RpcDispatcher.h"
 #include "SchemaValidator.h"
 
@@ -648,6 +649,10 @@ namespace Basalt::Editor
 			AgentActivityLog& activity = m_Dispatcher->GetActivity();
 			const auto refused = activity.Begin(method, clientName, params, now, wall);
 			activity.Fail(refused, error);
+			// Section 13.6.3's error path: params that fail the schema are how a test
+			// exercises a command's rejection, and the request never reaches the
+			// dispatcher that would otherwise count it.
+			RecordRpcCall(method, false);
 			return isNotification ? std::nullopt : std::optional<Json::Document>{ MakeErrorResponse(id, error) };
 		}
 

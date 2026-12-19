@@ -61,6 +61,9 @@ namespace
 TEST_CASE("Editor: agent commands doc renders the registry")
 {
 	CommandRegistry registry;
+	// Not part of the command surface the coverage gate of 13-Testing.md section
+	// 13.6.3 counts: these are commands this test invents to render the document.
+	registry.SetCoverageTracked(false);
 	AddCommand(registry, "entity.create", "Creates an entity.\nIt may take a moment.", RpcCommandFlag::Mutating | RpcCommandFlag::Undoable);
 	AddCommand(registry, "entity.destroy", "Destroys an entity.", static_cast<RpcCommandFlags>(RpcCommandFlag::Mutating));
 	AddCommand(registry, "asset.import", "Imports a file.", RpcCommandFlag::ReturnsJob | RpcCommandFlag::FrameSpanning);

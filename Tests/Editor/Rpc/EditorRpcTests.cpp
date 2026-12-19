@@ -9,6 +9,7 @@
 
 #include "Basalt/Asset/BuiltinAssets.h"
 #include "Basalt/Core/Application.h"
+#include "Basalt/Core/Input.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Platform/PlatformUtils.h"
@@ -24,6 +25,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
 #include "Editor/Jobs/JobManager.h"
+#include "Editor/Rpc/RpcCoverage.h"
 #include "Editor/Rpc/RpcError.h"
 #include "Editor/Rpc/RpcProtocol.h"
 #include "Editor/Rpc/SchemaValidator.h"
@@ -4507,6 +4509,71 @@ TEST_CASE("Rpc: play.setTimeScale reports the previous scale")
 	CHECK(fixture.Call("play.stop").Status == 200);
 }
 
+TEST_CASE("Rpc: play.pause and play.resume succeed")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+
+	// A session that is playing rather than started paused: `play.pause` freezes a
+	// running session, and the frame it stops at is the one the state reports.
+	const Basalt::Testing::RpcConnection::Reply started = fixture.Call("play.start");
+	REQUIRE(started.Status == 200);
+	CHECK(started.ResultJson()["State"] == "Playing");
+
+	const Basalt::Testing::RpcConnection::Reply paused = fixture.Call("play.pause");
+	CHECK(paused.Status == 200);
+	CHECK(paused.ErrorCode() == 0);
+	CHECK(paused.ResultJson()["State"] == "Paused");
+	CHECK(fixture.GetEditorLayer().GetContext().IsPlaying());
+
+	// Nothing advances while it is frozen.
+	const uint64_t frozen = fixture.GetEditorLayer().GetContext().GetRuntimeScene()->GetTime().FrameCount;
+	fixture.Tick(5);
+	CHECK(fixture.GetEditorLayer().GetContext().GetRuntimeScene()->GetTime().FrameCount == frozen);
+
+	const Basalt::Testing::RpcConnection::Reply resumed = fixture.Call("play.resume");
+	CHECK(resumed.Status == 200);
+	CHECK(resumed.ErrorCode() == 0);
+	CHECK(resumed.ResultJson()["State"] == "Playing");
+
+	fixture.Tick(5);
+	CHECK(fixture.GetEditorLayer().GetContext().GetRuntimeScene()->GetTime().FrameCount > frozen);
+	CHECK(fixture.Call("play.stop").Status == 200);
+}
+
+TEST_CASE("Rpc: play.waitUntil is deferred until the script engine lands")
+{
+	// 13-Testing.md section 13.6.3 asks for one successful call per command, and this
+	// is the one command that cannot have it: it evaluates a Lua chunk after every
+	// frame, and this build has no VM to evaluate it in (11-AgentControl.md
+	// section 11.4.10's note). It is on the coverage gate's deferral list until the
+	// script engine lands, and this case is what keeps that list honest -- the
+	// assertions below fail the day the command starts answering something else.
+	Basalt::Editor::DeferRpcCoverage(
+		"play.waitUntil", "the script engine (M11)", "it evaluates a Lua chunk and there is no VM in this build");
+
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	const Json::Document paused = PlayParams("StartPaused", true);
+	REQUIRE(fixture.Call("play.start", &paused).Status == 200);
+
+	Json::Document chunk = Json::Document::object();
+	chunk["Lua"] = "return true";
+	chunk["TimeoutFrames"] = 3;
+	const Basalt::Testing::RpcConnection::Reply answered = fixture.Call("play.waitUntil", &chunk);
+	CHECK(answered.Status == 200);
+	// Not a timeout, and not a validation failure: the editor could not do the thing
+	// at all, which is a different answer the agent has to be able to tell apart.
+	// `ErrorCode::Unsupported` on the wire, which section 11.2.3 maps to InvalidState.
+	CHECK(answered.ErrorCode() == static_cast<int>(RpcErrorCode::InvalidState));
+	CAPTURE(answered.Body);
+	CHECK(answered.Body.find("script engine") != std::string::npos);
+
+	// The session is untouched by a command that could not run.
+	CHECK(fixture.Call("play.state").ResultJson()["Frame"] == 0);
+	CHECK(fixture.Call("play.stop").Status == 200);
+}
+
 TEST_CASE("Rpc: play rejects invalid params")
 {
 	HeadlessEditorFixture fixture;
@@ -4643,6 +4710,48 @@ TEST_CASE("Rpc: input.sequence succeeds")
 	CHECK(answered.ResultJson()["FirstFrame"] == 1);
 	CHECK(answered.ResultJson()["LastFrame"] == 5);
 	CHECK(fixture.GetEditorLayer().GetContext().GetPendingInput().empty());
+	CHECK(fixture.Call("play.stop").Status == 200);
+}
+
+TEST_CASE("Rpc: input.action succeeds")
+{
+	// Nothing loads a project's `Settings.Input` actions into the input system yet --
+	// the action editor is the M9.8 gap 10-Editor.md section 10.6.4 names -- so the test
+	// does what the project loader will do: define the action, then drive it. The
+	// command itself only ever asks `Input::HasAction` (11-AgentControl.md section
+	// 11.4.11), and the actions are process-wide, so they are taken back at the end.
+	Basalt::InputAction moveLeft;
+	moveLeft.Name = "MoveLeft";
+	Basalt::InputBinding binding;
+	binding.Type = Basalt::InputBindingType::Key;
+	binding.Key = Basalt::KeyCode::A;
+	moveLeft.Bindings.push_back(binding);
+	Basalt::Input::SetActions({ moveLeft });
+	struct ActionGuard
+	{
+		~ActionGuard() { Basalt::Input::SetActions({}); }
+	} actionGuard;
+
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	const Json::Document paused = PlayParams("StartPaused", true);
+	REQUIRE(fixture.Call("play.start", &paused).Status == 200);
+
+	Json::Document params = Json::Document::object();
+	params["Action"] = "MoveLeft";
+	params["Frames"] = 2;
+	const Basalt::Testing::RpcConnection::Reply held = fixture.Call("input.action", &params);
+	CHECK(held.Status == 200);
+	CHECK(held.ErrorCode() == 0);
+	CHECK(held.ResultJson()["AppliesAtFrame"] == 1);
+
+	// The action is down for the frames it was asked for, and the run of frames below
+	// takes the session past them.
+	const Json::Document three = PlayParams("Frames", 3);
+	const Basalt::Testing::RpcConnection::Reply ran = fixture.Call("play.runFrames", &three);
+	CHECK(ran.Status == 200);
+	CHECK_FALSE(Basalt::Input::IsActionDown("MoveLeft"));
+
 	CHECK(fixture.Call("play.stop").Status == 200);
 }
 

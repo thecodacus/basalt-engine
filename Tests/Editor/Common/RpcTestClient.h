@@ -187,6 +187,10 @@ namespace Basalt::Testing
 			specification.InstanceDirectory.clear();
 			specification.Dispatcher = &m_Dispatcher;
 			specification.Registry = &m_Registry;
+			// The client's registry holds whatever a transport test registers on the
+			// wire, not the editor's commands, so it stays out of the coverage gate of
+			// 13-Testing.md section 13.6.3.
+			m_Registry.SetCoverageTracked(false);
 			const Result<std::uint16_t> started = m_Server.Start(specification);
 			BS_CORE_ASSERT(started.IsOk(), "the test rpc server did not start: {}", started.IsError() ? started.GetError().Message : "");
 			m_Port = started.GetValue();

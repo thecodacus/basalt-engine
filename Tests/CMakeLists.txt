@@ -234,3 +234,11 @@ bs_copy_runtime_files(BasaltEditorTests)
 bs_copy_editor_files(BasaltEditorTests)
 
 bs_add_test_executable(BasaltEditorTests)
+
+# The RPC command coverage gate (13-Testing.md section 13.6.3). CTest discovers every
+# doctest case as a process of its own, so the gate -- which can only be judged over a
+# whole run -- is registered here as a run of its own over the Rpc suite, the suites that
+# exist to satisfy it, with the report it writes next to the others.
+add_test(NAME "Editor: the rpc coverage gate"
+	COMMAND BasaltEditorTests --test-case=Rpc:* --rpc-coverage-report "${CMAKE_BINARY_DIR}/test-results/rpc-coverage.json")
+set_tests_properties("Editor: the rpc coverage gate" PROPERTIES LABELS Editor)

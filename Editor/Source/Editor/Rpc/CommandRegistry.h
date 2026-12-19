@@ -186,8 +186,8 @@ namespace Basalt::Editor
 		[[nodiscard]] size_t GetCount() const { return m_Commands.size(); }
 
 		// Section 11.2.1's per-method counters, which the coverage gate of
-		// section 13.6 reads. Main thread only: the dispatcher records after a
-		// handler ran.
+		// section 13.6 reads. The dispatcher records once a request has been
+		// answered, whether it was answered now or over a frame continuation.
 		void RecordCall(std::string_view method, bool success);
 		struct CallCount
 		{
@@ -198,6 +198,15 @@ namespace Basalt::Editor
 		// Methods with no call recorded, in registration order. The coverage gate
 		// fails on a non-empty list.
 		[[nodiscard]] std::vector<std::string> GetUncalledMethods() const;
+
+		// Whether this registry contributes to the process-wide coverage gate of
+		// 13-Testing.md section 13.6.3. On by default: the gate is about the commands
+		// the editor serves, and a test that builds a registry of its own to exercise
+		// the dispatcher's queue, its busy check or its frame continuations invents
+		// commands no agent can ever call. Such a test turns this off rather than
+		// inventing calls for its own scaffolding.
+		void SetCoverageTracked(bool tracked) { m_CoverageTracked = tracked; }
+		[[nodiscard]] bool IsCoverageTracked() const { return m_CoverageTracked; }
 
 		// Section 11.2.3: up to three registered methods within edit distance 3 of
 		// a method that does not exist, so "entiy.create" still tells the agent
@@ -215,5 +224,6 @@ namespace Basalt::Editor
 		// generated docs come out in the order the reference lists them.
 		std::map<std::string, Entry> m_Commands;
 		std::map<std::string, CallCount> m_Calls;
+		bool m_CoverageTracked = true;
 	};
 } // namespace Basalt::Editor

@@ -87,6 +87,11 @@ namespace Basalt::Editor
 
 	void RpcDispatcher::Complete(const std::shared_ptr<PendingRequest>& request, const Json::Document& result)
 	{
+		// Counted here rather than where the handler returns, because a command that
+		// answered over a frame continuation is answered here: 13-Testing.md section
+		// 13.6.3 counts commands that a test saw succeed, and a thumbnail or a play
+		// step is only known to have succeeded once its answer went out.
+		m_Registry.RecordCall(request->Method, true);
 		m_Activity.Finish(request->Activity, MakeResultResponse(request->Id, result));
 		// Marking the request done is what stops a continuation that runs after the
 		// deadline from fulfilling a promise that is already fulfilled.
@@ -104,6 +109,7 @@ namespace Basalt::Editor
 
 	void RpcDispatcher::CompleteWithError(const std::shared_ptr<PendingRequest>& request, const RpcErrorObject& error)
 	{
+		m_Registry.RecordCall(request->Method, false);
 		m_Activity.Finish(request->Activity, MakeErrorResponse(request->Id, error));
 		if (request->Cancelled != nullptr) request->Cancelled->store(true, std::memory_order_release);
 		try
@@ -201,7 +207,6 @@ namespace Basalt::Editor
 			{
 				// Section 11.2.3: the editor keeps running.
 				BS_CORE_CRITICAL_TAG("Rpc", "handler '{}' threw: {}", request->Method, exception.what());
-				m_Registry.RecordCall(request->Method, false);
 				RpcErrorObject error = MakeRpcError(RpcErrorCode::InternalError, exception.what());
 				error.Data["ErrorCode"] = "Exception";
 				CompleteWithError(request, error);
@@ -210,7 +215,6 @@ namespace Basalt::Editor
 			catch (...)
 			{
 				BS_CORE_CRITICAL_TAG("Rpc", "handler '{}' threw something that is not an exception", request->Method);
-				m_Registry.RecordCall(request->Method, false);
 				CompleteWithError(request, MakeRpcError(RpcErrorCode::InternalError, "handler threw a non-standard exception"));
 				continue;
 			}
@@ -222,7 +226,6 @@ namespace Basalt::Editor
 			}
 
 			const bool success = result.Value.IsOk();
-			m_Registry.RecordCall(request->Method, success);
 			if (success)
 			{
 				Complete(request, result.Value.GetValue());

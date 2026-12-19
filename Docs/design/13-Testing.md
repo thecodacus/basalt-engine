@@ -1039,7 +1039,7 @@ The rule comes from [11-AgentControl.md §11.10](11-AgentControl.md): every regi
 - Every dispatch that returns a JSON-RPC error, other than a parse error or an unknown-method error, increments `Error`.
 - Counting is switched on by `BasaltEditorTests` at startup.
 
-**Gate:** after the doctest run, `BasaltEditorTests` checks that every registered method has `Success ≥ 1` and `Error ≥ 1`. It does this only when no test filter was given (none of `-tc`, `-tce`, `-ts`, `-tse`, `-sf`, `-sfe`).
+**Gate:** after the doctest run, `BasaltEditorTests` checks that every registered method has `Success ≥ 1` and `Error ≥ 1`. It does this only when no test filter was given (none of `-tc`, `-tce`, `-ts`, `-tse`, `-sf`, `-sfe`, in either doctest spelling) **or** when `--rpc-coverage-report` was passed, because asking for the report is asking for the gate. CTest registers one case per doctest case, so `Tests/CMakeLists.txt` registers the gate as its own test -- `Editor: the rpc coverage gate`, the `Rpc` suite with `--rpc-coverage-report` -- which is the run that exercises it in CI.
 
 On failure it:
 1. prints `RPC coverage gate FAILED: <n> of <total> commands incomplete:`, then one line per command, such as `  - prefab.unpack (no error-path call)`;

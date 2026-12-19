@@ -2,6 +2,7 @@
 
 #include "../EditorContext.h"
 #include "Basalt/Core/Log.h"
+#include "RpcCoverage.h"
 
 #include <algorithm>
 
@@ -64,6 +65,11 @@ namespace Basalt::Editor
 			BS_CORE_VERIFY(false, "command '{}' is registered twice", method);
 			return;
 		}
+
+		// 13-Testing.md section 13.6.3: the coverage gate runs after the whole suite,
+		// by which time every registry the tests built is gone, so the method is
+		// recorded process-wide here.
+		if (m_CoverageTracked) RecordRpcMethod(method);
 	}
 
 	const RpcCommandInfo* CommandRegistry::Find(std::string_view method) const
@@ -104,6 +110,7 @@ namespace Basalt::Editor
 		CallCount& count = m_Calls[std::string(method)];
 		++count.Calls;
 		if (!success) ++count.Failures;
+		if (m_CoverageTracked) RecordRpcCall(std::string(method), success);
 	}
 
 	CommandRegistry::CallCount CommandRegistry::GetCallCount(std::string_view method) const
