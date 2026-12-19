@@ -299,6 +299,13 @@ ERROR Broken             (0 frames, 0.00 s)     Tests/Broken.test.lua: test file
 
 - Exit code 0 only if every executed request succeeded. A file that does not parse or does not match this schema is a usage error (exit 2).
 
+> **NOTE (implementation, M10.10)** — `--run-batch` is implemented as described, with four things recorded:
+>
+> 1. **The file is not the `batch` command.** The `batch` command (§11.4.22) runs its requests inside one handler call and is atomic: a failure anywhere rolls the whole batch back. A file runs one request per frame slice, through the real dispatcher, so a frame-spanning or a job command finishes before the next request starts and nothing is rolled back. Both use the same `$ref` grammar, whose implementation now lives in `Editor/Source/Editor/Rpc/BatchFile.{h,cpp}` and is shared.
+> 2. **A request validates its own parameters before it runs.** Parameters only reach a handler through `RpcServer`, which validates them there; a request that arrives from a file is not on that path, so the runner looks the method up in the registry (`-32601` if absent) and runs `SchemaValidator` (`-32003` with the same `Errors` list if it does not match). A bad request therefore appears in `Results` as an error rather than as a crash or as a handler's own complaint.
+> 3. **The file is read twice.** `EditorApp` reads it before the application exists, so a malformed file is a usage error printed to stderr with exit 2 and no window or GPU context. `EditorApplication` reads it again, the way the RPC options are read, and logs Critical instead of throwing at a caller already inside a running editor.
+> 4. **The result is written last, whole.** Every request's entry is kept in order; when the last one is answered the `BatchResult` document is written to `--batch-output` (or dumped to stdout), the process exit code is set to 0 or 1, and the editor closes on the following frame. `--batch-output` without `--run-batch` is a usage error.
+
 #### 10.1.4.3 `--export` output
 
 The export runs as `export.build` (§11.4.20) with `OutputDir` = the option value. Progress lines go to stdout:

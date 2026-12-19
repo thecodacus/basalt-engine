@@ -23,14 +23,18 @@
 #include "EditorSettings.h"
 #include "PlaySession.h"
 #include "Project/EditorState.h"
+#include "Rpc/BatchFile.h"
 #include "Rpc/CommandRegistry.h"
 #include "Rpc/RpcDispatcher.h"
+#include "Rpc/RpcError.h"
 #include "Rpc/RpcServer.h"
+#include "Rpc/SchemaValidator.h"
 #include "SceneTemplate.h"
 
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -201,6 +205,29 @@ namespace Basalt::Editor
 		void SetRpcOptions(const RpcOptions& options) { m_RpcOptions = options; }
 		[[nodiscard]] const RpcOptions& GetRpcOptions() const { return m_RpcOptions; }
 
+		// Section 10.1.4.2's `--run-batch`. EditorApplication parses the file before
+		// the layer is pushed -- a file that does not parse is a usage error, and exit
+		// 2 happens before a window or a GPU -- and hands the parsed requests over
+		// here. The layer then runs them one per frame slice and closes the editor.
+		struct BatchOptions
+		{
+			// `--run-batch <file>` was given.
+			bool Requested = false;
+			// Where the requests came from, for the log.
+			std::filesystem::path SourcePath;
+			// `--batch-output <file>`: empty writes the result to stdout.
+			std::filesystem::path OutputPath;
+			BatchSpecification Specification;
+		};
+
+		void SetBatchOptions(const BatchOptions& options);
+
+		// True while a `--run-batch` run is still working through its requests.
+		[[nodiscard]] bool IsBatchRunning() const { return m_BatchRunning; }
+		// The `BatchResult` of the run that finished; empty while one is running and
+		// null when none has finished. A test reads this.
+		[[nodiscard]] const Json::Document* GetBatchResult() const { return m_BatchResult.has_value() ? &m_BatchResult.value() : nullptr; }
+
 		// Section 11.2.1's server and dispatcher. Null when `--no-rpc` was given or
 		// the server failed to start; the dispatcher always exists, because the frame
 		// runs its queue whether or not anything is listening.
@@ -254,6 +281,21 @@ namespace Basalt::Editor
 		void OnEvent(Event& event) override;
 
 	private:
+		// Section 10.1.4.2: one step of the `--run-batch` run. Started from OnAttach,
+		// advanced from OnUpdate before the RPC queue so a batch request sees the
+		// state the previous frame left, and finished by closing the application.
+		void StartBatch();
+		void UpdateBatch();
+		// Sends one request of the run -- the request itself, or the `job.wait` that
+		// follows a job command -- and keeps its future for the next frame.
+		void EnqueueBatchStep(size_t index, const std::string& method, const Json::Document& params, bool forJob);
+		// Records the answer to request `index` and moves on to the next one.
+		void FinishBatchRequest(size_t index, const Json::Document& answer);
+		// Records a request that never ran -- a `$ref` that resolved to nothing, or an
+		// answer that was already an error -- and stops the run when it must.
+		void FailBatchRequest(size_t index, std::string_view method, Json::Document error);
+		void CompleteBatch();
+
 		// The per-frame asset import step of section 4.3.1, split out so the ImGui
 		// frame of section 10.1.1 step 9 runs whether or not a project is open.
 		void UpdateAssetImports();
@@ -345,6 +387,27 @@ namespace Basalt::Editor
 		std::unique_ptr<RpcDispatcher> m_RpcDispatcher;
 		std::unique_ptr<RpcServer> m_RpcServer;
 		RpcOptions m_RpcOptions;
+
+		// The `--run-batch` run of section 10.1.4.2. One request is in flight at a
+		// time: `BatchStep` holds its future, and a job command's run holds the
+		// `job.wait` that follows it.
+		struct BatchStep
+		{
+			size_t Index = 0;
+			// True while waiting for the job a job command started.
+			bool ForJob = false;
+			std::future<Json::Document> Answer;
+		};
+
+		BatchOptions m_BatchOptions;
+		bool m_BatchRunning = false;
+		bool m_BatchFinished = false;
+		size_t m_BatchIndex = 0;
+		std::optional<BatchStep> m_BatchStep;
+		std::vector<BatchResultEntry> m_BatchResults;
+		// The result of each request that ran, which is what a later `$ref` reads.
+		std::vector<Json::Document> m_BatchAnswers;
+		std::optional<Json::Document> m_BatchResult;
 		// What Start returned, so the application can turn it into an exit code.
 		Error m_RpcStartError;
 

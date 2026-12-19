@@ -2,6 +2,7 @@
 
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/ThreadPool.h"
+#include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
@@ -9,6 +10,7 @@
 #include "EditorContext.h"
 #include "EditorLayer.h"
 #include "ImGui/ImGuiLayer.h"
+#include "Rpc/BatchFile.h"
 
 namespace Basalt::Editor
 {
@@ -36,6 +38,30 @@ namespace Basalt::Editor
 				}
 			}
 			if (commandLine.Has("rpc-info-file")) options.InfoFile = commandLine.GetPath("rpc-info-file");
+			return options;
+		}
+		// Section 10.1.4.2's `--run-batch`. BasaltEditor read the file before the
+		// application existed -- a batch that does not parse is a usage error and exits
+		// 2 before a window -- so this second read cannot fail on a malformed file,
+		// and a failure here is logged rather than thrown at a caller that is already
+		// inside a running editor.
+		EditorLayer::BatchOptions BatchOptionsFromCommandLine(const ParsedCommandLine& commandLine)
+		{
+			EditorLayer::BatchOptions options;
+			if (!commandLine.Has("run-batch")) return options;
+
+			const std::filesystem::path source = commandLine.GetPath("run-batch");
+			const Result<BatchSpecification> specification = LoadBatchFile(source);
+			if (specification.IsError())
+			{
+				BS_CORE_ERROR_TAG("Batch", "could not read {}: {}", FileSystem::ToUtf8(source), specification.GetError().Message);
+				return options;
+			}
+
+			options.Requested = true;
+			options.SourcePath = source;
+			options.Specification = std::move(specification).GetValue();
+			if (commandLine.Has("batch-output")) options.OutputPath = commandLine.GetPath("batch-output");
 			return options;
 		}
 	} // namespace
@@ -100,6 +126,7 @@ namespace Basalt::Editor
 		// it is what starts the server. The specification carries the parsed command
 		// line already, so no second parse happens here.
 		layer->SetRpcOptions(RpcOptionsFromCommandLine(GetSpecification().CommandLine));
+		layer->SetBatchOptions(BatchOptionsFromCommandLine(GetSpecification().CommandLine));
 
 		// The layer stack keeps the only owner afterwards; m_EditorLayer only
 		// observes it so the destructor can pop the layer.

@@ -5,11 +5,12 @@
 // --project, --headless, --null-gpu, --vk-validation, --help and --version --
 // and runs the Application, which draws the ImGui layer of 10 section 10.1.
 // M10.1 adds the three that turn the agent interface off or point it somewhere:
-// --no-rpc, --rpc-port and --rpc-info-file (11-AgentControl.md section 11.2.2).
-// NOTE (M9.8): the batch modes of 10 section 10.1.4 (--run-tests, --run-batch,
-// --export, --generate-docs, --generate-script-docs, --benchmark) and the rest
-// of 01 section 1.9.1's list (--gpu, --log-file, --log-level, --renderdoc,
-// --fullscreen) arrive with their milestones.
+// --no-rpc, --rpc-port and --rpc-info-file (11-AgentControl.md section 11.2.2), and
+// M10.10 adds --run-batch and --batch-output (10-Editor.md section 10.1.4.2).
+// NOTE (M9.8): the batch modes of 10 section 10.1.4 other than --run-batch
+// (--run-tests, --export, --generate-docs, --generate-script-docs, --benchmark)
+// and the rest of 01 section 1.9.1's list (--gpu, --log-file, --log-level,
+// --renderdoc, --fullscreen) arrive with their milestones.
 
 #include "Basalt/Core/Application.h"
 #include "Basalt/Core/CommandLine.h"
@@ -20,6 +21,7 @@
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Editor/EditorApplication.h"
 #include "Editor/EditorLayer.h"
+#include "Editor/Rpc/BatchFile.h"
 
 #include <cstdio>
 #include <string>
@@ -55,6 +57,8 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 	parser.AddOption(MakeOption("no-rpc", Basalt::OptionKind::Flag, "", "do not start the agent RPC server"));
 	parser.AddOption(std::move(rpcPort));
 	parser.AddOption(MakeOption("rpc-info-file", Basalt::OptionKind::NewPath, "<file>", "write the RPC connection info here too"));
+	parser.AddOption(MakeOption("run-batch", Basalt::OptionKind::ExistingFile, "<file>", "run this batch file's requests, then exit"));
+	parser.AddOption(MakeOption("batch-output", Basalt::OptionKind::NewPath, "<file>", "write the batch result here (stdout by default)"));
 	parser.AddOption(MakeOption("help", Basalt::OptionKind::Flag, "", "print usage"));
 	parser.AddOption(MakeOption("version", Basalt::OptionKind::Flag, "", "print version"));
 
@@ -126,6 +130,27 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 		std::fputs("error: --new-project requires --name\n", stderr);
 		outExitCode = 2;
 		return nullptr;
+	}
+
+	// Section 10.1.4's rule: --batch-output belongs to --run-batch alone. The file is
+	// read here rather than in the layer so a batch that does not parse is a usage
+	// error, and exit 2 happens before a window or a GPU exists.
+	if (specification.CommandLine.Has("batch-output") && !specification.CommandLine.Has("run-batch"))
+	{
+		std::fputs("error: --batch-output requires --run-batch\n", stderr);
+		outExitCode = 2;
+		return nullptr;
+	}
+	if (specification.CommandLine.Has("run-batch"))
+	{
+		const Basalt::Result<Basalt::Editor::BatchSpecification> batch =
+			Basalt::Editor::LoadBatchFile(specification.CommandLine.GetPath("run-batch"));
+		if (batch.IsError())
+		{
+			std::fprintf(stderr, "error: %s\n", batch.GetError().Message.c_str());
+			outExitCode = 2;
+			return nullptr;
+		}
 	}
 
 	Basalt::Scope<Basalt::Editor::EditorApplication> application = CreateScope<Basalt::Editor::EditorApplication>(specification);

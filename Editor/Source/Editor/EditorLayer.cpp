@@ -719,6 +719,11 @@ namespace Basalt::Editor
 		m_RpcDispatcher = std::make_unique<RpcDispatcher>(*m_Context, *m_Commands);
 		m_RpcServer = std::make_unique<RpcServer>();
 
+		// 01-Architecture.md section 1.9.1 step 16: a batch mode runs once the editor
+		// is up. `--run-batch` is the only one so far, and it closes the editor when
+		// its last request is answered.
+		StartBatch();
+
 		if (!m_RpcOptions.Enabled)
 		{
 			// --no-rpc: the queue and the registry still exist, nothing listens.
@@ -912,11 +917,247 @@ namespace Basalt::Editor
 		if (wanted.empty()) AutosaveService::DeleteForKey(directory, "untitled");
 	}
 
+	namespace
+	{
+		// The `JobID` of a job command's answer, or empty when the command did not
+		// start one. Section 11.4.21: a job command answers `{ "JobID": "<uuid>" }`.
+		std::string JobIdOf(const Json::Document& answer)
+		{
+			const auto result = answer.find("result");
+			if (result == answer.end() || !result->is_object()) return {};
+			const auto job = result->find("JobID");
+			if (job == result->end() || !job->is_string()) return {};
+			return job->get<std::string>();
+		}
+	} // namespace
+
+	void EditorLayer::SetBatchOptions(const BatchOptions& options)
+	{
+		m_BatchOptions = options;
+
+		// Before the layer is pushed -- the normal path, because the command line is
+		// read before PushLayer -- OnAttach starts the run. A caller that sets the
+		// options on an attached layer, which is what a test does, starts it here.
+		if (options.Requested && m_RpcDispatcher != nullptr) StartBatch();
+	}
+
+	void EditorLayer::StartBatch()
+	{
+		if (!m_BatchOptions.Requested || m_RpcDispatcher == nullptr) return;
+
+		m_BatchRunning = true;
+		m_BatchIndex = 0;
+		m_BatchResults.clear();
+		BS_CORE_INFO_TAG("Batch", "running {} request(s) from {}", m_BatchOptions.Specification.Requests.size(),
+			FileSystem::ToUtf8(m_BatchOptions.SourcePath));
+	}
+
+	// One step of the run, one frame at a time. A request is enqueued like any other
+	// and answered through the dispatcher's queue, so a batch request sees exactly
+	// what an HTTP client's would -- the validation, the preconditions, the undo
+	// stack and the frame-spanning continuations included.
+	void EditorLayer::UpdateBatch()
+	{
+		if (!m_BatchRunning) return;
+
+		if (m_BatchStep.has_value())
+		{
+			if (m_BatchStep->Answer.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+
+			const size_t index = m_BatchStep->Index;
+			const bool forJob = m_BatchStep->ForJob;
+			Json::Document answer = m_BatchStep->Answer.get();
+			m_BatchStep.reset();
+
+			// Section 10.1.4.2: a job command's run finishes when its job does, so
+			// the wait replaces the answer to the request that started it.
+			if (!forJob)
+			{
+				const std::string job = JobIdOf(answer);
+				if (!job.empty())
+				{
+					EnqueueBatchStep(index, "job.wait",
+						{
+							{ "JobID",     job											   },
+                            { "TimeoutMs", static_cast<int64_t>(RpcDispatcher::MaxTimeoutMs) }
+                    },
+						true);
+					return;
+				}
+			}
+
+			FinishBatchRequest(index, answer);
+			if (!m_BatchRunning) return;
+		}
+
+		if (m_BatchIndex >= m_BatchOptions.Specification.Requests.size())
+		{
+			CompleteBatch();
+			return;
+		}
+
+		const BatchFileRequest& request = m_BatchOptions.Specification.Requests[m_BatchIndex];
+
+		// Section 10.1.4.2: `$ref` uses the grammar of section 11.4.22, and refers to
+		// an earlier request in this file. The substitution happens before the request
+		// is sent, exactly as the `batch` command does it, so a reference that names a
+		// request that has not run is a failure of this request rather than a crash.
+		RefResolution problem;
+		problem.Ok = true;
+		const Json::Document params = SubstituteRefs(request.Params, m_BatchAnswers, problem);
+		if (!problem.Ok)
+		{
+			RpcErrorObject raised = MakeRpcError(RpcErrorCode::ValidationFailed, problem.Message);
+			FailBatchRequest(m_BatchIndex, request.Method, ToJson(raised));
+			return;
+		}
+
+		// Section 11.2.4 step 6 checks params on the HTTP thread, so a request that
+		// does not arrive over HTTP has to check them itself -- the `batch` command
+		// does the same for the requests inside it. Without this a missing required
+		// property reaches the handler and comes back as an internal error.
+		const RpcCommandInfo* info = m_Commands != nullptr ? m_Commands->Find(request.Method) : nullptr;
+		if (info == nullptr)
+		{
+			FailBatchRequest(m_BatchIndex, request.Method, ToJson(MethodNotFound(request.Method, {})));
+			return;
+		}
+
+		const std::vector<RpcValidationError> problems = ValidateParams(params, info->ParamsSchema);
+		if (!problems.empty())
+		{
+			std::vector<std::pair<std::string, std::string>> details;
+			details.reserve(problems.size());
+			for (const RpcValidationError& issue : problems)
+				details.emplace_back(issue.Path, issue.Message);
+			FailBatchRequest(m_BatchIndex, request.Method, ToJson(RpcValidationFailed(details)));
+			return;
+		}
+
+		EnqueueBatchStep(m_BatchIndex, request.Method, params, false);
+	}
+
+	void EditorLayer::EnqueueBatchStep(size_t index, const std::string& method, const Json::Document& params, bool forJob)
+	{
+		PendingRequest pending;
+		pending.Id = static_cast<int64_t>(m_BatchResults.size() + 1);
+		pending.Method = method;
+		pending.Params = params;
+		// A batch has no client to time out on its behalf: the run is the deadline,
+		// and the dispatcher's own bound is the longest one it allows.
+		pending.Deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(RpcDispatcher::MaxTimeoutMs);
+		pending.ClientName = "basalt-batch";
+
+		BatchStep step;
+		step.Index = index;
+		step.ForJob = forJob;
+		step.Answer = m_RpcDispatcher->Enqueue(std::move(pending));
+		m_BatchStep = std::move(step);
+	}
+
+	void EditorLayer::FinishBatchRequest(size_t index, const Json::Document& answer)
+	{
+		const auto error = answer.find("error");
+		if (error != answer.end() && error->is_object())
+		{
+			const auto message = (*error).find("message");
+			BS_CORE_WARN_TAG("Batch", "request {} ({}) failed: {}", index, m_BatchOptions.Specification.Requests[index].Method,
+				message != (*error).end() ? message->get<std::string>() : std::string("no message"));
+			FailBatchRequest(index, m_BatchOptions.Specification.Requests[index].Method, *error);
+			return;
+		}
+
+		Json::Document result = Json::Document::object();
+		const auto member = answer.find("result");
+		if (member != answer.end() && member->is_object()) result = *member;
+
+		BatchResultEntry entry;
+		entry.Index = index;
+		entry.Method = m_BatchOptions.Specification.Requests[index].Method;
+		entry.Ok = true;
+		entry.Result = result;
+
+		// Later requests may refer to this one, so the result is kept whether or not
+		// the entry above still describes it.
+		if (m_BatchAnswers.size() <= index) m_BatchAnswers.resize(index + 1);
+		m_BatchAnswers[index] = std::move(result);
+
+		m_BatchResults.push_back(std::move(entry));
+		++m_BatchIndex;
+	}
+
+	void EditorLayer::FailBatchRequest(size_t index, std::string_view method, Json::Document error)
+	{
+		BatchResultEntry entry;
+		entry.Index = index;
+		entry.Method = method;
+		entry.Ok = false;
+		entry.Error = std::move(error);
+
+		if (m_BatchAnswers.size() <= index) m_BatchAnswers.resize(index + 1);
+		m_BatchAnswers[index] = Json::Document(nullptr);
+
+		m_BatchResults.push_back(std::move(entry));
+		++m_BatchIndex;
+
+		if (m_BatchOptions.Specification.StopOnError)
+		{
+			BS_CORE_WARN_TAG("Batch", "stopping after request {} because StopOnError is set", index);
+			m_BatchRunning = false;
+			CompleteBatch();
+		}
+	}
+
+	void EditorLayer::CompleteBatch()
+	{
+		if (m_BatchFinished) return;
+		m_BatchFinished = true;
+		m_BatchRunning = false;
+
+		bool ok = true;
+		for (const BatchResultEntry& entry : m_BatchResults)
+			ok = ok && entry.Ok;
+
+		const Json::Document document = BuildBatchResult(m_BatchResults, ok);
+		m_BatchResult = document;
+
+		// Section 10.1.4.2: there is no implicit save, so unsaved changes are lost and
+		// that is worth a line in the log rather than a modal nobody is looking at.
+		if (m_Context != nullptr && m_Context->GetUndoStack().IsDirty())
+		{
+			BS_CORE_WARN_TAG("Batch", "the run left unsaved changes; they are discarded at exit");
+		}
+
+		if (!m_BatchOptions.OutputPath.empty())
+		{
+			const Result<void> written = Json::WriteFile(m_BatchOptions.OutputPath, document);
+			if (written.IsError())
+			{
+				BS_CORE_ERROR_TAG(
+					"Batch", "could not write {}: {}", FileSystem::ToUtf8(m_BatchOptions.OutputPath), written.GetError().Message);
+			}
+			BS_CORE_INFO_TAG("Batch", "wrote the batch result to {}", FileSystem::ToUtf8(m_BatchOptions.OutputPath));
+		}
+		else
+		{
+			std::fputs(Json::Dump(document).c_str(), stdout);
+			std::fflush(stdout);
+		}
+
+		// Section 10.1.4's exit codes: 0 only when every executed request succeeded.
+		Application::Get().SetExitCode(ok ? 0 : 1);
+		Application::Get().Close();
+	}
+
 	void EditorLayer::OnUpdate(Timestep ts)
 	{
 		// Section 10.1.1 step 1: the queued RPC requests, inside the frame budget of
 		// section 11.2.4. First, so a handler sees the state the last frame left.
 		if (m_RpcDispatcher != nullptr) m_RpcDispatcher->ProcessQueue();
+
+		// Section 10.1.4.2: a `--run-batch` request is answered by the queue above and
+		// picked up here, before anything else that could change the state it saw.
+		UpdateBatch();
 
 		UpdateAssetImports();
 		// Section 11.6's slots and steps, after the imports so a job that watches an

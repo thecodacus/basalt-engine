@@ -66,6 +66,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Rpc/Handlers/ObservationCommands.cpp
 	Source/Editor/Rpc/Handlers/ViewportCommands.cpp
 	Source/Editor/Rpc/Handlers/BatchCommands.cpp
+	Source/Editor/Rpc/BatchFile.cpp
 	Source/Editor/Rpc/Handlers/InputCommands.cpp
 	Source/Editor/Rpc/Handlers/PlayCommands.cpp
 	Source/Editor/Rpc/Handlers/ProjectCommands.cpp
