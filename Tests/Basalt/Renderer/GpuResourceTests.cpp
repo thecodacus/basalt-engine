@@ -328,6 +328,50 @@ TEST_SUITE("Gpu")
 		device.WaitIdle();
 	}
 
+	TEST_CASE("Renderer: a texture upload is usable from a later command list")
+	{
+		Basalt::Testing::GpuTestContext ctx;
+		Basalt::GraphicsDevice& device = ctx.GetGraphicsDevice();
+
+		Basalt::Ref<Basalt::Texture2D> texture = MakeSmallTexture();
+		REQUIRE(Basalt::TextureGpu::Upload(device, *texture).IsOk());
+		device.WaitIdle();
+
+		// The upload ran on the device's upload command list, which knows nothing about
+		// the next list a frame records. Copying from the texture here -- the shape the
+		// material path has, an upload in one list and a use in another -- must not make
+		// nvrhi report an unknown prior state: it cannot barrier from a state it does not
+		// know, and it binds an image that is still in the transfer layout, which samples
+		// as black. The test environment fails the case on that error message, so the
+		// absence of one is the assertion; the copy itself is checked below so the case
+		// cannot pass by not copying at all.
+		nvrhi::TextureDesc stagingDescription;
+		stagingDescription.dimension = nvrhi::TextureDimension::Texture2D;
+		stagingDescription.format = nvrhi::Format::RGBA8_UNORM;
+		stagingDescription.width = 4;
+		stagingDescription.height = 4;
+		stagingDescription.mipLevels = 1;
+		nvrhi::StagingTextureHandle staging = device.GetDevice()->createStagingTexture(stagingDescription, nvrhi::CpuAccessMode::Read);
+		REQUIRE(staging != nullptr);
+
+		nvrhi::CommandListHandle list = device.GetDevice()->createCommandList();
+		REQUIRE(list != nullptr);
+		list->open();
+		list->copyTexture(staging.Get(), nvrhi::TextureSlice(), texture->GetTexture(), nvrhi::TextureSlice());
+		list->close();
+		device.GetDevice()->executeCommandList(list);
+		device.WaitIdle();
+
+		// The copy carried the real pixels: mip 0 of the source is opaque white.
+		size_t rowPitch = 0;
+		void* mapped = device.GetDevice()->mapStagingTexture(staging, nvrhi::TextureSlice(), nvrhi::CpuAccessMode::Read, &rowPitch);
+		REQUIRE(mapped != nullptr);
+		const auto* rows = static_cast<const uint8_t*>(mapped);
+		CHECK(rows[0] == 0xFF);
+		CHECK(rows[3] == 0xFF);
+		device.GetDevice()->unmapStagingTexture(staging);
+	}
+
 	TEST_CASE("Renderer: font upload creates the atlas")
 	{
 		Basalt::Testing::GpuTestContext ctx;

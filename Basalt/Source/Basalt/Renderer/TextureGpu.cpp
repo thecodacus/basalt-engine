@@ -83,9 +83,14 @@ namespace Basalt
 		description.mipLevels = static_cast<uint32_t>(data.Mips.size());
 		description.format = format.GetValue();
 		description.debugName = debugName;
-		// The whole chain is written below and nothing samples the texture before
-		// that, so the descriptor carries no initial state; the command list
-		// declares the prior state explicitly before the first write.
+		// The whole chain is written below and the texture is only ever sampled after
+		// that. NVRHI tracks states per command list and forgets them when a list ends,
+		// so a texture written on the upload list and sampled by a later one -- which is
+		// what happens the first time a material draws the mesh that uses it -- would
+		// find no state to transition from. `keepInitialState` with ShaderResource says
+		// what the texture is once the upload has run, and the transition into that state
+		// is recorded below.
+		description.setKeepInitialState(true).setInitialState(nvrhi::ResourceStates::ShaderResource);
 		nvrhi::TextureHandle texture = device.GetDevice()->createTexture(description);
 		if (!texture) return MakeError(ErrorCode::DeviceError, "the GPU refused the texture {}", debugName);
 
@@ -105,6 +110,10 @@ namespace Basalt
 			const size_t rowPitch = static_cast<size_t>(width) * bytesPerTexel;
 			commandList->writeTexture(texture.Get(), 0, static_cast<uint32_t>(level), data.Mips[level].data(), rowPitch);
 		}
+		// `writeTexture` leaves the image in the copy-destination layout, so the chain is
+		// moved into the state the descriptor promises before this command list ends.
+		commandList->setTextureState(texture.Get(), nvrhi::TextureSubresourceSet(0, static_cast<nvrhi::MipLevel>(data.Mips.size()), 0, 1),
+			nvrhi::ResourceStates::ShaderResource);
 		device.SubmitUploadCommandList();
 		return texture;
 	}

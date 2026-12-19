@@ -424,6 +424,7 @@ The following tests are added by this chapter:
 | `Renderer: upload context creates GPU resources` | a mesh and a texture queued through an `UploadContext` | the batch is submitted and `FlushUploads()` runs | all three mesh buffers and the texture exist on the assets, and both versions incremented (§6.2.11) |
 | `Renderer: mesh upload creates buffers` | a triangle mesh | `MeshGpu::Upload` runs, twice | the position, attribute and index buffers exist; the CPU data survives; the second upload replaces them (§6.4.2) |
 | `Renderer: texture upload creates textures` | a 4x4 two-mip RGBA8 texture, an unsupported format and a mip count that disagrees with the chain | `TextureGpu::Upload` and `TextureGpu::Create` run | the texture exists and keeps its mip chain; the two bad descriptions fail and leave the asset untouched (§6.4.7) |
+| `Renderer: a texture upload is usable from a later command list` | a 4x4 two-mip RGBA8 texture uploaded on the upload command list | a command list of its own copies mip 0 into a staging texture and reads it back | no unknown-prior-state message is logged, and the staging copy holds the source pixels (§6.4.7) |
 | `Renderer: font upload creates the atlas` | a font with an 8x8 atlas | `TextureGpu::Upload` runs | the atlas texture exists (§6.4.7) |
 | `Renderer: pipeline cache reuses pipelines` | the fullscreen-triangle-over-present pipeline key | the same key is requested twice, then keys differing in topology and in cull mode | the first two return one pipeline; each differing key creates another; `Clear()` drops them and the next request recreates lazily (§6.3.5) |
 | `Renderer: pipeline creation failure is logged once` | a key with no shaders | it is requested twice | the handle is null both times, one entry is cached and the failure is logged once (§6.16) |
@@ -1046,6 +1047,12 @@ On failure it:
 3. exits 1.
 
 The pair of tests per command required by §13.3.3 (`succeeds` and `rejects invalid params`) satisfies the gate by construction.
+
+> **NOTE (implementation, M10.11).** Four points on how the gate is built.
+> 1. **The counters are process-wide.** Every test that starts an editor builds its own `CommandRegistry`, and the gate runs after all of them are gone, so `RpcCoverage.h` holds one set of counters for the process; each registry contributes to it. Counting is on by default, and a test that builds a registry to exercise the dispatcher -- the queue, the busy check, the frame continuations -- turns it off, because those commands are not part of the surface an agent can reach.
+> 2. **A call is counted where the answer goes out**, not where the handler returns. Commands that span frames (`play.step`, `asset.thumbnail`, `input.sequence`) answer from a frame continuation, and that is where their success is known.
+> 3. **A params refusal is the command's error path.** Validation happens on the HTTP thread before the dispatcher sees the request (§11.2.4 step 6), so the server records the refusal itself. A parse error and an unknown method still do not count.
+> 4. **A command that cannot succeed yet is deferred, not skipped.** `play.waitUntil` evaluates a Lua chunk and there is no VM in this build, so it can never have a successful call; it is on the gate's deferral list with the milestone that unblocks it, and a test pins it to the answer it gives while deferred (`Rpc: play.waitUntil is deferred until the script engine lands`). That test fails when the command starts working, which is what keeps the list from going stale. The report lists deferred commands under `Deferred` and leaves them out of `Missing`.
 
 ### 13.6.4 Golden coverage
 
