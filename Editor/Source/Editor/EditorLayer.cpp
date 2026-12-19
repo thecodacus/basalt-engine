@@ -7,6 +7,7 @@
 #include "Basalt/Core/KeyCodes.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/ThreadPool.h"
+#include "Basalt/Core/Version.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Platform/FileWatcher.h"
 #include "Basalt/Platform/PlatformUtils.h"
@@ -34,6 +35,7 @@
 #include "Project/EditorState.h"
 #include "Project/Project.h"
 #include "Project/RecentProjects.h"
+#include "Rpc/AgentCommandsDoc.h"
 #include "Rpc/Handlers/AssetReadCommands.h"
 #include "Rpc/Handlers/AssetWriteCommands.h"
 #include "Rpc/Handlers/BatchCommands.h"
@@ -1153,6 +1155,35 @@ namespace Basalt::Editor
 		Application::Get().Close();
 	}
 
+	void EditorLayer::SetDocsOptions(const DocsOptions& options)
+	{
+		m_DocsOptions = options;
+	}
+
+	void EditorLayer::UpdateDocs()
+	{
+		if (!m_DocsOptions.Requested || m_DocsComplete || m_Commands == nullptr) return;
+		m_DocsComplete = true;
+
+		// Section 10.1.4: `--generate-docs` needs no project, and the registry it
+		// renders exists whether or not one is open.
+		const Result<void> written = WriteAgentCommandsDoc(*m_Commands, Basalt::EngineVersionString, m_DocsOptions.OutputDirectory);
+		if (written.IsError())
+		{
+			BS_CORE_ERROR_TAG("Docs", "could not write {}: {}",
+				FileSystem::ToUtf8(m_DocsOptions.OutputDirectory / FileSystem::FromUtf8(AgentCommandsFileName)),
+				written.GetError().Message);
+			Application::Get().SetExitCode(1);
+			Application::Get().Close();
+			return;
+		}
+
+		BS_CORE_INFO_TAG(
+			"Docs", "wrote {} command reference(s) to {}", m_Commands->GetCount(), FileSystem::ToUtf8(m_DocsOptions.OutputDirectory));
+		Application::Get().SetExitCode(0);
+		Application::Get().Close();
+	}
+
 	void EditorLayer::SetAgentActivityClosedByUser(bool closed)
 	{
 		m_EditorState.AgentActivityClosedByUser = closed;
@@ -1187,6 +1218,7 @@ namespace Basalt::Editor
 		// Section 10.1.4.2: a `--run-batch` request is answered by the queue above and
 		// picked up here, before anything else that could change the state it saw.
 		UpdateBatch();
+		UpdateDocs();
 		UpdateAgentActivityPanel();
 
 		UpdateAssetImports();

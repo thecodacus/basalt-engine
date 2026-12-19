@@ -6,11 +6,12 @@
 // and runs the Application, which draws the ImGui layer of 10 section 10.1.
 // M10.1 adds the three that turn the agent interface off or point it somewhere:
 // --no-rpc, --rpc-port and --rpc-info-file (11-AgentControl.md section 11.2.2), and
-// M10.10 adds --run-batch and --batch-output (10-Editor.md section 10.1.4.2).
-// NOTE (M9.8): the batch modes of 10 section 10.1.4 other than --run-batch
-// (--run-tests, --export, --generate-docs, --generate-script-docs, --benchmark)
-// and the rest of 01 section 1.9.1's list (--gpu, --log-file, --log-level,
-// --renderdoc, --fullscreen) arrive with their milestones.
+// M10.10 adds --run-batch, --batch-output (10-Editor.md section 10.1.4.2) and
+// --generate-docs (section 10.1.4).
+// NOTE (M10.10): the batch modes of 10 section 10.1.4 other than these
+// (--run-tests, --export, --generate-script-docs, --benchmark) and the rest of 01
+// section 1.9.1's list (--gpu, --log-file, --log-level, --renderdoc, --fullscreen)
+// arrive with their milestones.
 
 #include "Basalt/Core/Application.h"
 #include "Basalt/Core/CommandLine.h"
@@ -24,6 +25,7 @@
 #include "Editor/Rpc/BatchFile.h"
 
 #include <cstdio>
+#include <iterator>
 #include <string>
 
 // Builds one option. Brace-init that skips fields trips GCC's
@@ -59,6 +61,8 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 	parser.AddOption(MakeOption("rpc-info-file", Basalt::OptionKind::NewPath, "<file>", "write the RPC connection info here too"));
 	parser.AddOption(MakeOption("run-batch", Basalt::OptionKind::ExistingFile, "<file>", "run this batch file's requests, then exit"));
 	parser.AddOption(MakeOption("batch-output", Basalt::OptionKind::NewPath, "<file>", "write the batch result here (stdout by default)"));
+	parser.AddOption(
+		MakeOption("generate-docs", Basalt::OptionKind::NewPath, "<dir>", "write the generated agent command reference here, then exit"));
 	parser.AddOption(MakeOption("help", Basalt::OptionKind::Flag, "", "print usage"));
 	parser.AddOption(MakeOption("version", Basalt::OptionKind::Flag, "", "print version"));
 
@@ -130,6 +134,22 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 		std::fputs("error: --new-project requires --name\n", stderr);
 		outExitCode = 2;
 		return nullptr;
+	}
+
+	// Section 10.1.4's rule: the batch modes are mutually exclusive. Only the two this
+	// milestone implements are named here; each one that arrives joins the list.
+	{
+		const char* const batchModes[] = { "run-batch", "generate-docs" };
+		for (size_t index = 0; index < std::size(batchModes); ++index)
+		{
+			for (size_t other = index + 1; other < std::size(batchModes); ++other)
+			{
+				if (!specification.CommandLine.Has(batchModes[index]) || !specification.CommandLine.Has(batchModes[other])) continue;
+				std::fprintf(stderr, "error: --%s and --%s are mutually exclusive\n", batchModes[index], batchModes[other]);
+				outExitCode = 2;
+				return nullptr;
+			}
+		}
 	}
 
 	// Section 10.1.4's rule: --batch-output belongs to --run-batch alone. The file is

@@ -10,6 +10,7 @@
 #include "EditorContext.h"
 #include "EditorLayer.h"
 #include "ImGui/ImGuiLayer.h"
+#include "Rpc/AgentCommandsDoc.h"
 #include "Rpc/BatchFile.h"
 
 namespace Basalt::Editor
@@ -62,6 +63,18 @@ namespace Basalt::Editor
 			options.SourcePath = source;
 			options.Specification = std::move(specification).GetValue();
 			if (commandLine.Has("batch-output")) options.OutputPath = commandLine.GetPath("batch-output");
+			return options;
+		}
+
+		// Section 10.1.4's `--generate-docs <dir>`. Unlike `--run-batch` there is
+		// nothing to read first: the only thing that can fail is the write, and that
+		// happens in the layer's first frame, once the registry exists.
+		EditorLayer::DocsOptions DocsOptionsFromCommandLine(const ParsedCommandLine& commandLine)
+		{
+			EditorLayer::DocsOptions options;
+			if (!commandLine.Has("generate-docs")) return options;
+			options.Requested = true;
+			options.OutputDirectory = commandLine.GetPath("generate-docs");
 			return options;
 		}
 	} // namespace
@@ -127,6 +140,7 @@ namespace Basalt::Editor
 		// line already, so no second parse happens here.
 		layer->SetRpcOptions(RpcOptionsFromCommandLine(GetSpecification().CommandLine));
 		layer->SetBatchOptions(BatchOptionsFromCommandLine(GetSpecification().CommandLine));
+		layer->SetDocsOptions(DocsOptionsFromCommandLine(GetSpecification().CommandLine));
 
 		// The layer stack keeps the only owner afterwards; m_EditorLayer only
 		// observes it so the destructor can pop the layer.

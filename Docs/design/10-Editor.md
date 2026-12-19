@@ -234,6 +234,22 @@ The RPC command named in the last column calls the operation directly, so its pa
 - `--test-filter` accepts a glob over test names (`*`, `?`) or `tag:<Tag>` ([§9.8.2](09-Scripting.md)).
 - The default `--test-report` path is `<Project>/.basalt/test-results/junit.xml`, as in [§9.8.2](09-Scripting.md).
 
+**NOTE (implementation, M10.10):** `--generate-docs <dir>` is implemented; `--run-tests`, `--export`,
+`--generate-script-docs` and `--benchmark` are not. Four points about what exists:
+
+- The run needs no project, and neither does the document: `AgentCommands.md` is rendered from the
+  `CommandRegistry`, which the layer builds whether or not a project is open. The write happens in the
+  first frame (`EditorLayer::UpdateDocs`), because the registry does not exist until the layer is attached.
+- `Editor/Source/Editor/Rpc/AgentCommandsDoc.{h,cpp}` holds the rendering as a function of the registry
+  (`BuildAgentCommandsMarkdown`), so a test can render a registry of its own and check every rule of the
+  file without running an editor.
+- The file's **Example** is the command's *params*. [§11.2.1](11-AgentControl.md) says an `Example` is
+  `{ "Params": ..., "Result": ... }`, and the registry stores the params alone; 84 commands would have to
+  grow a result each before the file could claim otherwise. The header of the generated file says so, and
+  the section is called "Example params" rather than "Example".
+- The post-build step of [§15.4](15-AgentsAndSkills.md) is not wired yet: it would write `ScriptingAPI.md`
+  too, and that document belongs to M11 with the rest of the scripting API.
+
 **Exit codes** (the meanings of [§1.9.3](01-Architecture.md), applied to the editor):
 
 | Code | Editor situations |

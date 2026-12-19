@@ -222,6 +222,22 @@ namespace Basalt::Editor
 
 		void SetBatchOptions(const BatchOptions& options);
 
+		// Section 10.1.4's `--generate-docs <dir>`: write the generated reference into
+		// `OutputDirectory` and exit. It needs no project, only the command registry,
+		// which is why it runs from the first frame rather than at start-up.
+		struct DocsOptions
+		{
+			// `--generate-docs <dir>` was given.
+			bool Requested = false;
+			std::filesystem::path OutputDirectory;
+		};
+
+		void SetDocsOptions(const DocsOptions& options);
+
+		// True once the run has written its file, whatever the outcome. A test ticks
+		// until this and then reads the file.
+		[[nodiscard]] bool IsDocsComplete() const { return m_DocsComplete; }
+
 		// True while a `--run-batch` run is still working through its requests.
 		[[nodiscard]] bool IsBatchRunning() const { return m_BatchRunning; }
 		// The `BatchResult` of the run that finished; empty while one is running and
@@ -291,6 +307,9 @@ namespace Basalt::Editor
 		// state the previous frame left, and finished by closing the application.
 		void StartBatch();
 		void UpdateBatch();
+
+		// Section 10.1.4's `--generate-docs`: write once, then close.
+		void UpdateDocs();
 
 		// Section 10.3's "opens on the first RPC request of a session".
 		void UpdateAgentActivityPanel();
@@ -417,6 +436,10 @@ namespace Basalt::Editor
 		// The result of each request that ran, which is what a later `$ref` reads.
 		std::vector<Json::Document> m_BatchAnswers;
 		std::optional<Json::Document> m_BatchResult;
+
+		DocsOptions m_DocsOptions;
+		bool m_DocsComplete = false;
+
 		// What Start returned, so the application can turn it into an exit code.
 		Error m_RpcStartError;
 
