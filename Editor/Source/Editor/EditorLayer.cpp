@@ -35,6 +35,7 @@
 #include "Project/RecentProjects.h"
 #include "Rpc/Handlers/AssetReadCommands.h"
 #include "Rpc/Handlers/AssetWriteCommands.h"
+#include "Rpc/Handlers/BatchCommands.h"
 #include "Rpc/Handlers/ComponentCommands.h"
 #include "Rpc/Handlers/EditorCommands.h"
 #include "Rpc/Handlers/EngineCommands.h"
@@ -710,6 +711,7 @@ namespace Basalt::Editor
 		RegisterJobCommands(*m_Commands);
 		RegisterAssetReadCommands(*m_Commands);
 		RegisterAssetWriteCommands(*m_Commands);
+		RegisterBatchCommands(*m_Commands, *this);
 		RegisterViewportCommands(*m_Commands, *this);
 		RegisterObservationCommands(*m_Commands, *this);
 		RegisterInputCommands(*m_Commands, *this);

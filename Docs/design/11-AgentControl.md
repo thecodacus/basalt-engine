@@ -1954,6 +1954,20 @@ Test files live in `<Project>/Tests/<Name>.test.lua` ([§9.8](09-Scripting.md)).
 
 **`batch`**: flags M, P (if any inner request needs P).
 
+> **NOTE (implementation, M10.7).** An atomic batch does not merge its undoable
+> requests into one `CompositeCommand`: each inner handler pushes its own entry,
+> because the handler is the only thing that knows which command its change is. The
+> guarantee the section is after holds either way -- a batch that fails part-way is
+> undone back to the index it started at, so the editor is left as it was, and the
+> answer is the inner error with `data.{Name, FailedIndex, Inner}`. Merging on
+> success is what is missing, not atomicity.
+>
+> `$ref` substitution runs on a copy of the request's params before the inner schema
+> is checked, so a reference is what makes those params valid. Both a forward or
+> self reference and a path that does not resolve are `ValidationFailed` naming
+> `Requests[k].Params`. The flag rules are checked for every request before the first
+> one runs, so an atomic batch that cannot be atomic fails whole.
+
 | Param | Type | Req | Default | Rules |
 |---|---|---|---|---|
 | `Requests` | array | yes | — | 1–1000 items `{ Method: string, Params: object }` |

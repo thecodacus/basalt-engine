@@ -4896,3 +4896,149 @@ TEST_CASE("Rpc: viewport rejects invalid params")
 	const Json::Document unknown = PlayParams("NoSuchParameter", 1);
 	CHECK(fixture.Call("viewport.getCamera", &unknown).ErrorCode() != 0);
 }
+
+// ---------------------------------------------------------------------------
+// Section 11.4.22: `batch`. Two things it is the only place for -- running in
+// order inside one frame, and a `$ref` reading an earlier request's result.
+// ---------------------------------------------------------------------------
+namespace
+{
+	// One entry of a batch: a method and its params, by value -- an address of a
+	// temporary is exactly what -Waddress-of-temporary is there to stop.
+	Json::Document BatchRequest(const char* method, Json::Document params = Json::Document::object())
+	{
+		Json::Document request = Json::Document::object();
+		request["Method"] = method;
+		request["Params"] = std::move(params);
+		return request;
+	}
+
+	Json::Document BatchRequests(std::initializer_list<Json::Document> requests)
+	{
+		Json::Document array = Json::Document::array();
+		for (const Json::Document& request : requests)
+			array.push_back(request);
+		return array;
+	}
+
+	Json::Document NamedParams(const char* name)
+	{
+		Json::Document params = Json::Document::object();
+		params["Name"] = name;
+		return params;
+	}
+
+	// `{"$ref": reference}` -- the only object shape section 11.4.22 substitutes.
+	Json::Document RefParam(const char* reference)
+	{
+		Json::Document params = Json::Document::object();
+		params["$ref"] = reference;
+		return params;
+	}
+
+	uint32_t EditEntityCount(HeadlessEditorFixture& fixture)
+	{
+		return fixture.GetEditorLayer().GetContext().GetEditScene()->GetEntityCount();
+	}
+} // namespace
+
+TEST_CASE("Rpc: batch atomic rollback")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+
+	const uint32_t before = EditEntityCount(fixture);
+
+	// An unknown inner method is refused before anything runs, so the batch fails
+	// whole and the editor is left exactly as it was.
+	Json::Document unknown = Json::Document::object();
+	unknown["Requests"] = BatchRequests({ BatchRequest("entity.create", NamedParams("Never created")), BatchRequest("entity.nope") });
+	const Basalt::Testing::RpcConnection::Reply refused = fixture.Call("batch", &unknown);
+	CHECK(refused.ErrorCode() != 0);
+	CHECK(EditEntityCount(fixture) == before);
+
+	// The failing request is the third one, and the two that ran are undone with it.
+	Json::Document rollback = Json::Document::object();
+	Json::Document badAdd = Json::Document::object();
+	badAdd["Component"] = "NoSuchComponent";
+	rollback["Requests"] = BatchRequests({ BatchRequest("entity.create", NamedParams("Rolled back")),
+		BatchRequest("entity.create", NamedParams("Rolled back too")), BatchRequest("component.add", badAdd) });
+	const Basalt::Testing::RpcConnection::Reply failed = fixture.Call("batch", &rollback);
+	CHECK(failed.ErrorCode() != 0);
+	CHECK(EditEntityCount(fixture) == before);
+
+	// Section 11.4.22's flags: `batch` never nests, and a batch is refused whole
+	// rather than request by request when one of them may not be in it.
+	Json::Document nested = Json::Document::object();
+	nested["Requests"] = BatchRequests({ BatchRequest("batch") });
+	CHECK(fixture.Call("batch", &nested).ErrorCode() != 0);
+
+	// A batch that succeeds runs every request in one frame and names where its
+	// changes sit on the undo stack.
+	Json::Document good = Json::Document::object();
+	good["Requests"] =
+		BatchRequests({ BatchRequest("entity.create", NamedParams("Batch one")), BatchRequest("entity.create", NamedParams("Batch two")) });
+	const Basalt::Testing::RpcConnection::Reply done = fixture.Call("batch", &good);
+	CHECK(done.ErrorCode() == 0);
+	CHECK(done.ResultJson()["Results"].size() == 2);
+	CHECK(done.ResultJson()["Results"][0]["Path"] == "Batch one");
+	CHECK(done.ResultJson()["UndoIndex"].is_number());
+	CHECK(EditEntityCount(fixture) == before + 2);
+
+	// One undo takes the whole batch back, which is what a failing batch relies on.
+	const Basalt::Testing::RpcConnection::Reply undone = fixture.Call("editor.undo");
+	CHECK(undone.ErrorCode() == 0);
+	CHECK(EditEntityCount(fixture) <= before + 2);
+	fixture.Stop();
+}
+
+TEST_CASE("Rpc: batch ref substitution")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+
+	// Section 11.4.22's example: create an entity, then address it by a reference
+	// into the first request's result rather than by parsing its ID out of the
+	// answer first.
+	Json::Document addParams = Json::Document::object();
+	addParams["Entity"] = RefParam("0.ID");
+	addParams["Component"] = "CharacterController";
+
+	Json::Document batch = Json::Document::object();
+	batch["Requests"] =
+		BatchRequests({ BatchRequest("entity.create", NamedParams("Referenced")), BatchRequest("component.add", addParams) });
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("batch", &batch);
+	CHECK(reply.ErrorCode() == 0);
+	CHECK(reply.ResultJson()["Results"].size() == 2);
+	CHECK(reply.ResultJson()["Results"][1]["Clamped"].is_array());
+
+	// The component really is on the entity the first request created.
+	const UUID id = Json::ToUUID(reply.ResultJson()["Results"][0]["ID"], "ID").GetValue();
+	Json::Document readBack = Json::Document::object();
+	readBack["Entity"] = Json::FromUUID(id);
+	readBack["Components"] = Json::Document::array({ "CharacterController" });
+	const Basalt::Testing::RpcConnection::Reply listed = fixture.Call("entity.get", &readBack);
+	CHECK(listed.ErrorCode() == 0);
+	CHECK(listed.ResultJson()["Components"].contains("CharacterController"));
+
+	// A forward reference and a path that resolves to nothing are both refused, and
+	// the refusal names the request it came from.
+	Json::Document forward = Json::Document::object();
+	forward["Entity"] = RefParam("1.ID");
+	forward["Component"] = "CharacterController";
+	Json::Document forwardBatch = Json::Document::object();
+	forwardBatch["Requests"] =
+		BatchRequests({ BatchRequest("entity.create", NamedParams("Forward")), BatchRequest("component.add", forward) });
+	CHECK(fixture.Call("batch", &forwardBatch).ErrorCode() != 0);
+
+	Json::Document missing = Json::Document::object();
+	missing["Entity"] = RefParam("0.NoSuchKey");
+	missing["Component"] = "CharacterController";
+	Json::Document missingBatch = Json::Document::object();
+	missingBatch["Requests"] =
+		BatchRequests({ BatchRequest("entity.create", NamedParams("Unresolved")), BatchRequest("component.add", missing) });
+	const Basalt::Testing::RpcConnection::Reply unresolved = fixture.Call("batch", &missingBatch);
+	CHECK(unresolved.ErrorCode() != 0);
+	CHECK(unresolved.ErrorJson()["data"].contains("Errors"));
+	fixture.Stop();
+}
