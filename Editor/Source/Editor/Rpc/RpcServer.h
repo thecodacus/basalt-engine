@@ -18,6 +18,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -159,7 +160,10 @@ namespace Basalt::Editor
 		// The server itself is a pimpl: httplib's headers are heavy and only this
 		// translation unit may see them.
 		struct Impl;
-		Impl* m_Impl = nullptr;
+		// A unique_ptr, not a raw pointer: the destructor is out of line where Impl
+		// is complete, and a raw one leaked the whole httplib server on every editor
+		// that ever closed. LeakSanitizer caught it.
+		std::unique_ptr<Impl> m_Impl;
 		// The editor's version and the start time, for the info file.
 		std::string m_EngineVersion;
 		std::string m_StartTime;
