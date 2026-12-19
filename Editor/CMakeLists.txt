@@ -62,6 +62,8 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Rpc/Handlers/EngineCommands.cpp
 	Source/Editor/Rpc/Handlers/EntityRef.cpp
 	Source/Editor/Rpc/Handlers/JobCommands.cpp
+	Source/Editor/Events/EditorEvents.cpp
+	Source/Editor/Rpc/Handlers/ObservationCommands.cpp
 	Source/Editor/Rpc/Handlers/InputCommands.cpp
 	Source/Editor/Rpc/Handlers/PlayCommands.cpp
 	Source/Editor/Rpc/Handlers/ProjectCommands.cpp

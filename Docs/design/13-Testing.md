@@ -730,6 +730,10 @@ Cross-cutting tests:
 | `Rpc: input.mouse and input.gamepad succeed` | a running editor with a session | a position, a tapped button, a scroll, a gamepad axis and a pressed button | every one answers with the frame it applies at |
 | `Rpc: input.sequence succeeds` | a running editor with a session | two steps at frames 0 and 4 with `Advance` | `FirstFrame` 1 and `LastFrame` 5, and nothing left pending once the last step has been simulated |
 | `Rpc: input rejects invalid params` | a running editor with a session | no params, an unknown key or action, a bad `Mode`, `Frames` over 100000, a mouse call with nothing in it, an axis with no value, an empty step list | every one is rejected |
+| `Rpc: log.poll succeeds` | a running editor | `log.poll` at Warn, at every level, again from the answer's `Next`, then `log.clear` and a poll again | the filtered records carry the record's fields, the second poll is empty, and Clear hides nothing the log itself lost |
+| `Rpc: events.poll succeeds` | a running editor | an empty poll, a play session, a poll for `PlayStateChanged`, then one for a type nobody published | the session published Edit→Playing and back, the filtered poll carries the data of each, and an unasked-for type is absent |
+| `Rpc: stats.get succeeds` | a running editor | `stats.get` | the frame counters, the entity count, no bodies and no Lua memory, and the loaded asset and job counts |
+| `Rpc: observation rejects invalid params` | a running editor | a `Limit` out of range, a negative `After`, an unknown level or event type, and a parameter no schema has | every one is rejected before a handler runs |
 
 | `Editor: creating an entity under a parent puts it there` | the command fixture's scene | `CreateEntityCommand` with a parent | the entity is under that parent with its own local transform, and undo takes it away |
 | `Rpc: every namespace rejects invalid params` | every command in a running editor's registry | each is sent with one unknown parameter | every one answers `ValidationFailed`, and no handler runs -- which is why `editor.quit` can be in this list |

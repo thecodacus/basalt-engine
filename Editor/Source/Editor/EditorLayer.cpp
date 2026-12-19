@@ -41,6 +41,7 @@
 #include "Rpc/Handlers/EntityCommands.h"
 #include "Rpc/Handlers/InputCommands.h"
 #include "Rpc/Handlers/JobCommands.h"
+#include "Rpc/Handlers/ObservationCommands.h"
 #include "Rpc/Handlers/PlayCommands.h"
 #include "Rpc/Handlers/ProjectCommands.h"
 #include "Rpc/Handlers/SceneCommands.h"
@@ -53,6 +54,21 @@
 
 namespace Basalt::Editor
 {
+	namespace
+	{
+		// Section 11.4.17's `PlayStateChanged`. The frame is the session's own, which
+		// is 0 once the runtime scene is gone.
+		void PublishPlayStateChanged(EditorContext& context, std::string_view from)
+		{
+			Json::Document data = Json::Document::object();
+			data["From"] = from;
+			data["To"] = PlayStateToString(context.GetPlayState());
+			const Scene* scene = context.GetRuntimeScene().get();
+			data["Frame"] = static_cast<int64_t>(scene != nullptr ? scene->GetTime().FrameCount : 0);
+			context.GetEvents().Publish("PlayStateChanged", data);
+		}
+	} // namespace
+
 	namespace
 	{
 		// The fixed delta a step runs at: TimeState's default of 1/60 seconds, which
@@ -693,6 +709,7 @@ namespace Basalt::Editor
 		RegisterJobCommands(*m_Commands);
 		RegisterAssetReadCommands(*m_Commands);
 		RegisterAssetWriteCommands(*m_Commands);
+		RegisterObservationCommands(*m_Commands, *this);
 		RegisterInputCommands(*m_Commands, *this);
 		RegisterPlayCommands(*m_Commands, *this);
 		m_RpcDispatcher = std::make_unique<RpcDispatcher>(*m_Context, *m_Commands);
@@ -907,6 +924,7 @@ namespace Basalt::Editor
 		// waiting for, so `play.runFrames` counts frames the game has actually run.
 		if (m_RpcDispatcher != nullptr) m_RpcDispatcher->UpdateContinuations();
 		m_LastDeltaTime = static_cast<float>(ts.GetSeconds());
+		RecordFrameTime();
 
 		// Section 10.1.1 step 8: the autosave timer.
 		UpdateAutosave();
@@ -969,9 +987,10 @@ namespace Basalt::Editor
 
 		// Steps 8 and 9: the state, and a selection that needs no work because it
 		// holds UUIDs the copy preserved.
-		// NOTE (M10): the PlayStateChanged event, which the agent interface emits.
+		const std::string_view from = PlayStateToString(context.GetPlayState());
 		context.SetPlayState(options.StartPaused ? PlayState::Paused : PlayState::Playing);
 		context.SetPendingStepFrames(0);
+		PublishPlayStateChanged(context, from);
 		return {};
 	}
 
@@ -995,14 +1014,16 @@ namespace Basalt::Editor
 		context.SetRuntimeScene(nullptr);
 
 		// Steps 4 to 6.
-		// NOTE (M10): the pending frame-spanning play requests, the input cursor mode
-		// and the PlayStateChanged event.
+		// NOTE (M10): the pending frame-spanning play requests and the input cursor
+		// mode.
+		const std::string_view from = PlayStateToString(context.GetPlayState());
 		context.SetPlayState(PlayState::Edit);
 		context.SetPendingStepFrames(0);
 		// Section 11.4.11: an injected press the session never got to release has
 		// nothing left to be released in.
 		context.GetPendingInput().clear();
 		context.GetSelection().Validate(*context.GetEditScene());
+		PublishPlayStateChanged(context, from);
 		return {};
 	}
 
@@ -1014,7 +1035,9 @@ namespace Basalt::Editor
 
 		// Section 10.5.2: audio pauses with the simulation. The audio engine is
 		// section 8.1 (M13); until then there is nothing to pause.
+		const std::string_view from = PlayStateToString(context.GetPlayState());
 		context.SetPlayState(PlayState::Paused);
+		PublishPlayStateChanged(context, from);
 		return {};
 	}
 
@@ -1024,8 +1047,10 @@ namespace Basalt::Editor
 		if (context.GetPlayState() == PlayState::Playing) return {};
 		if (!context.IsPlaying()) return MakeError(ErrorCode::InvalidState, "not playing");
 
+		const std::string_view from = PlayStateToString(context.GetPlayState());
 		context.SetPlayState(PlayState::Playing);
 		context.SetPendingStepFrames(0);
+		PublishPlayStateChanged(context, from);
 		return {};
 	}
 
@@ -1112,6 +1137,26 @@ namespace Basalt::Editor
 		}
 		for (const InjectedEvent& event : due)
 			Input::Inject(event);
+	}
+
+	double EditorLayer::GetMeanFrameTimeMs() const
+	{
+		if (m_FrameTimesMs.empty()) return 0.0;
+		double total = 0.0;
+		for (const double sample : m_FrameTimesMs)
+			total += sample;
+		return total / static_cast<double>(m_FrameTimesMs.size());
+	}
+
+	void EditorLayer::RecordFrameTime()
+	{
+		// Section 11.4.18's window: the last 60 frames, which is also what the stats
+		// panel plots. `ts` is the time the frame was given, so this is the CPU frame
+		// time the application measured rather than one the layer guesses.
+		++m_FrameCount;
+		m_FrameTimesMs.push_back(m_LastDeltaTime * 1000.0);
+		while (m_FrameTimesMs.size() > StatsWindowFrames)
+			m_FrameTimesMs.pop_front();
 	}
 
 	void EditorLayer::UpdateAssetImports()

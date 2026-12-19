@@ -28,6 +28,7 @@
 #include "SceneTemplate.h"
 
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -226,6 +227,12 @@ namespace Basalt::Editor
 		// Null before OnAttach.
 		[[nodiscard]] ViewportPanel* GetViewportPanel() const { return m_ViewportPanel; }
 
+		// Section 11.4.18: what `stats.get` reports for the frame time. The mean is over
+		// the last 60 frames, which is what the section names, and the count is every
+		// editor frame since the layer started.
+		[[nodiscard]] uint64_t GetFrameCount() const { return m_FrameCount; }
+		[[nodiscard]] double GetMeanFrameTimeMs() const;
+
 		// The layer that owns the ImGui context and the dockspace, or null in
 		// --headless where there is no UI at all (10 section 10.1).
 		[[nodiscard]] ImGuiLayer* GetImGuiLayer() const { return m_ImGuiLayer; }
@@ -273,6 +280,11 @@ namespace Basalt::Editor
 		void UpdateScene(Timestep ts);
 		// Section 11.4.11: injects the input releases whose frame has been simulated.
 		void ReleaseDueInput();
+		void RecordFrameTime();
+		// Section 11.4.18's frame-time window.
+		static constexpr size_t StatsWindowFrames = 60;
+		std::deque<double> m_FrameTimesMs;
+		uint64_t m_FrameCount = 0;
 
 		// Section 10.3.12's shortcuts that need no panel: redo's second binding,
 		// save, select all, delete and frame the selection. Runs from OnEvent, so it

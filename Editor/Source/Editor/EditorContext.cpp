@@ -17,6 +17,20 @@ namespace Basalt::Editor
 		  m_FileSystem(fileSystem)
 	{
 		m_Jobs = std::make_unique<Jobs>();
+		m_Events = std::make_unique<EditorEvents>();
+
+		// Section 11.4.17: every finished job is an event. The job manager already
+		// offered this hook; the bus is what reads it now.
+		m_Jobs->SetFinishedListener(
+			[this](const JobRecord& job)
+			{
+				Json::Document data = Json::Document::object();
+				data["JobID"] = Json::FromUUID(job.Id);
+				data["Kind"] = std::string(ToString(job.Kind));
+				data["State"] = std::string(ToString(job.State));
+				data["Error"] = job.State == JobState::Failed ? Json::Document(job.Error.Message) : nullptr;
+				m_Events->Publish("JobFinished", data);
+			});
 		m_Thumbnails = std::make_unique<ThumbnailCache>(device);
 
 		// The chrome's glyphs are engine content on `engine://`, read once here rather

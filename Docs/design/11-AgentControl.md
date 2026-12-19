@@ -1655,6 +1655,12 @@ At least one of `Position`, `Button` or `Scroll` is required.
 { "Records": [ { "Seq": 88, "Time": "2026-12-12T10:05:00.100Z", "Level": "Error", "Logger": "Script", "Tag": "Script", "Message": "attempt to index a nil value (field 'Text')", "File": "Scripts/Board.lua", "Line": 88 } ], "Next": 88, "Dropped": false }
 ```
 
+> **NOTE (implementation, M10.6).** `log.poll` reads the log's own ring buffer
+> (03-CoreSystems.md §3.2) through `Log::Query`, so its sequences are the log's and
+> `Dropped` is the ring's eviction flag. `log.clear` writes the Console panel's cut-off
+> rather than emptying anything: `EditorContext::SetConsoleClearedThrough`, which the
+> panel applies to its own filter, and a later poll still answers with every record.
+
 **`log.clear`**: no flags. Params: none. Hides older records from the Console panel only; `log.poll` is unaffected.
 - Result: `{ Seq: int (the current sequence number) }`.
 
@@ -1739,6 +1745,13 @@ At least one of `Position`, `Button` or `Scroll` is required.
 { "Events": [ { "Seq": 41, "Time": "2026-12-12T10:06:00.000Z", "Type": "JobFinished", "Data": { "JobID": "6c1d2e3f4a5b6c7d", "Kind": "Import", "State": "Succeeded", "Error": null } } ], "Next": 41, "Dropped": false }
 ```
 
+> **NOTE (implementation, M10.6).** The bus is `EditorEvents`, owned by `EditorContext`
+> and published to from the subsystems that change something: `PlayStateChanged` from
+> the play transitions, `JobFinished` from the job manager's finished hook. The rest of
+> the table is still to come -- `ScriptError` and `TestFinished` are §9's, and the asset,
+> scene, project and undo types have no publisher yet -- so `events.poll` answers with
+> what has been published and says nothing about what has not.
+
 ### 11.4.18 `stats`
 
 **`stats.get`**: no flags. Params: none.
@@ -1767,6 +1780,12 @@ At least one of `Position`, `Button` or `Scroll` is required.
   - `LuaMemoryKB` (int, or null in `Edit`);
   - `AssetsLoaded`, `JobsRunning` (int).
 - With `--null-gpu`, `Renderer` is null.
+
+> **NOTE (implementation, M10.6).** `Frame` and `FrameTimeMs` are the editor's own:
+> `EditorLayer` counts every frame and keeps the mean of the last 60 CPU frame times,
+> which is also the window the stats panel plots. The `*Smoothed` fields answer with the
+> raw time for now -- the moving average belongs to the panel that draws it, and nothing
+> keeps one for a caller that never opens it.
 
 ```json
 {}

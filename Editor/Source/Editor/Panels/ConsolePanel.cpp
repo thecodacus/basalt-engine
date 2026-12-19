@@ -187,6 +187,10 @@ namespace Basalt::Editor
 
 		PollNewRecords();
 
+		// Section 11.4.14's `log.clear` hides records from here and leaves the log's
+		// ring buffer alone, so the cut-off the agent asked for is the panel's too.
+		m_Filter.HiddenThrough = std::max(m_Filter.HiddenThrough, context.GetConsoleClearedThrough());
+
 		// Section 10.3.6's Clear on Play: the transition is watched here rather than
 		// announced, so the panel needs no part of the play transport.
 		const PlayState playState = context.GetPlayState();

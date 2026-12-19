@@ -4688,3 +4688,139 @@ TEST_CASE("Rpc: input rejects invalid params")
 
 	CHECK(fixture.Call("play.stop").Status == 200);
 }
+
+// ---------------------------------------------------------------------------
+// Sections 11.4.14, 11.4.17 and 11.4.18: the observation commands. These read
+// what the editor has been doing rather than changing anything, so the checks
+// are about what a running editor really logged, published and measured.
+// ---------------------------------------------------------------------------
+TEST_CASE("Rpc: log.poll succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+
+	Json::Document warn = Json::Document::object();
+	warn["MinLevel"] = "Warn";
+	const Basalt::Testing::RpcConnection::Reply polled = fixture.Call("log.poll", &warn);
+	CHECK(polled.Status == 200);
+	CHECK(polled.ResultJson()["Records"].is_array());
+	CHECK(polled.ResultJson()["Dropped"] == false);
+	CHECK(polled.ResultJson()["Next"].is_number());
+
+	// Everything at Info and above, which is every record the startup wrote.
+	const Json::Document everything = Json::Document::object();
+	const Basalt::Testing::RpcConnection::Reply all = fixture.Call("log.poll", &everything);
+	CHECK(all.Status == 200);
+	const Json::Document records = all.ResultJson()["Records"];
+	CHECK(records.is_array());
+	CHECK(records.size() > 0);
+	for (const Json::Document& record : records)
+	{
+		CHECK(record.contains("Seq"));
+		CHECK(record.contains("Time"));
+		CHECK(record.contains("Level"));
+		CHECK(record.contains("Logger"));
+		CHECK(record.contains("Tag"));
+		CHECK(record.contains("Message"));
+	}
+
+	// Polling from the answer's `Next` yields only what the editor logged since: the
+	// editor keeps running between the two calls, so "nothing new" is not a claim this
+	// can make, but nothing already answered can come back.
+	const int64_t cursor = all.ResultJson()["Next"].get<int64_t>();
+	Json::Document after = Json::Document::object();
+	after["After"] = cursor;
+	const Basalt::Testing::RpcConnection::Reply again = fixture.Call("log.poll", &after);
+	CHECK(again.Status == 200);
+	CHECK(again.ResultJson()["Next"].get<int64_t>() >= cursor);
+	for (const Json::Document& record : again.ResultJson()["Records"])
+	{
+		CHECK(record["Seq"].get<int64_t>() > cursor);
+	}
+
+	const Basalt::Testing::RpcConnection::Reply cleared = fixture.Call("log.clear");
+	CHECK(cleared.Status == 200);
+	CHECK(cleared.ResultJson()["Seq"].is_number());
+	// Clear hides records from the panel; the log keeps them, which is the whole
+	// point of hiding rather than clearing.
+	const Basalt::Testing::RpcConnection::Reply stillThere = fixture.Call("log.poll", &everything);
+	CHECK(stillThere.ResultJson()["Records"].size() >= records.size());
+	CHECK(fixture.GetEditorLayer().GetContext().GetConsoleClearedThrough() > 0);
+}
+
+TEST_CASE("Rpc: events.poll succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+
+	const Basalt::Testing::RpcConnection::Reply empty = fixture.Call("events.poll");
+	CHECK(empty.Status == 200);
+	CHECK(empty.ResultJson()["Events"].is_array());
+	CHECK(empty.ResultJson()["Dropped"] == false);
+
+	// A play session publishes `PlayStateChanged` twice: once starting and once
+	// stopping.
+	const Basalt::Testing::RpcConnection::Reply started = fixture.Call("play.start");
+	CHECK(started.Status == 200);
+	CHECK(fixture.Call("play.stop").Status == 200);
+
+	Json::Document types = Json::Document::object();
+	types["Types"] = Json::Document::array({ "PlayStateChanged" });
+	const Basalt::Testing::RpcConnection::Reply polled = fixture.Call("events.poll", &types);
+	CHECK(polled.Status == 200);
+	const Json::Document events = polled.ResultJson()["Events"];
+	CHECK(events.size() >= 2);
+	CHECK(events[0]["Type"] == "PlayStateChanged");
+	CHECK(events[0]["Data"]["From"] == "Edit");
+	CHECK(events[0]["Data"]["To"] == "Playing");
+	CHECK(events[events.size() - 1]["Data"]["To"] == "Edit");
+	CHECK(polled.ResultJson()["Next"].is_number());
+
+	// A type the caller did not ask for is not in the answer.
+	Json::Document other = Json::Document::object();
+	other["Types"] = Json::Document::array({ "TestFinished" });
+	CHECK(fixture.Call("events.poll", &other).ResultJson()["Events"].size() == 0);
+}
+
+TEST_CASE("Rpc: stats.get succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+
+	const Basalt::Testing::RpcConnection::Reply stats = fixture.Call("stats.get");
+	CHECK(stats.Status == 200);
+	CHECK(stats.ResultJson()["Frame"].is_number());
+	CHECK(stats.ResultJson()["FrameTimeMs"].is_number());
+	CHECK(stats.ResultJson()["Fps"].is_number());
+	CHECK(stats.ResultJson()["Entities"].is_number());
+	CHECK(stats.ResultJson()["PhysicsBodies"] == 0);
+	CHECK(stats.ResultJson()["LuaMemoryKB"] == nullptr);
+	CHECK(stats.ResultJson()["AssetsLoaded"].is_number());
+	CHECK(stats.ResultJson()["JobsRunning"] == 0);
+	// The fixture renders through a real device, so there is a renderer; under
+	// --null-gpu this field would be null instead.
+	CHECK(stats.ResultJson().contains("Renderer"));
+}
+
+TEST_CASE("Rpc: observation rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+
+	const Json::Document tooMany = PlayParams("Limit", 5001);
+	const Json::Document negative = PlayParams("After", -1);
+	const Json::Document zeroLimit = PlayParams("Limit", 0);
+	CHECK(fixture.Call("log.poll", &tooMany).ErrorCode() != 0);
+	CHECK(fixture.Call("log.poll", &negative).ErrorCode() != 0);
+	Json::Document unknownParameter = Json::Document::object();
+	unknownParameter["NoSuchParameter"] = 1;
+	Json::Document badLevel = Json::Document::object();
+	badLevel["MinLevel"] = "Shout";
+	CHECK(fixture.Call("log.poll", &badLevel).ErrorCode() != 0);
+	Json::Document badType = Json::Document::object();
+	badType["Types"] = Json::Document::array({ "NoSuchEvent" });
+	CHECK(fixture.Call("events.poll", &badType).ErrorCode() != 0);
+	CHECK(fixture.Call("events.poll", &zeroLimit).ErrorCode() != 0);
+	CHECK(fixture.Call("stats.get", &unknownParameter).ErrorCode() != 0);
+	CHECK(fixture.Call("log.clear", &unknownParameter).ErrorCode() != 0);
+}

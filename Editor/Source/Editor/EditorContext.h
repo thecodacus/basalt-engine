@@ -22,6 +22,7 @@
 #include "Commands/UndoStack.h"
 #include "EditorCamera.h"
 #include "EditorSettings.h"
+#include "Events/EditorEvents.h"
 #include "ImGui/EditorIcons.h"
 #include "Jobs/JobManager.h"
 #include "PlaySession.h"
@@ -214,6 +215,18 @@ namespace Basalt::Editor
 		Jobs& GetJobs() { return *m_Jobs; }
 		const Jobs& GetJobs() const { return *m_Jobs; }
 
+		// Section 11.4.17's event bus: what has happened in the editor, kept long
+		// enough for an agent that was not connected at the time to ask afterwards.
+		// Owned here because its life is the editor's, like the jobs'.
+		EditorEvents& GetEvents() { return *m_Events; }
+		const EditorEvents& GetEvents() const { return *m_Events; }
+
+		// Section 10.3.6's Console Clear, over RPC: every record at or below this
+		// sequence is hidden from the panel. `log.poll` reads the log's own ring and is
+		// unaffected, which is the whole point of hiding rather than clearing.
+		uint64_t GetConsoleClearedThrough() const { return m_ConsoleClearedThrough; }
+		void SetConsoleClearedThrough(uint64_t sequence) { m_ConsoleClearedThrough = sequence; }
+
 		// Section 10.3.5's thumbnail cache, owned here because its life is the
 		// editor's: SetActiveProject points it at the new project's
 		// `Cache/Thumbnails` and ClearActiveProject empties it.
@@ -233,6 +246,8 @@ namespace Basalt::Editor
 		Ref<Project> m_Project;
 		Scope<EditorAssetManager> m_Assets;
 		std::unique_ptr<Jobs> m_Jobs;
+		std::unique_ptr<EditorEvents> m_Events;
+		uint64_t m_ConsoleClearedThrough = 0;
 		std::unique_ptr<ThumbnailCache> m_Thumbnails;
 		std::unique_ptr<EditorIcons> m_Icons;
 		Ref<Scene> m_EditScene;
