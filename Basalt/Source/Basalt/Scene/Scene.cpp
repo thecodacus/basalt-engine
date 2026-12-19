@@ -1072,8 +1072,8 @@ namespace Basalt
 		if (settings.FixedDeltaTime.has_value() &&
 			(settings.FixedDeltaTime.value() < 1.0f / 240.0f || settings.FixedDeltaTime.value() > 1.0f / 20.0f))
 		{
-			return MakeError(ErrorCode::ValidationFailed, "/Settings/FixedDeltaTime: {} is outside [1/240, 1/20]",
-				settings.FixedDeltaTime.value());
+			return MakeError(
+				ErrorCode::ValidationFailed, "/Settings/FixedDeltaTime: {} is outside [1/240, 1/20]", settings.FixedDeltaTime.value());
 		}
 		return {};
 	}

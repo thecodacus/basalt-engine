@@ -262,7 +262,8 @@ namespace Basalt
 			for (const Entity& entity : subtree)
 			{
 				const auto it = scene.m_UnknownEntityData.find(entity.GetUUID());
-				document["Entities"].push_back(SerializeEntityObject(entity, it == scene.m_UnknownEntityData.end() ? nullptr : &it->second));
+				document["Entities"].push_back(
+					SerializeEntityObject(entity, it == scene.m_UnknownEntityData.end() ? nullptr : &it->second));
 			}
 		}
 		return document;
