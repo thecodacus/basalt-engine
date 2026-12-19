@@ -5,6 +5,7 @@
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/Version.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "SchemaValidator.h"
 
 #include <httplib.h>
 
@@ -621,10 +622,6 @@ namespace Basalt::Editor
 			return isNotification ? std::nullopt : std::optional<Json::Document>{ MakeErrorResponse(id, error) };
 		}
 
-		// NOTE (M10.2): params are validated against `info->ParamsSchema` here and
-		// the failure becomes -32003 with `data.Errors`. The registry has the
-		// schemas; the validator does not exist yet.
-
 		Json::Document params = request.contains("params") && request["params"].is_object() ? request["params"] : Json::Document::object();
 
 		// Section 11.2.4: `_timeoutMs` is reserved, stripped before validation, and
@@ -638,6 +635,21 @@ namespace Basalt::Editor
 				timeoutMs = static_cast<int32_t>(std::clamp<int64_t>(requested, RpcDispatcher::MinTimeoutMs, RpcDispatcher::MaxTimeoutMs));
 			}
 			params.erase("_timeoutMs");
+		}
+
+		// Section 11.2.4 step 6: params are checked here, on the HTTP thread, against
+		// the immutable schema the registry holds. A request that fails never reaches
+		// the main thread, and the agent gets every problem at once rather than one
+		// per round trip.
+		const std::vector<RpcValidationError> problems = ValidateParams(params, info->ParamsSchema);
+		if (!problems.empty())
+		{
+			std::vector<std::pair<std::string, std::string>> details;
+			details.reserve(problems.size());
+			for (const RpcValidationError& problem : problems)
+				details.emplace_back(problem.Path, problem.Message);
+			const RpcErrorObject error = RpcValidationFailed(details);
+			return isNotification ? std::nullopt : std::optional<Json::Document>{ MakeErrorResponse(id, error) };
 		}
 
 		PendingRequest pending;

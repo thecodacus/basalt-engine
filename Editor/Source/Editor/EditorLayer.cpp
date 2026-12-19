@@ -33,6 +33,7 @@
 #include "Project/EditorState.h"
 #include "Project/Project.h"
 #include "Project/RecentProjects.h"
+#include "Rpc/Handlers/EngineCommands.h"
 
 #include <imgui.h>
 
@@ -665,11 +666,13 @@ namespace Basalt::Editor
 			m_ImGuiLayer->SetFrameRenderCallback([this, viewport] { viewport->RenderView(*m_Context); });
 		}
 
-		// Section 11.2.1's server and its queue. The registry is empty until the
-		// command handlers of section 11.4 register into it; the queue runs whether or
-		// not anything is listening, because a frame that only processes an empty
-		// queue costs nothing and a test can drive it directly.
+		// Section 11.2.1's server and its queue. The registry holds the commands the
+		// milestones so far have written; the queue runs whether or not anything is
+		// listening, because a frame that only processes an empty queue costs nothing
+		// and a test can drive it directly.
 		m_Commands = std::make_unique<CommandRegistry>();
+		m_Context->SetCommandRegistry(m_Commands.get());
+		RegisterEngineCommands(*m_Commands);
 		m_RpcDispatcher = std::make_unique<RpcDispatcher>(*m_Context, *m_Commands);
 		m_RpcServer = std::make_unique<RpcServer>();
 

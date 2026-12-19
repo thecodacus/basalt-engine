@@ -37,6 +37,7 @@ namespace Basalt
 
 namespace Basalt::Editor
 {
+	class CommandRegistry;
 	class ImGuiLayer;
 
 	class EditorContext
@@ -60,6 +61,13 @@ namespace Basalt::Editor
 
 		// Drops both: the asset manager first, then the project it reads from.
 		void ClearActiveProject();
+
+		// Section 11.2.1's `EditorContext::Commands`: every command this build
+		// registered, immutable after start-up. EditorLayer owns the registry and
+		// outlives every handler, so this is non-owning; it is null only before the
+		// layer's OnAttach has run.
+		void SetCommandRegistry(CommandRegistry* registry) { m_Commands = registry; }
+		[[nodiscard]] CommandRegistry* GetCommandRegistry() const { return m_Commands; }
 
 		// Section 4.7 step 1: starts the project's file watcher over its
 		// `Assets/` directory with the section 3.8.5 poll and debounce. `clock`
@@ -192,7 +200,8 @@ namespace Basalt::Editor
 		GraphicsDevice* m_Device;
 		ImGuiLayer* m_ImGuiLayer = nullptr;
 		VirtualFileSystem* m_FileSystem = nullptr;
-		// NOTE (M9): Commands, Jobs and Dispatcher.
+		CommandRegistry* m_Commands = nullptr;
+		// NOTE (M9): Jobs and Dispatcher.
 		Ref<Project> m_Project;
 		Scope<EditorAssetManager> m_Assets;
 		std::unique_ptr<ThumbnailCache> m_Thumbnails;

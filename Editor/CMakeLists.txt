@@ -48,6 +48,9 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Rpc/RpcDispatcher.cpp
 	Source/Editor/Rpc/RpcError.cpp
 	Source/Editor/Rpc/RpcProtocol.cpp
+	Source/Editor/Rpc/SchemaBuilder.cpp
+	Source/Editor/Rpc/SchemaValidator.cpp
+	Source/Editor/Rpc/Handlers/EngineCommands.cpp
 	Source/Editor/Rpc/RpcServer.cpp
 	Source/Editor/ImGui/EditorIcons.cpp
 	Source/Editor/ImGui/FolderBrowser.cpp
