@@ -14,6 +14,7 @@
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/EulerAngles.h"
+#include "Basalt/Scene/SceneSerializer.h"
 #include "Common/TestEnvironment.h"
 #include "Editor/AutosaveService.h"
 #include "Editor/Commands/CommandUtils.h"
@@ -3008,6 +3009,192 @@ TEST_CASE("Rpc: entity.setTag rejects invalid params")
 	noTag["Entity"] = NamedEntity("Main Camera");
 	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("entity.setTag", &noTag, 200, 3);
 	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: mutations are undoable")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+
+	const UUID root = PushOneEntity(context, "UndoRoot");
+	const UUID target = PushOneEntity(context, "UndoTarget", root);
+	Json::Document meshFields = Json::Document::object();
+	meshFields["Mesh"] = UUID(BuiltinAssets::MeshCube).ToString();
+	PushOneComponent(context, target, "Mesh", meshFields);
+	PushOneComponent(context, target, "BoxCollider");
+	const UUID doomed = PushOneEntity(context, "UndoDoomed");
+	context.GetUndoStack().Clear();
+
+	// The state an undo has to put back: the scene as it serializes, and the project
+	// file `project.setSettings` writes.
+	auto stateOf = [&fixture, &context]()
+	{
+		std::string state = Basalt::SceneSerializer::Serialize(*context.GetEditScene()).dump();
+		const Basalt::Testing::RpcConnection::Reply settings = fixture.Call("project.getSettings", nullptr, 200, 991);
+		if (settings.Status == 200) state += settings.ResultJson().dump();
+		return state;
+	};
+
+	struct Mutation
+	{
+		std::string Method;
+		Json::Document Params = Json::Document::object();
+	};
+
+	std::vector<Mutation> mutations;
+
+	Json::Document addTarget = Json::Document::object();
+	addTarget["Entity"] = NamedEntity("UndoTarget");
+	Mutation add{ "component.add" };
+	add.Params = addTarget;
+	add.Params["Component"] = "Camera";
+	mutations.push_back(std::move(add));
+
+	Mutation remove{ "component.remove" };
+	remove.Params = addTarget;
+	remove.Params["Component"] = "BoxCollider";
+	mutations.push_back(std::move(remove));
+
+	Mutation set{ "component.set" };
+	set.Params = addTarget;
+	set.Params["Component"] = "BoxCollider";
+	Json::Document halfExtents = Json::Document::object();
+	halfExtents["HalfExtents"] = Json::Document::array({ 2.0, 3.0, 4.0 });
+	set.Params["Fields"] = std::move(halfExtents);
+	mutations.push_back(std::move(set));
+
+	Mutation fit{ "component.fitCollider" };
+	fit.Params["Entity"] = NamedEntity("UndoTarget");
+	mutations.push_back(std::move(fit));
+
+	Mutation create{ "entity.create" };
+	create.Params["Name"] = "UndoCreated";
+	mutations.push_back(std::move(create));
+
+	Mutation createMany{ "entity.createMany" };
+	createMany.Params["Entities"] = Json::Document::array({
+		Json::Document({ { "Name", "UndoBatch" } }
+        )
+    });
+	mutations.push_back(std::move(createMany));
+
+	Mutation destroy{ "entity.destroy" };
+	destroy.Params["Entity"] = Json::Document(doomed.ToString());
+	mutations.push_back(std::move(destroy));
+
+	Mutation duplicate{ "entity.duplicate" };
+	duplicate.Params["Entity"] = NamedEntity("UndoTarget");
+	mutations.push_back(std::move(duplicate));
+
+	Mutation rename{ "entity.rename" };
+	rename.Params["Entity"] = NamedEntity("UndoTarget");
+	rename.Params["Name"] = "UndoRenamed";
+	mutations.push_back(std::move(rename));
+
+	Mutation setParent{ "entity.setParent" };
+	setParent.Params["Entity"] = NamedEntity("UndoTarget");
+	setParent.Params["Parent"] = NamedEntity("UndoRoot");
+	mutations.push_back(std::move(setParent));
+
+	Mutation setActive{ "entity.setActive" };
+	setActive.Params["Entity"] = NamedEntity("UndoTarget");
+	setActive.Params["Active"] = false;
+	mutations.push_back(std::move(setActive));
+
+	Mutation setTag{ "entity.setTag" };
+	setTag.Params["Entity"] = NamedEntity("UndoTarget");
+	setTag.Params["Tag"] = "Static";
+	mutations.push_back(std::move(setTag));
+
+	Mutation sceneSettings{ "scene.setSettings" };
+	sceneSettings.Params["Patch"] = Json::Document({
+		{ "Gravity", Json::Document::array({ 0.0, -20.0, 0.0 }) }
+    });
+	mutations.push_back(std::move(sceneSettings));
+
+	Mutation projectSettings{ "project.setSettings" };
+	projectSettings.Params["Patch"] = Json::Document({
+		{ "GameVersion", "9.9.9" }
+    });
+	mutations.push_back(std::move(projectSettings));
+
+	for (const Mutation& mutation : mutations)
+	{
+		CAPTURE(mutation.Method);
+		const std::string before = stateOf();
+
+		Json::Document params = mutation.Params;
+		const Basalt::Testing::RpcConnection::Reply called = fixture.Call(mutation.Method.c_str(), &params);
+		if (called.Status != 200) CAPTURE(called.Body);
+		REQUIRE(called.Status == 200);
+		const Json::Document result = called.ResultJson();
+		REQUIRE_MESSAGE(result.contains("UndoIndex"), "the reply says which entry to undo");
+		const std::int64_t pushed = result["UndoIndex"].get<std::int64_t>();
+
+		// The entry the reply named is the one that goes back.
+		Json::Document undoTo = Json::Document::object();
+		undoTo["UndoIndex"] = pushed - 1;
+		const Basalt::Testing::RpcConnection::Reply undone = fixture.Call("editor.undoTo", &undoTo, 200, 992);
+		if (undone.Status != 200) CAPTURE(undone.Body);
+		REQUIRE(undone.Status == 200);
+		CHECK(stateOf() == before);
+	}
+}
+
+TEST_CASE("Rpc: play context writes are not undoable")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorLayer& layer = fixture.GetEditorLayer();
+	Basalt::Editor::EditorContext& context = layer.GetContext();
+	Scene* editScene = context.GetEditScene();
+	REQUIRE(editScene != nullptr);
+
+	const Basalt::Testing::RpcConnection::Reply before = fixture.Call("editor.history", nullptr);
+	REQUIRE(before.Status == 200);
+	const std::int64_t current = before.ResultJson()["Current"].get<std::int64_t>();
+	const std::string editSceneBefore = Basalt::SceneSerializer::Serialize(*editScene).dump();
+
+	const Basalt::Result<void> started = layer.StartPlay();
+	REQUIRE(started.IsOk());
+	context.GetSelection().Select(editScene->GetEntitiesInCreationOrder().front().GetUUID());
+
+	Json::Document params = Json::Document::object();
+	params["Entity"] = NamedEntity("Main Camera");
+	params["Component"] = "Camera";
+	params["Fields"] = Json::Document({
+		{ "NearPlane", 0.5 }
+    });
+	params["Context"] = "Play";
+	const Basalt::Testing::RpcConnection::Reply written = fixture.Call("component.set", &params);
+	if (written.Status != 200) CAPTURE(written.Body);
+	REQUIRE(written.Status == 200);
+	// Section 11.3.4: a play-context write is not undoable, so it answers no index.
+	CHECK_FALSE(written.ResultJson().contains("UndoIndex"));
+
+	// The history did not grow, and the edit scene is untouched: the write went into
+	// the play scene's copy.
+	const Basalt::Testing::RpcConnection::Reply after = fixture.Call("editor.history", nullptr, 200, 2);
+	REQUIRE(after.Status == 200);
+	CHECK(after.ResultJson()["Current"].get<std::int64_t>() == current);
+	CHECK(Basalt::SceneSerializer::Serialize(*editScene).dump() == editSceneBefore);
+
+	// An entity created in Play is not undoable either, and is gone when play stops.
+	Json::Document create = Json::Document::object();
+	create["Name"] = "PlayOnly";
+	create["Context"] = "Play";
+	const Basalt::Testing::RpcConnection::Reply created = fixture.Call("entity.create", &create, 200, 3);
+	REQUIRE(created.Status == 200);
+	CHECK_FALSE(created.ResultJson().contains("UndoIndex"));
+	CHECK(context.GetScene(Basalt::Editor::SceneContext::Play)->FindEntityByName("PlayOnly").IsValid());
+
+	REQUIRE(layer.StopPlay().IsOk());
+	CHECK_FALSE(context.GetEditScene()->FindEntityByName("PlayOnly").IsValid());
 }
 
 TEST_CASE("Rpc: every namespace rejects invalid params")
