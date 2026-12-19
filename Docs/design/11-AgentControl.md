@@ -297,6 +297,8 @@ An `AssetRef` is any of:
 
 The same forms are accepted for asset-typed fields inside `Fields` objects. Results always return handles; `asset.info` maps a handle to its path. An unknown reference → `NotFound`. A reference of the wrong type for a field (a texture in `Mesh.Mesh`) → `ValidationFailed`.
 
+**NOTE (implementation):** one function resolves every form, `ResolveAssetRef` (Editor/Source/Editor/Rpc/Handlers/AssetRef.cpp), and it is called from two places: the `Asset`/`Scene`/`Prefab` parameters of the commands that take one, and `ResolveAssetRefsInFields`, which rewrites an asset-typed field of a `Fields` object into its handle before the patch reaches the registry ([§3.10.3](03-CoreSystems.md)). The registry decodes those fields as UUIDs and knows nothing of paths, so the rewrite happens on the wire side; it also happens **before** the `EditorCommand` is pushed, so an undo entry records the handle rather than the path the caller happened to type, and undoing restores the same asset. The wrong-kind check reads the field's reflected `AssetKind` and is the check the inspector already makes ([§10.5](10-Editor.md)), so both refuse a texture in `Mesh.Mesh` with the same code. A reference is only rewritten when it is a string where the field is an asset and an array of strings where it is an asset list; anything else is left for the registry to refuse, so this never turns a bad patch into a good one.
+
 ### 11.3.4 Scene context
 
 Commands that read or write scene data take `"Context": "Edit" | "Play"`.

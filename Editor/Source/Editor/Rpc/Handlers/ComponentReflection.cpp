@@ -3,6 +3,8 @@
 #include "ComponentReflection.h"
 
 #include "../SchemaBuilder.h"
+#include "AssetRef.h"
+#include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Scene/Scene.h"
 
 #include <map>
@@ -274,5 +276,82 @@ namespace Basalt::Editor
 		Json::Document result = Json::Document::object();
 		result["Components"] = std::move(components);
 		return result;
+	}
+
+	// One asset reference of a `Fields` object: on success `handle` holds the 16 hex
+	// digits it names, and on failure the returned error is what to answer the caller
+	// with. `param` is "<Component>.<Field>", so a bad reference says which field it was
+	// for. A field with no `AssetKind` accepts any asset, as the inspector does.
+	std::optional<Error> ResolveOneAssetRef(
+		AssetManagerBase& assets, const FieldDescriptor& field, std::string_view reference, std::string_view param, std::string& handle)
+	{
+		const Result<AssetHandle> resolved = ResolveAssetRef(assets, reference, param);
+		if (!resolved.IsOk()) return resolved.GetError();
+
+		const AssetHandle asset = resolved.GetValue();
+		if (field.Meta.AssetKind == 0)
+		{
+			handle = asset.ToString();
+			return std::nullopt;
+		}
+
+		const AssetMetadata* metadata = assets.GetMetadata(asset);
+		const bool wrongKind = metadata == nullptr || static_cast<uint32_t>(metadata->Type) != field.Meta.AssetKind;
+		if (wrongKind)
+		{
+			// Section 11.3.3: a texture in `Mesh.Mesh` is a ValidationFailed, and the
+			// inspector already refuses it (10-Editor.md section 10.5), so both say the
+			// same thing about what was found and what the field wanted.
+			const std::string found = metadata != nullptr ? AssetTypeToString(metadata->Type) : "nothing";
+			const std::string wanted = AssetTypeToString(static_cast<AssetType>(field.Meta.AssetKind));
+			return MakeError(ErrorCode::ValidationFailed, "{}: '{}' is {}, not a {}", param, reference, found, wanted);
+		}
+
+		handle = asset.ToString();
+		return std::nullopt;
+	}
+
+	std::optional<Error> ResolveAssetRefsInFields(
+		AssetManagerBase& assets, const ComponentDescriptor& descriptor, Json::Document& fields, std::string_view component)
+	{
+		for (auto& [name, value] : fields.items())
+		{
+			const FieldDescriptor* field = descriptor.FindField(name);
+			if (field == nullptr) continue;
+			const bool isList = field->Type == FieldType::AssetRefList;
+			if (field->Type != FieldType::AssetRef && !isList) continue;
+
+			const std::string param = fmt::format("{}.{}", component, name);
+			if (field->Type == FieldType::AssetRef)
+			{
+				// Anything that is not a string is left for the registry to refuse, so
+				// this only ever rewrites a reference into the handle it names.
+				if (!value.is_string()) continue;
+				std::string handle;
+				if (const std::optional<Error> failure = ResolveOneAssetRef(assets, *field, value.get<std::string>(), param, handle))
+					return failure;
+				value = handle;
+				continue;
+			}
+
+			if (!value.is_array()) continue;
+			Json::Document handles = Json::Document::array();
+			for (const Json::Document& item : value)
+			{
+				if (!item.is_string())
+				{
+					// The registry is the one that reports what is in the array and is
+					// not a UUID, so it stays in the patch to be reported.
+					handles.push_back(item);
+					continue;
+				}
+				std::string handle;
+				if (const std::optional<Error> failure = ResolveOneAssetRef(assets, *field, item.get<std::string>(), param, handle))
+					return failure;
+				handles.push_back(handle);
+			}
+			value = std::move(handles);
+		}
+		return std::nullopt;
 	}
 } // namespace Basalt::Editor

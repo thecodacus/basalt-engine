@@ -4053,6 +4053,176 @@ TEST_CASE("Rpc: asset.import rejects invalid params")
 	CHECK(last.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
 }
 
+TEST_CASE("Rpc: entity and asset reference forms")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// A texture of the project's own, so an assets-relative path is one of the forms
+	// there is something to test with.
+	const std::filesystem::path source = CopyIncomingImage(fixture.GetTempDirectory() / "Incoming");
+	Json::Document import = Json::Document::object();
+	import["SourcePath"] = FileSystem::ToUtf8(source);
+	import["Destination"] = "Textures";
+	const Json::Document importStatus = WaitForJob(fixture, JobIdOf(fixture.Call("asset.import", &import)), 1);
+	REQUIRE(importStatus["State"].get<std::string>() == "Succeeded");
+	const std::string textureHandle = importStatus["Result"]["Handle"].get<std::string>();
+
+	// A parent with a child, which is what the `Path` form needs, and the child's mesh
+	// named by a built-in path inside a `Fields` object (11.3.3's last paragraph).
+	Json::Document parent = Json::Document::object();
+	parent["Name"] = "Parent";
+	parent["Components"] = Json::Document({
+		{ "Transform", Json::Document({ { "Translation", Json::Document::array({ 3, 0, 0 }) } }) }
+    });
+	const Basalt::Testing::RpcConnection::Reply madeParent = fixture.Call("entity.create", &parent);
+	REQUIRE(madeParent.Status == 200);
+	CHECK(madeParent.ErrorCode() == 0);
+	REQUIRE_MESSAGE(!madeParent.ResultJson().is_null(), "the create answered no result");
+	const std::string parentID = madeParent.ResultJson()["ID"].get<std::string>();
+
+	Json::Document child = Json::Document::object();
+	child["Name"] = "Cell";
+	child["Parent"] = Json::Document({
+		{ "Name", "Parent" }
+    });
+	child["Components"] = Json::Document({
+		{ "Mesh",      Json::Document({ { "Mesh", "engine://Meshes/Cube" } })                    },
+		{ "Transform", Json::Document({ { "Translation", Json::Document::array({ 0, 5, 0 }) } }) }
+    });
+	const Basalt::Testing::RpcConnection::Reply madeChild = fixture.Call("entity.create", &child, 200, 2);
+	REQUIRE(madeChild.Status == 200);
+	// The mesh of this create is named by a built-in path, which section 11.3.3 says a
+	// `Fields` object accepts.
+	CHECK(madeChild.ErrorCode() == 0);
+	REQUIRE_MESSAGE(!madeChild.ResultJson().is_null(), "the create answered no result");
+	const std::string childID = madeChild.ResultJson()["ID"].get<std::string>();
+	CHECK(madeChild.ResultJson()["Path"].get<std::string>() == "Parent/Cell");
+
+	// A mesh created from a path is the mesh the handle names.
+	Json::Document readMesh = Json::Document::object();
+	readMesh["Entity"] = childID;
+	readMesh["Component"] = "Mesh";
+	const Basalt::Testing::RpcConnection::Reply meshFields = fixture.Call("component.get", &readMesh, 200, 3);
+	REQUIRE(meshFields.Status == 200);
+	CHECK(meshFields.ResultJson()["Fields"]["Mesh"].get<std::string>() == "0000000000000001");
+
+	// --- the four EntityRef forms of section 11.3.2, all resolving to one entity ---
+
+	// Each form has to land on the entity it names. `component.get` reports no ID, so
+	// the two entities are told apart by the translation only one of them holds.
+	struct EntityForm
+	{
+		Json::Document Reference;
+		double ExpectedX;
+		std::string What;
+	};
+	const std::vector<EntityForm> entityForms{
+		{ childID,									   0.0, "a bare UUID" },
+		{ Json::Document({ { "ID", childID } }),         0.0, "{ID}"        },
+		{ Json::Document({ { "Path", "Parent/Cell" } }), 0.0, "{Path}"      },
+		{ Json::Document({ { "Name", "Parent" } }),      3.0, "{Name}"      },
+	};
+	for (const EntityForm& form : entityForms)
+	{
+		Json::Document params = Json::Document::object();
+		params["Entity"] = form.Reference;
+		params["Component"] = "Transform";
+		const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("component.get", &params, 200, 4);
+		INFO("EntityRef " << form.What);
+		CHECK(reply.ErrorCode() == 0);
+		if (reply.ErrorCode() != 0) continue;
+		const Json::Document translation = reply.ResultJson()["Fields"]["Translation"];
+		REQUIRE(translation.is_array());
+		if (!translation.is_array()) continue;
+		CHECK(translation[0].get<double>() == doctest::Approx(form.ExpectedX));
+	}
+
+	// --- the AssetRef forms of section 11.3.3, all resolving to one asset ---
+
+	// The handle of the texture and the handle of a built-in mesh, each reached by all
+	// three forms that can name it: the two texture forms agree, and the built-in path
+	// is the handle the create above resolved.
+	const std::vector<std::pair<std::string, std::string>> assetForms{
+		{ "Textures/Checker.png", textureHandle      },
+		{ textureHandle,          textureHandle      },
+		{ "engine://Meshes/Cube", "0000000000000001" },
+	};
+	for (const auto& [reference, expected] : assetForms)
+	{
+		Json::Document params = Json::Document::object();
+		params["Asset"] = reference;
+		const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("asset.info", &params, 200, 5);
+		INFO("AssetRef " << reference);
+		CHECK(reply.ErrorCode() == 0);
+		if (reply.ErrorCode() != 0) continue;
+		CHECK(reply.ResultJson()["Handle"].get<std::string>() == expected);
+	}
+
+	Json::Document unknownAsset = Json::Document::object();
+	unknownAsset["Asset"] = "Textures/Nowhere.png";
+	const Basalt::Testing::RpcConnection::Reply missingAsset = fixture.Call("asset.info", &unknownAsset, 200, 6);
+	CHECK(missingAsset.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// --- asset-typed fields inside a `Fields` object ---
+
+	const auto SetMeshField = [&](const Json::Document& fields, std::int64_t id)
+	{
+		Json::Document params = Json::Document::object();
+		params["Entity"] = childID;
+		params["Component"] = "Mesh";
+		params["Fields"] = fields;
+		return fixture.Call("component.set", &params, 200, id);
+	};
+
+	// The handle form, and a list of them with one entry a built-in path.
+	const Basalt::Testing::RpcConnection::Reply byHandle =
+		SetMeshField(Json::Document({
+						 { "Mesh",      "0000000000000002"                                         },
+                         { "Materials", Json::Document::array({ "engine://Materials/DefaultLit" }) }
+    }),
+			7);
+	CHECK(byHandle.ErrorCode() == 0);
+	if (byHandle.ErrorCode() == 0)
+	{
+		CHECK(byHandle.ResultJson()["Applied"]["Mesh"].get<std::string>() == "0000000000000002");
+		CHECK(byHandle.ResultJson()["Applied"]["Materials"].size() == 1u);
+		CHECK(byHandle.ResultJson()["Applied"]["Materials"][0].get<std::string>().size() == 16u);
+	}
+
+	// The built-in path form again, now through `component.set` rather than a create.
+	const Basalt::Testing::RpcConnection::Reply byPath = SetMeshField(Json::Document({
+																		  { "Mesh", "engine://Meshes/Cone" }
+    }),
+		8);
+	CHECK(byPath.ErrorCode() == 0);
+	if (byPath.ErrorCode() == 0) CHECK(byPath.ResultJson()["Applied"]["Mesh"].get<std::string>() == "0000000000000007");
+
+	// A reference that names nothing is the resolver's NotFound, and it says which
+	// field the reference was for.
+	const Basalt::Testing::RpcConnection::Reply nowhere = SetMeshField(Json::Document({
+																		   { "Mesh", "Textures/Nowhere.png" }
+    }),
+		9);
+	CHECK(nowhere.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+	if (nowhere.ErrorCode() != 0) CHECK(nowhere.ErrorJson()["message"].get<std::string>().find("Mesh.Mesh") != std::string::npos);
+
+	// One that names an asset of the wrong kind is a ValidationFailed, exactly as the
+	// inspector refuses it: this texture cannot be `Mesh.Mesh`.
+	const Basalt::Testing::RpcConnection::Reply wrongKind = SetMeshField(Json::Document({
+																			 { "Mesh", "Textures/Checker.png" }
+    }),
+		10);
+	CHECK(wrongKind.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// Neither refusal changed the entity: it still holds the mesh the last good call
+	// gave it, and the component is still there.
+	const Basalt::Testing::RpcConnection::Reply current = fixture.Call("component.get", &readMesh, 200, 11);
+	CHECK(current.ErrorCode() == 0);
+	if (current.ErrorCode() == 0) CHECK(current.ResultJson()["Fields"]["Mesh"].get<std::string>() == "0000000000000007");
+}
+
 TEST_CASE("Rpc: asset.reimport succeeds")
 {
 	HeadlessEditorFixture fixture;

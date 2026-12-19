@@ -87,8 +87,12 @@ namespace Basalt::Editor
 			return found->get<int32_t>();
 		}
 
-		// The `Components` object of one create request, or an empty vector.
-		Result<std::vector<ComponentSpec>> ReadComponents(const Json::Document& params, const std::string& where)
+		// The `Components` object of one create request, or an empty vector. `assets`
+		// resolves the asset references of section 11.3.3 inside each `Fields` object;
+		// it is null only when no project is open, and then a reference that is not
+		// already a handle is the registry's error to report.
+		Result<std::vector<ComponentSpec>> ReadComponents(
+			const Json::Document& params, const std::string& where, EditorAssetManager* assets)
 		{
 			std::vector<ComponentSpec> specs;
 			const Json::Document* components = Json::FindMember(params, "Components");
@@ -131,6 +135,16 @@ namespace Basalt::Editor
 					spec.Fields = std::move(rotated);
 				}
 
+				if (assets != nullptr)
+				{
+					// Section 11.3.3: `"Mesh": "engine://Meshes/Cube"` is a Mesh field
+					// like any other, so it is resolved here rather than refused.
+					if (const std::optional<Error> failure = ResolveAssetRefsInFields(*assets, *descriptor, spec.Fields, name))
+					{
+						return MakeError(failure->Code, "{}/Components/{}: {}", where, name, failure->Message);
+					}
+				}
+
 				// Every field name has to exist before anything is written: a typo in one
 				// of a hundred components would otherwise be an error nine entities deep.
 				for (const auto& [field, value] : spec.Fields.items())
@@ -150,10 +164,10 @@ namespace Basalt::Editor
 		// One entry of a create request: name, tag, active flag and components checked,
 		// and the parent turned into a UUID. `keys` is what a `{"Key": ...}` parent may
 		// name -- the entities this batch has already accounted for.
-		Result<EntitySpec> ReadEntitySpec(
-			const Json::Document& params, Scene& scene, const std::map<std::string, UUID>& keys, const std::string& where)
+		Result<EntitySpec> ReadEntitySpec(const Json::Document& params, Scene& scene, const std::map<std::string, UUID>& keys,
+			const std::string& where, EditorAssetManager* assets)
 		{
-			const Result<std::vector<ComponentSpec>> components = ReadComponents(params, where);
+			const Result<std::vector<ComponentSpec>> components = ReadComponents(params, where, assets);
 			if (components.IsError()) return MakeError(components.GetError().Code, "{}", components.GetError().Message);
 
 			bool hasRigidBody = false;
@@ -429,7 +443,7 @@ namespace Basalt::Editor
 			if (chosen.IsError()) return RpcHandlerResult::Failed(chosen.GetError());
 			const ResolvedSceneContext& target = chosen.GetValue();
 
-			const Result<EntitySpec> spec = ReadEntitySpec(params, *target.Target, {}, "");
+			const Result<EntitySpec> spec = ReadEntitySpec(params, *target.Target, {}, "", context.GetAssetManager());
 			if (spec.IsError()) return RpcHandlerResult::Failed(spec.GetError());
 			if (!spec.GetValue().ParentKey.empty())
 			{
@@ -519,7 +533,7 @@ namespace Basalt::Editor
 			for (size_t index = 0; index < entries->size(); ++index)
 			{
 				const std::string where = fmt::format("Entities[{}]", index);
-				const Result<EntitySpec> spec = ReadEntitySpec(entries->at(index), *target.Target, {}, where);
+				const Result<EntitySpec> spec = ReadEntitySpec(entries->at(index), *target.Target, {}, where, context.GetAssetManager());
 				if (spec.IsError())
 				{
 					// The keys are resolved in a second pass below, so a `{"Key": ...}`

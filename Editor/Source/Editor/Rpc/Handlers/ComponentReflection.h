@@ -9,9 +9,12 @@
 // set of values. They are built here from the descriptors so that the listing, the
 // schema and what the validator accepts cannot disagree.
 
+#include "Basalt/Asset/AssetManagerBase.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Serialization/JsonUtils.h"
+
+#include <optional>
 
 namespace Basalt::Editor
 {
@@ -29,5 +32,23 @@ namespace Basalt::Editor
 	// The `component.types` result: every component the engine has registered, with
 	// its fields in declaration order.
 	[[nodiscard]] Json::Document BuildComponentTypes();
+
+	// Section 11.3.3's last paragraph: the same four forms an `Asset` parameter takes
+	// are accepted for an asset-typed field of a `Fields` object -- a 16-hex-digit
+	// handle, an assets-relative path, an `engine://` path or a `"<source>#<key>"`
+	// sub-asset. The registry decodes those fields as UUIDs, so the references are
+	// resolved here, where the metadata registry can be reached, and the patch carries
+	// handles by the time it gets there. A reference that names nothing is the error
+	// to answer the caller with; one that names an asset of the wrong kind for the
+	// field is `ValidationFailed`, exactly as the inspector refuses it.
+	//
+	// `component` names the component in the message. `fields` is rewritten in place, so
+	// a patch of a hundred fields is copied once rather than twice. Anything a field is
+	// not -- a number, an object, an array where a list belongs -- is left for the
+	// registry to refuse, so this only ever rewrites strings. An empty optional is
+	// success; the error is what to answer the caller with, which is how
+	// `ResolveEntityRef` and `ResolveTarget` answer too (11.3.2's note).
+	[[nodiscard]] std::optional<Error> ResolveAssetRefsInFields(
+		AssetManagerBase& assets, const ComponentDescriptor& descriptor, Json::Document& fields, std::string_view component);
 
 } // namespace Basalt::Editor

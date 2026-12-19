@@ -107,6 +107,18 @@ namespace Basalt::Editor
 			return found != nullptr ? *found : Empty;
 		}
 
+		// Section 11.3.3: the asset-typed fields of a `Fields` object take the same
+		// four forms as an `Asset` parameter. The registry decodes them as UUIDs, so
+		// they are resolved before the patch is built -- and before the command is
+		// pushed, so the undo entry records the handle rather than the path the caller
+		// happened to type.
+		std::optional<Error> ResolveFields(EditorContext& context, const ComponentDescriptor& descriptor, Json::Document& fields)
+		{
+			EditorAssetManager* assets = context.GetAssetManager();
+			if (assets == nullptr) return std::nullopt;
+			return ResolveAssetRefsInFields(*assets, descriptor, fields, descriptor.Name);
+		}
+
 		RpcHandlerResult ComponentTypes(EditorContext& context, const Json::Document& params)
 		{
 			(void)context;
@@ -154,7 +166,9 @@ namespace Basalt::Editor
 			ResolvedTarget resolved;
 			if (const std::optional<RpcErrorObject> failure = ResolveTarget(target, params, resolved))
 				return RpcHandlerResult::FailedWith(*failure);
-			const Json::Document& fields = FieldsOf(params);
+			Json::Document fields = FieldsOf(params);
+			if (const std::optional<Error> failure = ResolveFields(context, *resolved.Descriptor, fields))
+				return RpcHandlerResult::Failed(*failure);
 
 			if (!target.IsPlay())
 			{
@@ -253,7 +267,9 @@ namespace Basalt::Editor
 				return RpcHandlerResult::FailedWith(*failure);
 			if (!resolved.Present()) return RpcHandlerResult::FailedWith(NotFoundOn(resolved.Path, resolved.Descriptor->Name));
 
-			const Json::Document& fields = params.at("Fields");
+			Json::Document fields = params.at("Fields");
+			if (const std::optional<Error> failure = ResolveFields(context, *resolved.Descriptor, fields))
+				return RpcHandlerResult::Failed(*failure);
 
 			if (!target.IsPlay())
 			{
