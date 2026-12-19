@@ -278,4 +278,33 @@ namespace Basalt::Json
 		if (iterator == object.end()) return nullptr;
 		return &*iterator;
 	}
+
+	Result<Document> MergePatch(const Document& base, const Document& patch)
+	{
+		if (!patch.is_object())
+		{
+			return MakeError(ErrorCode::ValidationFailed, "a merge patch must be an object, not {}", patch.type_name());
+		}
+
+		// The base is copied rather than mutated: a caller that validates the
+		// result before applying it still needs the document it started from.
+		Document result = base.is_object() ? base : Document::object();
+		for (const auto& [key, value] : patch.items())
+		{
+			if (value.is_null())
+			{
+				result.erase(key);
+				continue;
+			}
+			if (value.is_object() && result.contains(key) && result[key].is_object())
+			{
+				Result<Document> merged = MergePatch(result[key], value);
+				if (merged.IsError()) return merged;
+				result[key] = merged.GetValue();
+				continue;
+			}
+			result[key] = value;
+		}
+		return result;
+	}
 }

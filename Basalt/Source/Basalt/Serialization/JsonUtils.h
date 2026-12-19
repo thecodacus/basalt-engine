@@ -86,4 +86,13 @@ namespace Basalt::Json
 	// nullptr when missing.
 	Result<const Document*> GetMember(const Document& object, std::string_view key, std::string_view context);
 	const Document* FindMember(const Document& object, std::string_view key);
+
+	// RFC 7386's JSON Merge Patch: `patch` applied to `base`, in a copy. A null in
+	// the patch removes the key, an object is merged recursively and everything else
+	// -- scalars and arrays alike -- replaces the value it names. A patch that is not
+	// an object is a validation error, which is what makes the result a Result.
+	//
+	// 11-AgentControl.md section 11.4.3's project.setSettings is the caller: an agent
+	// sends the fields it means to change and nothing else.
+	Result<Document> MergePatch(const Document& base, const Document& patch);
 }

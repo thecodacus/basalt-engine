@@ -38,6 +38,11 @@ namespace Basalt
 		Script
 	};
 
+	// The exact enumerator name of a level: "Trace", "Error", "Critical". The
+	// console's filter and the RPC layer's log level both report it, so it is spelled
+	// once.
+	[[nodiscard]] const char* LogLevelToString(LogLevel level);
+
 	// One log record, as stored in the ring buffer (03 section 3.2.1).
 	struct LogRecord
 	{

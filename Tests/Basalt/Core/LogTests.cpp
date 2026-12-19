@@ -8,6 +8,7 @@
 
 #include <cstdio>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifndef BS_TEST_EXECUTABLE
@@ -141,5 +142,20 @@ TEST_SUITE("Unit")
 		CHECK(result.Records[0].Message == "tagged message 7");
 		CHECK(result.Records[1].Tag == "Core");
 		CHECK(result.Records[1].Message == "untagged message");
+	}
+
+	TEST_CASE("Log: every level has one name")
+	{
+		// 11-AgentControl.md section 11.4.2's editor.setLogLevel takes the level by
+		// name and answers with the level it replaced, so the spelling comes from the
+		// enumeration's owner and not from a switch in the RPC layer.
+		CHECK(std::string_view(Basalt::LogLevelToString(Basalt::LogLevel::Trace)) == "Trace");
+		CHECK(std::string_view(Basalt::LogLevelToString(Basalt::LogLevel::Info)) == "Info");
+		CHECK(std::string_view(Basalt::LogLevelToString(Basalt::LogLevel::Warn)) == "Warn");
+		CHECK(std::string_view(Basalt::LogLevelToString(Basalt::LogLevel::Error)) == "Error");
+
+		// A value that is not a level is not worth an assert in the function that
+		// exists to be called by a logger: it answers with the level everyone uses.
+		CHECK(std::string_view(Basalt::LogLevelToString(static_cast<Basalt::LogLevel>(99))) == "Info");
 	}
 }

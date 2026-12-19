@@ -214,6 +214,27 @@ namespace Basalt
 		LogState::s_Initialized = false;
 	}
 
+	const char* LogLevelToString(const LogLevel level)
+	{
+		switch (level)
+		{
+			case LogLevel::Trace:
+				return "Trace";
+			case LogLevel::Info:
+				return "Info";
+			case LogLevel::Warn:
+				return "Warn";
+			case LogLevel::Error:
+				return "Error";
+			case LogLevel::Critical:
+				return "Critical";
+		}
+		// Unreachable: the switch covers the enumeration. Asserting here would be
+		// asking the logger to log, so a value outside the enumeration answers
+		// "Info", the level it is closest to.
+		return "Info";
+	}
+
 	void Log::SetLevel(LogLevel level)
 	{
 		std::lock_guard lock(LogState::s_Mutex);
