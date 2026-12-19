@@ -16,6 +16,7 @@ namespace Basalt::Editor
 		  m_ImGuiLayer(imguiLayer),
 		  m_FileSystem(fileSystem)
 	{
+		m_Jobs = std::make_unique<Jobs>();
 		m_Thumbnails = std::make_unique<ThumbnailCache>(device);
 
 		// The chrome's glyphs are engine content on `engine://`, read once here rather
@@ -50,6 +51,9 @@ namespace Basalt::Editor
 
 	void EditorContext::ClearActiveProject()
 	{
+		// Section 11.6: a job that outlives its project would write into a registry that
+		// is gone, so every job goes with it.
+		m_Jobs->CancelAll();
 		StopFileWatcher();
 		// The thumbnails belong to the project that is closing.
 		m_Thumbnails->SetDirectory({});

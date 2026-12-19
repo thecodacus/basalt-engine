@@ -208,7 +208,7 @@ namespace Basalt::Editor
 
 			if (result.Status == RpcStatus::Pending)
 			{
-				m_Continuations.push_back(Continuation{ request, std::move(result.Continuation) });
+				m_Continuations.push_back(Continuation{ request, std::move(result.Frame) });
 				continue;
 			}
 
@@ -252,7 +252,7 @@ namespace Basalt::Editor
 				continue;
 			}
 
-			std::optional<Result<Json::Document>> answer;
+			ContinuationAnswer answer;
 			try
 			{
 				answer = entry.Function(m_Context);
@@ -264,21 +264,20 @@ namespace Basalt::Editor
 				continue;
 			}
 
-			if (!answer.has_value())
+			switch (answer.Which)
 			{
-				// "Still pending": the request goes back for the next frame rather than
-				// being dropped. Dropping it here would destroy its promise, and the
-				// waiting HTTP thread would see a broken promise instead of an answer.
-				m_Continuations.push_back(std::move(entry));
-				continue;
-			}
-			if (answer->IsOk())
-			{
-				Complete(entry.Request, answer->GetValue());
-			}
-			else
-			{
-				CompleteWithError(entry.Request, FromEngineError(answer->GetError()));
+				case ContinuationAnswer::Kind::Pending:
+					// "Still pending": the request goes back for the next frame rather than
+					// being dropped. Dropping it here would destroy its promise, and the
+					// waiting HTTP thread would see a broken promise instead of an answer.
+					m_Continuations.push_back(std::move(entry));
+					continue;
+				case ContinuationAnswer::Kind::Value:
+					Complete(entry.Request, answer.Value);
+					continue;
+				case ContinuationAnswer::Kind::Error:
+					CompleteWithError(entry.Request, answer.Error);
+					continue;
 			}
 		}
 	}

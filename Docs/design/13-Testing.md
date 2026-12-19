@@ -691,8 +691,32 @@ Cross-cutting tests:
 | `Rpc: entity.setActive rejects invalid params` | a running editor | an `Entity` nothing is, no `Active`, and a string where a bool belongs | `NotFound`, `ValidationFailed`, `ValidationFailed` |
 | `Rpc: entity.setTag succeeds` | a running editor with an entity | `entity.setTag` "Static", then a `scene.query` by that tag, then an empty tag | the component holds the tag, the query finds exactly the one entity, and an empty tag clears it rather than naming the entity "Entity" |
 | `Rpc: entity.setTag rejects invalid params` | a running editor | an `Entity` nothing is, a 65-character tag and no `Tag` | `NotFound`, `ValidationFailed`, `ValidationFailed` |
+| `Rpc: job.status succeeds` | a running editor with a job of its own | `job.status` for it, then for a job nobody owns | the reply carries the kind, a live state, a progress in 0..1, the phase, a start time and a null end time; the unknown job is `NotFound` |
+| `Rpc: job.status rejects invalid params` | a running editor | no `JobID`, then a `JobID` that is not a UUID | `ValidationFailed` both times, and no handler runs |
+| `Rpc: job.wait succeeds` | a running editor with a job that finishes after three frames | `job.wait` for it, then for a job nobody owns | the first keeps the request open across the frames and answers `Succeeded` with the job's result and an end time; the second is `NotFound` |
+| `Rpc: job.wait rejects invalid params` | a running editor | no `JobID`, then a `TimeoutMs` above 3600000 | `ValidationFailed` both times |
+| `Rpc: job.wait times out and says what the job is doing` | a running editor with a job that never finishes | `job.wait` with `TimeoutMs: 1` | `Timeout` with `data.JobID` and a live `data.State`, and the job is still running afterwards -- a timed-out wait cancels nothing |
+| `Rpc: job.cancel succeeds` | a running editor with a running test run and a queued export | `job.cancel` for the queued export, then for a job nobody owns | the export answers `Cancelled` and `job.status` agrees; the running test run is untouched; the unknown job is `NotFound` |
+| `Rpc: job.cancel rejects invalid params` | a running editor | a `JobID` that is a number, then an unknown `Force` parameter | `ValidationFailed` both times |
+| `Rpc: job.list succeeds` | a running editor with one live and one finished job | `job.list` with `IncludeFinished` true, then false | the first lists both without a `Result`; the second leaves out the finished one and keeps the live one |
+| `Rpc: job.list rejects invalid params` | a running editor | `IncludeFinished` as the string `"yes"` | `ValidationFailed`, and no handler runs |
+
 | `Editor: creating an entity under a parent puts it there` | the command fixture's scene | `CreateEntityCommand` with a parent | the entity is under that parent with its own local transform, and undo takes it away |
 | `Rpc: every namespace rejects invalid params` | every command in a running editor's registry | each is sent with one unknown parameter | every one answers `ValidationFailed`, and no handler runs -- which is why `editor.quit` can be in this list |
+
+**Jobs** (`Tests/Editor/Jobs/`). All rows are [Editor]. These are [11-AgentControl.md §11.6](11-AgentControl.md)'s own rules, on the registry rather than through a command: a command would put the params plumbing in front of every assertion.
+
+| Test name | Given | When | Then |
+|---|---|---|---|
+| `Jobs: a job runs its steps and reports its progress` | a job of three steps | it is submitted and ticked three times | it is `Queued` before the first tick and `Running` after it, its progress is the steps done over the total, and on the third it succeeds with its result, a progress of 1 and an end time; a finished job is still findable and out of the running count |
+| `Jobs: a failed job keeps its error` | a job whose step fails | it is ticked | it is `Failed` with the step's `JobFailed` error and no result |
+| `Jobs: four imports run at once and the fifth waits` | five import and reimport jobs | they are ticked | four run and the fifth stays `Queued`; when one finishes the fifth starts on the next tick |
+| `Jobs: a test run and an export wait for each other` | four imports, a test run and an export | they are ticked | the imports and the test run start -- imports do not hold a test run up -- while the export waits; once the test run finishes the export starts on the next tick |
+| `Jobs: cancelling a running job waits for the step in progress` | a running job | it is cancelled | the cancel flag is set and the job stays `Running` until its step checks the flag, then it retires; cancelling twice is not an error |
+| `Jobs: a queued job is cancelled at once` | a queued export behind a running test run | it is cancelled | it is `Cancelled` at once with an end time and its step never ran; cancelling a finished job returns its state unchanged; an unknown id is refused |
+| `Jobs: the hundred finished jobs are kept` | 120 finished jobs | the registry is read | the oldest are gone, the newest are kept, exactly 100 remain, and each finish notified the listener once |
+| `Jobs: closing the editor cancels everything it owns` | a running import and a queued export | `CancelAll` is called | no job is left to find, nothing is queued and no cancel flag is readable |
+| `Jobs: a job's phase and progress are what the wire reports` | an export job | its phase is set twice and it finishes | the phase is what it was set to, and a finished job reports a progress of 1 |
 
 **Enginectl** (`Tests/Editor/Enginectl/`). All rows are [Editor].
 

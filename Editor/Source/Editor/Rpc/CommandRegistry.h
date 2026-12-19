@@ -60,6 +60,48 @@ namespace Basalt::Editor
 		return (flags & static_cast<RpcCommandFlags>(flag)) != 0;
 	}
 
+	// What a frame-spanning handler answers on each of its continuation calls
+	// (section 11.2.4 flag F). A job that has not finished answers Pending and the
+	// dispatcher calls again next frame; a finished job answers its document, and a
+	// failed job or a wait that ran out answers a wire error -- `JobFailed` and
+	// `Timeout` (section 11.4.21) have no engine ErrorCode behind them, which is why
+	// the object travels here rather than an Error.
+	struct ContinuationAnswer
+	{
+		enum class Kind
+		{
+			Pending,
+			Value,
+			Error
+		};
+
+		Kind Which = Kind::Pending;
+		Json::Document Value;
+		RpcErrorObject Error;
+
+		[[nodiscard]] static ContinuationAnswer PendingAnswer() { return ContinuationAnswer{}; }
+
+		[[nodiscard]] static ContinuationAnswer ValueAnswer(Json::Document document)
+		{
+			ContinuationAnswer answer;
+			answer.Which = Kind::Value;
+			answer.Value = std::move(document);
+			return answer;
+		}
+
+		[[nodiscard]] static ContinuationAnswer FailedAnswer(RpcErrorObject error)
+		{
+			ContinuationAnswer answer;
+			answer.Which = Kind::Error;
+			answer.Error = std::move(error);
+			return answer;
+		}
+	};
+
+	// `FrameContinuation` rather than `Continuation`: the dispatcher has a struct of
+	// that name for the pending call it holds.
+	using FrameContinuation = std::function<ContinuationAnswer(EditorContext&)>;
+
 	// Section 11.2.1's RpcHandlerResult. A handler either finishes now, with a
 	// value or an error, or returns Pending with a continuation the dispatcher
 	// calls once per frame until it produces an answer.
@@ -79,9 +121,9 @@ namespace Basalt::Editor
 		// otherwise read a value that was never written, and -32603 with this
 		// message is the honest answer to that bug.
 		Result<Json::Document> Value{ MakeError(ErrorCode::Unknown, "handler returned no result") };
-		// Called once per frame while Pending. An empty optional means "still
-		// pending"; a value -- ok or error -- completes the request.
-		std::function<std::optional<Result<Json::Document>>(EditorContext&)> Continuation;
+		// Called once per frame while Pending. A Pending answer means "still not
+		// done"; the other two complete the request.
+		FrameContinuation Frame;
 		// A wire error the handler named itself, sent instead of one mapped from
 		// `Value`'s error. Section 11.3.2's Ambiguous has to carry
 		// `data.Candidates`, and the engine's Error has no room for data by design
@@ -98,7 +140,11 @@ namespace Basalt::Editor
 		// A failure whose wire form is not the mapping of an engine code: a code
 		// that exists only on the wire, or one that carries data of its own.
 		[[nodiscard]] static RpcHandlerResult FailedWith(RpcErrorObject error);
-		[[nodiscard]] static RpcHandlerResult Deferred(std::function<std::optional<Result<Json::Document>>(EditorContext&)> continuation);
+		[[nodiscard]] static RpcHandlerResult Deferred(FrameContinuation continuation);
+
+		// A deferred handler's own answer: the request stays open, and the answer says
+		// whether the work is done yet.
+		[[nodiscard]] static RpcHandlerResult Continue(ContinuationAnswer answer);
 	};
 
 	// Section 11.2.1's handler: params are already schema-validated and have had

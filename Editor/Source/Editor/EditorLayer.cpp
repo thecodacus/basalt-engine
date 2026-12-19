@@ -37,6 +37,7 @@
 #include "Rpc/Handlers/EditorCommands.h"
 #include "Rpc/Handlers/EngineCommands.h"
 #include "Rpc/Handlers/EntityCommands.h"
+#include "Rpc/Handlers/JobCommands.h"
 #include "Rpc/Handlers/ProjectCommands.h"
 #include "Rpc/Handlers/SceneCommands.h"
 #include "Rpc/Handlers/SelectionCommands.h"
@@ -685,6 +686,7 @@ namespace Basalt::Editor
 		RegisterEntityCommands(*m_Commands, *this);
 		RegisterSceneCommands(*m_Commands, *this);
 		RegisterSelectionCommands(*m_Commands);
+		RegisterJobCommands(*m_Commands);
 		m_RpcDispatcher = std::make_unique<RpcDispatcher>(*m_Context, *m_Commands);
 		m_RpcServer = std::make_unique<RpcServer>();
 
@@ -888,6 +890,9 @@ namespace Basalt::Editor
 		if (m_RpcDispatcher != nullptr) m_RpcDispatcher->ProcessQueue();
 
 		UpdateAssetImports();
+		// Section 11.6's slots and steps, after the imports so a job that watches an
+		// import sees this frame's progress.
+		if (m_Context != nullptr) m_Context->GetJobs().Tick();
 		UpdateScene(ts);
 
 		// Step 6: the frame-spanning requests advance after the scene they were

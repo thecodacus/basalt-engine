@@ -173,6 +173,7 @@ add_executable(BasaltEditorTests
 	Editor/Commands/UndoStackTests.cpp
 	Editor/Common/HeadlessEditorFixture.cpp
 	Editor/Rpc/RpcDispatcherTests.cpp
+	Editor/Jobs/JobManagerTests.cpp
 	Editor/Rpc/RpcServerTests.cpp
 	Editor/Rpc/EditorRpcTests.cpp
 	Editor/Rpc/SchemaTests.cpp

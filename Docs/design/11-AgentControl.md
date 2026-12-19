@@ -2116,6 +2116,12 @@ Both were checked on 2026-12-12. Re-check them when bumping either pin.
 - Every finished job emits a `JobFinished` event. The last 100 finished jobs are kept for `job.status`.
 - `basaltctl` waits on jobs by default (§11.5.2).
 
+**NOTE (implementation, M10.5):** the registry is `Editor/Source/Editor/Jobs/JobManager.{h,cpp}`, owned by `EditorContext` and driven by the editor layer's per-frame update, which is what makes `Progress`, the slots and the cancellation rules main-thread phenomena: a job's work may run on the worker pool -- an import already does -- but it reports back through a step function the manager calls once per frame, so the manager holds two atomics and nothing else. A job is submitted with a kind, a step count and that step; it answers its outcome -- a result, an error, or nothing yet -- and the manager turns that into the state machine above.
+
+Two details the tests pin down. **Promotion is in submission order,** not in the order the registry happens to hold its ids: the ids are random UUIDs, so a map-order promotion would let whichever exclusive job drew the smaller id jump the queue. And a step whose kind has no slot is not run at all -- the promotion pass and the step pass are separate, and a job cancelled between them does no work.
+
+`job.wait` is the first user of §11.2.4's flag F, and it is why a continuation answers a *wire error object* rather than an engine `Error`: `JobFailed` and `Timeout` have no engine code behind them (§11.3.5), and `job.wait`'s `Timeout` carries `data.State`. The HTTP deadline extension of "TimeoutMs + 5000" is a client rule and belongs to `basaltctl` (§11.5).
+
 ## 11.7 How an agent observes state
 
 | Need | Command |

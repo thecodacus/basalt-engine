@@ -107,10 +107,12 @@ namespace Basalt::Editor
 		[[nodiscard]] uint64_t GetDroppedCount() const { return m_Dropped.load(std::memory_order_relaxed); }
 
 	private:
+		// A frame-spanning request's open call (section 11.2.4 flag F). The name is
+		// the dispatcher's own: the registry's answer type is `FrameContinuation`.
 		struct Continuation
 		{
 			std::shared_ptr<PendingRequest> Request;
-			std::function<std::optional<Result<Json::Document>>(EditorContext&)> Function;
+			FrameContinuation Function;
 		};
 
 		// Answers a request through its promise with the full JSON-RPC response

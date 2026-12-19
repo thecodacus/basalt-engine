@@ -23,6 +23,7 @@
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
+#include "Editor/Jobs/JobManager.h"
 #include "Editor/Rpc/RpcError.h"
 #include "Editor/Rpc/RpcProtocol.h"
 #include "Editor/Rpc/SchemaValidator.h"
@@ -32,6 +33,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -97,6 +100,59 @@ namespace
 	}
 
 	// The `Entity` parameter naming one of the entities above.
+	// A job the test drives, because the commands that create jobs arrive with the
+	// slices after M10.5's job namespace and what these tests are about is the four
+	// ways an agent reads and cancels one.
+	//
+	// `SubmitSlowJob` reports one step per frame and never finishes inside the frames
+	// a single call ticks; `SubmitJobAfterFrames` finishes on the `frames`-th.
+	UUID SubmitSlowJob(Basalt::Editor::EditorContext& context, const int steps)
+	{
+		auto calls = std::make_shared<int>(0);
+		auto id = std::make_shared<UUID>(UUID{});
+		Basalt::Editor::JobSpec spec;
+		spec.Kind = Basalt::Editor::JobKind::Import;
+		spec.TotalSteps = steps;
+		spec.Phase = "Process";
+		spec.Step = [calls, id, &context]() -> std::optional<Basalt::Editor::JobOutcome>
+		{
+			++*calls;
+			context.GetJobs().SetStepsDone(*id, *calls);
+			context.GetJobs().SetPhase(*id, "Process");
+			return std::nullopt;
+		};
+		const UUID submitted = context.GetJobs().Submit(spec);
+		*id = submitted;
+		return submitted;
+	}
+
+	UUID SubmitJobAfterFrames(Basalt::Editor::EditorContext& context, const int frames)
+	{
+		auto calls = std::make_shared<int>(0);
+		auto id = std::make_shared<UUID>(UUID{});
+		Basalt::Editor::JobSpec spec;
+		spec.Kind = Basalt::Editor::JobKind::Import;
+		spec.TotalSteps = frames;
+		spec.Phase = "Process";
+		spec.Step = [calls, id, frames, &context]() -> std::optional<Basalt::Editor::JobOutcome>
+		{
+			++*calls;
+			context.GetJobs().SetStepsDone(*id, *calls);
+			if (*calls < frames) return std::nullopt;
+
+			context.GetJobs().SetPhase(*id, "Done");
+			Basalt::Editor::JobOutcome outcome;
+			outcome.Succeeded = true;
+			outcome.Result = Json::Document({
+				{ "Frames", frames }
+            });
+			return outcome;
+		};
+		const UUID submitted = context.GetJobs().Submit(spec);
+		*id = submitted;
+		return submitted;
+	}
+
 	Json::Document NamedEntity(std::string_view name)
 	{
 		return Json::Document({
@@ -3197,6 +3253,286 @@ TEST_CASE("Rpc: play context writes are not undoable")
 	CHECK_FALSE(context.GetEditScene()->FindEntityByName("PlayOnly").IsValid());
 }
 
+// Section 11.4.21 of 11-AgentControl.md: the `job` namespace.
+//
+// These tests submit jobs into the running editor's registry directly rather than
+// through a command: the commands that create jobs (`asset.import`, `asset.reimport`,
+// `test.run`, `export.build`) arrive with the slices after this one, and what is
+// being tested here is the four ways an agent reads and cancels a job, not which
+// command started it.
+
+TEST_CASE("Rpc: job.status succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID id = SubmitSlowJob(context, 64);
+
+	Json::Document params = Json::Document::object();
+	params["JobID"] = id.ToString();
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("job.status", &params);
+	REQUIRE(reply.Status == 200);
+	const Json::Document result = reply.ResultJson();
+
+	CHECK(result["JobID"].get<std::string>() == id.ToString());
+	CHECK(result["Kind"].get<std::string>() == "Import");
+	// A job with sixty-four steps cannot finish inside the frames this call ticks,
+	// so its state is one of the two live ones and its result is not there yet.
+	const std::string state = result["State"].get<std::string>();
+	const bool queued = state == "Queued";
+	const bool running = state == "Running";
+	// doctest forbids `||` inside a macro, so the choice is made outside one.
+	const bool live = queued || running;
+	CHECK(live);
+	CHECK(result["Progress"].get<float>() >= 0.0f);
+	CHECK(result["Progress"].get<float>() <= 1.0f);
+	CHECK(result["Phase"].get<std::string>() == "Process");
+	CHECK(result["Result"].is_null());
+	CHECK(result["Error"].is_null());
+	CHECK_FALSE(result["StartTime"].get<std::string>().empty());
+	CHECK(result["EndTime"].is_null());
+
+	// A job nobody owns is not found.
+	Json::Document missing = Json::Document::object();
+	missing["JobID"] = UUID{}.ToString();
+	const Basalt::Testing::RpcConnection::Reply unknown = fixture.Call("job.status", &missing);
+	CHECK(unknown.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+}
+
+TEST_CASE("Rpc: job.status rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// `JobID` is required and has to be a UUID: neither a missing id nor a name is
+	// a job, and both are refused before the request reaches the main thread.
+	Json::Document noId = Json::Document::object();
+	noId["NoSuchParameter"] = 1;
+	const Basalt::Testing::RpcConnection::Reply missing = fixture.Call("job.status", &noId);
+	REQUIRE(missing.Status == 200);
+	CHECK(missing.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document badId = Json::Document::object();
+	badId["JobID"] = "not-a-uuid";
+	const Basalt::Testing::RpcConnection::Reply malformed = fixture.Call("job.status", &badId);
+	CHECK(malformed.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: job.wait succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	// A job that finishes after a few frames: `job.wait` is flagged F, so the request
+	// stays open across them and the fixture keeps ticking until it answers.
+	const UUID id = SubmitJobAfterFrames(context, 3);
+
+	Json::Document params = Json::Document::object();
+	params["JobID"] = id.ToString();
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("job.wait", &params);
+	REQUIRE(reply.Status == 200);
+	const Json::Document result = reply.ResultJson();
+
+	CHECK(result["JobID"].get<std::string>() == id.ToString());
+	CHECK(result["State"].get<std::string>() == "Succeeded");
+	CHECK(result["Progress"].get<float>() == doctest::Approx(1.0f));
+	CHECK_FALSE(result["EndTime"].is_null());
+	CHECK(result["Error"].is_null());
+	REQUIRE(result["Result"].is_object());
+	CHECK(result["Result"]["Frames"].get<int>() == 3);
+
+	// Waiting on a job that does not exist is not found, whatever the timeout.
+	Json::Document missing = Json::Document::object();
+	missing["JobID"] = UUID{}.ToString();
+	const Basalt::Testing::RpcConnection::Reply unknown = fixture.Call("job.wait", &missing);
+	CHECK(unknown.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+}
+
+TEST_CASE("Rpc: job.wait rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document noId = Json::Document::object();
+	noId["TimeoutMs"] = 1000;
+	const Basalt::Testing::RpcConnection::Reply missing = fixture.Call("job.wait", &noId);
+	REQUIRE(missing.Status == 200);
+	CHECK(missing.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// Section 11.4.21 bounds the timeout at 0..3600000.
+	Json::Document tooLong = Json::Document::object();
+	tooLong["JobID"] = UUID{}.ToString();
+	tooLong["TimeoutMs"] = 3600001;
+	const Basalt::Testing::RpcConnection::Reply over = fixture.Call("job.wait", &tooLong);
+	CHECK(over.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: job.wait times out and says what the job is doing")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID id = SubmitSlowJob(context, 1024);
+
+	// Section 11.4.21: a wait that runs out answers Timeout with `data.State`, so an
+	// agent can start another wait rather than guess.
+	Json::Document params = Json::Document::object();
+	params["JobID"] = id.ToString();
+	params["TimeoutMs"] = 1;
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("job.wait", &params);
+	REQUIRE(reply.Status == 200);
+	REQUIRE(reply.ErrorCode() == static_cast<int>(RpcErrorCode::Timeout));
+
+	const Json::Document error = reply.ErrorJson();
+	CHECK(error["data"]["JobID"].get<std::string>() == id.ToString());
+	const std::string state = error["data"]["State"].get<std::string>();
+	const bool queued = state == "Queued";
+	const bool running = state == "Running";
+	// doctest forbids `||` inside a macro, so the choice is made outside one.
+	const bool live = queued || running;
+	CHECK(live);
+
+	// The job is still there and still running: a timed-out wait cancels nothing.
+	Json::Document status = Json::Document::object();
+	status["JobID"] = id.ToString();
+	const Basalt::Testing::RpcConnection::Reply after = fixture.Call("job.status", &status);
+	CHECK(after.ResultJson()["State"].get<std::string>() == "Running");
+	fixture.GetEditorLayer().GetContext().GetJobs().Cancel(id);
+}
+
+TEST_CASE("Rpc: job.cancel succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	// Section 11.6: a test run and an export are exclusive, so the second one is
+	// queued -- and a queued job is cancelled where it stands.
+	Basalt::Editor::JobSpec testRun;
+	testRun.Kind = Basalt::Editor::JobKind::TestRun;
+	testRun.Phase = "Running Suite";
+	const UUID running = context.GetJobs().Submit(testRun);
+	Basalt::Editor::JobSpec queued;
+	queued.Kind = Basalt::Editor::JobKind::Export;
+	const UUID waiting = context.GetJobs().Submit(queued);
+
+	Json::Document params = Json::Document::object();
+	params["JobID"] = waiting.ToString();
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("job.cancel", &params);
+	REQUIRE(reply.Status == 200);
+	CHECK(reply.ResultJson()["State"].get<std::string>() == "Cancelled");
+
+	// The queued job is gone from the live list and its state is answerable.
+	Json::Document status = Json::Document::object();
+	status["JobID"] = waiting.ToString();
+	const Basalt::Testing::RpcConnection::Reply after = fixture.Call("job.status", &status);
+	CHECK(after.ResultJson()["State"].get<std::string>() == "Cancelled");
+	CHECK(running.IsValid());
+
+	// Cancelling a job nobody owns is not found.
+	Json::Document missing = Json::Document::object();
+	missing["JobID"] = UUID{}.ToString();
+	const Basalt::Testing::RpcConnection::Reply unknown = fixture.Call("job.cancel", &missing);
+	CHECK(unknown.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	context.GetJobs().CancelAll();
+}
+
+TEST_CASE("Rpc: job.cancel rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document params = Json::Document::object();
+	params["JobID"] = 42;
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("job.cancel", &params);
+	REQUIRE(reply.Status == 200);
+	CHECK(reply.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document extra = Json::Document::object();
+	extra["JobID"] = UUID{}.ToString();
+	extra["Force"] = true;
+	const Basalt::Testing::RpcConnection::Reply refused = fixture.Call("job.cancel", &extra);
+	CHECK(refused.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: job.list succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	// The slow job is live and the quick one finishes on the next frame, so the two
+	// of them answer the question differently depending on IncludeFinished.
+	const UUID slow = SubmitSlowJob(context, 32);
+	const UUID quick = SubmitJobAfterFrames(context, 1);
+	fixture.Tick(1);
+
+	// Everything the editor knows about: the finished one included.
+	Json::Document params = Json::Document::object();
+	params["IncludeFinished"] = true;
+	const Basalt::Testing::RpcConnection::Reply all = fixture.Call("job.list", &params);
+	REQUIRE(all.Status == 200);
+	const Json::Document jobs = all.ResultJson()["Jobs"];
+	REQUIRE(jobs.is_array());
+
+	std::vector<std::string> listed;
+	const std::vector<std::string> liveStates{ "Queued", "Running", "Succeeded", "Failed", "Cancelled" };
+	for (const Json::Document& entry : jobs)
+	{
+		listed.push_back(entry["JobID"].get<std::string>());
+		// Section 11.6 keeps the finished ones, so the quick job is here too.
+		const std::string state = entry["State"].get<std::string>();
+		CHECK(std::find(liveStates.begin(), liveStates.end(), state) != liveStates.end());
+		// Section 11.4.21: a listed job has no `Result`.
+		CHECK_FALSE(entry.contains("Result"));
+		CHECK(entry.contains("State"));
+		CHECK(entry.contains("Progress"));
+	}
+	CHECK(std::find(listed.begin(), listed.end(), quick.ToString()) != listed.end());
+
+	// Without the finished ones the quick job is gone from the answer.
+	Json::Document live = Json::Document::object();
+	live["IncludeFinished"] = false;
+	const Basalt::Testing::RpcConnection::Reply running = fixture.Call("job.list", &live);
+	REQUIRE(running.Status == 200);
+	// Held in a named document first: `ResultJson()` returns by value, so iterating
+	// `ResultJson()["Jobs"]` directly would iterate a temporary that is gone.
+	const Json::Document stillRunning = running.ResultJson()["Jobs"];
+	REQUIRE(stillRunning.is_array());
+	std::vector<std::string> stillThere;
+	for (const Json::Document& entry : stillRunning)
+		stillThere.push_back(entry["JobID"].get<std::string>());
+	CHECK(std::find(stillThere.begin(), stillThere.end(), quick.ToString()) == stillThere.end());
+	CHECK(std::find(stillThere.begin(), stillThere.end(), slow.ToString()) != stillThere.end());
+
+	context.GetJobs().CancelAll();
+}
+
+TEST_CASE("Rpc: job.list rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// `IncludeFinished` is a boolean; the string "yes" is not one.
+	Json::Document params = Json::Document::object();
+	params["IncludeFinished"] = "yes";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("job.list", &params);
+	REQUIRE(reply.Status == 200);
+	CHECK(reply.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
 TEST_CASE("Rpc: every namespace rejects invalid params")
 {
 	HeadlessEditorFixture fixture;

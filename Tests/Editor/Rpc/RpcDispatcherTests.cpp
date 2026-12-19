@@ -361,15 +361,15 @@ TEST_CASE("Rpc: continuations complete over frames")
 		[frames](Basalt::Editor::EditorContext&, const Json::Document&)
 		{
 			return RpcHandlerResult::Deferred(
-				[frames](Basalt::Editor::EditorContext&) -> std::optional<Basalt::Result<Json::Document>>
+				[frames](Basalt::Editor::EditorContext&) -> Basalt::Editor::ContinuationAnswer
 				{
 					// Three frames of work, then an answer: the first two calls return "still
 					// pending" and the third completes.
 					++*frames;
-					if (*frames < 3) return std::nullopt;
+					if (*frames < 3) return Basalt::Editor::ContinuationAnswer::PendingAnswer();
 					Json::Document result = Json::Document::object();
 					result["Frames"] = *frames;
-					return Basalt::Result<Json::Document>(result);
+					return Basalt::Editor::ContinuationAnswer::ValueAnswer(std::move(result));
 				});
 		});
 

@@ -22,6 +22,7 @@
 #include "EditorCamera.h"
 #include "EditorSettings.h"
 #include "ImGui/EditorIcons.h"
+#include "Jobs/JobManager.h"
 #include "PlaySession.h"
 #include "Selection.h"
 
@@ -37,6 +38,9 @@ namespace Basalt
 
 namespace Basalt::Editor
 {
+	// Section 11.6's registry. The short name is what the context and the handlers use.
+	using Jobs = JobManager;
+
 	class CommandRegistry;
 	class ImGuiLayer;
 
@@ -185,6 +189,12 @@ namespace Basalt::Editor
 		VirtualFileSystem* GetFileSystem() const { return m_FileSystem; }
 		ThreadPool& GetThreadPool() { return m_Pool; }
 
+		// Section 11.6's jobs: the ids `asset.import`, `job.wait` and the rest answer
+		// with. Owned here because a job's work reaches the asset manager and the
+		// project, and both live and die with the context.
+		Jobs& GetJobs() { return *m_Jobs; }
+		const Jobs& GetJobs() const { return *m_Jobs; }
+
 		// Section 10.3.5's thumbnail cache, owned here because its life is the
 		// editor's: SetActiveProject points it at the new project's
 		// `Cache/Thumbnails` and ClearActiveProject empties it.
@@ -201,9 +211,9 @@ namespace Basalt::Editor
 		ImGuiLayer* m_ImGuiLayer = nullptr;
 		VirtualFileSystem* m_FileSystem = nullptr;
 		CommandRegistry* m_Commands = nullptr;
-		// NOTE (M9): Jobs and Dispatcher.
 		Ref<Project> m_Project;
 		Scope<EditorAssetManager> m_Assets;
+		std::unique_ptr<Jobs> m_Jobs;
 		std::unique_ptr<ThumbnailCache> m_Thumbnails;
 		std::unique_ptr<EditorIcons> m_Icons;
 		Ref<Scene> m_EditScene;

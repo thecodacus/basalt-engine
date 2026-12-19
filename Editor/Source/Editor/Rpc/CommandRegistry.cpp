@@ -34,11 +34,21 @@ namespace Basalt::Editor
 		return result;
 	}
 
-	RpcHandlerResult RpcHandlerResult::Deferred(std::function<std::optional<Result<Json::Document>>(EditorContext&)> continuation)
+	RpcHandlerResult RpcHandlerResult::Deferred(FrameContinuation continuation)
 	{
 		RpcHandlerResult result;
 		result.Status = RpcStatus::Pending;
-		result.Continuation = std::move(continuation);
+		result.Frame = std::move(continuation);
+		return result;
+	}
+
+	RpcHandlerResult RpcHandlerResult::Continue(ContinuationAnswer answer)
+	{
+		// The handler stays Pending either way: an answer of Pending leaves the request
+		// open, and the other two are what the dispatcher sends for this frame.
+		RpcHandlerResult result;
+		result.Status = RpcStatus::Pending;
+		result.Frame = [answer = std::move(answer)](EditorContext&) { return answer; };
 		return result;
 	}
 
