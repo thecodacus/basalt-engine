@@ -2059,12 +2059,23 @@ If none is found → exit 3.
 | `basaltctl mcp [--project <p>] [--windowed]` | MCP server (§11.5.6) | MCP on stdout |
 
 > **NOTE (implementation, M10.8).** Of the table above, `version`, `status`, `call`,
-> `commands`, the generated `<namespace> <verb>` form, `logs` and `events` are implemented.
-> `batch`, `screenshot`, `test`, `export`, `mcp` and the `start`/`new`/`stop` algorithms are
-> not: they need machinery that does not exist yet (a batch file format, a viewport capture,
-> the test runner of §11.4.19, the exporter, §11.5.6's stdio server, and a spawned child
-> process). The parser accepts all of them and the executable says so and exits 2 rather than
-> pretending. Three details of the implemented part are worth recording:
+> `commands`, the generated `<namespace> <verb>` form, `logs`, `events`, `mcp` and the
+> `start`/`new`/`stop` algorithms of §11.5.5 are implemented. `batch`, `screenshot`, `test`
+> and `export` are not: each needs machinery that does not exist yet (a client-side batch
+> file runner, a viewport capture command, the test runner of §11.4.19 and the exporter). The
+> parser accepts all four and the executable says so and exits 2 rather than pretending.
+> Details of the implemented part worth recording:
+>
+> - **`start` spawns the editor with `--rpc-port 0`,** which is how BasaltEditor's option
+>   parser spells §11.5.5 step 4's `--rpc-port auto`.
+> - **A process that has exited but not been reaped is not alive.** A zombie answers
+>   `kill(pid, 0)` and would keep an endpoint file looking reachable, so liveness on Linux
+>   also reads the process state; that is what lets `stop` report a terminated editor.
+> - **`new` cannot put the child's log in the project,** because the directory does not
+>   exist until the editor creates it: `start` writes `.basalt/logs/editor-stdout.log` in the
+>   project, and `new` writes `basaltctl-editor-stdout.log` in the temporary directory.
+> - **`FindEditor` looks next to `basaltctl` before `PATH`,** which is what makes
+>   `basaltctl start` work in a build tree with nothing installed.
 >
 > - **A flag the schema does not declare is a usage error**, whether or not the command's
 >   schema says `additionalProperties: false`. §11.5.3 says an unknown flag is exit 2, and the
@@ -2195,10 +2206,6 @@ It follows the dual-era rules of the MCP versioning page (`https://modelcontextp
 >   modern methods, which a strict reading makes it a `_meta`-only method; a client that sends
 >   it without `_meta` is a legacy client, and answering it "method not found" helps nobody.
 >   Every request attaches, not only the three named ones, for the same reason.
-> - **Attaching discovers; it does not start.** §11.5.6 says the first request starts an editor
->   when none is running (§11.5.5). The spawn is not implemented yet — the same deferral as
->   `basaltctl start` — so a session with no editor to find reports the discovery failure
->   through the tool results it produces, and each request retries.
 > - **`resources/read` answers `-32002` until M10.10.** The three documents are served by
 >   `engine.docs`, which does not exist, so there is nothing to read: `resources/list` still
 >   names all three URIs and mime types, and reading one says the document is not generated

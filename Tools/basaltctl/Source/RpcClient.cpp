@@ -46,27 +46,6 @@ namespace Basaltctl
 #endif
 		}
 
-		// A path as text. 14-CodeStyle.md section 14.3.2 bans the narrow conversion
-		// because it is the encoding of the platform, and basaltctl cannot use
-		// Basalt's FileSystem to do better, so it does the same thing itself: UTF-8
-		// from `u8string()` where that is UTF-8 already, and a real conversion on
-		// Windows, where it is UTF-16.
-		std::string ToPathString(const std::filesystem::path& path)
-		{
-#if defined(_WIN32)
-			const std::wstring wide = path.native();
-			if (wide.empty()) return {};
-			const int length = ::WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
-			if (length <= 0) return {};
-			std::string text(static_cast<std::size_t>(length), '\0');
-			::WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()), text.data(), length, nullptr, nullptr);
-			return text;
-#else
-			const std::u8string text = path.u8string();
-			return std::string(reinterpret_cast<const char*>(text.data()), text.size());
-#endif
-		}
-
 		nlohmann::json ReadFileJson(const std::filesystem::path& path, std::string& outReason)
 		{
 			std::ifstream stream(path, std::ios::binary);
@@ -171,6 +150,22 @@ namespace Basaltctl
 			return outcome;
 		}
 	} // namespace
+
+	std::string ToPathString(const std::filesystem::path& path)
+	{
+#if defined(_WIN32)
+		const std::wstring wide = path.native();
+		if (wide.empty()) return {};
+		const int length = ::WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
+		if (length <= 0) return {};
+		std::string text(static_cast<std::size_t>(length), '\0');
+		::WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), static_cast<int>(wide.size()), text.data(), length, nullptr, nullptr);
+		return text;
+#else
+		const std::u8string text = path.u8string();
+		return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+#endif
+	}
 
 	bool ReadEndpointFile(const std::filesystem::path& path, EndpointInfo& outInfo, std::string& outReason)
 	{

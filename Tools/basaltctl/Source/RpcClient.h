@@ -38,6 +38,13 @@ namespace Basaltctl
 
 	[[nodiscard]] bool ReadEndpointFile(const std::filesystem::path& path, EndpointInfo& outInfo, std::string& outReason);
 
+	// A path as text. 14-CodeStyle.md section 14.3.2 bans the narrow conversion
+	// because it is the encoding of the platform, and basaltctl cannot use Basalt's
+	// FileSystem to do better, so it does the same thing itself: UTF-8 from
+	// `u8string()` where that is UTF-8 already, and a real conversion on Windows,
+	// where it is UTF-16.
+	[[nodiscard]] std::string ToPathString(const std::filesystem::path& path);
+
 	// What one call produced. Section 11.5.4's exit codes are decided from this, so
 	// the three failure kinds are separate rather than one error string.
 	struct CallOutcome

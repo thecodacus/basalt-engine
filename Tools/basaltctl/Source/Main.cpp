@@ -10,6 +10,7 @@
 // Basalt (02-RepoAndBuild.md section 2.2.6).
 
 #include "Cli.h"
+#include "EditorProcess.h"
 #include "Mcp.h"
 #include "RpcClient.h"
 
@@ -158,6 +159,45 @@ namespace
 		}
 		return 0;
 	}
+	// Section 11.5.2's table, in the shape a shell user reads. It is written here
+	// rather than fetched: `help` works with no editor running, which is exactly when
+	// somebody reaches for it.
+	void PrintUsage()
+	{
+		std::fputs("basaltctl -- drive the Basalt editor from a shell\n"
+				   "\n"
+				   "usage: basaltctl [global options] <subcommand> [arguments]\n"
+				   "\n"
+				   "global options (before the subcommand):\n"
+				   "  --project <dir>      the project whose editor to talk to\n"
+				   "  --endpoint <file>    a connection-info file instead of discovery\n"
+				   "  --token <token>      override the endpoint file's token\n"
+				   "  --editor <path>      which BasaltEditor to start\n"
+				   "  --timeout <ms>       the client's deadline, 1000..3600000\n"
+				   "  --pretty             indent the JSON on stdout\n"
+				   "  --quiet              print nothing but errors\n"
+				   "\n"
+				   "subcommands:\n"
+				   "  version                                 this CLI's version and protocol\n"
+				   "  status                                  the running editor's engine.info\n"
+				   "  start --project <p> [--headless] [--wait <s>]\n"
+				   "                                      start an editor and wait for it\n"
+				   "  new <dir> --name <N> [--headless] [--wait <s>]\n"
+				   "                                      create a project and open it\n"
+				   "  stop [--force] [--kill]                 ask the editor to quit\n"
+				   "  call <method> [<json> | @file.json]     one raw request\n"
+				   "  <namespace> <verb> [--Param value ...]  a registered command\n"
+				   "  logs [--follow] [--level <L>] [--tag <T>]... [--json]\n"
+				   "  events [--follow] [--type <T>]...\n"
+				   "  commands [<namespace>] [--schemas]      the registered commands\n"
+				   "  mcp [--project <p>] [--windowed]        a Model Context Protocol server\n"
+				   "\n"
+				   "not implemented yet: batch, screenshot, test, export.\n"
+				   "\n"
+				   "exit codes: 0 success, 1 the editor refused, 2 usage, 3 no editor, 4 timeout.\n",
+			stdout);
+	}
+
 } // namespace
 
 // Section 11.5.6: newline-delimited JSON-RPC on stdin, answers on stdout, nothing
@@ -170,8 +210,7 @@ int RunMcp(const Basaltctl::ParseResult& parsed)
 	session.Client.SetTimeoutMs(parsed.TimeoutMs);
 
 	// The first request attaches, so a `basaltctl mcp` started before an editor
-	// still works once one appears. Section 11.5.5's start algorithm is not
-	// implemented, so with no editor to find the tools answer that there is none.
+	// still works once one appears.
 	std::string line;
 	while (std::getline(std::cin, line))
 	{
@@ -206,8 +245,12 @@ int main(int argc, char** argv)
 	// A command with no editor is a usage problem only for `version`; everything
 	// else connects first, and a generated command needs the registry to be typed.
 	// `mcp` connects for itself: its first request is what attaches, and a session
-	// started before an editor must not exit before one appears.
-	if (parsed.SubcommandKind != Basaltctl::Subcommand::Version && parsed.SubcommandKind != Basaltctl::Subcommand::Mcp)
+	// started before an editor must not exit before one appears. `start` and `new`
+	// do not connect at all: finding an editor that is not there is their job.
+	const bool startsEditor = parsed.SubcommandKind == Basaltctl::Subcommand::Start || parsed.SubcommandKind == Basaltctl::Subcommand::New;
+	const bool needsEditor = parsed.SubcommandKind != Basaltctl::Subcommand::Version &&
+		parsed.SubcommandKind != Basaltctl::Subcommand::Mcp && parsed.SubcommandKind != Basaltctl::Subcommand::Help && !startsEditor;
+	if (needsEditor)
 	{
 		std::string reason;
 		const Basaltctl::CallOutcome hello = Connect(parsed, client, reason);
@@ -242,6 +285,10 @@ int main(int argc, char** argv)
                     { "ProtocolVersion", Basaltctl::RpcClient::ProtocolVersion }
             },
 				parsed.Pretty);
+			return 0;
+
+		case Basaltctl::Subcommand::Help:
+			PrintUsage();
 			return 0;
 
 		case Basaltctl::Subcommand::Status:
@@ -323,10 +370,71 @@ int main(int argc, char** argv)
 		case Basaltctl::Subcommand::Mcp:
 			return RunMcp(parsed);
 
+		case Basaltctl::Subcommand::Start:
+		case Basaltctl::Subcommand::New:
+		{
+			// Section 11.5.5 in full: resolve the editor, spawn it, wait for the info
+			// file and the ping, and print `engine.info`. Everything the algorithm needs
+			// to say when it fails is in the outcome, because a shell user wants the
+			// child's own log rather than a bare exit code.
+			Basaltctl::StartRequest request;
+			request.EditorPath = parsed.Editor;
+			request.Headless = parsed.Headless;
+			request.WaitSeconds = parsed.WaitSeconds;
+			request.ClientTimeoutMs = parsed.TimeoutMs;
+
+			if (parsed.SubcommandKind == Basaltctl::Subcommand::New)
+			{
+				request.NewProject = parsed.Positional.empty() ? std::string{} : parsed.Positional.front();
+				request.ProjectName = parsed.Name;
+				request.ProjectDirectory = request.NewProject;
+			}
+			else
+			{
+				if (parsed.Project.empty())
+				{
+					std::cerr << "start needs --project\n";
+					return static_cast<int>(Basaltctl::ExitCode::Usage);
+				}
+				request.Project = parsed.Project;
+				request.ProjectDirectory = parsed.Project;
+			}
+
+			const Basaltctl::StartOutcome outcome = Basaltctl::StartEditor(request);
+			if (outcome.HasInfo)
+			{
+				Print(outcome.Info, parsed.Pretty);
+				return static_cast<int>(outcome.Exit);
+			}
+			if (!outcome.Reason.empty()) std::cerr << "basaltctl: " << outcome.Reason << "\n";
+			if (!outcome.Error.is_null()) PrintError(outcome.Error);
+			if (!outcome.LogTail.empty()) std::cerr << outcome.LogTail << "\n";
+			return static_cast<int>(outcome.Exit);
+		}
+
+		case Basaltctl::Subcommand::Stop:
+		{
+			// The connection above already found the editor and pinged it, so what is
+			// left is section 11.5.2's quit, wait and --kill.
+			const Basaltctl::StopOutcome outcome = Basaltctl::StopEditor(client.GetEndpoint(), parsed.Project, parsed.Force, parsed.Kill);
+			if (outcome.Stopped)
+			{
+				Print(
+					{
+						{ "Stopped", true }
+                },
+					parsed.Pretty);
+				return static_cast<int>(outcome.Exit);
+			}
+			if (!outcome.Reason.empty()) std::cerr << "basaltctl: " << outcome.Reason << "\n";
+			if (!outcome.Error.is_null()) PrintError(outcome.Error);
+			return static_cast<int>(outcome.Exit);
+		}
+
 		default:
-			// `start`, `new`, `stop`, `screenshot`, `test` and `export` need machinery
-			// of their own: a child process or a viewport capture. They are not faked
-			// here; the parser already accepted them.
+			// `batch`, `screenshot`, `test` and `export` need machinery of their own:
+			// a batch file runner, a viewport capture, the test runner of §11.4.19 and
+			// the exporter. They are not faked here; the parser already accepted them.
 			std::cerr << "basaltctl: not implemented yet\n";
 			return 2;
 	}

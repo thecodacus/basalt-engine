@@ -9,6 +9,7 @@
 # those need to link this and not run the executable's `main`.
 add_library(basaltctl_core STATIC
 	Source/Cli.cpp
+	Source/EditorProcess.cpp
 	Source/Mcp.cpp
 	Source/RpcClient.cpp)
 

@@ -218,6 +218,24 @@ target_link_libraries(BasaltEditorTests PRIVATE basaltctl_core)
 target_compile_definitions(BasaltEditorTests PRIVATE
 	# The path of the CLI executable, for the exit-code tests, which run it.
 	BS_ENGINECTL_EXECUTABLE="$<TARGET_FILE:basaltctl>")
+# The stub editor of 13-Testing.md section 13.6's "Enginectl: endpoint discovery
+# and start": the smallest program that is an editor from basaltctl's point of
+# view, so that section 11.5.5's spawn-and-wait algorithm is tested as an algorithm
+# and not as the editor's start-up time.
+add_executable(BasaltStubEditor
+	Editor/Enginectl/StubEditor.cpp)
+
+bs_set_compiler_options(BasaltStubEditor)
+
+target_link_libraries(BasaltStubEditor PRIVATE
+	httplib::httplib
+	nlohmann_json::nlohmann_json)
+
+add_dependencies(BasaltEditorTests BasaltStubEditor)
+
+target_compile_definitions(BasaltEditorTests PRIVATE
+	# The stub editor's path, for the tests that spawn it.
+	BS_STUB_EDITOR_EXECUTABLE="$<TARGET_FILE:BasaltStubEditor>")
 
 # The transport tests speak real HTTP from a helper thread, so the test target
 # links the HTTP library the editor's server is built on. The editor itself keeps

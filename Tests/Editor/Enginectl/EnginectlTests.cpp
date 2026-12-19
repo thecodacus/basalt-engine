@@ -12,6 +12,7 @@
 #include "Editor/Common/HeadlessEditorFixture.h"
 
 #include <Cli.h>
+#include <EditorProcess.h>
 #include <Mcp.h>
 #include <RpcClient.h>
 #include <doctest.h>
@@ -20,19 +21,41 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 
+#if defined(_WIN32)
+#include <process.h>
+#include <stdlib.h>
+#else
+#include <stdlib.h>
+#include <unistd.h>
+#endif
+
 namespace
 {
 	using Basaltctl::CommandSchema;
 	using Basaltctl::ParseResult;
+
+	// This process's own identifier, which is the one that makes a connection-info
+	// file's `Pid` alive without starting anything.
+	std::int32_t CurrentProcessId()
+	{
+#if defined(_WIN32)
+		return static_cast<std::int32_t>(::_getpid());
+#else
+		return static_cast<std::int32_t>(::getpid());
+#endif
+	}
 
 	// One schema in the shape `engine.listCommands --schemas` answers it, so the
 	// parser is exercised against the same document a running editor would give
@@ -233,6 +256,44 @@ TEST_CASE("Enginectl: argument parsing maps to requests")
 		CHECK(ParseArgs({ "batch", "requests.json", "--atomic" }, none).Atomic);
 		CHECK(ParseArgs({ "--pretty", "version" }, none).Pretty);
 		CHECK(ParseArgs({ "--project", "/tmp/x", "status" }, none).Project == "/tmp/x");
+
+		// `help` needs neither an editor nor a registry, which is when somebody
+		// reaches for it, so it is its own subcommand rather than `commands`.
+		CHECK(ParseArgs({ "help" }, none).SubcommandKind == Basaltctl::Subcommand::Help);
+		CHECK(ParseArgs({ "--help" }, none).SubcommandKind == Basaltctl::Subcommand::Help);
+	}
+
+	SUBCASE("start, new and stop carry the child process's flags")
+	{
+		const std::vector<CommandSchema> none;
+
+		// Section 11.5.2 puts `--project` after the subcommand even though it is a
+		// global option, so both spellings are accepted.
+		const ParseResult start = ParseArgs({ "start", "--project", "/tmp/x", "--headless", "--wait", "90" }, none);
+		CHECK(start.SubcommandKind == Basaltctl::Subcommand::Start);
+		CHECK(start.Project == "/tmp/x");
+		CHECK(start.Headless);
+		CHECK(start.WaitSeconds == 90);
+
+		// Section 11.5.5 bounds the wait at 1 to 600 seconds: 0 would mean "do not
+		// wait at all", which is not a readiness check.
+		CHECK(ParseArgs({ "start", "--project", "/tmp/x", "--wait", "0" }, none).Exit == Basaltctl::ExitCode::Usage);
+		CHECK(ParseArgs({ "start", "--project", "/tmp/x", "--wait", "601" }, none).Exit == Basaltctl::ExitCode::Usage);
+
+		const ParseResult created = ParseArgs({ "new", "/tmp/y", "--name", "Demo" }, none);
+		CHECK(created.SubcommandKind == Basaltctl::Subcommand::New);
+		REQUIRE(created.Positional.size() == 1);
+		CHECK(created.Positional.front() == "/tmp/y");
+		CHECK(created.Name == "Demo");
+		// `--new-project` without `--name` is a usage error in BasaltEditor, so it is
+		// one here rather than a child that exits 2.
+		CHECK(ParseArgs({ "new", "/tmp/y" }, none).Exit == Basaltctl::ExitCode::Usage);
+
+		const ParseResult stopped = ParseArgs({ "stop", "--force", "--kill" }, none);
+		CHECK(stopped.SubcommandKind == Basaltctl::Subcommand::Stop);
+		CHECK(stopped.Force);
+		CHECK(stopped.Kill);
+		CHECK_FALSE(stopped.Positional.size() == 1);
 	}
 }
 
@@ -355,6 +416,223 @@ TEST_CASE("Enginectl: exit codes")
 	}
 
 	fixture.Stop();
+}
+
+TEST_CASE("Enginectl: endpoint discovery and start")
+{
+	// 11-AgentControl.md section 11.5.1's discovery order and section 11.5.5's
+	// spawn algorithm, both against the stub editor of Tests/Editor/Enginectl/
+	// StubEditor.cpp. Neither needs a device, a project or a scene: discovery is a
+	// question about files, and start is a question about a child process.
+	using Basaltctl::EndpointInfo;
+	using Basaltctl::ParseResult;
+
+	const Basalt::Testing::TestEnvironment environment;
+	const std::filesystem::path temp = environment.GetTempDirectory();
+
+	// The stub's behaviour is chosen by an environment variable, because `start`
+	// spawns it with BasaltEditor's command line and nothing else.
+	const auto SetStubMode = [](const char* mode)
+	{
+#if defined(_WIN32)
+		::_putenv_s("BS_STUB_EDITOR_MODE", mode == nullptr ? "" : mode);
+#else
+		if (mode == nullptr)
+			::unsetenv("BS_STUB_EDITOR_MODE");
+		else
+			::setenv("BS_STUB_EDITOR_MODE", mode, 1);
+#endif
+	};
+
+	// A project directory of this test's own, with `.basalt` in it when the case
+	// needs one: `start` writes the editor's log beside the project it starts.
+	const auto MakeProject = [&temp](const std::string& name)
+	{
+		const std::filesystem::path project = temp / name;
+		std::filesystem::create_directories(project / ".basalt");
+		return project;
+	};
+
+	const auto WriteEndpoint = [](const std::filesystem::path& project, const EndpointInfo& info)
+	{
+		const nlohmann::json document{
+			{ "Port",            info.Port            },
+            { "Token",           info.Token           },
+            { "Pid",             info.Pid             },
+            { "ProtocolVersion", info.ProtocolVersion }
+		};
+		std::ofstream stream(project / ".basalt" / "rpc.json", std::ios::binary | std::ios::trunc);
+		stream << document.dump() << "\n";
+	};
+
+	SUBCASE("discovery follows the documented order")
+	{
+		std::string reason;
+
+		// Nothing there at all is not an error, it is the answer: no project is open.
+		const std::filesystem::path empty = MakeProject("DiscoveryEmpty");
+		CHECK_FALSE(Basaltctl::DiscoverEndpoint(empty, reason).has_value());
+		CHECK(reason.find("no project is open") != std::string::npos);
+
+		// A file that names a process which is gone is stale, and a client must not
+		// treat it as reachable: that is a crashed editor, not a live one.
+		EndpointInfo stale;
+		stale.Port = 4321;
+		stale.Token = "token";
+		stale.Pid = std::numeric_limits<std::int32_t>::max();
+		stale.ProtocolVersion = Basaltctl::RpcClient::ProtocolVersion;
+		const std::filesystem::path crashed = MakeProject("DiscoveryCrashed");
+		WriteEndpoint(crashed, stale);
+		CHECK_FALSE(Basaltctl::DiscoverEndpoint(crashed, reason).has_value());
+		CHECK(reason.find("not running") != std::string::npos);
+
+		// A file that speaks another protocol is refused for the same reason.
+		EndpointInfo foreign = stale;
+		foreign.Pid = CurrentProcessId();
+		foreign.ProtocolVersion = Basaltctl::RpcClient::ProtocolVersion + 1;
+		const std::filesystem::path wrongProtocol = MakeProject("DiscoveryForeign");
+		WriteEndpoint(wrongProtocol, foreign);
+		CHECK_FALSE(Basaltctl::DiscoverEndpoint(wrongProtocol, reason).has_value());
+		CHECK(reason.find("protocol") != std::string::npos);
+
+		// And one that is all three is the endpoint.
+		EndpointInfo live = foreign;
+		live.ProtocolVersion = Basaltctl::RpcClient::ProtocolVersion;
+		const std::filesystem::path running = MakeProject("DiscoveryLive");
+		WriteEndpoint(running, live);
+		const std::optional<EndpointInfo> found = Basaltctl::DiscoverEndpoint(running, reason);
+		REQUIRE_MESSAGE(found.has_value(), "the live endpoint was found");
+		CHECK(found->Port == 4321);
+		CHECK(found->Pid == CurrentProcessId());
+		CHECK(reason.empty());
+	}
+
+	SUBCASE("start spawns the editor and returns what it answers")
+	{
+		SetStubMode(nullptr);
+		const std::filesystem::path project = MakeProject("StartReady");
+
+		Basaltctl::StartRequest request;
+		request.EditorPath = BS_STUB_EDITOR_EXECUTABLE;
+		request.Project = Basalt::FileSystem::ToUtf8(project);
+		request.ProjectDirectory = project;
+		request.WaitSeconds = 20.0;
+
+		const Basaltctl::StartOutcome outcome = Basaltctl::StartEditor(request);
+		INFO("start said: " << outcome.Reason << "\n" << outcome.LogTail);
+		CHECK(outcome.Exit == Basaltctl::ExitCode::Success);
+		CHECK(outcome.HasInfo);
+		CHECK(outcome.Info.value("Stub", false) == true);
+		CHECK(outcome.Endpoint.Port > 0);
+		CHECK(outcome.Endpoint.Pid > 0);
+
+		// Section 11.5.5 step 5's last move: the temporary info file is gone once the
+		// editor is reachable, so nothing is left pointing at a port nobody owns.
+		// Step 2's half of `start`, though: the same call again answers from the
+		// project's own file and spawns nothing.
+		WriteEndpoint(project, outcome.Endpoint);
+		const Basaltctl::StartOutcome again = Basaltctl::StartEditor(request);
+		CHECK_FALSE(again.Spawned);
+		CHECK(again.HasInfo);
+		CHECK(again.Exit == Basaltctl::ExitCode::Success);
+
+		// `stop` is the same endpoint's other half: quit, then wait for the process.
+		const Basaltctl::StopOutcome stopped = Basaltctl::StopEditor(outcome.Endpoint, project, /*force=*/false, /*kill=*/false);
+		INFO("stop said: " << stopped.Reason);
+		CHECK(stopped.QuitSent);
+		CHECK(stopped.Stopped);
+		CHECK(stopped.Exit == Basaltctl::ExitCode::Success);
+	}
+
+	SUBCASE("start reports a child that died before it was ready")
+	{
+		SetStubMode("exit:7");
+		const std::filesystem::path project = MakeProject("StartDied");
+
+		Basaltctl::StartRequest request;
+		request.EditorPath = BS_STUB_EDITOR_EXECUTABLE;
+		request.Project = Basalt::FileSystem::ToUtf8(project);
+		request.ProjectDirectory = project;
+		request.WaitSeconds = 10.0;
+
+		const Basaltctl::StartOutcome outcome = Basaltctl::StartEditor(request);
+		CHECK(outcome.Exit == Basaltctl::ExitCode::NoEditor);
+		CHECK(outcome.ChildDied);
+		CHECK(outcome.ChildExitCode == 7);
+		// Section 11.5.5 step 5: the child's own words are what a shell user gets,
+		// because an exit code alone says nothing about why.
+		CHECK(outcome.LogTail.find("leaving with 7") != std::string::npos);
+		SetStubMode(nullptr);
+	}
+
+	SUBCASE("start gives up on an editor that never becomes ready")
+	{
+		SetStubMode("never-ready");
+		const std::filesystem::path project = MakeProject("StartSilent");
+
+		Basaltctl::StartRequest request;
+		request.EditorPath = BS_STUB_EDITOR_EXECUTABLE;
+		request.Project = Basalt::FileSystem::ToUtf8(project);
+		request.ProjectDirectory = project;
+		request.WaitSeconds = 1.0;
+
+		const Basaltctl::StartOutcome outcome = Basaltctl::StartEditor(request);
+		CHECK(outcome.Exit == Basaltctl::ExitCode::NoEditor);
+		CHECK_FALSE(outcome.HasInfo);
+		CHECK(outcome.Reason.find("did not become ready") != std::string::npos);
+		SetStubMode(nullptr);
+	}
+
+	SUBCASE("an editor that cannot be started or found is exit 3")
+	{
+		Basaltctl::StartRequest request;
+		request.ProjectDirectory = MakeProject("StartMissing");
+		request.WaitSeconds = 1.0;
+
+		request.EditorPath = "/no/such/BasaltEditor";
+		const Basaltctl::StartOutcome missing = Basaltctl::StartEditor(request);
+		CHECK(missing.Exit == Basaltctl::ExitCode::NoEditor);
+		CHECK(missing.Reason.find("no editor") != std::string::npos);
+
+		// A directory is not an executable: the spawn itself fails, which is a
+		// different failure from the file not existing and the same exit code.
+		request.EditorPath = Basalt::FileSystem::ToUtf8(request.ProjectDirectory);
+		const Basaltctl::StartOutcome notExecutable = Basaltctl::StartEditor(request);
+		CHECK(notExecutable.Exit == Basaltctl::ExitCode::NoEditor);
+		CHECK_FALSE(notExecutable.Spawned);
+	}
+
+	SUBCASE("stop kills what will not quit")
+	{
+		SetStubMode("ignore-quit");
+		const std::filesystem::path project = MakeProject("StopHung");
+
+		Basaltctl::StartRequest request;
+		request.EditorPath = BS_STUB_EDITOR_EXECUTABLE;
+		request.Project = Basalt::FileSystem::ToUtf8(project);
+		request.ProjectDirectory = project;
+		request.WaitSeconds = 20.0;
+
+		const Basaltctl::StartOutcome started = Basaltctl::StartEditor(request);
+		REQUIRE_MESSAGE(started.HasInfo, "the stub editor became ready");
+		WriteEndpoint(project, started.Endpoint);
+
+		// Section 11.5.2: without `--kill` a hung editor is reported, not terminated.
+		const Basaltctl::StopOutcome polite = Basaltctl::StopEditor(started.Endpoint, project, /*force=*/true, /*kill=*/false, 1.0);
+		CHECK(polite.QuitSent);
+		CHECK_FALSE(polite.Stopped);
+		CHECK(polite.Exit == Basaltctl::ExitCode::NoEditor);
+
+		// With `--kill` it is terminated, and the info file that would still look
+		// reachable is removed: a killed editor cannot remove its own.
+		const Basaltctl::StopOutcome forceful = Basaltctl::StopEditor(started.Endpoint, project, /*force=*/true, /*kill=*/true, 1.0);
+		INFO("kill said: " << forceful.Reason);
+		CHECK(forceful.Killed);
+		CHECK(forceful.Stopped);
+		CHECK(forceful.Exit == Basaltctl::ExitCode::Success);
+		CHECK_FALSE(std::filesystem::exists(project / ".basalt" / "rpc.json"));
+		SetStubMode(nullptr);
+	}
 }
 
 namespace

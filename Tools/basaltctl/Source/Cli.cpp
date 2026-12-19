@@ -571,10 +571,11 @@ namespace Basaltctl
 			result.SubcommandKind = Subcommand::Version;
 			return result;
 		}
-		if (lower == "help")
+		// `--help` is `help`, spelled the way everybody types it. `--version` is
+		// already handled below.
+		if (lower == "help" || lower == "--help")
 		{
-			result.SubcommandKind = Subcommand::Commands;
-			result.Schemas = false;
+			result.SubcommandKind = Subcommand::Help;
 			return result;
 		}
 		if (lower == "status")
@@ -647,14 +648,96 @@ namespace Basaltctl
 				: lower == "test"                    ? Subcommand::Test
 				: lower == "export"                  ? Subcommand::Export
 													 : Subcommand::Mcp;
-			result.Positional = rest;
-			for (const std::string& word : rest)
+
+			// Section 11.5.2's own examples put `--project` and `--editor` after the
+			// subcommand even though they are global options, so both spellings are
+			// accepted here and the one that was given last wins. Anything else that
+			// is not one of these flags is a positional: `new`'s directory.
+			std::vector<std::string> positional;
+			for (std::size_t index = 0; index < rest.size(); ++index)
 			{
-				if (word == "--headless") result.Headless = true;
-				if (word == "--windowed") result.Windowed = true;
-				if (word == "--force") result.Force = true;
-				if (word == "--kill") result.Kill = true;
-				if (word == "--json") result.Json = true;
+				const std::string& word = rest[index];
+				if (word == "--headless")
+				{
+					result.Headless = true;
+					continue;
+				}
+				if (word == "--windowed")
+				{
+					result.Windowed = true;
+					continue;
+				}
+				if (word == "--force")
+				{
+					result.Force = true;
+					continue;
+				}
+				if (word == "--kill")
+				{
+					result.Kill = true;
+					continue;
+				}
+				if (word == "--json")
+				{
+					result.Json = true;
+					continue;
+				}
+				if (word == "--project" || word == "--editor" || word == "--endpoint" || word == "--token" || word == "--name")
+				{
+					if (index + 1 >= rest.size())
+					{
+						result.Error = word + " needs a value";
+						result.Exit = ExitCode::Usage;
+						return result;
+					}
+					const std::string& value = rest[index + 1];
+					if (word == "--project")
+						result.Project = value;
+					else if (word == "--editor")
+						result.Editor = value;
+					else if (word == "--endpoint")
+						result.Endpoint = value;
+					else if (word == "--token")
+						result.Token = value;
+					else
+						result.Name = value;
+					++index;
+					continue;
+				}
+				if (word == "--wait")
+				{
+					if (index + 1 >= rest.size())
+					{
+						result.Error = "--wait needs a value";
+						result.Exit = ExitCode::Usage;
+						return result;
+					}
+					double parsed = 0.0;
+					if (!ParseNumber(rest[index + 1], parsed) || parsed < 1.0 || parsed > 600.0)
+					{
+						result.Error = "--wait is between 1 and 600 seconds";
+						result.Exit = ExitCode::Usage;
+						return result;
+					}
+					result.WaitSeconds = static_cast<int>(parsed);
+					++index;
+					continue;
+				}
+				positional.push_back(word);
+			}
+			result.Positional = std::move(positional);
+
+			if (lower == "new" && result.Positional.empty())
+			{
+				result.Error = "new needs a directory";
+				result.Exit = ExitCode::Usage;
+				return result;
+			}
+			if (lower == "new" && result.Name.empty())
+			{
+				result.Error = "new needs --name";
+				result.Exit = ExitCode::Usage;
+				return result;
 			}
 			return result;
 		}

@@ -48,6 +48,9 @@ namespace Basaltctl
 	enum class Subcommand
 	{
 		Version,
+		// `help` and `--help`: the subcommands themselves, which is the one thing
+		// that needs neither an editor nor a registry.
+		Help,
 		Status,
 		Call,
 		Commands,
