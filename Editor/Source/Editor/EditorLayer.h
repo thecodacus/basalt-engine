@@ -18,6 +18,7 @@
 #include "Basalt/Core/Result.h"
 #include "Basalt/Core/Time.h"
 #include "Basalt/Platform/PlatformUtils.h"
+#include "Basalt/Scene/Entity.h"
 #include "EditorChrome.h"
 #include "EditorSettings.h"
 #include "PlaySession.h"
@@ -240,6 +241,11 @@ namespace Basalt::Editor
 		// Section 10.3's status bar: how many asset imports are in flight. Zero with no
 		// project open.
 		[[nodiscard]] size_t GetRunningJobCount() const;
+
+		// The world-space box of one entity, or a point at its position when it has no
+		// mesh. Section 11.4.12's `viewport.focus` frames one entity; the F shortcut
+		// frames the selection, which is this over the selected entities.
+		[[nodiscard]] Basalt::AABB GetEntityBounds(const Basalt::Entity& entity) const;
 
 		void OnAttach() override;
 		void OnDetach() override;

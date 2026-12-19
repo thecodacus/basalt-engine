@@ -734,6 +734,8 @@ Cross-cutting tests:
 | `Rpc: events.poll succeeds` | a running editor | an empty poll, a play session, a poll for `PlayStateChanged`, then one for a type nobody published | the session published Edit→Playing and back, the filtered poll carries the data of each, and an unasked-for type is absent |
 | `Rpc: stats.get succeeds` | a running editor | `stats.get` | the frame counters, the entity count, no bodies and no Lua memory, and the loaded asset and job counts |
 | `Rpc: observation rejects invalid params` | a running editor | a `Limit` out of range, a negative `After`, an unknown level or event type, and a parameter no schema has | every one is rejected before a handler runs |
+| `Rpc: viewport camera succeeds` | a running editor | `viewport.getCamera`, a pose through `viewport.setCamera`, another get, a `Target` look, a `viewport.focus` on an entity and a `viewport.setDebugView` | the pose comes back as it went in, the target places the camera, the focus frames the entity and the debug view sticks |
+| `Rpc: viewport rejects invalid params` | a running editor | a `viewport.focus` with no entity, a `viewport.setDebugView` with none or with a name that is not a debug view, a pitch past the camera's own limit and a parameter no schema has | every one is rejected before a handler runs |
 
 | `Editor: creating an entity under a parent puts it there` | the command fixture's scene | `CreateEntityCommand` with a parent | the entity is under that parent with its own local transform, and undo takes it away |
 | `Rpc: every namespace rejects invalid params` | every command in a running editor's registry | each is sent with one unknown parameter | every one answers `ValidationFailed`, and no handler runs -- which is why `editor.quit` can be in this list |

@@ -4824,3 +4824,75 @@ TEST_CASE("Rpc: observation rejects invalid params")
 	CHECK(fixture.Call("stats.get", &unknownParameter).ErrorCode() != 0);
 	CHECK(fixture.Call("log.clear", &unknownParameter).ErrorCode() != 0);
 }
+
+// ---------------------------------------------------------------------------
+// Section 11.4.12: the viewport camera. The image commands of the namespace are
+// not registered yet (11.4.12's NOTE); these four are.
+// ---------------------------------------------------------------------------
+TEST_CASE("Rpc: viewport camera succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+
+	const Basalt::Testing::RpcConnection::Reply before = fixture.Call("viewport.getCamera");
+	CHECK(before.Status == 200);
+	CHECK(before.ResultJson()["Mode"] == "Editor");
+	CHECK(before.ResultJson()["Position"].size() == 3);
+	CHECK(before.ResultJson()["FocalDistance"].is_number());
+	CHECK(before.ResultJson()["DebugView"] == "Lit");
+
+	// The pose comes back the way it went in. The schema is what clamps: a pitch over
+	// section 10.3.13's limit is rejected before a handler runs, checked below.
+	Json::Document move = Json::Document::object();
+	move["Position"] = Json::Document::array({ 4.0, -2.0, 8.0 });
+	move["Pitch"] = 40.0;
+	move["Yaw"] = 45.0;
+	move["FocalDistance"] = 12.0;
+	const Basalt::Testing::RpcConnection::Reply moved = fixture.Call("viewport.setCamera", &move);
+	CHECK(moved.ErrorCode() == 0);
+	// The pose travels through a float, so it comes back as the float's own double.
+	CHECK(std::abs(moved.ResultJson()["Position"][0].get<double>() - 4.0) < 1e-4);
+	CHECK(std::abs(moved.ResultJson()["FocalDistance"].get<double>() - 12.0) < 1e-4);
+
+	const Basalt::Testing::RpcConnection::Reply after = fixture.Call("viewport.getCamera");
+	CHECK(std::abs(after.ResultJson()["Rotation"][0].get<double>() - 40.0) < 1e-4);
+	CHECK(std::abs(after.ResultJson()["Rotation"][1].get<double>() - 45.0) < 1e-4);
+
+	// A target places the camera so it looks at the point, and a focus frames an
+	// entity around its own box.
+	Json::Document look = Json::Document::object();
+	look["Target"] = Json::Document::array({ 0.0, 0.0, 0.0 });
+	look["FocalDistance"] = 6.0;
+	CHECK(fixture.Call("viewport.setCamera", &look).Status == 200);
+	CHECK(fixture.Call("viewport.getCamera").ResultJson()["Target"][0] == 0.0);
+
+	const UUID entity = PushOneEntity(fixture.GetEditorLayer().GetContext(), "Focused");
+	Json::Document focus = Json::Document::object();
+	focus["Entity"] = Json::FromUUID(entity);
+	const Basalt::Testing::RpcConnection::Reply focused = fixture.Call("viewport.focus", &focus);
+	CHECK(focused.Status == 200);
+	CHECK(focused.ResultJson()["FocalDistance"].is_number());
+
+	Json::Document debug = Json::Document::object();
+	debug["Mode"] = "Overdraw";
+	CHECK(fixture.Call("viewport.setDebugView", &debug).Status == 200);
+	CHECK(fixture.Call("viewport.getCamera").ResultJson()["DebugView"] == "Overdraw");
+}
+
+TEST_CASE("Rpc: viewport rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+
+	CHECK(fixture.Call("viewport.focus").ErrorCode() != 0);
+	CHECK(fixture.Call("viewport.setDebugView").ErrorCode() != 0);
+	Json::Document badMode = Json::Document::object();
+	badMode["Mode"] = "Ultra";
+	CHECK(fixture.Call("viewport.setDebugView", &badMode).ErrorCode() != 0);
+	// Over the camera's own limit, so the schema rejects it.
+	Json::Document badPitch = Json::Document::object();
+	badPitch["Pitch"] = 500.0;
+	CHECK(fixture.Call("viewport.setCamera", &badPitch).ErrorCode() != 0);
+	const Json::Document unknown = PlayParams("NoSuchParameter", 1);
+	CHECK(fixture.Call("viewport.getCamera", &unknown).ErrorCode() != 0);
+}

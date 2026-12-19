@@ -46,6 +46,7 @@
 #include "Rpc/Handlers/ProjectCommands.h"
 #include "Rpc/Handlers/SceneCommands.h"
 #include "Rpc/Handlers/SelectionCommands.h"
+#include "Rpc/Handlers/ViewportCommands.h"
 
 #include <imgui.h>
 
@@ -709,6 +710,7 @@ namespace Basalt::Editor
 		RegisterJobCommands(*m_Commands);
 		RegisterAssetReadCommands(*m_Commands);
 		RegisterAssetWriteCommands(*m_Commands);
+		RegisterViewportCommands(*m_Commands, *this);
 		RegisterObservationCommands(*m_Commands, *this);
 		RegisterInputCommands(*m_Commands, *this);
 		RegisterPlayCommands(*m_Commands, *this);
@@ -1244,8 +1246,6 @@ namespace Basalt::Editor
 		Scene* scene = m_Context != nullptr ? m_Context->GetEditScene() : nullptr;
 		if (scene == nullptr) return Basalt::AABB{};
 
-		EditorAssetManager* assets = m_Context != nullptr ? m_Context->GetAssetManager() : nullptr;
-
 		bool hasBox = false;
 		Basalt::AABB unionBox{};
 		for (const UUID& id : m_Context->GetSelection().GetAll())
@@ -1253,28 +1253,7 @@ namespace Basalt::Editor
 			const Entity entity = scene->FindEntityByUUID(id);
 			if (!entity.IsValid()) continue;
 
-			const glm::mat4 world = scene->GetWorldTransform(entity);
-			Basalt::AABB box{};
-			MeshComponent* meshComponent = entity.TryGetComponent<MeshComponent>();
-			const Ref<Mesh> mesh = meshComponent != nullptr && assets != nullptr ? assets->GetAsset<Mesh>(meshComponent->Mesh) : nullptr;
-			if (mesh != nullptr)
-			{
-				// The culler's box is a centre and a half-extent, the mesh's is a pair
-				// of corners; the conversion is the only reason both spellings exist.
-				const Basalt::AABB localBounds = mesh->GetBounds();
-				const Basalt::FrustumCulling::AABB local{ (localBounds.Min + localBounds.Max) * 0.5f,
-					(localBounds.Max - localBounds.Min) * 0.5f };
-				const Basalt::FrustumCulling::AABB worldBounds = Basalt::FrustumCulling::TransformAABB(local, world);
-				box = Basalt::AABB{ worldBounds.Center - worldBounds.HalfExtent, worldBounds.Center + worldBounds.HalfExtent };
-			}
-			else
-			{
-				// An entity with no mesh focuses as a point: the camera turns an empty
-				// box into a metre around its centre (10-Editor.md section 10.3.13).
-				const glm::vec3 position = glm::vec3(world[3]);
-				box = Basalt::AABB{ position, position };
-			}
-
+			const Basalt::AABB box = GetEntityBounds(entity);
 			if (!hasBox)
 			{
 				unionBox = box;
@@ -1285,6 +1264,31 @@ namespace Basalt::Editor
 			unionBox.Max = glm::max(unionBox.Max, box.Max);
 		}
 		return unionBox;
+	}
+
+	Basalt::AABB EditorLayer::GetEntityBounds(const Basalt::Entity& entity) const
+	{
+		Scene* scene = m_Context != nullptr ? m_Context->GetEditScene() : nullptr;
+		if (scene == nullptr || !entity.IsValid()) return Basalt::AABB{};
+
+		const glm::mat4 world = scene->GetWorldTransform(entity);
+		EditorAssetManager* assets = m_Context != nullptr ? m_Context->GetAssetManager() : nullptr;
+		MeshComponent* meshComponent = entity.TryGetComponent<MeshComponent>();
+		const Ref<Mesh> mesh = meshComponent != nullptr && assets != nullptr ? assets->GetAsset<Mesh>(meshComponent->Mesh) : nullptr;
+		if (mesh == nullptr)
+		{
+			// An entity with no mesh focuses as a point: the camera turns an empty
+			// box into a metre around its centre (10-Editor.md section 10.3.13).
+			const glm::vec3 position = glm::vec3(world[3]);
+			return Basalt::AABB{ position, position };
+		}
+
+		// The culler's box is a centre and a half-extent, the mesh's is a pair of
+		// corners; the conversion is the only reason both spellings exist.
+		const Basalt::AABB localBounds = mesh->GetBounds();
+		const Basalt::FrustumCulling::AABB local{ (localBounds.Min + localBounds.Max) * 0.5f, (localBounds.Max - localBounds.Min) * 0.5f };
+		const Basalt::FrustumCulling::AABB worldBounds = Basalt::FrustumCulling::TransformAABB(local, world);
+		return Basalt::AABB{ worldBounds.Center - worldBounds.HalfExtent, worldBounds.Center + worldBounds.HalfExtent };
 	}
 
 	void EditorLayer::HandleEditorShortcuts(const KeyPressedEvent& pressed)

@@ -1505,7 +1505,20 @@ At least one of `Position`, `Button` or `Scroll` is required.
 
 ### 11.4.12 `viewport`
 
+> **NOTE (implementation, M10.6).** The four commands that change no pixels are
+> registered: `viewport.getCamera`, `viewport.setCamera`, `viewport.focus` and
+> `viewport.setDebugView`. The image commands are not, because they need a render at
+> a size and into a target the viewport panel does not have: the panel renders into
+> the offscreen target its ImGui image comes from and defers a resize to the next
+> frame (10-Editor.md §10.3.1), so "exactly this many physical pixels" is a piece of
+> machinery of its own rather than a readback of whatever size the panel happens to
+> be. `viewport.pick` needs the same entity-id render at a chosen size. They come
+> next, rather than a screenshot of the panel's current size that answers `Width`
+> with something it was not asked for.
+
 **`viewport.screenshot`**: flags P, F.
+
+> **NOTE (implementation, M10.6).** Not registered yet — see the note above.
 
 | Param | Type | Req | Default | Rules |
 |---|---|---|---|---|

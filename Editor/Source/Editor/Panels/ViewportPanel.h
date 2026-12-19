@@ -72,6 +72,11 @@ namespace Basalt::Editor
 		// that read the target back need it.
 		[[nodiscard]] Basalt::SceneRenderer* GetSceneRenderer() const { return m_Renderer.get(); }
 
+		// Section 11.4.12's `viewport.setDebugView`: the debug view of section 6.17 the
+		// toolbar's combo picks, which the panel applies to every render scene it builds.
+		void SetDebugView(Basalt::DebugViewMode mode) { m_DebugView = mode; }
+		[[nodiscard]] Basalt::DebugViewMode GetDebugView() const { return m_DebugView; }
+
 		// The size of the image area in pixels. OnImGuiRender sets it from the content
 		// region; anything that renders the viewport without drawing a panel sets it
 		// itself, and the render defers a resize to the next frame (section 10.3.1).
