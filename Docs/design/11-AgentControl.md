@@ -2186,6 +2186,31 @@ It follows the dual-era rules of the MCP versioning page (`https://modelcontextp
 - the legacy path (`initialize` with `2025-11-25` and with `2025-06-18`, then `tools/list`);
 - an `initialize` naming an unknown revision gets `2025-11-25` back.
 
+> **NOTE (implementation, M10.9).** §11.5.6 is implemented over `HandleLine(session, line)`,
+> a function of one request line and a session, so the whole protocol is testable in-process
+> without a subprocess or a client: the two named tests drive a `HeadlessEditorFixture` editor
+> and hand it lines. Four details of the implemented part are worth recording:
+>
+> - **`server/discover` is served with or without `_meta`.** The section lists it among the
+>   modern methods, which a strict reading makes it a `_meta`-only method; a client that sends
+>   it without `_meta` is a legacy client, and answering it "method not found" helps nobody.
+>   Every request attaches, not only the three named ones, for the same reason.
+> - **Attaching discovers; it does not start.** §11.5.6 says the first request starts an editor
+>   when none is running (§11.5.5). The spawn is not implemented yet — the same deferral as
+>   `basaltctl start` — so a session with no editor to find reports the discovery failure
+>   through the tool results it produces, and each request retries.
+> - **`resources/read` answers `-32002` until M10.10.** The three documents are served by
+>   `engine.docs`, which does not exist, so there is nothing to read: `resources/list` still
+>   names all three URIs and mime types, and reading one says the document is not generated
+>   in this build. A URI this server does not serve stays `-32602`, because that one is the
+>   client's mistake and the other is the build's.
+> - **`engine.listCommands` answers with flag names, not the bitmask.** That is what a person
+>   reading the table wants, so the tool builder maps the names back to bits before deciding
+>   which tools take `NoWait` and what their `Flags:` line says.
+>
+> Job tools wait by calling `job.wait` with `TimeoutMs: 600000` and return the job's `Result`,
+> and `NoWait` is stripped before the RPC call because the RPC layer has no such parameter.
+
 ### 11.5.7 External APIs verified
 
 API verified against:

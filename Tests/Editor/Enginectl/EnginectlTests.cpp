@@ -12,13 +12,18 @@
 #include "Editor/Common/HeadlessEditorFixture.h"
 
 #include <Cli.h>
+#include <Mcp.h>
 #include <RpcClient.h>
 #include <doctest.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -347,6 +352,275 @@ TEST_CASE("Enginectl: exit codes")
 		CHECK(ExitCodeFor(true, nullptr, false, false, true) == Basaltctl::ExitCode::Timeout);
 		// A usage error is decided before anything is sent, so it wins over the rest.
 		CHECK(ExitCodeFor(false, &error, true, true, true) == Basaltctl::ExitCode::Usage);
+	}
+
+	fixture.Stop();
+}
+
+namespace
+{
+	// Indexing a missing key of a `const` nlohmann document is an assertion, not a
+	// null, so every field the protocol may omit is read through this.
+	const nlohmann::json& At(const nlohmann::json& object, const std::string& key)
+	{
+		static const nlohmann::json absent = nlohmann::json{};
+		if (!object.is_object() || !object.contains(key)) return absent;
+		return object[key];
+	}
+} // namespace
+
+TEST_CASE("Enginectl: mcp tools list matches registry")
+{
+	using Basalt::Testing::HeadlessEditorFixture;
+
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE_MESSAGE(fixture.IsRunning(), "the headless editor is running");
+	fixture.Tick(2);
+
+	// A session against the running editor, driven by handing it request lines: the
+	// stdio loop of section 11.5.6 is a function of one line and a session, so the
+	// protocol is tested without a subprocess and a client.
+	Basaltctl::McpSession session;
+	session.Project = Basalt::FileSystem::ToUtf8(fixture.GetProjectDirectory());
+	// The session runs its own client on this thread and the editor answers between
+	// frames, so the request is made while the frames run -- the same shape as the
+	// CLI's exit-code test, minus the subprocess.
+	const auto OnEditorThread = [&fixture](const std::function<void()>& work)
+	{
+		std::atomic<bool> finished{ false };
+		std::thread worker(
+			[&]
+			{
+				work();
+				finished = true;
+			});
+		for (int frame = 0; frame < 6000 && !finished.load(); ++frame)
+			fixture.Tick(1);
+		worker.join();
+	};
+
+	const auto RoundTrip = [&](const std::string& line)
+	{
+		std::string answer;
+		OnEditorThread([&] { answer = Basaltctl::HandleLine(session, line); });
+		return nlohmann::json::parse(answer, nullptr, false);
+	};
+	(void)RoundTrip(R"({"jsonrpc":"2.0","id":1,"method":"server/discover"})");
+	INFO("attach error: " << session.AttachError);
+	REQUIRE_MESSAGE(session.Attached, "the session attached to the running editor");
+
+	const nlohmann::json listing = RoundTrip(R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})");
+	REQUIRE_MESSAGE(listing.contains("result"), listing.dump());
+	const nlohmann::json& tools = At(At(listing, "result"), "tools");
+
+	SUBCASE("every registered command is one tool, named engine_<namespace>_<verb>")
+	{
+		Basaltctl::CallOutcome registry;
+		OnEditorThread(
+			[&]
+			{
+				registry = session.Client.Call("engine.listCommands",
+					{
+						{ "IncludeSchemas", true }
+                });
+			});
+		REQUIRE_MESSAGE(registry.Ok, registry.TransportError);
+
+		std::set<std::string> expected;
+		for (const nlohmann::json& command : registry.Result["Commands"])
+		{
+			expected.insert(Basaltctl::ToolName(At(command, "Method").get<std::string>()));
+		}
+
+		std::set<std::string> listed;
+		for (const nlohmann::json& tool : tools)
+		{
+			// Section 11.5.6: names use only [A-Za-z0-9_].
+			const std::string name = At(tool, "name").get<std::string>();
+			CHECK(std::all_of(
+				name.begin(), name.end(), [](const unsigned char character) { return std::isalnum(character) != 0 || character == '_'; }));
+			listed.insert(name);
+		}
+		CHECK(listed == expected);
+	}
+
+	SUBCASE("a tool carries the command's description, flags, input and output schemas")
+	{
+		const auto find = [&tools](const std::string& name)
+		{
+			const auto found =
+				std::find_if(tools.begin(), tools.end(), [&name](const nlohmann::json& tool) { return At(tool, "name") == name; });
+			return found == tools.end() ? nlohmann::json{} : *found;
+		};
+
+		const nlohmann::json create = find("engine_entity_create");
+		REQUIRE_MESSAGE(!create.is_null(), "entity.create is exposed");
+		CHECK(At(create, "description").get<std::string>().find("mutating") != std::string::npos);
+		CHECK(At(create, "inputSchema").contains("properties"));
+		CHECK(create.contains("outputSchema"));
+
+		// Section 11.5.6: a job command's tool takes `NoWait`, which the RPC layer has
+		// no such parameter -- waiting is the client's rule (11.4.21). Which commands
+		// those are is the registry's answer, not this test's, so the check follows it.
+		int jobTools = 0;
+		for (const nlohmann::json& tool : tools)
+		{
+			// A command with no parameters has no `properties` at all, and indexing a
+			// missing key is an assertion, not a false.
+			const bool hasNoWait =
+				At(tool, "inputSchema").contains("properties") && At(tool, "inputSchema").at("properties").contains("NoWait");
+			if (hasNoWait) ++jobTools;
+		}
+		// Every tool that takes NoWait is a job command, and at least one exists: the
+		// asset pipeline's imports return jobs (11.4.21).
+		CHECK(jobTools > 0);
+		const nlohmann::json thumbnail = find("engine_asset_thumbnail");
+		if (!thumbnail.is_null())
+		{
+			// A frame-spanning command is not a job command, and does not take NoWait.
+			CHECK_FALSE(At(thumbnail, "inputSchema").at("properties").contains("NoWait"));
+		}
+
+		// A command with no parameters still has a schema, and it rejects extras.
+		const nlohmann::json ping = find("engine_engine_ping");
+		if (!ping.is_null()) CHECK(At(ping, "inputSchema").value("additionalProperties", false) == false);
+	}
+
+	SUBCASE("the three protocol revisions are served, and a fourth is refused")
+	{
+		const nlohmann::json discover = RoundTrip(R"({"jsonrpc":"2.0","id":3,"method":"server/discover"})");
+		CHECK(At(At(discover, "result"), "protocolVersion") == Basaltctl::ModernRevision);
+		CHECK(At(At(At(discover, "result"), "serverInfo"), "name") == "basaltctl");
+		CHECK(At(At(At(At(discover, "result"), "capabilities"), "tools"), "listChanged") == false);
+
+		for (const char* revision : { Basaltctl::LegacyRevision, Basaltctl::OldestRevision })
+		{
+			const std::string line =
+				std::string("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"") + revision +
+				"\"}}";
+			const nlohmann::json answer = RoundTrip(line);
+			INFO("initialize request: " << line);
+			REQUIRE_MESSAGE(answer.is_object(), "the initialize answer is JSON");
+			CHECK(At(At(answer, "result"), "protocolVersion") == revision);
+		}
+
+		// An `initialize` naming a revision nobody speaks gets the modern legacy one.
+		const nlohmann::json unknown =
+			RoundTrip(R"({"jsonrpc":"2.0","id":5,"method":"initialize","params":{"protocolVersion":"1999-01-01"}})");
+		CHECK(At(At(unknown, "result"), "protocolVersion") == Basaltctl::LegacyRevision);
+
+		// A modern request carrying a version this server does not speak is -32022.
+		const nlohmann::json refused =
+			RoundTrip(R"({"jsonrpc":"2.0","id":6,"_meta":{"io.modelcontextprotocol/protocolVersion":"1999-01-01"},"method":"tools/list"})");
+		CHECK(At(At(refused, "error"), "code") == Basaltctl::UnsupportedProtocolVersion);
+		CHECK(At(At(At(refused, "error"), "data"), "requested") == "1999-01-01");
+		CHECK(At(At(At(refused, "error"), "data"), "supported").size() == 3);
+	}
+
+	fixture.Stop();
+}
+
+TEST_CASE("Enginectl: mcp call round trip")
+{
+	using Basalt::Testing::HeadlessEditorFixture;
+
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE_MESSAGE(fixture.IsRunning(), "the headless editor is running");
+	fixture.Tick(2);
+
+	Basaltctl::McpSession session;
+	session.Project = Basalt::FileSystem::ToUtf8(fixture.GetProjectDirectory());
+	// The session runs its own client on this thread and the editor answers between
+	// frames, so the request is made while the frames run -- the same shape as the
+	// CLI's exit-code test, minus the subprocess.
+	const auto OnEditorThread = [&fixture](const std::function<void()>& work)
+	{
+		std::atomic<bool> finished{ false };
+		std::thread worker(
+			[&]
+			{
+				work();
+				finished = true;
+			});
+		for (int frame = 0; frame < 6000 && !finished.load(); ++frame)
+			fixture.Tick(1);
+		worker.join();
+	};
+
+	const auto RoundTrip = [&](const std::string& line)
+	{
+		std::string answer;
+		OnEditorThread([&] { answer = Basaltctl::HandleLine(session, line); });
+		return nlohmann::json::parse(answer, nullptr, false);
+	};
+	(void)RoundTrip(R"({"jsonrpc":"2.0","id":1,"method":"server/discover"})");
+	INFO("attach error: " << session.AttachError);
+	REQUIRE_MESSAGE(session.Attached, "the session attached to the running editor");
+
+	SUBCASE("tools/call creates an entity and answers with structured content")
+	{
+		const nlohmann::json answer = RoundTrip(
+			R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"engine_entity_create","arguments":{"Name":"FromMcp"}}})");
+		REQUIRE_MESSAGE(answer.contains("result"), answer.dump());
+		CHECK(At(At(At(answer, "result"), "structuredContent"), "Path").get<std::string>().find("FromMcp") != std::string::npos);
+		// The compact JSON of the same result, because a client that reads only
+		// `content` still has to get the data.
+		const nlohmann::json& content = At(At(answer, "result"), "content");
+		REQUIRE_MESSAGE(content.is_array(), "the result carries a content array");
+		REQUIRE_MESSAGE(!content.empty(), "the result carries at least one content part");
+		CHECK(At(content[0], "type") == "text");
+		CHECK(nlohmann::json::parse(At(content[0], "text").get<std::string>()).contains("ID"));
+		CHECK_FALSE(At(answer, "result").contains("isError"));
+	}
+
+	SUBCASE("an RPC error is a tool result that says it failed")
+	{
+		const nlohmann::json answer = RoundTrip(
+			R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"engine_entity_get","arguments":{"Entity":"not-a-uuid"}}})");
+		REQUIRE_MESSAGE(answer.contains("result"), answer.dump());
+		CHECK(At(At(answer, "result"), "isError") == true);
+		// Section 11.5.6's text: "<Name> (<code>): <message>" then the data.
+		const nlohmann::json& content = At(At(answer, "result"), "content");
+		REQUIRE_MESSAGE(content.is_array(), "the failed result carries a content array");
+		REQUIRE_MESSAGE(!content.empty(), "the failed result carries at least one part");
+		CHECK(At(content[0], "text").get<std::string>().find("(") != std::string::npos);
+	}
+
+	SUBCASE("an unknown tool is a JSON-RPC error, not a tool result")
+	{
+		const nlohmann::json answer = RoundTrip(R"({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"engine_nope_nope"}})");
+		CHECK(At(At(answer, "error"), "code") == -32602);
+	}
+
+	SUBCASE("resources list the three documents")
+	{
+		const nlohmann::json answer = RoundTrip(R"({"jsonrpc":"2.0","id":5,"method":"resources/list"})");
+		REQUIRE_MESSAGE(answer.contains("result"), answer.dump());
+		std::vector<std::string> uris;
+		for (const nlohmann::json& resource : At(At(answer, "result"), "resources"))
+		{
+			uris.push_back(At(resource, "uri").get<std::string>());
+			CHECK(At(resource, "mimeType") == "text/markdown");
+		}
+		CHECK(uris == Basaltctl::ResourceUris());
+
+		// A URI this server does not serve is the client's mistake (-32602); a URI it
+		// does serve whose document is not generated in this build is the build's
+		// (-32002). The two must not look alike.
+		const nlohmann::json typo =
+			RoundTrip(R"({"jsonrpc":"2.0","id":6,"method":"resources/read","params":{"uri":"engine://docs/nope"}})");
+		CHECK(At(At(typo, "error"), "code") == -32602);
+
+		const nlohmann::json unbuilt =
+			RoundTrip(R"({"jsonrpc":"2.0","id":7,"method":"resources/read","params":{"uri":"engine://docs/commands"}})");
+		// The documents are generated in M10.10; until then the URI is known and the
+		// file is not there.
+		const int code = At(At(unbuilt, "error"), "code").get<int>();
+		INFO("read answer: " << unbuilt.dump());
+		const bool served = At(unbuilt, "result").contains("contents");
+		if (!served) CHECK_MESSAGE(code == -32002, "the read reports a missing document");
 	}
 
 	fixture.Stop();

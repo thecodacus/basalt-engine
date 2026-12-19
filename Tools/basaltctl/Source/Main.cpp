@@ -10,6 +10,7 @@
 // Basalt (02-RepoAndBuild.md section 2.2.6).
 
 #include "Cli.h"
+#include "Mcp.h"
 #include "RpcClient.h"
 
 #include <chrono>
@@ -159,6 +160,30 @@ namespace
 	}
 } // namespace
 
+// Section 11.5.6: newline-delimited JSON-RPC on stdin, answers on stdout, nothing
+// else on either. Diagnostics go to stderr, because a client parses stdout.
+int RunMcp(const Basaltctl::ParseResult& parsed)
+{
+	Basaltctl::McpSession session;
+	session.Project = parsed.Project;
+	session.Windowed = parsed.Windowed;
+	session.Client.SetTimeoutMs(parsed.TimeoutMs);
+
+	// The first request attaches, so a `basaltctl mcp` started before an editor
+	// still works once one appears. Section 11.5.5's start algorithm is not
+	// implemented, so with no editor to find the tools answer that there is none.
+	std::string line;
+	while (std::getline(std::cin, line))
+	{
+		if (line.empty()) continue;
+		const std::string answer = Basaltctl::HandleLine(session, line);
+		if (answer.empty()) continue;
+		std::cout << answer << "\n";
+		std::cout.flush();
+	}
+	return 0;
+}
+
 int main(int argc, char** argv)
 {
 	std::vector<char*> arguments(argv, argv + argc);
@@ -180,7 +205,9 @@ int main(int argc, char** argv)
 
 	// A command with no editor is a usage problem only for `version`; everything
 	// else connects first, and a generated command needs the registry to be typed.
-	if (parsed.SubcommandKind != Basaltctl::Subcommand::Version)
+	// `mcp` connects for itself: its first request is what attaches, and a session
+	// started before an editor must not exit before one appears.
+	if (parsed.SubcommandKind != Basaltctl::Subcommand::Version && parsed.SubcommandKind != Basaltctl::Subcommand::Mcp)
 	{
 		std::string reason;
 		const Basaltctl::CallOutcome hello = Connect(parsed, client, reason);
@@ -293,10 +320,13 @@ int main(int argc, char** argv)
 			return 0;
 		}
 
+		case Basaltctl::Subcommand::Mcp:
+			return RunMcp(parsed);
+
 		default:
-			// `start`, `new`, `stop`, `screenshot`, `test`, `export` and `mcp` need
-			// machinery of their own: a child process, a viewport capture, or a stdio
-			// server. They are not faked here; the parser already accepted them.
+			// `start`, `new`, `stop`, `screenshot`, `test` and `export` need machinery
+			// of their own: a child process or a viewport capture. They are not faked
+			// here; the parser already accepted them.
 			std::cerr << "basaltctl: not implemented yet\n";
 			return 2;
 	}

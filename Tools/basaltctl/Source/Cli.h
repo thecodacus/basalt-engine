@@ -13,6 +13,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,10 @@ namespace Basaltctl
 	{
 		std::string Method;
 		nlohmann::json Params = nlohmann::json::object();
+		// Section 11.3.6's flags and result schema. The parser does not need them;
+		// the MCP server of 11.5.6 turns both into the tool it exposes.
+		std::uint32_t Flags = 0;
+		nlohmann::json Result;
 		std::string Description;
 	};
 
