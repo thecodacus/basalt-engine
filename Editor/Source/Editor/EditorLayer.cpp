@@ -1653,11 +1653,19 @@ namespace Basalt::Editor
 			}
 			case KeyCode::F:
 			{
-				// Frame the selection: the camera's own 0.2 s animation does the moving.
+				// Section 10.3.12: F frames the selection at the three-quarter view, and
+				// with nothing selected it puts the view back where a new scene starts --
+				// a key that does nothing when the selection happens to be empty is a key
+				// a user has to hunt for the other way round. Either way the camera's own
+				// 0.2 s transition does the moving.
 				if (control) break;
-				const Basalt::AABB bounds = GetSelectionBounds();
-				if (bounds.Min == bounds.Max && bounds.Min == glm::vec3{ 0.0f }) break;
-				m_Context->GetCamera().Focus(bounds);
+				EditorCamera& camera = m_Context->GetCamera();
+				if (m_Context->GetSelection().GetAll().empty())
+				{
+					camera.ResetView();
+					break;
+				}
+				camera.FocusAt(GetSelectionBounds());
 				break;
 			}
 			default:

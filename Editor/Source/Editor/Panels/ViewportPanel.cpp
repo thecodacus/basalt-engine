@@ -11,6 +11,7 @@
 #include "../Gizmos/EntityIdPass.h"
 #include "../Gizmos/IconPass.h"
 #include "../Gizmos/SelectionOutline.h"
+#include "../Gizmos/ViewAxisGizmo.h"
 #include "../Gizmos/ViewportGridPass.h"
 #include "../ImGui/ImGuiLayer.h"
 #include "../ImGui/ImGuiRendererNvrhi.h"
@@ -468,18 +469,18 @@ namespace Basalt::Editor
 		struct GizmoButton
 		{
 			const char* Id;
-			UiIcon Icon;
 			const char* Word;
 			const char* Tooltip;
+			UiIcon Icon;
 			GizmoMode Mode;
 		};
-		static const GizmoButton kGizmos[] = {
-			{ "##gizmo-none",      UiIcon::Close,     "None",      "No gizmo (Q)",  GizmoMode::None      },
-			{ "##gizmo-translate", UiIcon::Translate, "Translate", "Translate (W)", GizmoMode::Translate },
-			{ "##gizmo-rotate",    UiIcon::Rotate,    "Rotate",    "Rotate (E)",    GizmoMode::Rotate    },
-			{ "##gizmo-scale",     UiIcon::Scale,     "Scale",     "Scale (R)",     GizmoMode::Scale     },
+		static const GizmoButton GizmoButtons[] = {
+			{ "##gizmo-none",      "None",      "No gizmo (Q)",  UiIcon::Close,     GizmoMode::None      },
+			{ "##gizmo-translate", "Translate", "Translate (W)", UiIcon::Translate, GizmoMode::Translate },
+			{ "##gizmo-rotate",    "Rotate",    "Rotate (E)",    UiIcon::Rotate,    GizmoMode::Rotate    },
+			{ "##gizmo-scale",     "Scale",     "Scale (R)",     UiIcon::Scale,     GizmoMode::Scale     },
 		};
-		for (const GizmoButton& button : kGizmos)
+		for (const GizmoButton& button : GizmoButtons)
 		{
 			if (ToolButton(context, button.Id, button.Icon, button.Word, button.Tooltip,
 					context.GetGizmo().Mode == button.Mode ? EditorIcons::ButtonState::On : EditorIcons::ButtonState::Normal))
@@ -556,22 +557,35 @@ namespace Basalt::Editor
 		// time of section 10.3.1 -- arrives with the stats of RendererStats.
 	}
 
+	ViewportInputGate RouteViewportInput(const bool hovered, const bool focused, const bool wantTextInput)
+	{
+		// Section 10.1.1 step 4's third condition: the viewport has no text field of its
+		// own, so a text input that is active anywhere else belongs to another panel, and
+		// typing there must not fly the camera.
+		const bool anotherFieldIsTyping = wantTextInput && !focused;
+
+		ViewportInputGate gate;
+		gate.Camera = (hovered || focused) && !anotherFieldIsTyping;
+		gate.Wheel = hovered && !anotherFieldIsTyping;
+		return gate;
+	}
+
 	void ViewportPanel::UpdateCamera(EditorContext& context)
 	{
 		EditorCamera& camera = context.GetCamera();
 
-		// Section 10.1.1 step 4: the camera only takes input while this panel is the one
-		// under the cursor or the one with the focus, so typing in another panel never
-		// flies the camera.
-		const bool hoveredOrFocused = ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) || ImGui::IsWindowFocused();
-		// Section 10.1.1 step 4's third condition: the viewport has no text field of
-		// its own, so a text input that is active anywhere else belongs to another
-		// panel, and typing there must not fly the camera.
-		const bool anotherFieldIsTyping = ImGui::GetIO().WantTextInput && !ImGui::IsWindowFocused();
-		const bool active = hoveredOrFocused && !anotherFieldIsTyping;
+		const ViewportInputGate gate =
+			RouteViewportInput(ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow), ImGui::IsWindowFocused(), ImGui::GetIO().WantTextInput);
+		const bool active = gate.Camera;
+
+		// Section 10.3.1's orientation gizmo takes the mouse before the camera does:
+		// dragging its disc orbits the view and clicking one of its ends snaps to that
+		// axis, and neither is something the camera's own input would do. The rectangle it
+		// hit-tests against is last frame's, which is where the image was drawn.
+		const bool gizmoTookInput = active && UpdateOrientationGizmo(context);
 
 		ViewportInput input;
-		if (active)
+		if (active && !gizmoTookInput)
 		{
 			input.RightMouse = ImGui::IsMouseDown(ImGuiMouseButton_Right);
 			input.LeftMouse = ImGui::IsMouseDown(ImGuiMouseButton_Left);
@@ -582,8 +596,11 @@ namespace Basalt::Editor
 			input.MouseDelta = glm::vec2(ImGui::GetIO().MouseDelta.x, ImGui::GetIO().MouseDelta.y);
 
 			// Section 10.3.13 counts notches; ImGui's wheel is one per notch on a wheel
-			// and a fraction on a trackpad, which the camera scales the same way.
-			input.WheelNotches = ImGui::GetIO().MouseWheel;
+			// and a fraction on a trackpad, which the camera scales the same way. Only
+			// while the pointer is over the image: ImGui delivers the wheel to the focused
+			// window from anywhere, and a viewport that zooms while the user scrolls the
+			// console is a viewport that has stolen the gesture.
+			input.WheelNotches = gate.Wheel ? ImGui::GetIO().MouseWheel : 0.0f;
 
 			input.Forward = ImGui::IsKeyDown(ImGuiKey_W);
 			input.Backward = ImGui::IsKeyDown(ImGuiKey_S);
@@ -681,13 +698,122 @@ namespace Basalt::Editor
 		//
 		// A click that lands on the gizmo belongs to the gizmo: ImGuizmo has already
 		// taken it, and selecting again would fight the drag.
-		if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGuizmo::IsOver() && !ImGuizmo::IsUsing())
+		if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGuizmo::IsOver() && !ImGuizmo::IsUsing() &&
+			!m_GizmoTookInput)
 		{
 			const ImVec2 mouse = ImGui::GetMousePos();
 			const bool ctrl = IsCtrlDown();
 			const bool shift = IsShiftDown();
 			RequestPick(mouse.x - m_ImageX, mouse.y - m_ImageY, ctrl, shift);
 		}
+
+		DrawOrientationGizmo(context.GetCamera());
+	}
+
+	void ViewportPanel::DrawOrientationGizmo(const EditorCamera& camera)
+	{
+		if (m_ImageWidth <= 0.0f || m_ImageHeight <= 0.0f) return;
+
+		const ViewAxisScreen axes = ProjectViewAxes(camera.GetYaw(), camera.GetPitch());
+		const ImVec2 centre{ m_GizmoCentreX, m_GizmoCentreY };
+		const glm::vec2 localCentre{ m_GizmoCentreX, m_GizmoCentreY };
+		const ViewAxis every[3] = { ViewAxis::X, ViewAxis::Y, ViewAxis::Z };
+		// The three colours a user has met in every other 3D tool: red across, green up,
+		// blue along the depth.
+		const ImU32 colors[3] = { IM_COL32(224, 82, 82, 255), IM_COL32(122, 205, 110, 255), IM_COL32(108, 152, 235, 255) };
+
+		// Which end the cursor is on, so the one it would click is the one that lights up.
+		ViewAxis hovered = ViewAxis::X;
+		const ViewGizmoHit under = HitTestViewAxisGizmo(glm::vec2{ ImGui::GetMousePos().x, ImGui::GetMousePos().y }, localCentre,
+			OrientationGizmoRadius, OrientationLabelRadius, axes, hovered);
+
+		ImDrawList& list = *ImGui::GetWindowDrawList();
+		// A dark disc behind the tripod, because the axes have to read against a bright
+		// sky as well as against a dark scene.
+		list.AddCircleFilled(centre, OrientationGizmoRadius + OrientationLabelRadius, IM_COL32(18, 18, 22, 165));
+
+		for (const ViewAxis axis : every)
+		{
+			const int index = static_cast<int>(axis);
+			const glm::vec2 end = ViewAxisEnd(localCentre, OrientationGizmoRadius, axes, axis);
+			const ImVec2 endPoint{ end.x, end.y };
+			const bool lit = under == ViewGizmoHit::Axis && hovered == axis;
+			list.AddLine(centre, endPoint, lit ? IM_COL32(255, 255, 255, 255) : colors[index], lit ? 3.0f : 2.0f);
+			list.AddCircleFilled(endPoint, OrientationLabelRadius, colors[index]);
+			if (lit) list.AddCircle(endPoint, OrientationLabelRadius + 1.0f, IM_COL32(255, 255, 255, 255), 20, 2.0f);
+
+			// The letter, centred in its disc. The default font's X, Y and Z are narrow
+			// enough for the circle, which is why the label is a letter and not an icon.
+			const char letter[2] = { static_cast<char>('X' + index), '\0' };
+			const ImVec2 textSize = ImGui::CalcTextSize(letter);
+			list.AddText(ImVec2{ end.x - textSize.x * 0.5f, end.y - textSize.y * 0.5f }, IM_COL32(20, 20, 24, 255), letter);
+		}
+		// The hub, so the tripod reads as one widget rather than three stray lines.
+		list.AddCircleFilled(centre, 4.0f, IM_COL32(225, 225, 230, 255));
+	}
+
+	bool ViewportPanel::UpdateOrientationGizmo(EditorContext& context)
+	{
+		if (m_ImageWidth <= 0.0f || m_ImageHeight <= 0.0f)
+		{
+			m_OrbitDragging = false;
+			m_GizmoTookInput = false;
+			return false;
+		}
+
+		EditorCamera& camera = context.GetCamera();
+		const ImVec2 mouse = ImGui::GetMousePos();
+		const glm::vec2 centre =
+			ViewAxisGizmoCentre(glm::vec2{ m_ImageWidth, m_ImageHeight }, OrientationGizmoRadius, OrientationGizmoMargin);
+		m_GizmoCentreX = centre.x + m_ImageX;
+		m_GizmoCentreY = centre.y + m_ImageY;
+
+		const ViewAxisScreen axes = ProjectViewAxes(camera.GetYaw(), camera.GetPitch());
+		ViewAxis axis = ViewAxis::X;
+		const ViewGizmoHit hit = HitTestViewAxisGizmo(
+			glm::vec2{ mouse.x, mouse.y } - centre, centre, OrientationGizmoRadius, OrientationLabelRadius, axes, axis);
+		m_GizmoTookInput = hit != ViewGizmoHit::None;
+		if (!m_GizmoTookInput)
+		{
+			m_OrbitDragging = false;
+			return false;
+		}
+
+		const bool pressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+		if (pressed && hit == ViewGizmoHit::Axis)
+		{
+			// A click on an end animates to that axis, turning about the point the user
+			// was looking at rather than about the world.
+			float yaw = 0.0f;
+			float pitch = 0.0f;
+			ViewForAxis(axis, camera.GetYaw(), yaw, pitch);
+			camera.MoveTo(camera.GetFocalPoint(), pitch, yaw, camera.GetFocalDistance());
+			m_OrbitDragging = false;
+			return true;
+		}
+
+		if (pressed && hit == ViewGizmoHit::Orbit)
+		{
+			m_OrbitDragging = true;
+			m_LastMouseX = mouse.x;
+			m_LastMouseY = mouse.y;
+			return true;
+		}
+
+		if (m_OrbitDragging)
+		{
+			if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+			{
+				m_OrbitDragging = false;
+				return true;
+			}
+			// Immediate, like every other drag: the view follows the cursor one to one and
+			// only the discrete moves animate.
+			camera.OrbitBy(mouse.x - m_LastMouseX, mouse.y - m_LastMouseY);
+			m_LastMouseX = mouse.x;
+			m_LastMouseY = mouse.y;
+		}
+		return true;
 	}
 
 	void ViewportPanel::RequestPick(float imageX, float imageY, bool ctrl, bool shift)

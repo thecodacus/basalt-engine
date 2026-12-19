@@ -29,6 +29,27 @@ namespace Basalt::Editor
 			if (wrapped < 0.0f) wrapped += 360.0f;
 			return wrapped;
 		}
+
+		// The camera's forward for a yaw and pitch: the third column of the rotation
+		// GetRotation builds, negated.
+		glm::vec3 ForwardFrom(float yawDegrees, float pitchDegrees)
+		{
+			const float yaw = yawDegrees * DegreesToRadians;
+			const float pitch = pitchDegrees * DegreesToRadians;
+			return glm::vec3(-std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch));
+		}
+
+		// The way round that turns the least: -180..180. A transition to a yaw 350
+		// degrees from where the camera is takes the short way back through 0 rather
+		// than all the way round, which is what a snap to an axis behind the camera
+		// needs.
+		float ShortestYawDelta(float fromDegrees, float toDegrees)
+		{
+			float delta = std::fmod(toDegrees - fromDegrees, 360.0f);
+			if (delta > 180.0f) delta -= 360.0f;
+			if (delta <= -180.0f) delta += 360.0f;
+			return delta;
+		}
 	} // namespace
 
 	void EditorCameraSettings::Clamp()
@@ -66,8 +87,8 @@ namespace Basalt::Editor
 		m_Pitch = pitchDegrees;
 		m_Yaw = yawDegrees;
 		m_FocalDistance = focalDistance;
-		// A pose set by hand ends any focus animation.
-		m_FocusElapsed = FocusDuration;
+		// A pose set by hand ends any transition.
+		m_Elapsed = FocusDuration;
 		Normalize();
 	}
 
@@ -82,13 +103,13 @@ namespace Basalt::Editor
 		const float seconds = delta.GetSeconds();
 		m_Flying = input.RightMouse;
 
-		// The focus animation owns the pose while it runs; any input ends it.
-		const bool focusing = IsFocusing();
-		if (focusing &&
+		// A transition owns the pose while it runs; any input ends it.
+		const bool animating = IsAnimating();
+		if (animating &&
 			(input.MouseDelta.x != 0.0f || input.MouseDelta.y != 0.0f || input.WheelNotches != 0.0f || input.RightMouse ||
 				input.LeftMouse || input.MiddleMouse))
 		{
-			m_FocusElapsed = FocusDuration;
+			m_Elapsed = FocusDuration;
 		}
 
 		if (input.RightMouse)
@@ -121,13 +142,7 @@ namespace Basalt::Editor
 			// Orbit: the view turns by the sensitivity per pixel and the position moves
 			// so the focal point does not. Dragging right swings the camera to the right
 			// of the subject and dragging down lifts it above it.
-			const glm::vec3 focal = GetFocalPoint();
-			m_Yaw += input.MouseDelta.x * m_Settings.OrbitSensitivity;
-			m_Pitch -= input.MouseDelta.y * m_Settings.OrbitSensitivity;
-			// The position has to be recomputed with the *new* orientation but the *old*
-			// focal point, which is what ApplyOrbit does after the caller stored it.
-			m_OrbitFocalPoint = focal;
-			ApplyOrbit();
+			OrbitBy(input.MouseDelta.x, input.MouseDelta.y);
 		}
 		else if (input.MiddleMouse)
 		{
@@ -156,38 +171,107 @@ namespace Basalt::Editor
 			m_Position = focal - GetForward() * m_FocalDistance;
 		}
 
-		if (IsFocusing())
+		if (IsAnimating())
 		{
-			// Ease-out over the section 10.3.13 duration, keeping the orientation.
-			m_FocusElapsed += seconds;
-			const float t = ClampFloat(m_FocusElapsed / FocusDuration, 0.0f, 1.0f);
+			// Ease-out over the section 10.3.13 duration. The whole pose moves -- focal
+			// point, both angles and the distance -- and the yaw takes the short way
+			// round. The position is derived from the pose every frame rather than
+			// interpolated, which is what lets one transition cover both a focus that
+			// keeps its orientation and a snap that turns the camera.
+			m_Elapsed += seconds;
+			const float t = ClampFloat(m_Elapsed / FocusDuration, 0.0f, 1.0f);
 			const float eased = 1.0f - std::pow(1.0f - t, 3.0f);
-			m_Position = glm::mix(m_FocusStart, m_FocusTargetPosition, eased);
-			m_FocalDistance = glm::mix(m_FocusStartDistance, m_FocusTargetDistance, eased);
+			const float yawDelta = ShortestYawDelta(m_TransitionStart.Yaw, m_TransitionTarget.Yaw);
+			m_Pitch = glm::mix(m_TransitionStart.Pitch, m_TransitionTarget.Pitch, eased);
+			m_Yaw = m_TransitionStart.Yaw + yawDelta * eased;
+			m_FocalDistance = ClampFloat(
+				glm::mix(m_TransitionStart.FocalDistance, m_TransitionTarget.FocalDistance, eased), MinFocalDistance, MaxFocalDistance);
+			const glm::vec3 focal = glm::mix(m_TransitionStart.FocalPoint, m_TransitionTarget.FocalPoint, eased);
+			m_Position = focal - GetForward() * m_FocalDistance;
 		}
 
 		Normalize();
 	}
 
-	void EditorCamera::Focus(const Basalt::AABB& bounds)
+	float EditorCamera::FocusDistanceFor(const Basalt::AABB& bounds) const
 	{
-		const glm::vec3 centre = (bounds.Min + bounds.Max) * 0.5f;
 		const glm::vec3 extent = bounds.Max - bounds.Min;
 		// A box with no extent gets a one-metre box around its centre, which is what an
 		// entity without bounds focuses as (section 10.3.13).
 		const glm::vec3 size = glm::max(extent, glm::vec3(1.0f));
-		const float radius = glm::length(size) * 0.5f;
+		const float radius = std::max(glm::length(size) * 0.5f, 0.5f);
 
 		const float halfFov = m_Settings.FieldOfView * 0.5f * DegreesToRadians;
-		const float distance = std::max(radius, 0.5f) / std::sin(halfFov) * 1.2f;
+		return ClampFloat(radius / std::sin(halfFov) * 1.2f, MinFocalDistance, MaxFocalDistance);
+	}
 
-		m_FocusStart = m_Position;
-		m_FocusStartDistance = m_FocalDistance;
-		m_FocusTargetDistance = ClampFloat(distance, MinFocalDistance, MaxFocalDistance);
-		// The orientation does not change, so the target position is the focal point
-		// pulled back along the current forward.
-		m_FocusTargetPosition = centre - GetForward() * m_FocusTargetDistance;
-		m_FocusElapsed = 0.0f;
+	EditorCamera::ViewPose EditorCamera::PoseFor(
+		const glm::vec3 position, const float pitchDegrees, const float yawDegrees, const float focalDistance)
+	{
+		ViewPose pose;
+		pose.FocalPoint = position + ForwardFrom(yawDegrees, pitchDegrees) * focalDistance;
+		pose.Pitch = pitchDegrees;
+		pose.Yaw = yawDegrees;
+		pose.FocalDistance = focalDistance;
+		return pose;
+	}
+
+	void EditorCamera::StartTransition(const ViewPose& target)
+	{
+		m_TransitionStart = PoseFor(m_Position, m_Pitch, m_Yaw, m_FocalDistance);
+		m_TransitionTarget = target;
+		m_Elapsed = 0.0f;
+	}
+
+	void EditorCamera::Focus(const Basalt::AABB& bounds)
+	{
+		// Framing keeps the orientation: viewport.focus is how an agent frames a subject
+		// from the angle the user was already looking at, and turning the view as a side
+		// effect would move the camera out from under the user's cursor.
+		ViewPose target;
+		target.FocalPoint = (bounds.Min + bounds.Max) * 0.5f;
+		target.Pitch = m_Pitch;
+		target.Yaw = m_Yaw;
+		target.FocalDistance = FocusDistanceFor(bounds);
+		StartTransition(target);
+	}
+
+	void EditorCamera::FocusAt(const Basalt::AABB& bounds)
+	{
+		ViewPose target;
+		target.FocalPoint = (bounds.Min + bounds.Max) * 0.5f;
+		target.Pitch = PerspectivePitch;
+		target.Yaw = PerspectiveYaw;
+		target.FocalDistance = FocusDistanceFor(bounds);
+		StartTransition(target);
+	}
+
+	void EditorCamera::ResetView()
+	{
+		StartTransition(PoseFor(DefaultPosition, DefaultPitch, DefaultYaw, DefaultFocalDistance));
+	}
+
+	void EditorCamera::MoveTo(const glm::vec3 focalPoint, const float pitchDegrees, const float yawDegrees, const float focalDistance)
+	{
+		ViewPose target;
+		target.FocalPoint = focalPoint;
+		target.Pitch = pitchDegrees;
+		target.Yaw = yawDegrees;
+		target.FocalDistance = focalDistance;
+		StartTransition(target);
+	}
+
+	void EditorCamera::OrbitBy(const float deltaXPixels, const float deltaYPixels)
+	{
+		// The position has to be recomputed with the *new* orientation but the *old*
+		// focal point, which is what ApplyOrbit does after the caller stored it.
+		const glm::vec3 focal = GetFocalPoint();
+		m_Yaw += deltaXPixels * m_Settings.OrbitSensitivity;
+		m_Pitch -= deltaYPixels * m_Settings.OrbitSensitivity;
+		m_OrbitFocalPoint = focal;
+		ApplyOrbit();
+		// A drag is input, and input ends a transition.
+		m_Elapsed = FocusDuration;
 	}
 
 	glm::quat EditorCamera::GetRotation() const

@@ -53,7 +53,7 @@ namespace Basalt::Editor
 		// The table holds the last 200 requests and the detail pane shows at most
 		// 64 KB of each document.
 		static constexpr size_t Capacity = 200;
-		static constexpr size_t DetailLimit = 64 * 1024;
+		static constexpr size_t DetailLimit = size_t{ 64 } * 1024;
 		static constexpr size_t SummaryLimit = 80;
 
 		// Opens a row for a request that has not been answered yet. Thread-safe.

@@ -36,7 +36,7 @@ This chapter specifies the `BasaltEditor` executable: its classes, its lifecycle
 1. `RpcDispatcher::ProcessQueue()`: run queued RPC requests within the frame budget (§11.2.4).
 2. `JobSystem::Update()`: advance the main-thread steps of running jobs: GPU uploads for finished imports, export phases, test-run frames.
 3. `EditorAssetManager::ProcessFileChanges()`: hot reload of changed assets ([§4.3](04-AssetSystem.md)).
-4. `EditorCamera::OnUpdate(ts)`. Only if the Viewport panel is hovered or focused, the state is not a focused game in play mode, and no text field is active.
+4. `EditorCamera::OnUpdate(ts)`. Only if the Viewport panel is hovered or focused, the state is not a focused game in play mode, and no text field is active. **The wheel is stricter: the dolly needs the pointer over the Viewport.** ImGui delivers a wheel notch to the focused window wherever the pointer happens to be, so a Viewport that was clicked once would otherwise keep zooming while the user scrolls the Console or the Content Browser — a gesture the user aimed at another panel.
 5. Scene update, by state:
    - `Edit` → `EditScene->OnUpdateEditor(ts)`;
    - `Playing` → `RuntimeScene->OnUpdateRuntime(dt)`, where `dt = FixedDeltaTime` if the session is deterministic, else `ts`;
@@ -795,12 +795,17 @@ but refuses: the export pipeline has no editor entry point yet. `Project Setting
   - a Debug View combo (`Lit`, `Normals`, `AmbientOcclusion`, `ShadowCascades`, `Overdraw`, `Wireframe`: the `DebugViewMode` names of [§6.17](06-Renderer.md); the combo shows "AO" as the label for `AmbientOcclusion`);
   - Stats overlay toggle.
 - The scene image fills the rest of the panel. The render target is resized to the panel's content size × content scale when that size changes; recreation is deferred to the next frame.
+- **The orientation gizmo** sits in the image's top-right corner: a dark disc 64 px in radius with 20 px of margin from the corner, holding the three world axes as lines out to a 44 px radius, each ending in a 12 px round label lettered X, Y and Z in red, green and blue. The directions come from the camera's own basis, so the tripod turns with the view; an axis that points straight at the viewer is drawn pointing down, where a camera pitched slightly down would have put it. Its geometry and its hit test are `Gizmos/ViewAxisGizmo.h`, which needs no window, and its drawing is the Viewport window's draw list.
 
 **NOTE (implementation, M9.5):** the panel does not render inside `OnImGuiRender`. `ImGuiLayer::End` owns the one GPU frame of an editor frame — `GraphicsDevice::BeginFrame` acquires a swapchain image and calling it twice per frame would acquire two — so the layer takes a frame-render callback, `EditorLayer` registers the viewport's `RenderView` on it, and it runs after the frame opens and before ImGui's draw list is submitted. The panel therefore shows the image the frame produced, not the one a frame ago. The callback is null under `--headless` and `--null-gpu`, where no view renders (§10.1.1 step 7).
 
 **Camera:** in `Edit`, or in play mode with Simulate on, the viewport renders with `EditorCamera`. In play mode without Simulate it renders with the scene's primary camera. If there is none, it renders a black image with the centred text "No primary camera". The viewport border is 2 px orange while playing.
 
 **Interactions:**
+- The orientation gizmo takes the mouse before the camera and before picking:
+  - **drag inside the disc** → orbit the view, one to one with the cursor, by `OrbitSensitivity` per pixel around the focal point (§10.3.13's Orbit); immediate, because a drag is a direct manipulation;
+  - **click an axis label** → the camera turns to look at its subject from that axis, animated over the 0.2 s transition of §10.3.13, about the point the user was looking at. `+X` is the right-hand view (yaw 90, pitch 0), `−X` the left (yaw 270), `+Z` the front (yaw 0), `−Z` the back (yaw 180), and the two vertical views stop at the pitch limit of ±89° keeping the current yaw, because a camera with no roll cannot look straight up or down and "from above" says nothing about which way is north;
+  - a click anywhere over the disc belongs to the gizmo, so it neither picks an entity nor flies the camera.
 - Left click on an empty gizmo area: pick the entity under the cursor with `EntityPicker::RequestPick` ([§6.12.2](06-Renderer.md)). Each frame the Viewport calls `PollResult`: an empty optional means the result is not ready yet (it arrives at least 2 frames after the request); a UUID applies the click (click selects with `Replace`, Ctrl+click `Toggle`, Shift+click `Add`); UUID 0 means empty space and clears the selection. A click while a pick is still pending is ignored.
 - Gizmo drag: `ImGuizmo::Manipulate` on the active entity's world matrix. During the drag:
   - each frame submits a `SetComponentFieldsCommand` with `Continuous = true` (merged, §10.4.2) for the entity's `Transform`, converting world back to local;
@@ -856,7 +861,7 @@ Mapping to ImGuizmo (API verified against: ImGuizmo `master` (`5b473bc`) — `sr
 
 **Interactions:**
 - Click selects, Ctrl+click toggles, Shift+click selects the range between the active entity and the clicked row in visible order.
-- Double-click focuses the viewport camera on the entity (as F does).
+- Double-click frames the viewport camera on the entity at the perspective view (as `F` does).
 - F2 or a slow second click starts rename; Enter commits `RenameEntityCommand`, Escape cancels.
 - Drag a row onto another row to reparent: `SetParentCommand`, `KeepWorld = true`, appended as the last child. Dropping between rows reorders: `SetParentCommand` with an explicit `SiblingIndex`. Dropping on the empty area makes the entity a root.
 - The active checkbox at the right edge of the row issues `SetActiveCommand`. It is drawn as an outlined box with a tick in the text colour, because almost every row is active and a filled accent box on every row is noise; an inactive row is the exception and says so on its own.
@@ -1072,7 +1077,7 @@ While the game has input focus (state `Playing`, Viewport or Game View focused),
 | F2 | Hierarchy or Content Browser focused | Rename |
 | Ctrl+A | Hierarchy focused | Select all entities |
 | Escape | Hierarchy or Viewport focused | Clear selection |
-| F | Viewport or Hierarchy focused | Focus camera on selection |
+| F | Viewport or Hierarchy focused | Frame the selection at the three-quarter view (§10.3.13); with nothing selected, return the view to the default pose. Both animate |
 | Q / W / E / R | Viewport focused, not flying | Gizmo None / Translate / Rotate / Scale |
 | T | Viewport focused | Toggle Local/World |
 | Ctrl (hold during gizmo drag) | Viewport | Invert snap |
@@ -1123,15 +1128,21 @@ focus the play-mode rules of this section apply: the transport keys are marked "
 | Yaw | float (degrees) | 0 | wrapped to [0, 360); 0 = looking along −Z |
 | FocalDistance | float (m) | 10 | 0.05–100000 |
 | Viewport size | uint32 × 2 (pixels) | 1280 × 720 | set by the Viewport panel |
-| Focus animation | start/target position and distance, elapsed time | inactive | |
+| View transition | the pose it started from and the one it moves to, elapsed time | inactive | |
+| Perspective view | yaw 45°, pitch −30° | constant | the angle `F` frames a selection at |
 
 **Operations:**
 
 | Operation | Inputs | Output | Behaviour |
 |---|---|---|---|
 | `OnUpdate` | `Timestep`, `ViewportInput` (mouse delta and wheel in viewport pixels, buttons, keys, modifiers) | — | applies the behaviour below; called only under the conditions of §10.1.1 step 4 |
-| `Focus` | world `AABB` | — | starts the 0.2 s focus animation (below) |
-| `SetPose` | position, pitch (deg), yaw (deg), focal distance | — | sets the state directly (clamped); cancels a running focus animation |
+| `Focus` | world `AABB` | — | starts a transition to that box (below), keeping the orientation |
+| `FocusAt` | world `AABB` | — | the same box at the perspective view (below); what `F` does |
+| `ResetView` | — | — | a transition to the default pose above; what `F` does with nothing selected |
+| `MoveTo` | focal point, pitch (deg), yaw (deg), focal distance | — | a transition to that pose |
+| `OrbitBy` | mouse delta in pixels | — | the Orbit behaviour of below, applied immediately; what the orientation gizmo's disc does |
+| `IsAnimating` | — | bool | true while a transition runs |
+| `SetPose` | position, pitch (deg), yaw (deg), focal distance | — | sets the state directly (clamped); cancels a running transition |
 | `SetViewportSize` | width, height | — | updates the aspect ratio |
 | `GetViewMatrix` | — | `glm::mat4` | inverse of the camera's world transform |
 | `GetProjectionMatrix` | — | `glm::mat4` | reversed-Z perspective of [§6.1.2](06-Renderer.md) with `FieldOfView`, aspect, `NearClip`, `FarClip` |
@@ -1150,10 +1161,11 @@ focus the play-mode rules of this section apply: the transport keys are marked "
 - **Orbit** (Alt + LMB): rotate yaw/pitch by `OrbitSensitivity` per pixel around the focal point (`position + forward × FocalDistance`), keeping the focal point fixed.
 - **Pan** (MMB): move the position and focal point along camera right/up by `delta × PanFactor × FocalDistance`.
 - **Dolly** (wheel, not flying): `FocalDistance *= DollyFactor` per notch towards the target (÷ away), clamped to 0.05–100000. The position moves so the focal point stays fixed.
-- **Focus** (F, double-click, `viewport.focus`):
-  - target = the centre of the selection's combined world AABB (a 1 m box around entities without bounds);
-  - distance = `max(radius, 0.5) / sin(FOV/2) × 1.2`;
-  - the position lerps with ease-out (`1 − (1 − t)³`) over 0.2 s, keeping orientation.
+- **Transitions** (F, double-click, `viewport.focus`, an orientation-gizmo click, and anything else that moves the view): one 0.2 s ease-out (`1 − (1 − t)³`) that moves the whole pose — focal point, pitch, yaw and focal distance — with the yaw taking the shortest way round, so a snap to an axis behind the camera does not sweep all the way around it. The position is derived from the pose every frame rather than interpolated, which lets one mechanism cover a move that keeps its orientation and a move that turns the camera. Any input ends a transition, and so does `SetPose`.
+  - `Focus` (double-click, `viewport.focus`) frames the box and **keeps the orientation**, because an agent framing a subject from the angle the user was already looking at should not turn the view under their cursor;
+  - `FocusAt` (`F`) frames the box at the **perspective view** of yaw 45° and pitch −30°, so two faces of the selection are visible rather than one;
+  - `ResetView` (`F` with no selection) moves to the default pose;
+  - the box is the centre of the selection's combined world AABB, with a 1 m box around entities without bounds, and the distance is `max(radius, 0.5) / sin(FOV/2) × 1.2` clamped to the focal-distance limits.
 - The camera pose is saved per scene in `.basalt/EditorState.json` (§10.7.2) when the scene is closed and at shutdown. A scene opened for the first time uses the defaults above.
 
 ## 10.4 Commands, undo and redo

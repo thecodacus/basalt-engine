@@ -24,6 +24,7 @@
 
 #pragma once
 
+#include "../EditorCamera.h"
 #include "../Gizmos/EntityPicker.h"
 #include "../ImGui/EditorIcons.h"
 #include "../Selection.h"
@@ -56,6 +57,20 @@ namespace Basalt::Editor
 
 namespace Basalt::Editor
 {
+	// Section 10.1.1 step 4's gate, as the ImGui state it is built from. It comes out in
+	// two halves because the wheel is not like the rest of it: ImGui hands the wheel to
+	// the focused window wherever the pointer happens to be, so a viewport that has been
+	// clicked once would go on zooming while the user scrolls the console. A button or a
+	// key needs the pointer or the focus; a dolly needs the pointer, because it is a
+	// gesture about a point under the cursor.
+	struct ViewportInputGate
+	{
+		bool Camera = false;
+		bool Wheel = false;
+	};
+
+	[[nodiscard]] ViewportInputGate RouteViewportInput(bool hovered, bool focused, bool wantTextInput);
+
 	// Section 11.4.12's `Camera` for a capture.
 	enum class CaptureCamera
 	{
@@ -147,6 +162,14 @@ namespace Basalt::Editor
 		// Section 10.3.13: turns the ImGui state over the image into one frame of
 		// viewport input and hands it to the camera.
 		void UpdateCamera(EditorContext& context);
+		// Section 10.3.1's orientation gizmo: the axis tripod in the image's top-right
+		// corner, drawn over the image.
+		void DrawOrientationGizmo(const EditorCamera& camera);
+		// Section 10.3.1's orientation gizmo, input half: orbits or snaps the view when
+		// the cursor is over the gizmo's disc. Returns true when it took the frame's
+		// mouse, which is when the camera's own input is left empty and the picker stays
+		// away from the click.
+		bool UpdateOrientationGizmo(EditorContext& context);
 
 		// Creates the scene renderer once there is a device and a project to build it
 		// with. Returns false when either is missing.
@@ -219,5 +242,22 @@ namespace Basalt::Editor
 		// Section 10.3.1's Debug View combo and Stats overlay toggle.
 		Basalt::DebugViewMode m_DebugView = Basalt::DebugViewMode::Lit;
 		bool m_ShowStats = false;
+
+		// Section 10.3.1's orientation gizmo: the disc's radius and the radius of the
+		// round label at each axis end, and the margin from the image's corner. The hit
+		// test and the drawing agree on these because they are the same three numbers.
+		static constexpr float OrientationGizmoRadius = 44.0f;
+		static constexpr float OrientationLabelRadius = 12.0f;
+		static constexpr float OrientationGizmoMargin = 20.0f;
+
+		// Where the gizmo's disc was last frame, and whether the drag that orbits the
+		// view is running. Plain floats and a bool for the same reason as the image
+		// rectangle above: no panel header includes imgui.h.
+		float m_GizmoCentreX = 0.0f;
+		float m_GizmoCentreY = 0.0f;
+		bool m_OrbitDragging = false;
+		bool m_GizmoTookInput = false;
+		float m_LastMouseX = 0.0f;
+		float m_LastMouseY = 0.0f;
 	};
 } // namespace Basalt::Editor

@@ -83,15 +83,39 @@ namespace Basalt::Editor
 		static constexpr float MaxFocalDistance = 100000.0f;
 		static constexpr float FocusDuration = 0.2f;
 
+		// Section 10.3.13's three-quarter view: the angle the F key frames a selection
+		// at, so the user sees two faces of it rather than the one it already faced.
+		static constexpr float PerspectiveYaw = 45.0f;
+		static constexpr float PerspectivePitch = -30.0f;
+
 		// Section 10.3.13's behaviour, under the conditions of section 10.1.1 step 4.
 		void OnUpdate(Timestep delta, const ViewportInput& input);
 
 		// Section 10.3.13: the 0.2 s focus animation. A box with no extent gets a
 		// one-metre box around its centre, which is what an entity without bounds
-		// focuses as.
+		// focuses as. The orientation does not change, so `viewport.focus` frames a
+		// subject from the angle the user was already looking from.
 		void Focus(const Basalt::AABB& bounds);
 
-		// Sets the state directly, clamped, and cancels a running focus animation.
+		// The same box at the three-quarter view of `PerspectiveYaw`/`PerspectivePitch`,
+		// which is what the F key asks for (section 10.3.12).
+		void FocusAt(const Basalt::AABB& bounds);
+
+		// The default pose of section 10.3.13, animated: what the F key does when
+		// nothing is selected, and where a view that has been turned every which way
+		// comes back to.
+		void ResetView();
+
+		// Moves to a pose over `FocusDuration`, easing out, the short way round in yaw.
+		// Any input ends it, as it ends a focus animation.
+		void MoveTo(glm::vec3 focalPoint, float pitchDegrees, float yawDegrees, float focalDistance);
+
+		// Turns the view about the focal point by a mouse drag in pixels, which is what
+		// the orientation gizmo's disc does (section 10.3.1). Immediate, like every other
+		// direct manipulation, and it ends a running transition.
+		void OrbitBy(float deltaXPixels, float deltaYPixels);
+
+		// Sets the state directly, clamped, and cancels a running transition.
 		void SetPose(glm::vec3 position, float pitchDegrees, float yawDegrees, float focalDistance);
 
 		void SetViewportSize(uint32_t width, uint32_t height);
@@ -125,8 +149,8 @@ namespace Basalt::Editor
 		[[nodiscard]] glm::vec3 GetRight() const;
 		[[nodiscard]] glm::vec3 GetUp() const;
 
-		// True while a focus animation is running.
-		[[nodiscard]] bool IsFocusing() const { return m_FocusElapsed < FocusDuration; }
+		// True while a focus or view transition is running.
+		[[nodiscard]] bool IsAnimating() const { return m_Elapsed < FocusDuration; }
 		// True while the right mouse button is held, which is what hides the cursor.
 		[[nodiscard]] bool IsFlying() const { return m_Flying; }
 
@@ -136,10 +160,27 @@ namespace Basalt::Editor
 		[[nodiscard]] uint32_t GetViewportHeight() const { return m_ViewportHeight; }
 
 	private:
+		// One pose the camera can be at, and the whole of a transition's two ends.
+		struct ViewPose
+		{
+			glm::vec3 FocalPoint = DefaultPosition;
+			float Pitch = DefaultPitch;
+			float Yaw = DefaultYaw;
+			float FocalDistance = DefaultFocalDistance;
+		};
+
 		// Wraps yaw into [0, 360) and clamps pitch, distance and the settings.
 		void Normalize();
 		// Puts the position where the current focal point and distance say it belongs.
 		void ApplyOrbit();
+		// Starts a transition to a pose: where it is now becomes the start, and the
+		// animation runs for `FocusDuration`.
+		void StartTransition(const ViewPose& target);
+		// The pose a camera at `position` with this orientation looks at from its focal
+		// distance; the default pose is stored as one because a transition needs it.
+		[[nodiscard]] static ViewPose PoseFor(glm::vec3 position, float pitchDegrees, float yawDegrees, float focalDistance);
+		// The distance section 10.3.13's formula frames a box at.
+		[[nodiscard]] float FocusDistanceFor(const Basalt::AABB& bounds) const;
 
 		EditorCameraSettings m_Settings;
 
@@ -153,13 +194,12 @@ namespace Basalt::Editor
 		// The focal point an orbit rotates around, stored before the orientation changes.
 		glm::vec3 m_OrbitFocalPoint = DefaultPosition;
 
-		// The focus animation: where it started, where it moves to, and how long it has
-		// been running.
-		glm::vec3 m_FocusStart = DefaultPosition;
-		glm::vec3 m_FocusTargetPosition = DefaultPosition;
-		float m_FocusStartDistance = DefaultFocalDistance;
-		float m_FocusTargetDistance = DefaultFocalDistance;
-		float m_FocusElapsed = FocusDuration;
+		// The running transition: the pose it started from, the one it moves to, and how
+		// long it has been running. An elapsed time of `FocusDuration` or more means no
+		// transition, which is what every caller already tests.
+		ViewPose m_TransitionStart;
+		ViewPose m_TransitionTarget;
+		float m_Elapsed = FocusDuration;
 
 		bool m_Flying = false;
 	};

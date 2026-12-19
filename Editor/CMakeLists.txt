@@ -34,6 +34,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Gizmos/EntityPicker.cpp
 	Source/Editor/Gizmos/SelectionOutline.cpp
 	Source/Editor/Gizmos/IconPass.cpp
+	Source/Editor/Gizmos/ViewAxisGizmo.cpp
 	Source/Editor/Gizmos/ViewportGridPass.cpp
 	Source/Editor/GizmoTransform.cpp
 	Source/Editor/Panels/ConsolePanel.cpp

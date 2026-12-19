@@ -211,6 +211,57 @@ TEST_SUITE("Editor")
 		}
 	}
 
+	TEST_CASE("Editor: a view transition moves the whole pose and any input ends it")
+	{
+		// Section 10.3.13: a snap turns the camera as well as moving it, and the yaw
+		// takes the short way round rather than sweeping all the way around.
+		EditorCamera camera;
+		camera.SetPose(glm::vec3(0.0f, 0.0f, 10.0f), 0.0f, 10.0f, 10.0f);
+
+		camera.MoveTo(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f, 350.0f, 10.0f);
+		CHECK(camera.IsAnimating());
+		Step(camera, ViewportInput{}, 0.1f);
+		// A tenth of the way through an ease-out cubic, the yaw has covered more than a
+		// tenth of the -20 degrees that is the short way from 10 to 350.
+		CHECK_MESSAGE(camera.GetYaw() > 348.0f, "the yaw takes the short way round the back");
+
+		for (int index = 0; index < 20; ++index)
+			Step(camera, ViewportInput{}, 0.02f);
+		CHECK_FALSE(camera.IsAnimating());
+		CHECK(camera.GetYaw() == doctest::Approx(350.0f));
+		CHECK(glm::distance(camera.GetFocalPoint(), glm::vec3(0.0f)) == doctest::Approx(0.0f).epsilon(0.0001f));
+
+		// The F key's own two moves.
+		EditorCamera framed;
+		framed.SetPose(glm::vec3(6.0f, 2.0f, -8.0f), 20.0f, 140.0f, 12.0f);
+		framed.FocusAt(AABB{ glm::vec3(-1.0f), glm::vec3(1.0f) });
+		for (int index = 0; index < 20; ++index)
+			Step(framed, ViewportInput{}, 0.02f);
+		CHECK(framed.GetYaw() == doctest::Approx(EditorCamera::PerspectiveYaw));
+		CHECK(framed.GetPitch() == doctest::Approx(EditorCamera::PerspectivePitch));
+		CHECK(glm::distance(framed.GetFocalPoint(), glm::vec3(0.0f)) == doctest::Approx(0.0f).epsilon(0.0001f));
+
+		EditorCamera reset;
+		reset.SetPose(glm::vec3(-40.0f, 12.0f, 30.0f), -60.0f, 210.0f, 55.0f);
+		reset.ResetView();
+		for (int index = 0; index < 20; ++index)
+			Step(reset, ViewportInput{}, 0.02f);
+		CHECK(glm::distance(reset.GetPosition(), EditorCamera::DefaultPosition) == doctest::Approx(0.0f).epsilon(0.0001f));
+		CHECK(reset.GetYaw() == doctest::Approx(EditorCamera::DefaultYaw));
+		CHECK(reset.GetPitch() == doctest::Approx(EditorCamera::DefaultPitch));
+
+		// A drag orbits immediately and ends a transition, which is what makes a snap
+		// give way to the user's own hand.
+		EditorCamera dragged;
+		dragged.SetPose(glm::vec3(0.0f, 0.0f, 10.0f), 0.0f, 0.0f, 10.0f);
+		dragged.MoveTo(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f, 90.0f, 10.0f);
+		const glm::vec3 focal = dragged.GetFocalPoint();
+		dragged.OrbitBy(30.0f, 0.0f);
+		CHECK_FALSE(dragged.IsAnimating());
+		CHECK(dragged.GetYaw() == doctest::Approx(30.0f * dragged.GetSettings().OrbitSensitivity));
+		CHECK(glm::distance(dragged.GetFocalPoint(), focal) == doctest::Approx(0.0f).epsilon(0.0001f));
+	}
+
 	TEST_CASE("Editor: editor camera focus animates over 0.2 seconds")
 	{
 		EditorCamera camera;
@@ -218,7 +269,7 @@ TEST_SUITE("Editor")
 
 		const AABB bounds{ glm::vec3(-1.0f, -1.0f, -1.0f), glm::vec3(1.0f, 1.0f, 1.0f) };
 		camera.Focus(bounds);
-		CHECK(camera.IsFocusing());
+		CHECK(camera.IsAnimating());
 
 		// Halfway through, the ease-out has covered more than half of it.
 		Step(camera, ViewportInput{}, 0.1f);
@@ -227,7 +278,7 @@ TEST_SUITE("Editor")
 
 		for (int index = 0; index < 20; ++index)
 			Step(camera, ViewportInput{}, 0.02f);
-		CHECK_FALSE(camera.IsFocusing());
+		CHECK_FALSE(camera.IsAnimating());
 
 		// The camera ended up looking at the centre of the box from the distance the
 		// formula gives: the box's bounding sphere has radius sqrt(3), and
@@ -248,11 +299,11 @@ TEST_SUITE("Editor")
 		cancelled.Focus(bounds);
 		ViewportInput input = Fly();
 		Step(cancelled, input);
-		CHECK_FALSE(cancelled.IsFocusing());
+		CHECK_FALSE(cancelled.IsAnimating());
 
 		EditorCamera setPose;
 		setPose.Focus(bounds);
 		setPose.SetPose(glm::vec3(1.0f), 0.0f, 0.0f, 5.0f);
-		CHECK_FALSE(setPose.IsFocusing());
+		CHECK_FALSE(setPose.IsAnimating());
 	}
 }

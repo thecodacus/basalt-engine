@@ -12,6 +12,7 @@
 #include "Basalt/Scene/Scene.h"
 #include "Common/TestEnvironment.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
+#include "Editor/EditorCamera.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
 #include "Editor/UnsavedChangesPrompt.h"
@@ -25,8 +26,10 @@ using Basalt::KeyPressedEvent;
 using Basalt::MeshComponent;
 using Basalt::Scene;
 using Basalt::TransformComponent;
+using Basalt::Editor::EditorCamera;
 using Basalt::Editor::EditorContext;
 using Basalt::Editor::EditorLayer;
+using Basalt::Editor::ViewportInput;
 using Basalt::Testing::HeadlessEditorFixture;
 
 namespace
@@ -107,15 +110,27 @@ TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the keyboard shortcuts select,
 		CHECK_MESSAGE(!context.GetUndoStack().IsDirty(), "the save marked it clean");
 	}
 
-	SUBCASE("F frames the selection and does nothing without one")
+	SUBCASE("F frames the selection at the perspective view and resets it with none selected")
 	{
+		// Section 10.3.12: with a selection, F turns the view to the three-quarter angle
+		// and frames the box; with none, it puts the view back at the default pose.
+		context.GetCamera().SetPose(glm::vec3(6.0f, 2.0f, -8.0f), 20.0f, 140.0f, 12.0f);
 		context.GetSelection().Clear();
 		press(KeyCode::F, KeyModifiers::None);
-		CHECK_FALSE(context.GetCamera().IsFocusing());
+		CHECK_MESSAGE(context.GetCamera().IsAnimating(), "an empty selection resets the view rather than doing nothing");
+		for (int index = 0; index < 20; ++index)
+			context.GetCamera().OnUpdate(Basalt::Timestep(1.0f / 60.0f), ViewportInput{});
+		CHECK_MESSAGE(context.GetCamera().GetPosition().y == doctest::Approx(3.0f).epsilon(0.001f), "the view came back to the default");
 
+		context.GetCamera().SetPose(glm::vec3(6.0f, 2.0f, -8.0f), 20.0f, 140.0f, 12.0f);
 		context.GetSelection().Set({ editScene->FindEntityByName("Shortcut A").GetUUID() });
 		press(KeyCode::F, KeyModifiers::None);
-		CHECK_MESSAGE(context.GetCamera().IsFocusing(), "the camera starts its focus animation");
+		CHECK_MESSAGE(context.GetCamera().IsAnimating(), "the camera starts its transition");
+		for (int index = 0; index < 20; ++index)
+			context.GetCamera().OnUpdate(Basalt::Timestep(1.0f / 60.0f), ViewportInput{});
+		CHECK_MESSAGE(
+			context.GetCamera().GetYaw() == doctest::Approx(45.0f).epsilon(0.001f), "the selection is framed at the perspective yaw");
+		CHECK_MESSAGE(context.GetCamera().GetPitch() == doctest::Approx(-30.0f).epsilon(0.001f), "and at the perspective pitch");
 	}
 }
 
