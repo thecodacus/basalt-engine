@@ -540,8 +540,9 @@ namespace Basalt
 		BS_CORE_ASSERT(source->GetState() == SceneState::Edit, "Scene::Copy needs the source scene in Edit");
 
 		auto copy = std::make_shared<Scene>(source->GetName());
-		// NOTE (M3.6): section 5.4.1 step 1 also copies the scene settings; they
-		// arrive with the SceneSettings of section 5.1.2.
+		// Section 5.4.1 step 1: the settings come along, or the running scene would
+		// simulate under different values than the edit scene it was copied from.
+		copy->SetSettings(source->GetSettings());
 
 		const std::vector<Entity> sourceEntities = source->GetEntitiesInCreationOrder();
 

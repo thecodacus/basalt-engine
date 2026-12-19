@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -28,6 +29,34 @@
 namespace Basalt
 {
 	class AssetManagerBase;
+
+	// The per-scene values of section 5.1.2, saved in the scene file's `Settings`
+	// object (section 5.5.1). A null `FixedDeltaTime` means the project's
+	// `1 / Settings.Physics.FixedRate` applies; the ranges are the section's.
+	//
+	// NOTE (M10.4): nothing reads these yet -- gravity belongs to the physics
+	// subsystem, ambient light to the one that has a SkyLight, and the fixed step to
+	// the simulation loop -- but the scene file format has held the object since
+	// section 5.5.1 defined it, so a scene written by an older build keeps its
+	// values and the RPC of 11-AgentControl.md section 11.4.4 can report them.
+	struct SceneSettings
+	{
+		// m/s^2, each component [-1000, 1000]. Overrides the project's gravity while
+		// the scene runs.
+		glm::vec3 Gravity{ 0.0f, -9.81f, 0.0f };
+		// Linear RGB, each [0, 100]. The constant ambient used when the scene has no
+		// SkyLight.
+		glm::vec3 AmbientColor{ 0.0f, 0.0f, 0.0f };
+		// Seconds in [1/240, 1/20]; null is the project's fixed rate.
+		std::optional<float> FixedDeltaTime;
+
+		// True when every value is the section's default, which is when the serializer
+		// leaves the `Settings` object out (section 5.5.1: omitted keys are defaults).
+		[[nodiscard]] bool IsDefault() const
+		{
+			return Gravity == glm::vec3(0.0f, -9.81f, 0.0f) && AmbientColor == glm::vec3(0.0f, 0.0f, 0.0f) && !FixedDeltaTime.has_value();
+		}
+	};
 
 	// The state a scene is in (section 5.1.2). Only a Running or Paused scene
 	// owns runtime state: physics bodies, audio instances, accumulated time.
@@ -71,8 +100,6 @@ namespace Basalt
 		// byte. The source is left untouched, and section 5.4.1 requires it to
 		// be in Edit: a copy of a running scene would carry its runtime state
 		// into a scene that never asked for it.
-		// NOTE (M3.6): section 5.1.2's SceneSettings is copied as well once it
-		// exists.
 		[[nodiscard]] static Ref<Scene> Copy(const Ref<Scene>& source);
 
 		// A deep copy of `entity`'s subtree with its internal entity references
@@ -105,6 +132,12 @@ namespace Basalt
 
 		const std::string& GetName() const;
 		void SetName(std::string_view name);
+
+		// Section 5.1.2's per-scene values. Writable, because the inspector and
+		// section 11.4.4's scene.setSettings both write them; the editor goes through an
+		// EditorCommand so the write is undoable (10-Editor.md section 10.4.1).
+		const SceneSettings& GetSettings() const { return m_Settings; }
+		void SetSettings(const SceneSettings& settings) { m_Settings = settings; }
 
 		// --- Hierarchy and transforms (section 5.3) ---
 
@@ -293,6 +326,7 @@ namespace Basalt
 		std::vector<UUID> m_DestroyQueue; // UUIDs pending destroy (section 5.7.2)
 		uint64_t m_NextCreationIndex = 1; // starts at 1, never reused (section 5.1.2)
 		std::string m_Name;
+		SceneSettings m_Settings;
 
 		// What the last load did not recognise, per entity (section 5.5.3):
 		// component name -> its raw value for a component this build does not

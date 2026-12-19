@@ -648,6 +648,14 @@ Returns the new root.
 | `Settings` | object | no | `SceneSettings` fields: `Gravity` (vec3, m/s²), `AmbientColor` (linear RGB), `FixedDeltaTime` (seconds or `null` = use the project's `1 / Settings.Physics.FixedRate`). Omitted keys = defaults. |
 | `Entities` | array | yes | in pre-order (each parent before its children; children in child order; roots in root order) |
 
+**NOTE (implementation, M10.4):** `Settings` is written now, one commit ahead of its consumers: the
+object holds only the keys the scene overrides (§5.5.1 "omitted keys = defaults"), a `null`
+`FixedDeltaTime` reads as absent, and a `Settings` the ranges of §5.1.2 reject fails the whole load
+rather than falling back to defaults -- a scene whose gravity silently became `−9.81` would simulate
+differently from the one its author wrote. Nothing reads the three values yet: gravity belongs to the
+physics subsystem (§11 of this document's consumers aside, §7), ambient light to the lighting model
+that has a `SkyLight`, and the fixed step to the simulation loop.
+
 **Entity object:**
 
 | Key | Type | Required | Notes |

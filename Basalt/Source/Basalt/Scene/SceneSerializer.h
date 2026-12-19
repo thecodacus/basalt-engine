@@ -69,6 +69,12 @@ namespace Basalt
 		static void RemapEntityUuids(Json::Document& entities, const std::unordered_map<UUID, UUID>& remap);
 
 	private:
+		// Section 5.1.2's `Settings` object: the three per-scene values with the
+		// ranges the section gives. A scene whose Settings does not parse is refused
+		// whole, because a scene whose gravity silently became the default would run
+		// differently from the one its author wrote.
+		[[nodiscard]] static Result<void> LoadSettings(const Json::Document& settings, Scene& scene);
+
 		// Steps 2 to 6 of section 5.5.3. `unknownData` receives what this build
 		// does not recognise, per entity UUID, and `unknownNames` collects those
 		// items for the one Warn a file gets; both may be null when the caller

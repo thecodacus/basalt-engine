@@ -15,6 +15,7 @@
 #include "Common/TestEnvironment.h"
 
 #include <doctest.h>
+#include <glm/glm.hpp>
 
 #include <filesystem>
 #include <memory>
@@ -202,6 +203,97 @@ TEST_SUITE("Unit")
 		REQUIRE_MESSAGE(changed != nullptr, "the Camera component was written again");
 		CHECK(changed->contains("FieldOfView"));
 		CHECK_FALSE(changed->contains("NearClip"));
+	}
+
+	TEST_CASE("Serialization: scene settings round-trip")
+	{
+		TestEnvironment env;
+		ComponentRegistry::Shutdown();
+		ComponentRegistry::Initialize();
+
+		auto scene = std::make_shared<Basalt::Scene>("Settings");
+		scene->CreateEntity("Box");
+
+		// Section 5.5.1: omitted keys are defaults, so a scene at the defaults
+		// writes an empty Settings object.
+		const Json::Document defaults = SceneSerializer::Serialize(*scene);
+		const Json::Document* defaultsSettings = Json::FindMember(defaults, "Settings");
+		REQUIRE_MESSAGE(defaultsSettings != nullptr, "the scene has a Settings object");
+		CHECK(defaultsSettings->is_object());
+		CHECK(defaultsSettings->empty());
+
+		// Only the overridden keys are written, and they come back.
+		Basalt::SceneSettings settings;
+		settings.Gravity = glm::vec3(0.0f, -20.0f, 0.0f);
+		settings.FixedDeltaTime = 1.0f / 60.0f;
+		scene->SetSettings(settings);
+		const Json::Document written = SceneSerializer::Serialize(*scene);
+		const Json::Document* writtenSettings = Json::FindMember(written, "Settings");
+		REQUIRE_MESSAGE(writtenSettings != nullptr, "the scene has a Settings object");
+		CHECK(writtenSettings->contains("Gravity"));
+		CHECK(writtenSettings->contains("FixedDeltaTime"));
+		// Not overridden, so not written (section 5.5.1).
+		CHECK_FALSE(writtenSettings->contains("AmbientColor"));
+
+		auto reload = std::make_shared<Basalt::Scene>("Settings");
+		const Result<void> loaded = SceneSerializer::Deserialize(written, *reload);
+		// This test loads a document it wrote itself, so a failure here would log an
+		// unexpected error (13-Testing.md section 13.2.1).
+		REQUIRE_MESSAGE(loaded, loaded.GetError().Message);
+		CHECK(glm::all(glm::equal(scene->GetSettings().Gravity, reload->GetSettings().Gravity)));
+		CHECK(reload->GetSettings().FixedDeltaTime.has_value());
+		CHECK(reload->GetSettings().FixedDeltaTime.value_or(0.0f) == doctest::Approx(1.0f / 60.0f));
+		// Section 5.4.1 step 1: a copy carries the settings, or the running scene
+		// would simulate under different values than the edit scene it came from.
+		CHECK(glm::all(glm::equal(scene->GetSettings().Gravity, Basalt::Scene::Copy(reload)->GetSettings().Gravity)));
+
+		// A null FixedDeltaTime is the project's rate, the same as absent.
+		Json::Document explicitNull = written;
+		explicitNull["Settings"]["FixedDeltaTime"] = nullptr;
+		auto nullScene = std::make_shared<Basalt::Scene>("Settings");
+		REQUIRE_MESSAGE(SceneSerializer::Deserialize(explicitNull, *nullScene), "a null FixedDeltaTime loads");
+		CHECK_FALSE(nullScene->GetSettings().FixedDeltaTime.has_value());
+	}
+
+	TEST_CASE("Serialization: malformed scene settings are refused")
+	{
+		TestEnvironment env;
+		ComponentRegistry::Shutdown();
+		ComponentRegistry::Initialize();
+
+		auto scene = std::make_shared<Basalt::Scene>("BadSettings");
+		// Every case here is an expected failure, so each one is declared as such
+		// rather than left to look like a bug (13-Testing.md section 13.2.1).
+		struct Case
+		{
+			std::string_view Name;
+			std::string_view Json;
+			// A fragment of the message this file's error carries. The expectation
+			// table counts a record against the first entry that matches, so each
+			// case has to be distinguishable from the others.
+			std::string_view Fragment;
+		};
+		const std::vector<Case> cases{
+			{ "gravity is not an array",    R"({"Format":"Scene","Version":1,"Settings":{"Gravity":[0,-20]},"Entities":[]})",
+             "expected array of 3 numbers"																											  },
+			{ "gravity is out of range",    R"({"Format":"Scene","Version":1,"Settings":{"Gravity":[0,-5000,0]},"Entities":[]})",   "1000"              },
+			{ "ambient is negative",        R"({"Format":"Scene","Version":1,"Settings":{"AmbientColor":[-1,0,0]},"Entities":[]})",
+             "AmbientColor"																															 },
+			{ "fixed dt is out of range",   R"({"Format":"Scene","Version":1,"Settings":{"FixedDeltaTime":5},"Entities":[]})",      "240"               },
+			{ "settings are not an object", R"({"Format":"Scene","Version":1,"Settings":7,"Entities":[]})",                         "must be an object" },
+		};
+		for (const Case& testCase : cases)
+		{
+			// A malformed Settings is an expected failure, so the error it logs is
+			// declared before it is written rather than left to look like a bug.
+			env.ExpectLogError("Scene", testCase.Fragment, 1);
+
+			const Result<Json::Document> parsed = Json::Parse(testCase.Json, "test.scene");
+			REQUIRE_MESSAGE(parsed.IsOk(), "the fixture parses");
+			const Result<void> loaded = SceneSerializer::Deserialize(parsed.GetValue(), *scene);
+			CHECK_FALSE(loaded.IsOk());
+			CHECK(loaded.GetError().Code == ErrorCode::ValidationFailed);
+		}
 	}
 
 	TEST_CASE("Serialization: unknown fields are preserved")

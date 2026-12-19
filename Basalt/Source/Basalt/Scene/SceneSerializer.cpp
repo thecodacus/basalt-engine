@@ -245,9 +245,24 @@ namespace Basalt
 		document["Format"] = "Scene";
 		document["Version"] = CurrentVersion;
 		document["Name"] = scene.GetName();
-		// NOTE (M3.6): the `Settings` object of section 5.5.1 is written here
-		// once SceneSettings exists; section 5.1.2 defines it and no milestone
-		// before M3.6 needs it.
+		// Section 5.5.1: omitted keys are defaults, so a scene at the defaults
+		// writes an empty object and a scene that overrides something writes only
+		// the keys it overrides.
+		Json::Document settings = Json::Document::object();
+		const SceneSettings& values = scene.GetSettings();
+		if (values.Gravity != glm::vec3(0.0f, -9.81f, 0.0f))
+		{
+			settings["Gravity"] = Json::FromVec3(values.Gravity);
+		}
+		if (values.AmbientColor != glm::vec3(0.0f, 0.0f, 0.0f))
+		{
+			settings["AmbientColor"] = Json::FromVec3(values.AmbientColor);
+		}
+		if (values.FixedDeltaTime.has_value())
+		{
+			settings["FixedDeltaTime"] = Json::FromFloat(values.FixedDeltaTime.value());
+		}
+		document["Settings"] = std::move(settings);
 		document["Entities"] = Json::Document::array();
 		for (UUID rootUuid : scene.GetRootEntities())
 		{
@@ -364,6 +379,17 @@ namespace Basalt
 			scene.SetName(name.GetValue());
 		}
 
+		// Section 5.1.2's per-scene values. A malformed one is a ValidationFailed for
+		// the whole file rather than a default: a scene whose gravity does not parse
+		// is a scene whose simulation would be wrong in a way nobody would notice.
+		if (const Json::Document* settingsValue = Json::FindMember(migrated, "Settings"); settingsValue != nullptr)
+		{
+			if (Result<void> settings = LoadSettings(*settingsValue, scene); !settings)
+			{
+				return settings.GetError();
+			}
+		}
+
 		const Json::Document* entitiesValue = Json::FindMember(migrated, "Entities");
 		if (entitiesValue == nullptr)
 		{
@@ -373,6 +399,74 @@ namespace Basalt
 		{
 			return created.GetError();
 		}
+		return {};
+	}
+
+	Result<void> SceneSerializer::LoadSettings(const Json::Document& document, Scene& scene)
+	{
+		if (!document.is_object())
+		{
+			return MakeError(ErrorCode::ValidationFailed, "/Settings: must be an object");
+		}
+
+		SceneSettings settings;
+		if (const Json::Document* gravity = Json::FindMember(document, "Gravity"); gravity != nullptr)
+		{
+			const Result<glm::vec3> read = Json::ToVec3(*gravity, "/Settings/Gravity");
+			if (!read)
+			{
+				return read.GetError();
+			}
+			const glm::vec3 value = read.GetValue();
+			for (uint32_t axis = 0; axis < 3; ++axis)
+			{
+				if (value[axis] < -1000.0f || value[axis] > 1000.0f)
+				{
+					return MakeError(ErrorCode::ValidationFailed, "/Settings/Gravity: {} is outside [-1000, 1000]", value[axis]);
+				}
+			}
+			settings.Gravity = value;
+		}
+		if (const Json::Document* ambient = Json::FindMember(document, "AmbientColor"); ambient != nullptr)
+		{
+			const Result<glm::vec3> read = Json::ToVec3(*ambient, "/Settings/AmbientColor");
+			if (!read)
+			{
+				return read.GetError();
+			}
+			const glm::vec3 value = read.GetValue();
+			for (uint32_t channel = 0; channel < 3; ++channel)
+			{
+				if (value[channel] < 0.0f || value[channel] > 100.0f)
+				{
+					return MakeError(ErrorCode::ValidationFailed, "/Settings/AmbientColor: {} is outside [0, 100]", value[channel]);
+				}
+			}
+			settings.AmbientColor = value;
+		}
+		if (const Json::Document* fixedDt = Json::FindMember(document, "FixedDeltaTime"); fixedDt != nullptr)
+		{
+			if (fixedDt->is_null())
+			{
+				// Section 5.1.2: null is the project's fixed rate, the same as absent.
+				settings.FixedDeltaTime.reset();
+			}
+			else
+			{
+				const Result<float> value = Json::ToFloat(*fixedDt, "/Settings/FixedDeltaTime");
+				if (!value)
+				{
+					return value.GetError();
+				}
+				if (value.GetValue() < 1.0f / 240.0f || value.GetValue() > 1.0f / 20.0f)
+				{
+					return MakeError(
+						ErrorCode::ValidationFailed, "/Settings/FixedDeltaTime: {} is outside [1/240, 1/20]", value.GetValue());
+				}
+				settings.FixedDeltaTime = value.GetValue();
+			}
+		}
+		scene.SetSettings(settings);
 		return {};
 	}
 
