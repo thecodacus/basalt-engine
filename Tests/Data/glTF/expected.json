@@ -12,6 +12,7 @@
       "IndexCount": 36,
       "MaterialCount": 1,
       "TextureCount": 0,
+      "MipMappedTextureCount": 0,
       "PrefabEntityCount": 3,
       "Meshes": [
         {
@@ -73,6 +74,7 @@
       "IndexCount": 36,
       "MaterialCount": 1,
       "TextureCount": 1,
+      "MipMappedTextureCount": 1,
       "PrefabEntityCount": 3,
       "Meshes": [
         {
@@ -134,6 +136,7 @@
       "IndexCount": 46356,
       "MaterialCount": 1,
       "TextureCount": 5,
+      "MipMappedTextureCount": 5,
       "PrefabEntityCount": 2,
       "Meshes": [
         {
@@ -195,6 +198,7 @@
       "IndexCount": 183,
       "MaterialCount": 6,
       "TextureCount": 4,
+      "MipMappedTextureCount": 4,
       "PrefabEntityCount": 10,
       "Meshes": [
         {
@@ -548,6 +552,7 @@
       "IndexCount": 15720,
       "MaterialCount": 1,
       "TextureCount": 3,
+      "MipMappedTextureCount": 3,
       "PrefabEntityCount": 2,
       "Meshes": [
         {
@@ -609,6 +614,7 @@
       "IndexCount": 54,
       "MaterialCount": 9,
       "TextureCount": 5,
+      "MipMappedTextureCount": 3,
       "PrefabEntityCount": 13,
       "Meshes": [
         {
@@ -1100,6 +1106,7 @@
       "IndexCount": 1505328,
       "MaterialCount": 1,
       "TextureCount": 2,
+      "MipMappedTextureCount": 2,
       "PrefabEntityCount": 7,
       "Meshes": [
         {

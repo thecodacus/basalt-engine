@@ -188,6 +188,8 @@ There is no shell in the middle. `cmd.exe` strips the first and last quote of a 
 - `glTF/TextureTransformTest/`
 - `glTF/MetalRoughSpheres/`
 - `glTF/expected.json`: the reference values for `Asset: gltf import of sample models`. It is hand-checked when the test is first written and committed.
+  Its `MipMappedTextureCount` per model is read off the source files: a texture carries a chain when its own sampler's `minFilter` is one of the
+  four `*_MIPMAP_*` values, and a texture whose `sampler` is absent takes the section 4.9 default of `NEAREST_MIPMAP_LINEAR` (04 §4.4.4).
 - `glTF/NormalTangentMirrorTest/NormalTangentMirrorTest.NoTangents.glb` and `glTF/NormalTangentMirrorTest/Tangents.json`, for `Asset: gltf generates missing tangents`. The first is the upstream file with the `TANGENT` attribute removed from its JSON chunk (the binary chunk is untouched); the second records the upstream tangents of all 2770 vertices, one row per vertex, so the generated ones can be compared against them. Both are derived from the committed upstream file, not fetched.
 
 **HDRIs:**
@@ -341,7 +343,7 @@ Each row is one doctest test case. The suite is in brackets after the name. Colu
 | `Asset: meta file created for new source` [Editor] | `Checker_256.png` copied into `Assets/` | the editor asset manager refreshes (the operation behind `asset.refresh`) | `Checker_256.png.meta` exists with a new handle |
 | `Asset: handle survives rename` [Editor] | a texture referenced by a scene | the file and its `.meta` are renamed together and the manager refreshes | the handle is unchanged and the scene's reference still resolves |
 | `Asset: orphaned meta is reported` [Editor] | a source file and its `.meta` | the source is deleted and the manager refreshes | its `.meta` is reported under `Removed` |
-| `Asset: gltf import of sample models` [Editor] | the 7 sample models | each is imported | mesh, submesh, vertex, index and material counts, AABBs (eps 1e-4) and key material values equal `Tests/Data/glTF/expected.json` |
+| `Asset: gltf import of sample models` [Editor] | the 7 sample models | each is imported | mesh, submesh, vertex, index and material counts, AABBs (eps 1e-4) and key material values equal `Tests/Data/glTF/expected.json`; every imported image carries the mip chain its own sampler's min filter asks for, per `MipMappedTextureCount` (04 §4.4.4) |
 | `Asset: gltf generates missing tangents` [Editor] | `NormalTangentMirrorTest` with its tangents removed | it is imported | the generated tangents match the MikkTSpace reference within 1e-3 |
 | `Asset: texture mips are correct` [Editor] | `Checker_256.png` | it is imported | it has 9 mips; the 1×1 mip equals the linear-space average of all pixels, re-encoded to sRGB, within ±1/255 |
 | `Asset: derived data cache hit miss and corruption` [Editor] | an imported asset | it is imported again; an import setting is changed; its cache entry is corrupted and it is imported again | the second import hits the cache without running the importer; the setting change misses; the corrupt entry is deleted and regenerated with one `Warn` |

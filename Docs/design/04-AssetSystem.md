@@ -608,7 +608,7 @@ The decoded chain travels in the blob, so a texture asset owns its mip levels un
 
 The importer's `GpuStage` is therefore one call to it, plus a `ShaderLibrary`. That is the piece the editor does not have yet: §1.6.1 of [01-Architecture.md](01-Architecture.md) steps 9 and 12 mount `engine://` and run `Renderer::Initialize`, neither is editor-only, and the shader library resolves `engine://Shaders/<file>_<entry>.spirv` through that mount. Until they exist the importer is not registered (§4.3.1 step 2), and an asset with no importer is skipped rather than silently failing.
 
-### 4.4.4 glTF importer (`GltfImporter`, version 1)
+### 4.4.4 glTF importer (`GltfImporter`, version 2)
 
 **Parsing:**
 1. Parse with `cgltf_parse_file`, then `cgltf_load_buffers`, then `cgltf_validate`. Any result other than `cgltf_result_success` fails the import with `"glTF parse error: <cgltf_result name>"`. The parsed data is released with `cgltf_free` on every exit path.
@@ -669,6 +669,16 @@ The importer's `GpuStage` is therefore one call to it, plus a `ShaderLibrary`. T
   - `magFilter` `NEAREST` (9728) → `Filter = Nearest`; otherwise `Anisotropic`;
   - `minFilter` without a `*_MIPMAP_*` value → `GenerateMips = false`;
   - `wrapS`/`wrapT`: `33071` → `ClampToEdge`, `33648` → `MirroredRepeat`, `10497` (default) → `Repeat`.
+  - A key the file omits is read as the default of glTF 2.0 section 4.9, not as the zero cgltf leaves behind: a `magFilter` of
+    `LINEAR`, a `minFilter` of `NEAREST_MIPMAP_LINEAR` and `REPEAT` on both wraps. A texture view with **no `sampler`** at all, or one
+    whose index is out of range, takes those same three defaults. The chain is therefore built wherever the default min filter asks
+    for one.
+    NOTE: cgltf stores an omitted `minFilter` as `cgltf_filter_type_undefined`, which the specification does not define, and reading
+    that zero as "not one of the `*_MIPMAP_*` values" built a one-level image for every file whose sampler says nothing: five of the
+    seven Khronos sample models lost every chain and a sixth lost three of its five images. No golden shows it, because a missing
+    chain only reads as aliasing once a surface is minified hard -- and the dark views of an imported helmet are the dark sides of a
+    metal helmet, not a black one. What breaks is the contract, so the importer's version is 2 and the cached imports are rebuilt
+    (section 4.3.1).
 - Other texture settings use the Texture importer defaults (`MaxSize` 4096).
 
 **Prefab:** one `Prefab` sub-asset.

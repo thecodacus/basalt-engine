@@ -653,29 +653,52 @@ namespace Basalt::Editor
 			return false;
 		}
 
+		// glTF 2.0 section 4.9 makes every key of a sampler optional, and cgltf stores an
+		// omitted one as `cgltf_filter_type_undefined`, which is not a value the
+		// specification defines. Section 4.4.4's mapping asks for the defaults instead:
+		// magFilter LINEAR, minFilter NEAREST_MIPMAP_LINEAR, REPEAT on both wraps. Reading
+		// cgltf's zero as "not one of the *_MIPMAP_* values" built a one-level image for
+		// every file whose sampler says nothing, which is most of the Khronos sample
+		// models (NOTE at the sampler mapping of section 4.4.4).
+		cgltf_filter_type MagnificationFilterOf(cgltf_filter_type value)
+		{
+			return value == cgltf_filter_type_undefined ? cgltf_filter_type_linear : value;
+		}
+
+		cgltf_filter_type MinificationFilterOf(cgltf_filter_type value)
+		{
+			return value == cgltf_filter_type_undefined ? cgltf_filter_type_nearest_mipmap_linear : value;
+		}
+
+		// The wrap enumeration has no "undefined" member, so the zero cgltf leaves behind
+		// is compared as the number it is.
+		cgltf_wrap_mode WrapOf(cgltf_wrap_mode value)
+		{
+			return static_cast<int>(value) == 0 ? cgltf_wrap_mode_repeat : value;
+		}
+
 		// Section 4.4.4's sampler mapping.
 		SamplerSettings SamplerOf(const cgltf_data* data, int samplerIndex, bool* generateMips)
 		{
 			SamplerSettings sampler;
-			if (samplerIndex < 0 || samplerIndex >= static_cast<int>(data->samplers_count))
-			{
-				// The glTF defaults: no filter, no mips, repeat.
-				*generateMips = false;
-				return sampler;
-			}
-			const cgltf_sampler& source = data->samplers[samplerIndex];
-			sampler.Filter = source.mag_filter == cgltf_filter_type_nearest ? TextureFilter::Nearest : TextureFilter::Anisotropic;
-			const cgltf_filter_type min = source.min_filter;
+			// A texture view with no sampler takes the same defaults, and so does one
+			// whose index is out of range.
+			const cgltf_sampler* source =
+				samplerIndex >= 0 && samplerIndex < static_cast<int>(data->samplers_count) ? &data->samplers[samplerIndex] : nullptr;
+			const cgltf_filter_type mag = source != nullptr ? MagnificationFilterOf(source->mag_filter) : cgltf_filter_type_linear;
+			const cgltf_filter_type min =
+				source != nullptr ? MinificationFilterOf(source->min_filter) : cgltf_filter_type_nearest_mipmap_linear;
+			sampler.Filter = mag == cgltf_filter_type_nearest ? TextureFilter::Nearest : TextureFilter::Anisotropic;
 			*generateMips = min == cgltf_filter_type_nearest_mipmap_nearest || min == cgltf_filter_type_linear_mipmap_nearest ||
 				min == cgltf_filter_type_nearest_mipmap_linear || min == cgltf_filter_type_linear_mipmap_linear;
-			const auto wrapOf = [](cgltf_wrap_mode mode)
+			const auto addressOf = [](cgltf_wrap_mode mode)
 			{
 				if (mode == cgltf_wrap_mode_clamp_to_edge) return TextureWrap::ClampToEdge;
 				if (mode == cgltf_wrap_mode_mirrored_repeat) return TextureWrap::MirroredRepeat;
 				return TextureWrap::Repeat;
 			};
-			sampler.WrapU = wrapOf(source.wrap_s);
-			sampler.WrapV = wrapOf(source.wrap_t);
+			sampler.WrapU = addressOf(source != nullptr ? WrapOf(source->wrap_s) : cgltf_wrap_mode_repeat);
+			sampler.WrapV = addressOf(source != nullptr ? WrapOf(source->wrap_t) : cgltf_wrap_mode_repeat);
 			return sampler;
 		}
 

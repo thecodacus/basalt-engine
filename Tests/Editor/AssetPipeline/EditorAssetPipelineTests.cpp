@@ -1579,6 +1579,45 @@ namespace Basalt::Testing
 				CHECK_MESSAGE(byType[AssetType::Texture2D].size() == expectedCount("TextureCount"),
 					prefix << byType[AssetType::Texture2D].size() << " textures, expected " << expectedCount("TextureCount"));
 
+				// Section 4.4.4's sampler mapping: an image carries a chain when its own
+				// sampler's min filter asks for one, and a file that omits the key takes the
+				// glTF default of NEAREST_MIPMAP_LINEAR. The reference counts both halves:
+				// `MipMappedTextureCount` of the model's textures have the chain their size
+				// implies and the rest have the single level a NEAREST/LINEAR min filter
+				// asks for. Reading cgltf's zero for an omitted key as "no mips" emptied the
+				// first half for every model whose sampler says nothing.
+				uint32_t chained = 0;
+				uint32_t single = 0;
+				for (const AssetHandle textureHandle : byType[AssetType::Texture2D])
+				{
+					const Ref<Texture2D> texture = assets.GetAsset<Texture2D>(textureHandle);
+					const AssetMetadata* textureMetadata = assets.GetMetadata(textureHandle);
+					if (texture == nullptr || textureMetadata == nullptr) continue;
+					uint32_t levels = 1;
+					uint32_t width = texture->GetWidth();
+					uint32_t height = texture->GetHeight();
+					while (width > 1 || height > 1)
+					{
+						width = width > 1 ? width / 2 : 1;
+						height = height > 1 ? height / 2 : 1;
+						++levels;
+					}
+					if (texture->GetMipCount() == levels)
+					{
+						++chained;
+						continue;
+					}
+					CHECK_MESSAGE(texture->GetMipCount() == 1,
+						textureMetadata->Path << " has " << texture->GetMipCount() << " mip levels, which is neither one nor the " << levels
+											  << " its size asks for");
+					++single;
+				}
+				const uint32_t expectedChained = expectedCount("MipMappedTextureCount");
+				CHECK_MESSAGE(chained == expectedChained, prefix << chained << " textures carry a mip chain, expected " << expectedChained);
+				CHECK_MESSAGE(single == byType[AssetType::Texture2D].size() - expectedChained,
+					prefix << single << " textures carry one mip level, expected "
+						   << byType[AssetType::Texture2D].size() - expectedChained);
+
 				uint32_t vertices = 0;
 				uint32_t indices = 0;
 				uint32_t submeshes = 0;

@@ -17,7 +17,10 @@ namespace Basalt::Editor
 	public:
 		[[nodiscard]] AssetType GetAssetType() const override { return AssetType::Model; }
 		[[nodiscard]] std::span<const std::string_view> GetExtensions() const override;
-		[[nodiscard]] uint32_t GetVersion() const override { return 1; }
+		// Version 2 builds the mip chain for a sampler key the file omits (section
+		// 4.4.4's defaults), which changes every texture blob of a file that says
+		// nothing about filtering, so cached imports have to be invalidated.
+		[[nodiscard]] uint32_t GetVersion() const override { return 2; }
 		[[nodiscard]] Json::Document GetDefaultSettings() const override;
 		[[nodiscard]] Result<void> ValidateSettings(const Json::Document& settings) const override;
 
