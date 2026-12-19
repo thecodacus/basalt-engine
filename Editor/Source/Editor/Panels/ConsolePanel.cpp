@@ -176,8 +176,12 @@ namespace Basalt::Editor
 		ImGui::TextColored(LevelColor(record.Level), "%s", text.c_str());
 
 		// The text call moved the cursor; a clipped list needs every item exactly one
-		// row apart, so it is put back.
+		// row apart, so it is put back. The zero-size item that follows is not
+		// optional: the last row's put-back is the last call the window sees, and an
+		// ImGui assert reads a cursor moved past the contents without an item after
+		// it as code that grows the window by hand.
 		ImGui::SetCursorScreenPos(rowTop + ImVec2{ 0.0f, rowHeight });
+		ImGui::Dummy(ImVec2{ 0.0f, 0.0f });
 		return clicked;
 	}
 
