@@ -1,5 +1,7 @@
 #include "RpcError.h"
 
+#include <cctype>
+
 namespace Basalt
 {
 	const char* RpcErrorName(RpcErrorCode code)
@@ -55,7 +57,11 @@ namespace Basalt
 	RpcErrorObject RpcNotFound(std::string_view what, std::string_view reference)
 	{
 		RpcErrorObject error = MakeRpcError(RpcErrorCode::NotFound, fmt::format("{} not found: {}", what, reference));
-		error.Data["What"] = std::string(what);
+		// Section 11.3.5's `What` is the enumerator's own spelling, so it is
+		// capitalised whatever case the caller used in the message.
+		std::string kind(what);
+		if (!kind.empty()) kind[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(kind[0])));
+		error.Data["What"] = std::move(kind);
 		error.Data["Ref"] = std::string(reference);
 		return error;
 	}

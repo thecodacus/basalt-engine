@@ -56,8 +56,7 @@ namespace Basalt::Editor
 		// engine writes, cannot be added or removed through a command.
 		bool IsNotRemovable(const ComponentDescriptor& descriptor)
 		{
-			return (descriptor.Flags & ComponentFlags::Required) != ComponentFlags::None ||
-				(descriptor.Flags & ComponentFlags::Internal) != ComponentFlags::None;
+			return !IsComponentRemovable(descriptor);
 		}
 
 		// The values of the keys of `fields`, as the component holds them now and in
@@ -109,6 +108,11 @@ namespace Basalt::Editor
 		}
 	} // namespace
 
+	bool IsComponentRemovable(const ComponentDescriptor& descriptor)
+	{
+		return (descriptor.Flags & (ComponentFlags::Required | ComponentFlags::Internal)) == ComponentFlags::None;
+	}
+
 	// --- AddComponentCommand ---
 
 	AddComponentCommand::AddComponentCommand(UUID entityID, std::string component, Json::Document fields)
@@ -150,6 +154,7 @@ namespace Basalt::Editor
 				descriptor->Remove(entity);
 				return AsVoid(patched.GetError());
 			}
+			m_Clamped = patched.GetValue().ClampedFields;
 		}
 		return {};
 	}
@@ -274,6 +279,7 @@ namespace Basalt::Editor
 		{
 			return AsVoid(patched.GetError());
 		}
+		m_Clamped = patched.GetValue().ClampedFields;
 		m_NewFields = CaptureFields(*descriptor, storage, m_NewFields);
 		return {};
 	}

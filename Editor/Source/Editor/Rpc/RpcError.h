@@ -54,6 +54,9 @@ namespace Basalt
 	// Builds one, filling `data.Name`. The helpers below are the cases the
 	// transport and the precondition checks raise over and over.
 	RpcErrorObject MakeRpcError(RpcErrorCode code, std::string message);
+	// `what` is the kind of thing that is missing, in whatever case reads best in the
+	// message; `data.What` is always the section 11.3.5 spelling ("Entity",
+	// "Component"), so the wire value does not depend on how the message was written.
 	RpcErrorObject RpcNotFound(std::string_view what, std::string_view reference);
 	RpcErrorObject RpcInvalidState(std::string_view state, std::string message);
 	// `data.Reason` is "ShuttingDown" during shutdown and a job id otherwise.

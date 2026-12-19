@@ -860,7 +860,13 @@ Every `entity.*` command takes `Context` (default per §11.3.4). Mutations in `P
 
 **`component.types`**: no flags. Params: none.
 - Result: `{ Components: [{ Name, Removable: bool, ConflictsWith: [string], Fields: [{ Name, Type, Default, Min?, Max?, EnumValues?, AssetType?, ReadOnly: bool, Tooltip? }] }] }`.
-- `Type` is one of `Bool`, `Int`, `UInt`, `Float`, `Vec2`, `Vec3`, `Vec4`, `Quat`, `Color3`, `Color4`, `String`, `Enum`, `Asset`, `Entity`, `UUIDList`, `Object` (for `Custom` fields).
+- `Type` is one of `Bool`, `Int`, `UInt`, `Float`, `Vec2`, `Vec3`, `Vec4`, `Quat`, `Color3`, `Color4`, `String`, `Enum`, `Asset`, `AssetList`, `BVec3`, `Entity`, `UUIDList`, `Object` (for `Custom` fields).
+
+**NOTE (implementation, M10.4):** two names were added to that list because the reflected field types of
+[03-CoreSystems.md §3.10.1](03-CoreSystems.md) already have them and a listing that left them out would have
+to lie about the components that use them: `BVec3` for the three independent booleans in one member
+(`RigidBody.LockTranslation`), reported as an array of three booleans, and `AssetList` for a list of asset
+handles (`Mesh.Materials`).
 
 ```json
 {}
@@ -870,12 +876,23 @@ Every `entity.*` command takes `Context` (default per §11.3.4). Mutations in `P
     { "Name": "Friction", "Type": "Float", "Default": 0.5, "Min": 0, "Max": 10, "ReadOnly": false } ] } ] }
 ```
 
+**NOTE (implementation, M10.4):** the listing leaves out the components only the engine writes
+(`ComponentFlags::Internal` and `RuntimeOnly`: `Inactive`, `WorldTransform`), because they are not things a
+caller can add and offering them would invite a request the registry refuses. The components every entity has
+(`ID`, `Name`, `Transform`, `Relationship`) **are** listed, with `Removable: false`.
+
 **`component.schema`**: no flags. Params: `Component` (string, required). Result: `{ Schema: object }`, the JSON Schema of the component's `Fields` object. Errors: `NotFound`.
 
 ```json
 { "Component": "Camera" }
 { "Schema": { "type": "object", "additionalProperties": false, "properties": { "Projection": { "enum": [ "Perspective", "Orthographic" ] }, "FieldOfView": { "type": "number", "minimum": 1, "maximum": 179 } } } }
 ```
+
+**NOTE (implementation, M10.4):** the schema is built from the same descriptors, so a property exists for
+every field the component serialises and nothing is `required` -- a patch names what it changes. A read-only
+field carries the marker `"x-basalt-readonly": true` rather than the `readOnly` keyword: the keyword is not in
+the dialect of §11.3.1, and a rule the validator does not enforce would be a rule nobody enforces. What
+enforces it is [§3.10.3](03-CoreSystems.md) rule 2, which `component.set` and `entity.create` inherit.
 
 **`component.add`**: flags M, U, P, A.
 
@@ -909,6 +926,11 @@ Every `entity.*` command takes `Context` (default per §11.3.4). Mutations in `P
 { "Fields": { "Projection": "Perspective", "FieldOfView": 60, "OrthographicSize": 10, "NearClip": 0.1, "FarClip": 1000, "Primary": true, "ClearColor": [0.1, 0.1, 0.1, 1] } }
 ```
 
+**NOTE (implementation, M10.4):** `Fields` is every field the component serialises, including the ones
+never written -- they read at their default, which is what the scene file would store and what the inspector
+shows. A component the entity does not have is `NotFound` with `data.What: "Component"`, not an empty object:
+an agent that reads a field must be able to tell "unset" from "not there".
+
 **`component.set`**: flags M, U, P, A.
 
 | Param | Type | Req | Rules |
@@ -924,6 +946,14 @@ Every `entity.*` command takes `Context` (default per §11.3.4). Mutations in `P
 { "Applied": { "Projection": "Orthographic", "OrthographicSize": 24, "NearClip": 0.001 }, "Clamped": [ "Camera.NearClip" ], "UndoIndex": 22 }
 ```
 
+**NOTE (implementation, M10.4):** `Applied` and `Clamped` are read back from the component rather than
+computed from the request, so they cannot disagree with what was stored: `Applied` is the keys of `Fields` at
+the values the component now holds, and `Clamped` is what the registry reported clamping, qualified with the
+component name. `ComponentRegistry::ApplyPatch` reports the latter as `PatchResult::ClampedFields`, and
+`AddComponentCommand` and `SetComponentFieldsCommand` now keep it so a caller outside the editor can see it
+too. In `Context: "Play"` the same write goes straight to the component (§11.3.4) and returns no
+`UndoIndex`.
+
 **`component.fitCollider`**: flags M, U, P, E, A. Params: `Entity`.
 - Fits every collider component on the entity to the local AABB of its `Mesh` component's mesh (union over submeshes):
   - `BoxCollider`: `HalfExtents` = AABB half size, `Offset` = AABB centre;
@@ -937,6 +967,11 @@ Every `entity.*` command takes `Context` (default per §11.3.4). Mutations in `P
 { "Entity": { "Name": "Floor" } }
 { "Fitted": [ "BoxCollider" ], "UndoIndex": 23 }
 ```
+
+**NOTE (implementation, M10.4):** the fit is one `CompositeCommand`, so one undo takes every collider back.
+The bounds are `Mesh::GetBounds()`, the union of the submesh bounds in local space, which is what the section
+asks for; a `MeshCollider` is left alone and is not in `Fitted`. An entity with a `Mesh` and no box, sphere or
+capsule collider is `NotFound` ("'X' has no collider to fit"), as is one with no `Mesh` at all.
 
 ### 11.4.7 `asset`
 

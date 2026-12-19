@@ -7,12 +7,15 @@
 // commands are registered, that the context can reach the registry, and that the
 // port and token in the editor's connection file are the ones that work.
 
+#include "Basalt/Asset/BuiltinAssets.h"
 #include "Basalt/Core/Application.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Platform/PlatformUtils.h"
+#include "Basalt/Scene/Components.h"
 #include "Common/TestEnvironment.h"
 #include "Editor/Commands/CommandUtils.h"
+#include "Editor/Commands/ComponentCommands.h"
 #include "Editor/Commands/HierarchyCommands.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
@@ -30,9 +33,11 @@
 #include <vector>
 
 using namespace Basalt;
+using Basalt::Editor::AddComponentCommand;
 using Basalt::Editor::CommandSource;
 using Basalt::Editor::CreateEntityCommand;
 using Basalt::Editor::PushCommand;
+using Basalt::Editor::SetComponentFieldsCommand;
 using Basalt::Testing::HeadlessEditorFixture;
 
 namespace
@@ -53,6 +58,36 @@ namespace
 			PushCommand(context, CreateScope<CreateEntityCommand>(std::move(entityData), UUID::Invalid(), 0), CommandSource::Rpc);
 		CHECK(pushed.IsOk());
 		return id;
+	}
+
+	// One component onto one entity through the editor's own command, which is how the
+	// inspector adds one and how a test sets up what a `component.*` call then reads.
+	void PushOneComponent(Basalt::Editor::EditorContext& context, UUID entity, std::string_view component,
+		const Json::Document& fields = Json::Document::object())
+	{
+		const Result<uint64_t> added =
+			PushCommand(context, CreateScope<AddComponentCommand>(entity, std::string(component), fields), CommandSource::UI);
+		CHECK(added.IsOk());
+	}
+
+	// The edit scene's entity behind a UUID, for the checks that read the ECS rather
+	// than the reply: the reply says what the handler meant, the component says what
+	// happened.
+	Entity EditEntity(Basalt::Editor::EditorContext& context, UUID id)
+	{
+		Scene* scene = context.GetEditScene();
+		REQUIRE(scene != nullptr);
+		const Entity entity = scene->FindEntityByUUID(id);
+		REQUIRE(entity.IsValid());
+		return entity;
+	}
+
+	// The `Entity` parameter naming one of the entities above.
+	Json::Document NamedEntity(std::string_view name)
+	{
+		return Json::Document({
+			{ "Name", name }
+        });
 	}
 } // namespace
 
@@ -1059,6 +1094,570 @@ TEST_CASE("Rpc: selection.set reports what it could not resolve")
 	// Nothing was selected by any of the three: a half-applied selection would be
 	// worse than an error.
 	CHECK(context.GetSelection().IsEmpty());
+}
+
+TEST_CASE("Rpc: component.types succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("component.types");
+	REQUIRE(reply.Status == 200);
+	const Json::Document components = reply.ResultJson()["Components"];
+	REQUIRE(components.is_array());
+	CHECK(components.size() > 10);
+
+	// Section 11.4.6's example, field for field: the descriptor is the one authority,
+	// so what the listing says is what the scene file stores and the inspector draws.
+	const Json::Document* box = nullptr;
+	for (const Json::Document& entry : components)
+	{
+		if (entry["Name"].get<std::string>() == "BoxCollider") box = &entry;
+	}
+	REQUIRE(box != nullptr);
+	CHECK((*box)["Removable"].get<bool>());
+
+	const Json::Document* halfExtents = nullptr;
+	for (const Json::Document& field : (*box)["Fields"])
+	{
+		if (field["Name"].get<std::string>() == "HalfExtents") halfExtents = &field;
+	}
+	REQUIRE(halfExtents != nullptr);
+	CHECK((*halfExtents)["Type"].get<std::string>() == "Vec3");
+	CHECK((*halfExtents)["Min"].get<double>() == doctest::Approx(0.001));
+	CHECK((*halfExtents)["Max"].get<double>() == doctest::Approx(10000.0));
+	CHECK_FALSE((*halfExtents)["ReadOnly"].get<bool>());
+	const Json::Document defaults = (*halfExtents)["Default"];
+	REQUIRE(defaults.size() == 3);
+	CHECK(defaults[0].get<double>() == doctest::Approx(0.5));
+
+	// An enumerated field names its values, and an enum field's default is a name
+	// rather than the integer the reflection stores.
+	const Json::Document* rigidBody = nullptr;
+	for (const Json::Document& entry : components)
+	{
+		if (entry["Name"].get<std::string>() == "RigidBody") rigidBody = &entry;
+	}
+	REQUIRE(rigidBody != nullptr);
+	const Json::Document* bodyType = nullptr;
+	for (const Json::Document& field : (*rigidBody)["Fields"])
+	{
+		if (field["Name"].get<std::string>() == "Type") bodyType = &field;
+	}
+	REQUIRE(bodyType != nullptr);
+	CHECK((*bodyType)["Type"].get<std::string>() == "Enum");
+	CHECK((*bodyType)["EnumValues"].size() == 3);
+	CHECK((*bodyType)["EnumValues"][0].get<std::string>() == "Static");
+	CHECK((*bodyType)["Default"].get<std::string>() == "Dynamic");
+
+	// Section 5.1.1: the components every entity has are listed, and saying they
+	// cannot be removed is the whole point of the flag.
+	for (const Json::Document& entry : components)
+	{
+		const std::string name = entry["Name"].get<std::string>();
+		if (name == "ID" || name == "Name" || name == "Transform" || name == "Relationship")
+		{
+			CHECK_FALSE(entry["Removable"].get<bool>());
+		}
+	}
+	// The ones only the engine writes are not offered at all.
+	for (const Json::Document& entry : components)
+	{
+		const std::string name = entry["Name"].get<std::string>();
+		CHECK(name != "WorldTransform");
+		CHECK(name != "Inactive");
+	}
+}
+
+TEST_CASE("Rpc: component.types rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document params = Json::Document::object();
+	params["Component"] = "Camera";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("component.types", &params);
+	CHECK(reply.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: component.schema succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document params = Json::Document::object();
+	params["Component"] = "Camera";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("component.schema", &params);
+	REQUIRE(reply.Status == 200);
+
+	const Json::Document schema = reply.ResultJson()["Schema"];
+	REQUIRE(schema.is_object());
+	CHECK(schema["type"].get<std::string>() == "object");
+	CHECK_FALSE(schema["additionalProperties"].get<bool>());
+	// Nothing is required: a patch names what it changes.
+	CHECK(schema["required"].empty());
+
+	const Json::Document projection = schema["properties"]["Projection"];
+	CHECK(projection["enum"].size() == 2);
+	CHECK(projection["enum"][0].get<std::string>() == "Perspective");
+	const Json::Document fieldOfView = schema["properties"]["FieldOfView"];
+	CHECK(fieldOfView["type"].get<std::string>() == "number");
+	CHECK(fieldOfView["minimum"].get<double>() == doctest::Approx(1.0));
+	CHECK(fieldOfView["maximum"].get<double>() == doctest::Approx(179.0));
+
+	// A read-only field is a property an agent may read and not write, and the marker
+	// is how that travels: `readOnly` is not a keyword this engine enforces.
+	Json::Document idParams = Json::Document::object();
+	idParams["Component"] = "ID";
+	const Basalt::Testing::RpcConnection::Reply idSchema = fixture.Call("component.schema", &idParams, 200, 2);
+	REQUIRE(idSchema.Status == 200);
+	CHECK(idSchema.ResultJson()["Schema"]["properties"]["ID"]["x-basalt-readonly"].get<bool>());
+
+	// Every schema this command serves is one the validator understands, so a schema
+	// that drifted out of the dialect of section 11.3.1 fails here.
+	const std::vector<Basalt::Editor::RpcValidationError> problems = Basalt::Editor::CheckSchema(schema, "component.schema");
+	CHECK(problems.empty());
+
+	// A component the engine does not have.
+	Json::Document missing = Json::Document::object();
+	missing["Component"] = "NoSuchComponent";
+	const Basalt::Testing::RpcConnection::Reply fourth = fixture.Call("component.schema", &missing, 200, 3);
+	CHECK(fourth.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+}
+
+TEST_CASE("Rpc: component.schema rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// A number is not a component name.
+	Json::Document params = Json::Document::object();
+	params["Component"] = 7;
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("component.schema", &params);
+	CHECK(reply.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// And nothing at all.
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("component.schema", nullptr, 200);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: component.add succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID id = PushOneEntity(context, "Floor");
+	context.GetUndoStack().Clear();
+
+	// The spec's example: a component with one of its fields named.
+	Json::Document params = Json::Document::object();
+	params["Entity"] = NamedEntity("Floor");
+	params["Component"] = "RigidBody";
+	params["Fields"] = Json::Document({
+		{ "Type", "Static" },
+        { "Mass", 2.5      }
+    });
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("component.add", &params);
+	REQUIRE(reply.Status == 200);
+	CHECK(reply.ResultJson()["UndoIndex"].is_number());
+	CHECK(reply.ResultJson()["Clamped"].empty());
+	CHECK(context.GetUndoStack().IsDirty());
+
+	// The values are the component's, not the reply's: read them off the entity.
+	const Entity entity = EditEntity(context, id);
+	CHECK(entity.HasComponent<RigidBodyComponent>());
+	CHECK(entity.GetComponent<RigidBodyComponent>().Type == BodyType::Static);
+	CHECK(entity.GetComponent<RigidBodyComponent>().Mass == doctest::Approx(2.5f));
+
+	// A component whose fields the registry refused does not stay behind: the add is
+	// one thing or nothing (section 10.4.2).
+	Json::Document bad = Json::Document::object();
+	bad["Entity"] = NamedEntity("Floor");
+	bad["Component"] = "RigidBody";
+	bad["Fields"] = Json::Document({
+		{ "Type", "Static" }
+    });
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("component.add", &bad, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// And a component with no fields at all, which is what `{}` means.
+	Json::Document plain = Json::Document::object();
+	plain["Entity"] = NamedEntity("Floor");
+	plain["Component"] = "BoxCollider";
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("component.add", &plain, 200, 3);
+	REQUIRE(third.Status == 200);
+	CHECK(EditEntity(context, id).HasComponent<BoxColliderComponent>());
+}
+
+TEST_CASE("Rpc: component.add rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID id = PushOneEntity(context, "Wall");
+
+	Json::Document params = Json::Document::object();
+	params["Entity"] = NamedEntity("Wall");
+	params["Component"] = "NoSuchComponent";
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("component.add", &params);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+	CHECK(first.ErrorJson()["data"].contains("What"));
+
+	// A field the component does not have.
+	Json::Document unknownField = Json::Document::object();
+	unknownField["Entity"] = NamedEntity("Wall");
+	unknownField["Component"] = "RigidBody";
+	unknownField["Fields"] = Json::Document({
+		{ "Nonsense", 1 }
+    });
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("component.add", &unknownField, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// An entity that is not there.
+	Json::Document missing = Json::Document::object();
+	missing["Entity"] = NamedEntity("Nowhere");
+	missing["Component"] = "RigidBody";
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("component.add", &missing, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// Nothing was added by any of the three.
+	CHECK_FALSE(EditEntity(context, id).HasComponent<RigidBodyComponent>());
+	CHECK_FALSE(EditEntity(context, id).HasComponent<BoxColliderComponent>());
+}
+
+TEST_CASE("Rpc: component.get succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID id = PushOneEntity(context, "Shot Camera");
+	PushOneComponent(context, id, "Camera");
+
+	Json::Document params = Json::Document::object();
+	params["Entity"] = NamedEntity("Shot Camera");
+	params["Component"] = "Camera";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("component.get", &params);
+	REQUIRE(reply.Status == 200);
+
+	// Every field the component stores, including the ones never written: an agent
+	// that reads a field must not have to know whether it was ever set.
+	const Json::Document fields = reply.ResultJson()["Fields"];
+	CHECK(fields["Projection"].get<std::string>() == "Perspective");
+	CHECK(fields["FieldOfView"].get<double>() == doctest::Approx(60.0));
+	CHECK(fields["NearClip"].get<double>() == doctest::Approx(0.1));
+	CHECK(fields["FarClip"].get<double>() == doctest::Approx(1000.0));
+
+	// A component the entity does not have is NotFound, not an empty object.
+	Json::Document absent = Json::Document::object();
+	absent["Entity"] = NamedEntity("Shot Camera");
+	absent["Component"] = "RigidBody";
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("component.get", &absent, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+}
+
+TEST_CASE("Rpc: component.get rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	PushOneEntity(context, "Only");
+
+	// `Context` is one of two words.
+	Json::Document params = Json::Document::object();
+	params["Entity"] = NamedEntity("Only");
+	params["Component"] = "Camera";
+	params["Context"] = "Nowhere";
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("component.get", &params);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// An EntityRef that names nothing.
+	Json::Document missing = Json::Document::object();
+	missing["Entity"] = "not-a-uuid";
+	missing["Component"] = "Camera";
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("component.get", &missing, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// And no component named.
+	Json::Document none = Json::Document::object();
+	none["Entity"] = NamedEntity("Only");
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("component.get", &none, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: component.remove succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID id = PushOneEntity(context, "Crate");
+	PushOneComponent(context, id, "RigidBody");
+	PushOneComponent(context, id, "BoxCollider");
+	context.GetUndoStack().Clear();
+
+	Json::Document params = Json::Document::object();
+	params["Entity"] = NamedEntity("Crate");
+	params["Component"] = "RigidBody";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("component.remove", &params);
+	REQUIRE(reply.Status == 200);
+	CHECK(reply.ResultJson()["UndoIndex"].is_number());
+	CHECK_FALSE(EditEntity(context, id).HasComponent<RigidBodyComponent>());
+	// The other component is untouched: the call named one component.
+	CHECK(EditEntity(context, id).HasComponent<BoxColliderComponent>());
+
+	// Undo puts it back (10-Editor.md section 10.4.1).
+	REQUIRE(context.GetUndoStack().Undo(context));
+	CHECK(EditEntity(context, id).HasComponent<RigidBodyComponent>());
+
+	// A component every entity has cannot be taken away.
+	Json::Document transform = Json::Document::object();
+	transform["Entity"] = NamedEntity("Crate");
+	transform["Component"] = "Transform";
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("component.remove", &transform, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// And a component the entity never had.
+	Json::Document absent = Json::Document::object();
+	absent["Entity"] = NamedEntity("Crate");
+	absent["Component"] = "PointLight";
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("component.remove", &absent, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+}
+
+TEST_CASE("Rpc: component.remove rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	PushOneEntity(context, "Door");
+
+	Json::Document params = Json::Document::object();
+	params["Entity"] = NamedEntity("Door");
+	params["Component"] = "NoSuchComponent";
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("component.remove", &params);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// A write to Edit while the editor is not in Edit is refused, and there is no play
+	// mode here, so what is refused is the other half of section 11.3.4's rules: a
+	// Context of Play outside play mode.
+	Json::Document play = Json::Document::object();
+	play["Entity"] = NamedEntity("Door");
+	play["Component"] = "RigidBody";
+	play["Context"] = "Play";
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("component.remove", &play, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::InvalidState));
+
+	// No entity.
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("component.remove", nullptr, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: component.set succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID id = PushOneEntity(context, "Shot Camera");
+	PushOneComponent(context, id, "Camera");
+	context.GetUndoStack().Clear();
+
+	Json::Document params = Json::Document::object();
+	params["Entity"] = NamedEntity("Shot Camera");
+	params["Component"] = "Camera";
+	params["Fields"] = Json::Document({
+		{ "Projection",       "Orthographic" },
+        { "OrthographicSize", 24             }
+    });
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("component.set", &params);
+	REQUIRE(reply.Status == 200);
+
+	// `Applied` is what the component holds now, not what was asked for.
+	const Json::Document applied = reply.ResultJson()["Applied"];
+	CHECK(applied["Projection"].get<std::string>() == "Orthographic");
+	CHECK(applied["OrthographicSize"].get<double>() == doctest::Approx(24.0));
+	CHECK(reply.ResultJson()["Clamped"].empty());
+	CHECK(reply.ResultJson()["UndoIndex"].is_number());
+
+	const Entity entity = EditEntity(context, id);
+	CHECK(entity.GetComponent<CameraComponent>().Projection == ProjectionType::Orthographic);
+	CHECK(entity.GetComponent<CameraComponent>().OrthographicSize == doctest::Approx(24.0f));
+
+	// A partial update leaves the fields it did not name alone.
+	CHECK(entity.GetComponent<CameraComponent>().FieldOfView == doctest::Approx(60.0f));
+
+	// And it is one undo entry, so undoing restores both fields.
+	REQUIRE(context.GetUndoStack().Undo(context));
+	CHECK(entity.GetComponent<CameraComponent>().Projection == ProjectionType::Perspective);
+	CHECK(entity.GetComponent<CameraComponent>().OrthographicSize == doctest::Approx(10.0f));
+}
+
+TEST_CASE("Rpc: component.set reports what it clamped")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID id = PushOneEntity(context, "Wide");
+	PushOneComponent(context, id, "Camera");
+
+	// Section 11.4.6's example: a value outside the field's range is clamped and the
+	// reply says which field was, so a caller does not have to read the value back to
+	// find out what was stored.
+	Json::Document params = Json::Document::object();
+	params["Entity"] = NamedEntity("Wide");
+	params["Component"] = "Camera";
+	params["Fields"] = Json::Document({
+		{ "FieldOfView", 5000 }
+    });
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("component.set", &params);
+	REQUIRE(reply.Status == 200);
+	const Json::Document clamped = reply.ResultJson()["Clamped"];
+	REQUIRE(clamped.size() == 1);
+	CHECK(clamped[0].get<std::string>() == "Camera.FieldOfView");
+	CHECK(reply.ResultJson()["Applied"]["FieldOfView"].get<double>() == doctest::Approx(179.0));
+	CHECK(EditEntity(context, id).GetComponent<CameraComponent>().FieldOfView == doctest::Approx(179.0f));
+}
+
+TEST_CASE("Rpc: component.set rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID id = PushOneEntity(context, "ReadOnly");
+	PushOneComponent(context, id, "Camera");
+
+	// Fields is required: a write with nothing to write is a mistake, not a no-op.
+	Json::Document nothing = Json::Document::object();
+	nothing["Entity"] = NamedEntity("ReadOnly");
+	nothing["Component"] = "Camera";
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("component.set", &nothing);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// A read-only field: the ID component stores the entity's id and nothing writes it
+	// but the engine (03-CoreSystems.md section 3.10.3).
+	Json::Document readOnly = Json::Document::object();
+	readOnly["Entity"] = NamedEntity("ReadOnly");
+	readOnly["Component"] = "ID";
+	readOnly["Fields"] = Json::Document({
+		{ "ID", "0000000000000000" }
+    });
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("component.set", &readOnly, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// A field the component does not have.
+	Json::Document unknown = Json::Document::object();
+	unknown["Entity"] = NamedEntity("ReadOnly");
+	unknown["Component"] = "Camera";
+	unknown["Fields"] = Json::Document({
+		{ "Nonsense", 1 }
+    });
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("component.set", &unknown, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// A component the entity does not have.
+	Json::Document absent = Json::Document::object();
+	absent["Entity"] = NamedEntity("ReadOnly");
+	absent["Component"] = "RigidBody";
+	absent["Fields"] = Json::Document::object();
+	const Basalt::Testing::RpcConnection::Reply fourth = fixture.Call("component.set", &absent, 200, 4);
+	CHECK(fourth.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+}
+
+TEST_CASE("Rpc: component.fitCollider succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID id = PushOneEntity(context, "Prop");
+	// The built-in capsule is 2 m along Y and 1 m across, so the colliders that come
+	// out of fitting it are visibly not the defaults.
+	Json::Document meshFields = Json::Document::object();
+	meshFields["Mesh"] = UUID(BuiltinAssets::MeshCapsule).ToString();
+	PushOneComponent(context, id, "Mesh", meshFields);
+	PushOneComponent(context, id, "BoxCollider");
+	PushOneComponent(context, id, "CapsuleCollider");
+	context.GetUndoStack().Clear();
+
+	Json::Document params = Json::Document::object();
+	params["Entity"] = NamedEntity("Prop");
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("component.fitCollider", &params);
+	REQUIRE(reply.Status == 200);
+
+	const Json::Document fitted = reply.ResultJson()["Fitted"];
+	REQUIRE(fitted.size() == 2);
+	CHECK(fitted[0].get<std::string>() == "BoxCollider");
+	CHECK(fitted[1].get<std::string>() == "CapsuleCollider");
+	CHECK(reply.ResultJson()["UndoIndex"].is_number());
+
+	const Entity entity = EditEntity(context, id);
+	const glm::vec3 halfExtents = entity.GetComponent<BoxColliderComponent>().HalfExtents;
+	CHECK(halfExtents.x == doctest::Approx(0.5f));
+	CHECK(halfExtents.y == doctest::Approx(1.0f));
+	CHECK(halfExtents.z == doctest::Approx(0.5f));
+	// The capsule keeps the width it is as wide as, and what is left of Y is the
+	// cylindrical part.
+	CHECK(entity.GetComponent<CapsuleColliderComponent>().Radius == doctest::Approx(0.5f));
+	CHECK(entity.GetComponent<CapsuleColliderComponent>().HalfHeight == doctest::Approx(0.5f));
+
+	// One entry for the whole call, so one undo takes all of it back.
+	CHECK(context.GetUndoStack().GetEntries().size() == 1);
+	REQUIRE(context.GetUndoStack().Undo(context));
+	CHECK(entity.GetComponent<BoxColliderComponent>().HalfExtents.y == doctest::Approx(0.5f));
+}
+
+TEST_CASE("Rpc: component.fitCollider rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID bare = PushOneEntity(context, "Bare");
+	const UUID untextured = PushOneEntity(context, "Untextured");
+	Json::Document meshFields = Json::Document::object();
+	meshFields["Mesh"] = UUID(BuiltinAssets::MeshCube).ToString();
+	PushOneComponent(context, untextured, "Mesh", meshFields);
+
+	// No Mesh component.
+	Json::Document noMesh = Json::Document::object();
+	noMesh["Entity"] = NamedEntity("Bare");
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("component.fitCollider", &noMesh);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// A Mesh and no collider to fit.
+	Json::Document noCollider = Json::Document::object();
+	noCollider["Entity"] = NamedEntity("Untextured");
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("component.fitCollider", &noCollider, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// Nothing was fitted by either.
+	CHECK_FALSE(EditEntity(context, bare).HasComponent<BoxColliderComponent>());
+
+	// No entity named.
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("component.fitCollider", nullptr, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
 }
 
 TEST_CASE("Rpc: every namespace rejects invalid params")

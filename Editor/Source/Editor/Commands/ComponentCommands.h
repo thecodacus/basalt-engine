@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "Basalt/Reflection/ComponentRegistry.h"
 #include "CommandUtils.h"
 
 #include <string>
@@ -16,6 +17,12 @@
 
 namespace Basalt::Editor
 {
+	// True when a component can be taken off an entity. Section 5.1.1 of
+	// 05-ECS-Scene.md: the components every entity has, and the ones only the engine
+	// writes, cannot. One predicate, because the RPC of section 11.4.6 has to refuse
+	// the same components the inspector refuses, and for the same reason.
+	[[nodiscard]] bool IsComponentRemovable(const ComponentDescriptor& descriptor);
+
 	// Adds a component by name and writes its initial fields.
 	class AddComponentCommand : public EntityCommandBase
 	{
@@ -26,9 +33,16 @@ namespace Basalt::Editor
 		[[nodiscard]] Result<void> Undo(EditorContext& context) override;
 		[[nodiscard]] std::string GetDescription() const override;
 
+		// The fields the first Execute clamped, as "<Component>.<Field>" (03-CoreSystems.md
+		// section 3.10.3). Readable after the command has run: an RPC handler reports
+		// them in the `Clamped` list of section 11.4.6, and the caller cannot see what
+		// the registry decided on its behalf any other way.
+		[[nodiscard]] const std::vector<std::string>& GetClampedFields() const { return m_Clamped; }
+
 	private:
 		std::string m_Component;
 		Json::Document m_Fields = Json::Document::object();
+		std::vector<std::string> m_Clamped;
 	};
 
 	// Removes a component, restoring it with the values it had on undo.
@@ -72,12 +86,22 @@ namespace Basalt::Editor
 		// True while the mouse button is held: the value of m_Continuous.
 		void SetContinuous(bool continuous) { m_Continuous = continuous; }
 
+		// The values of exactly the keys being changed, after validation and clamping.
+		// Empty until the command has run. Section 11.4.6's `Applied` is this, and it is
+		// what the command stored, so reporting it costs nothing and cannot disagree
+		// with the component.
+		[[nodiscard]] const Json::Document& GetAppliedFields() const { return m_NewFields; }
+
+		// The fields the first Execute clamped, as "<Component>.<Field>". See above.
+		[[nodiscard]] const std::vector<std::string>& GetClampedFields() const { return m_Clamped; }
+
 	private:
 		std::string m_Component;
 		// The values of exactly the keys m_NewFields changes, captured at the first
 		// Execute.
 		Json::Document m_OldFields = Json::Document::object();
 		Json::Document m_NewFields = Json::Document::object();
+		std::vector<std::string> m_Clamped;
 		bool m_Continuous = false;
 		bool m_Captured = false;
 	};

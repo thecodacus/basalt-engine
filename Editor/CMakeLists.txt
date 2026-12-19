@@ -51,9 +51,12 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Rpc/SchemaBuilder.cpp
 	Source/Editor/Rpc/SchemaValidator.cpp
 	Source/Editor/Rpc/Handlers/EditorCommands.cpp
+	Source/Editor/Rpc/Handlers/ComponentCommands.cpp
+	Source/Editor/Rpc/Handlers/ComponentReflection.cpp
 	Source/Editor/Rpc/Handlers/EngineCommands.cpp
 	Source/Editor/Rpc/Handlers/EntityRef.cpp
 	Source/Editor/Rpc/Handlers/ProjectCommands.cpp
+	Source/Editor/Rpc/Handlers/SceneContext.cpp
 	Source/Editor/Rpc/Handlers/SelectionCommands.cpp
 	Source/Editor/Rpc/RpcServer.cpp
 	Source/Editor/ImGui/EditorIcons.cpp
