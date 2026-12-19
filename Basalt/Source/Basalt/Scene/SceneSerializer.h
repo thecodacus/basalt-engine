@@ -52,6 +52,11 @@ namespace Basalt
 		// same entity objects a scene file holds (section 5.4.2 step 3).
 		[[nodiscard]] static Json::Document SerializeEntities(const Scene& scene, Entity root);
 
+		// One entity object, the entry a scene file holds for it (section 5.5.1).
+		// `scene.dump` with IncludeChildren false asks for exactly this (11-AgentControl.md
+		// section 11.4.4).
+		[[nodiscard]] static Json::Document SerializeEntity(const Scene& scene, Entity entity);
+
 		// Rebuilds a scene from a `.scene` document (section 5.5.3). Entities
 		// the scene already holds are kept; this only adds.
 		[[nodiscard]] static Result<void> Deserialize(const Json::Document& document, Scene& scene);

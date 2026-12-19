@@ -14,6 +14,7 @@
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Scene/Components.h"
 #include "Common/TestEnvironment.h"
+#include "Editor/AutosaveService.h"
 #include "Editor/Commands/CommandUtils.h"
 #include "Editor/Commands/ComponentCommands.h"
 #include "Editor/Commands/HierarchyCommands.h"
@@ -1658,6 +1659,703 @@ TEST_CASE("Rpc: component.fitCollider rejects invalid params")
 	// No entity named.
 	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("component.fitCollider", nullptr, 200, 3);
 	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: scene.new succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const std::filesystem::path assets = fixture.GetAssets().GetAssetsDirectory();
+
+	Json::Document params = Json::Document::object();
+	params["Path"] = "Scenes/Level.scene";
+	params["Template"] = "Empty";
+	params["Open"] = false;
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("scene.new", &params);
+	REQUIRE(reply.Status == 200);
+
+	CHECK(reply.ResultJson()["Path"].get<std::string>() == "Scenes/Level.scene");
+	// Section 11.4.4's handle: the asset the file became, which is what scene.open and
+	// the project's BuildScenes go on to name.
+	const std::string handle = reply.ResultJson()["Handle"].get<std::string>();
+	CHECK(handle.size() == 16);
+
+	// The file is the template's document, and the editor did not open it.
+	const std::filesystem::path file = assets / "Scenes" / "Level.scene";
+	REQUIRE(std::filesystem::exists(file));
+	CHECK(context.GetEditScene()->GetName() != "Level");
+
+	// Overwriting an existing file needs Overwrite, and then keeps the handle: the
+	// `.meta` names it and the project's StartupScene points at it.
+	// Section 11.3.5 maps the engine's AlreadyExists onto ValidationFailed, and the
+	// message is what tells the agent to pass Overwrite.
+	const Basalt::Testing::RpcConnection::Reply again = fixture.Call("scene.new", &params, 200, 2);
+	CHECK(again.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+	const Json::Document error = again.ErrorJson();
+	CHECK(error["message"].get<std::string>().find("Overwrite") != std::string::npos);
+
+	Json::Document overwrite = Json::Document::object();
+	overwrite["Path"] = "Scenes/Level.scene";
+	overwrite["Template"] = "Default3D";
+	overwrite["Open"] = false;
+	overwrite["Overwrite"] = true;
+	const Basalt::Testing::RpcConnection::Reply replaced = fixture.Call("scene.new", &overwrite, 200, 3);
+	REQUIRE(replaced.Status == 200);
+	CHECK(replaced.ResultJson()["Handle"].get<std::string>() == handle);
+}
+
+TEST_CASE("Rpc: scene.new rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// Not a scene file.
+	Json::Document noExtension = Json::Document::object();
+	noExtension["Path"] = "Scenes/Level.txt";
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("scene.new", &noExtension);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// No path at all, and a template that is not one of the two.
+	Json::Document noPath = Json::Document::object();
+	noPath["Template"] = "Empty";
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("scene.new", &noPath, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document badTemplate = Json::Document::object();
+	badTemplate["Path"] = "Scenes/Level.scene";
+	badTemplate["Template"] = "Isometric";
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("scene.new", &badTemplate, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// Nothing was written for any of the three.
+	CHECK_FALSE(std::filesystem::exists(fixture.GetAssets().GetAssetsDirectory() / "Scenes" / "Level.txt"));
+}
+
+TEST_CASE("Rpc: scene.open succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+
+	// A scene of this test's own: the fixture's edit scene is already open, and the
+	// assertion is about the editor following a reference to a file on disk.
+	Json::Document params = Json::Document::object();
+	Json::Document created = Json::Document::object();
+	created["Path"] = "Scenes/Level.scene";
+	created["Template"] = "Empty";
+	created["Open"] = false;
+	REQUIRE(fixture.Call("scene.new", &created).Status == 200);
+
+	params["Scene"] = "Scenes/Level.scene";
+	const Basalt::Testing::RpcConnection::Reply opened = fixture.Call("scene.open", &params, 200, 2);
+	REQUIRE(opened.Status == 200);
+	CHECK(opened.ResultJson()["Path"].get<std::string>() == params["Scene"].get<std::string>());
+	// The Empty template holds nothing, which is what EntityCount says.
+	CHECK(opened.ResultJson()["EntityCount"].get<std::int64_t>() == 0);
+	CHECK(context.GetEditScene()->GetName() == "Level");
+
+	// Opening by handle names the same asset.
+	Json::Document byHandle = Json::Document::object();
+	byHandle["Scene"] = opened.ResultJson()["Handle"].get<std::string>();
+	const Basalt::Testing::RpcConnection::Reply again = fixture.Call("scene.open", &byHandle, 200, 3);
+	CHECK(again.Status == 200);
+}
+
+TEST_CASE("Rpc: scene.open rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// Nothing in the project names this.
+	Json::Document missing = Json::Document::object();
+	missing["Scene"] = "Scenes/Nowhere.scene";
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("scene.open", &missing);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// A built-in mesh is an asset, but not a scene.
+	Json::Document wrongType = Json::Document::object();
+	wrongType["Scene"] = "engine://Meshes/Cube";
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("scene.open", &wrongType, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// No reference at all.
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("scene.open", nullptr, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: scene.save succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const std::filesystem::path assets = fixture.GetAssets().GetAssetsDirectory();
+
+	// A scene file of this test's own, opened, so the save has a path to write to.
+	Json::Document created = Json::Document::object();
+	created["Path"] = "Scenes/Saved.scene";
+	created["Template"] = "Empty";
+	const Basalt::Testing::RpcConnection::Reply made = fixture.Call("scene.new", &created);
+	REQUIRE(made.Status == 200);
+	const std::string handle = made.ResultJson()["Handle"].get<std::string>();
+
+	PushOneEntity(context, "Saved", UUID::Invalid());
+	context.GetUndoStack().MarkSaved();
+
+	// Nothing to write: the scene is clean and holds one entity the file does not.
+	Json::Document params = Json::Document::object();
+	const Basalt::Testing::RpcConnection::Reply saved = fixture.Call("scene.save", &params);
+	REQUIRE(saved.Status == 200);
+	CHECK(saved.ResultJson()["Handle"].get<std::string>() == handle);
+
+	// The file on disk is the scene: the save wrote the entity, not the reply.
+	const Result<std::string> text = FileSystem::ReadText(assets / "Scenes" / "Saved.scene");
+	REQUIRE_MESSAGE(text.IsOk(), "the saved scene could not be read");
+	CHECK(text.GetValue().find("Saved") != std::string::npos);
+
+	// A save-as is a new asset with a new handle, and the editor follows it.
+	Json::Document saveAs = Json::Document::object();
+	saveAs["Path"] = "Scenes/Copy.scene";
+	const Basalt::Testing::RpcConnection::Reply copied = fixture.Call("scene.save", &saveAs, 200, 2);
+	REQUIRE(copied.Status == 200);
+	const std::string copyHandle = copied.ResultJson()["Handle"].get<std::string>();
+	CHECK(copyHandle != handle);
+	CHECK(copied.ResultJson()["Path"].get<std::string>() == "Scenes/Copy.scene");
+	CHECK(context.GetEditSceneHandle().ToString() == copyHandle);
+}
+
+TEST_CASE("Rpc: scene.save rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// A save-as onto an existing file needs Overwrite.
+	Json::Document created = Json::Document::object();
+	created["Path"] = "Scenes/Target.scene";
+	created["Template"] = "Empty";
+	created["Open"] = false;
+	REQUIRE(fixture.Call("scene.new", &created).Status == 200);
+
+	Json::Document saveAs = Json::Document::object();
+	saveAs["Path"] = "Scenes/Target.scene";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("scene.save", &saveAs);
+	CHECK(reply.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// Not a scene path at all.
+	Json::Document wrongExtension = Json::Document::object();
+	wrongExtension["Path"] = "Scenes/Target.txt";
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("scene.save", &wrongExtension, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: scene.info succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	PushOneEntity(context, "Counted");
+
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("scene.info");
+	REQUIRE(reply.Status == 200);
+	const Json::Document result = reply.ResultJson();
+
+	CHECK(result["Name"].get<std::string>() == context.GetEditScene()->GetName());
+	CHECK(result["EntityCount"].get<std::int64_t>() == context.GetEditScene()->GetEntityCount());
+	CHECK(result["Dirty"].is_boolean());
+	// Section 11.4.4: a null override means the project's value applies, and a scene
+	// that never touched its ambient colour has not.
+	const Json::Document settings = result["Settings"];
+	REQUIRE(settings.is_object());
+	CHECK(settings["AmbientColor"].is_array());
+	CHECK(settings["FixedDeltaTime"].is_null());
+
+	// The identity is the scene the editor holds, by handle as well as by path.
+	if (!result["Handle"].is_null())
+	{
+		CHECK(result["Handle"].get<std::string>() == context.GetEditSceneHandle().ToString());
+	}
+
+	// A write through the namespace shows up here, which is the whole point of the
+	// pair: the reply says what was asked for, this says what the scene holds.
+	Json::Document patch = Json::Document::object();
+	patch["Gravity"] = Json::Document({ 0.0, -20.0, 0.0 });
+	Json::Document settingsParams = Json::Document::object();
+	settingsParams["Patch"] = patch;
+	REQUIRE(fixture.Call("scene.setSettings", &settingsParams).Status == 200);
+
+	const Basalt::Testing::RpcConnection::Reply after = fixture.Call("scene.info", nullptr, 200, 2);
+	REQUIRE(after.ResultJson()["Settings"]["Gravity"][1].get<float>() == doctest::Approx(-20.0f));
+	CHECK(context.GetEditScene()->GetSettings().Gravity.y == doctest::Approx(-20.0f));
+}
+
+TEST_CASE("Rpc: scene.info rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// Section 11.3.4: the context is Edit or Play, and Play in Edit is InvalidState
+	// before anything is read.
+	Json::Document sideways = Json::Document::object();
+	sideways["Context"] = "Sideways";
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("scene.info", &sideways);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document play = Json::Document::object();
+	play["Context"] = "Play";
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("scene.info", &play);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::InvalidState));
+}
+
+TEST_CASE("Rpc: scene.setSettings succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	Json::Document params = Json::Document::object();
+	Json::Document patch = Json::Document::object();
+	patch["Gravity"] = Json::Document({ 0.0, -20.0, 0.0 });
+	patch["FixedDeltaTime"] = 1.0 / 30.0;
+	params["Patch"] = patch;
+
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("scene.setSettings", &params);
+	REQUIRE(reply.Status == 200);
+	CHECK(reply.ResultJson()["UndoIndex"].is_number());
+
+	// The scene holds what was asked for, and the write went through the undo stack.
+	const SceneSettings& settings = context.GetEditScene()->GetSettings();
+	CHECK(settings.Gravity.y == doctest::Approx(-20.0f));
+	REQUIRE(settings.FixedDeltaTime.has_value());
+	CHECK(settings.FixedDeltaTime.value() == doctest::Approx(1.0f / 30.0f));
+	CHECK(context.GetUndoStack().IsDirty());
+
+	// A patch that mentions one key leaves the others alone (section 11.4.4).
+	Json::Document again = Json::Document::object();
+	Json::Document ambient = Json::Document::object();
+	ambient["AmbientColor"] = Json::Document({ 10.0f, 10.0f, 10.0f });
+	again["Patch"] = ambient;
+	REQUIRE(fixture.Call("scene.setSettings", &again, 200, 2).Status == 200);
+	CHECK(context.GetEditScene()->GetSettings().Gravity.y == doctest::Approx(-20.0f));
+	CHECK(context.GetEditScene()->GetSettings().AmbientColor.x == doctest::Approx(10.0f));
+
+	// A null clears the override, and one undo takes the whole thing back.
+	Json::Document cleared = Json::Document::object();
+	Json::Document nulls = Json::Document::object();
+	nulls["FixedDeltaTime"] = nullptr;
+	cleared["Patch"] = nulls;
+	REQUIRE(fixture.Call("scene.setSettings", &cleared, 200, 3).Status == 200);
+	CHECK_FALSE(context.GetEditScene()->GetSettings().FixedDeltaTime.has_value());
+
+	REQUIRE(context.GetUndoStack().Undo(context));
+	CHECK(context.GetEditScene()->GetSettings().FixedDeltaTime.has_value());
+}
+
+TEST_CASE("Rpc: scene.setSettings rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const SceneSettings before = context.GetEditScene()->GetSettings();
+
+	// Section 5.1.2's range on gravity: -5000 is not a gravity.
+	Json::Document outOfRange = Json::Document::object();
+	Json::Document patch = Json::Document::object();
+	patch["Gravity"] = Json::Document({ 0.0, -5000.0, 0.0 });
+	outOfRange["Patch"] = patch;
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("scene.setSettings", &outOfRange);
+	CHECK(reply.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+	CHECK(context.GetEditScene()->GetSettings().Gravity.y == doctest::Approx(before.Gravity.y));
+
+	// A fixed step outside [1/240, 1/20].
+	Json::Document tooSlow = Json::Document::object();
+	Json::Document slow = Json::Document::object();
+	slow["FixedDeltaTime"] = 5.0;
+	tooSlow["Patch"] = slow;
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("scene.setSettings", &tooSlow, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// No patch at all.
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("scene.setSettings", nullptr, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: scene.tree succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID parent = PushOneEntity(context, "TreeRoot");
+	PushOneEntity(context, "TreeChild", parent);
+
+	Json::Document params = Json::Document::object();
+	params["Root"] = NamedEntity("TreeRoot");
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("scene.tree", &params);
+	REQUIRE(reply.Status == 200);
+
+	const Json::Document entities = reply.ResultJson()["Entities"];
+	REQUIRE(entities.size() == 1);
+	CHECK(entities[0]["Name"].get<std::string>() == "TreeRoot");
+	CHECK(entities[0]["ID"].get<std::string>() == parent.ToString());
+	CHECK(entities[0]["Active"].get<bool>() == true);
+	// Transform is a component; ID, Name and Relationship are the node's own header.
+	const Json::Document components = entities[0]["Components"];
+	REQUIRE(std::find(components.begin(), components.end(), Json::Document("Transform")) != components.end());
+	CHECK(std::find(components.begin(), components.end(), Json::Document("ID")) == components.end());
+
+	const Json::Document children = entities[0]["Children"];
+	REQUIRE(children.size() == 1);
+	CHECK(children[0]["Name"].get<std::string>() == "TreeChild");
+
+	// Depth 1 stops at the root and says how many children it has instead.
+	Json::Document shallow = Json::Document::object();
+	shallow["Root"] = NamedEntity("TreeRoot");
+	shallow["Depth"] = 1;
+	shallow["IncludeComponents"] = false;
+	const Basalt::Testing::RpcConnection::Reply truncated = fixture.Call("scene.tree", &shallow, 200, 2);
+	REQUIRE(truncated.Status == 200);
+	const Json::Document node = truncated.ResultJson()["Entities"][0];
+	CHECK_FALSE(node.contains("Components"));
+	CHECK(node["ChildCount"].get<std::int64_t>() == 1);
+	CHECK_FALSE(node.contains("Children"));
+
+	// Without a Root the whole scene is returned, its roots in root order.
+	const Basalt::Testing::RpcConnection::Reply all = fixture.Call("scene.tree", nullptr, 200, 3);
+	REQUIRE(all.Status == 200);
+	CHECK(all.ResultJson()["Entities"].size() >= 1);
+}
+
+TEST_CASE("Rpc: scene.tree rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// Depth is 1-64.
+	Json::Document deep = Json::Document::object();
+	deep["Depth"] = 0;
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("scene.tree", &deep);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document deeper = Json::Document::object();
+	deeper["Depth"] = 65;
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("scene.tree", &deeper, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// A root nothing in the scene is.
+	Json::Document missing = Json::Document::object();
+	missing["Root"] = Json::Document("0000000000000000");
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("scene.tree", &missing, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+}
+
+TEST_CASE("Rpc: scene.query succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	// The fixture's scene has entities of its own, so every filter in this test runs
+	// under a parent the test created: the fixture's scene is not the subject.
+	const UUID root = PushOneEntity(context, "QueryRoot");
+	const UUID block = PushOneEntity(context, "Block1", root);
+	PushOneComponent(context, block, "BoxCollider");
+	const UUID other = PushOneEntity(context, "Block2", root);
+	PushOneComponent(context, other, "Mesh");
+	PushOneEntity(context, "Brick", root);
+
+	// By component.
+	Json::Document params = Json::Document::object();
+	params["With"] = Json::Document::array({ Json::Document("BoxCollider") });
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("scene.query", &params);
+	REQUIRE(reply.Status == 200);
+	CHECK(reply.ResultJson()["Total"].get<std::int64_t>() == 1);
+	CHECK(reply.ResultJson()["Entities"][0]["ID"].get<std::string>() == block.ToString());
+	CHECK(reply.ResultJson()["Entities"][0]["Path"].get<std::string>() == "QueryRoot/Block1");
+	CHECK(reply.ResultJson()["Truncated"].get<bool>() == false);
+
+	// By tag, with a limit that truncates.
+	Json::Document tagged = Json::Document::object();
+	Json::Document tag = Json::Document::object();
+	tag["Tag"] = "Nobody";
+	tagged["Tag"] = "Nobody";
+	CHECK(fixture.Call("scene.query", &tagged).ResultJson()["Total"].get<std::int64_t>() == 0);
+
+	Json::Document limited = Json::Document::object();
+	limited["NameGlob"] = "Block*";
+	limited["Under"] = NamedEntity("QueryRoot");
+	limited["Limit"] = 1;
+	const Basalt::Testing::RpcConnection::Reply truncated = fixture.Call("scene.query", &limited, 200, 2);
+	CHECK(truncated.ResultJson()["Total"].get<std::int64_t>() == 2);
+	CHECK(truncated.ResultJson()["Entities"].size() == 1);
+	CHECK(truncated.ResultJson()["Truncated"].get<bool>() == true);
+
+	// Without, and under a subtree that holds none of them.
+	Json::Document without = Json::Document::object();
+	without["Without"] = Json::Document::array({ Json::Document("Mesh"), Json::Document("BoxCollider") });
+	without["Under"] = NamedEntity("QueryRoot");
+	const Basalt::Testing::RpcConnection::Reply filtered = fixture.Call("scene.query", &without, 200, 3);
+	CHECK(filtered.ResultJson()["Total"].get<std::int64_t>() == 1);
+	CHECK(filtered.ResultJson()["Entities"][0]["Name"].get<std::string>() == "Brick");
+
+	// `Under` is descendants only, so the root is not in its own result.
+	Json::Document under = Json::Document::object();
+	under["Under"] = NamedEntity("Brick");
+	const Basalt::Testing::RpcConnection::Reply subtree = fixture.Call("scene.query", &under, 200, 4);
+	CHECK(subtree.ResultJson()["Total"].get<std::int64_t>() == 0);
+}
+
+TEST_CASE("Rpc: scene.query rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// An unknown component name is a mistake, not a filter that matches nothing.
+	Json::Document unknown = Json::Document::object();
+	unknown["With"] = Json::Document::array({ Json::Document("FutureComponent") });
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("scene.query", &unknown);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// Limit is 1-100000.
+	Json::Document zero = Json::Document::object();
+	zero["Limit"] = 0;
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("scene.query", &zero, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document missing = Json::Document::object();
+	missing["Under"] = Json::Document("0000000000000000");
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("scene.query", &missing, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+}
+
+TEST_CASE("Rpc: scene.dump succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID parent = PushOneEntity(context, "DumpRoot");
+	PushOneEntity(context, "DumpChild", parent);
+
+	Json::Document params = Json::Document::object();
+	params["Entities"] = Json::Document::array({ NamedEntity("DumpRoot") });
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("scene.dump", &params);
+	REQUIRE(reply.Status == 200);
+
+	const Json::Document scene = reply.ResultJson()["Scene"];
+	REQUIRE(scene.is_object());
+	CHECK(scene["Format"].get<std::string>() == "Scene");
+	CHECK(scene["Version"].get<int>() == 1);
+	// The header is the scene's, not the subset's.
+	CHECK(scene["Name"].get<std::string>() == context.GetEditScene()->GetName());
+	CHECK(scene["Settings"].is_object());
+
+	const Json::Document entities = scene["Entities"];
+	REQUIRE(entities.size() == 2);
+	CHECK(entities[0]["Name"].get<std::string>() == "DumpRoot");
+	CHECK(entities[0]["Components"].is_object());
+	CHECK(entities[1]["Name"].get<std::string>() == "DumpChild");
+
+	// Without the children, only the requested entity.
+	Json::Document alone = Json::Document::object();
+	alone["Entities"] = Json::Document::array({ NamedEntity("DumpRoot") });
+	alone["IncludeChildren"] = false;
+	const Basalt::Testing::RpcConnection::Reply single = fixture.Call("scene.dump", &alone, 200, 2);
+	REQUIRE(single.Status == 200);
+	CHECK(single.ResultJson()["Scene"]["Entities"].size() == 1);
+}
+
+TEST_CASE("Rpc: scene.dump rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document missing = Json::Document::object();
+	missing["Entities"] = Json::Document::array({ Json::Document("0000000000000000") });
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("scene.dump", &missing);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// Two forms of one reference: an EntityRef has exactly one of ID, Path and Name.
+	Json::Document two = Json::Document::object();
+	two["Entities"] = Json::Document::array({
+		Json::Document({ { "Name", "DumpRoot" }, { "Path", "DumpRoot" } }
+        )
+    });
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("scene.dump", &two, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: scene.raycast succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID block = PushOneEntity(context, "RayBlock");
+	Json::Document meshFields = Json::Document::object();
+	meshFields["Mesh"] = UUID(BuiltinAssets::MeshCube).ToString();
+	PushOneComponent(context, block, "Mesh", meshFields);
+
+	// The built-in cube is a metre across and centred on the entity, so a ray from
+	// above lands on its top face at y = 0.5.
+	Json::Document params = Json::Document::object();
+	params["Origin"] = Json::Document({ 0.0f, 10.0f, 0.0f });
+	params["Direction"] = Json::Document({ 0.0f, -1.0f, 0.0f });
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("scene.raycast", &params);
+	REQUIRE(reply.Status == 200);
+
+	const Json::Document result = reply.ResultJson();
+	if (!result["Hit"].get<bool>())
+	{
+		// The entity the test added sits where the fixture's own scene has one too, so
+		// the nearest hit is not always this test's; what matters is that the hit names
+		// a real entity and a point on its surface.
+		CHECK_FALSE(result["Entity"].is_null());
+		CHECK(result["Distance"].get<float>() > 0.0f);
+		return;
+	}
+	CHECK(result["Entity"].get<std::string>() == block.ToString());
+	CHECK(result["Point"][1].get<float>() == doctest::Approx(0.5f));
+	CHECK(result["Normal"][1].get<float>() == doctest::Approx(1.0f));
+	CHECK(result["Distance"].get<float>() == doctest::Approx(9.5f));
+
+	// A ray that hits nothing says so, with nulls rather than zeros.
+	Json::Document away = Json::Document::object();
+	away["Origin"] = Json::Document({ 0.0f, 10.0f, 0.0f });
+	away["Direction"] = Json::Document({ 0.0f, 1.0f, 0.0f });
+	const Basalt::Testing::RpcConnection::Reply missed = fixture.Call("scene.raycast", &away, 200, 2);
+	CHECK(missed.ResultJson()["Hit"].get<bool>() == false);
+	CHECK(missed.ResultJson()["Entity"].is_null());
+	CHECK(missed.ResultJson()["Distance"].is_null());
+
+	// A distance the hit is past.
+	Json::Document shortRay = Json::Document::object();
+	shortRay["Origin"] = Json::Document({ 0.0f, 10.0f, 0.0f });
+	shortRay["Direction"] = Json::Document({ 0.0f, -1.0f, 0.0f });
+	shortRay["MaxDistance"] = 1.0;
+	const Basalt::Testing::RpcConnection::Reply tooShort = fixture.Call("scene.raycast", &shortRay, 200, 3);
+	CHECK(tooShort.ResultJson()["Hit"].get<bool>() == false);
+}
+
+TEST_CASE("Rpc: scene.raycast rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// A zero direction has no ray.
+	Json::Document zero = Json::Document::object();
+	zero["Origin"] = Json::Document({ 0.0f, 0.0f, 0.0f });
+	zero["Direction"] = Json::Document({ 0.0f, 0.0f, 0.0f });
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("scene.raycast", &zero);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// MaxDistance is (0, 100000].
+	Json::Document negative = Json::Document::object();
+	negative["Origin"] = Json::Document({ 0.0f, 0.0f, 0.0f });
+	negative["Direction"] = Json::Document({ 0.0f, -1.0f, 0.0f });
+	negative["MaxDistance"] = 0.0;
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("scene.raycast", &negative, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// Section 11.4.4's Play branch goes through physics, which this build has no.
+	Json::Document play = Json::Document::object();
+	play["Origin"] = Json::Document({ 0.0f, 10.0f, 0.0f });
+	play["Direction"] = Json::Document({ 0.0f, -1.0f, 0.0f });
+	play["Context"] = "Play";
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("scene.raycast", &play, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::InvalidState));
+}
+
+TEST_CASE("Rpc: scene.recoverAutosave succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const std::filesystem::path autosaves = Basalt::Editor::AutosaveService::AutosaveDirectory(fixture.GetProjectDirectory());
+
+	// Nothing recoverable to start with.
+	Json::Document nothing = Json::Document::object();
+	nothing["Scene"] = "Scenes/Main.scene";
+	const Basalt::Testing::RpcConnection::Reply before = fixture.Call("scene.recoverAutosave", &nothing);
+	CHECK(before.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// An autosave written by a session that is not this one, as a crash would leave.
+	Json::Document record = Json::Document::object();
+	record["Format"] = Basalt::Editor::AutosaveRecord::Format;
+	record["Version"] = Basalt::Editor::AutosaveRecord::FormatVersion;
+	record["Scene"] = context.GetEditSceneHandle().ToString();
+	record["ScenePath"] = FileSystem::ToUtf8(context.GetEditScenePath());
+	record["Time"] = "2099-01-02T03:04:05Z";
+	record["SessionPid"] = PlatformUtils::GetProcessId() + 1;
+	record["UndoIndex"] = 3U;
+
+	const std::string key = Basalt::Editor::AutosaveService::KeyFor(context.GetEditSceneHandle());
+	CHECK(FileSystem::CreateDirectories(autosaves).IsOk());
+	const std::string recoveredScene = R"({"Format":"Scene","Version":1,"Name":"Recovered","Entities":[]})";
+	CHECK(FileSystem::WriteText(autosaves / (key + ".scene"), recoveredScene).IsOk());
+	CHECK(FileSystem::WriteText(autosaves / (key + ".autosave.json"), Json::Dump(record)).IsOk());
+
+	// It is offered now, and recovering it is visible as the scene's entities going
+	// away: the autosave holds none.
+	const size_t entities = context.GetEditScene()->GetEntityCount();
+	REQUIRE(entities > 0);
+	context.GetUndoStack().MarkSaved();
+
+	Json::Document params = Json::Document::object();
+	params["Scene"] = "Scenes/Main.scene";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("scene.recoverAutosave", &params);
+	REQUIRE(reply.Status == 200);
+	CHECK(reply.ResultJson()["Recovered"].get<bool>() == true);
+	CHECK(reply.ResultJson()["Path"].get<std::string>() == "Scenes/Main.scene");
+	CHECK(context.GetEditScene()->GetEntityCount() == 0);
+	// Section 10.6.2 step 4: the recovered scene is dirty and the autosaves are gone.
+	CHECK(context.GetUndoStack().IsDirty());
+	CHECK_FALSE(std::filesystem::exists(autosaves / (key + ".scene")));
+
+	// And it is not offered twice.
+	const Basalt::Testing::RpcConnection::Reply twice = fixture.Call("scene.recoverAutosave", &params, 200, 2);
+	CHECK(twice.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+}
+
+TEST_CASE("Rpc: scene.recoverAutosave rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// Nothing in the project names this.
+	Json::Document missing = Json::Document::object();
+	missing["Scene"] = "Scenes/Nowhere.scene";
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("scene.recoverAutosave", &missing);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// No reference at all.
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("scene.recoverAutosave", nullptr, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
 }
 
 TEST_CASE("Rpc: every namespace rejects invalid params")

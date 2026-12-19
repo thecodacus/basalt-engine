@@ -734,6 +734,31 @@ The common errors are: `ValidationFailed` (any command), `InvalidState` (P/E/R p
 { "Recovered": true, "Path": "Scenes/Main.scene" }
 ```
 
+**NOTE (implementation, M10.4):** three points this chapter left to the reader.
+
+- **`scene.raycast` refuses `Context: Play` with `InvalidState`.** The row above sends
+  `Play` through `Physics.Raycast`, and the physics subsystem's `Raycast` is M6.3's
+  `PhysicsSystem::Raycast` over Jolt colliders — which exists, but nothing populates
+  with scene bodies until a runtime exists to run them (M6.5). Answering a `Play` query
+  from meshes in the edit scene would tell an agent about surfaces that a body passes
+  straight through in the running game, which is worse than the refusal. The `Edit`
+  branch is as specified: the CPU triangles of every active `Mesh` entity, one inverse
+  world matrix per entity, an AABB pre-test, and the mesh's own normal where its
+  attribute stream has one.
+- **`scene.info` reports the edit scene in both contexts.** The play scene is a copy of
+  it (§10.5.2 step 4) and is discarded when play stops, so its name and path are the
+  edit scene's; `Dirty` is likewise the edit scene's undo stack, because the play scene
+  has no save point of its own. `EntityCount` counts the scene the request names, so it
+  is the only field that differs between the two contexts.
+- **`Force` is the unsaved-changes answer.** §10.6.2's prompt is a window; an agent has
+  none to show, so a dirty scene without `Force` is `InvalidState` and the message says
+  so, rather than the RPC quietly discarding work. With `Force` the same path the
+  windowed "Don't save" button takes runs.
+
+Every file operation delegates to `EditorLayer`: a scene file written by two code paths
+is a scene file with two ideas about `.meta` sidecars and `StartupScene`, and the RPC
+layer's job is to reshape the `Result`s, not to write the format.
+
 ### 11.4.5 `entity`
 
 Every `entity.*` command takes `Context` (default per §11.3.4). Mutations in `Play` are applied directly with runtime semantics ([§5.7](05-ECS-Scene.md)).

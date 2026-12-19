@@ -1054,4 +1054,101 @@ namespace Basalt
 			}
 		}
 	}
+	Result<void> CheckSceneSettings(const SceneSettings& settings)
+	{
+		for (uint32_t axis = 0; axis < 3; ++axis)
+		{
+			const float value = settings.Gravity[axis];
+			if (value < -1000.0f || value > 1000.0f)
+			{
+				return MakeError(ErrorCode::ValidationFailed, "/Settings/Gravity: {} is outside [-1000, 1000]", value);
+			}
+			const float ambient = settings.AmbientColor[axis];
+			if (ambient < 0.0f || ambient > 100.0f)
+			{
+				return MakeError(ErrorCode::ValidationFailed, "/Settings/AmbientColor: {} is outside [0, 100]", ambient);
+			}
+		}
+		if (settings.FixedDeltaTime.has_value() &&
+			(settings.FixedDeltaTime.value() < 1.0f / 240.0f || settings.FixedDeltaTime.value() > 1.0f / 20.0f))
+		{
+			return MakeError(ErrorCode::ValidationFailed, "/Settings/FixedDeltaTime: {} is outside [1/240, 1/20]",
+				settings.FixedDeltaTime.value());
+		}
+		return {};
+	}
+
+	Result<void> SettingsFromJson(const Json::Document& document, SceneSettings& out)
+	{
+		if (!document.is_object())
+		{
+			return MakeError(ErrorCode::ValidationFailed, "/Settings: must be an object");
+		}
+
+		SceneSettings settings;
+		if (const Json::Document* gravity = Json::FindMember(document, "Gravity"); gravity != nullptr)
+		{
+			const Result<glm::vec3> value = Json::ToVec3(*gravity, "/Settings/Gravity");
+			if (!value)
+			{
+				return value.GetError();
+			}
+			settings.Gravity = value.GetValue();
+		}
+		if (const Json::Document* ambient = Json::FindMember(document, "AmbientColor"); ambient != nullptr)
+		{
+			const Result<glm::vec3> value = Json::ToVec3(*ambient, "/Settings/AmbientColor");
+			if (!value)
+			{
+				return value.GetError();
+			}
+			settings.AmbientColor = value.GetValue();
+		}
+		if (const Json::Document* fixedDt = Json::FindMember(document, "FixedDeltaTime"); fixedDt != nullptr)
+		{
+			if (fixedDt->is_null())
+			{
+				// Section 5.1.2: null is the project's fixed rate, the same as absent.
+				settings.FixedDeltaTime.reset();
+			}
+			else
+			{
+				const Result<float> value = Json::ToFloat(*fixedDt, "/Settings/FixedDeltaTime");
+				if (!value)
+				{
+					return value.GetError();
+				}
+				settings.FixedDeltaTime = value.GetValue();
+			}
+		}
+
+		// The ranges are one check for both directions, so a value this build reads
+		// from a file is a value a caller could have written and the other way round.
+		if (Result<void> checked = CheckSceneSettings(settings); !checked)
+		{
+			return checked.GetError();
+		}
+		out = settings;
+		return {};
+	}
+
+	Json::Document SettingsToJson(const SceneSettings& settings)
+	{
+		Json::Document document = Json::Document::object();
+		// Section 5.5.1: a key that is not there is a value at the default, so only
+		// the overrides are written.
+		if (settings.Gravity != glm::vec3(0.0f, -9.81f, 0.0f))
+		{
+			document["Gravity"] = Json::FromVec3(settings.Gravity);
+		}
+		if (settings.AmbientColor != glm::vec3(0.0f, 0.0f, 0.0f))
+		{
+			document["AmbientColor"] = Json::FromVec3(settings.AmbientColor);
+		}
+		if (settings.FixedDeltaTime.has_value())
+		{
+			document["FixedDeltaTime"] = Json::FromFloat(settings.FixedDeltaTime.value());
+		}
+		return document;
+	}
 }

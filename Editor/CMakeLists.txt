@@ -20,6 +20,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/EditorApplication.cpp
 	Source/Editor/Commands/ComponentCommands.cpp
 	Source/Editor/Commands/CompositeCommand.cpp
+	Source/Editor/Commands/SceneCommands.cpp
 	Source/Editor/Commands/ProjectCommands.cpp
 	Source/Editor/Commands/HierarchyCommands.cpp
 	Source/Editor/Commands/UndoStack.cpp
@@ -51,11 +52,13 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Rpc/SchemaBuilder.cpp
 	Source/Editor/Rpc/SchemaValidator.cpp
 	Source/Editor/Rpc/Handlers/EditorCommands.cpp
+	Source/Editor/Rpc/Handlers/AssetRef.cpp
 	Source/Editor/Rpc/Handlers/ComponentCommands.cpp
 	Source/Editor/Rpc/Handlers/ComponentReflection.cpp
 	Source/Editor/Rpc/Handlers/EngineCommands.cpp
 	Source/Editor/Rpc/Handlers/EntityRef.cpp
 	Source/Editor/Rpc/Handlers/ProjectCommands.cpp
+	Source/Editor/Rpc/Handlers/SceneCommands.cpp
 	Source/Editor/Rpc/Handlers/SceneContext.cpp
 	Source/Editor/Rpc/Handlers/SelectionCommands.cpp
 	Source/Editor/Rpc/RpcServer.cpp

@@ -82,7 +82,7 @@ namespace Basalt::Editor
 		// Fills `out`, or returns the error to send.
 		std::optional<RpcErrorObject> ResolveTarget(const ResolvedSceneContext& target, const Json::Document& params, ResolvedTarget& out)
 		{
-			const EntityRefResult resolved = ResolveEntityRef(*target.Scene, params.at("Entity"));
+			const EntityRefResult resolved = ResolveEntityRef(*target.Target, params.at("Entity"));
 			if (!resolved.Ok()) return resolved.Error;
 			out.Resolved = resolved.Resolved;
 			out.Path = EntityPathOf(out.Resolved);
@@ -318,7 +318,7 @@ namespace Basalt::Editor
 			const Result<ResolvedSceneContext> chosen = ResolveSceneContext(context, params, true);
 			if (chosen.IsError()) return RpcHandlerResult::Failed(chosen.GetError());
 
-			const EntityRefResult resolved = ResolveEntityRef(*chosen.GetValue().Scene, params.at("Entity"));
+			const EntityRefResult resolved = ResolveEntityRef(*chosen.GetValue().Target, params.at("Entity"));
 			if (!resolved.Ok()) return RpcHandlerResult::FailedWith(resolved.Error);
 			const Entity& entity = resolved.Resolved;
 			const std::string path = EntityPathOf(entity);

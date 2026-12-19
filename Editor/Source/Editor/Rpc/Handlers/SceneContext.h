@@ -24,8 +24,9 @@ namespace Basalt::Editor
 	struct ResolvedSceneContext
 	{
 		// The scene to read or write. Never null: an editor with no project is
-		// refused before this is reached.
-		Scene* Scene = nullptr;
+		// refused before this is reached. `Target` rather than `Scene`, because a
+		// member that names the type of its own declaration is -Wchanges-meaning.
+		Scene* Target = nullptr;
 		SceneContext Context = SceneContext::Edit;
 
 		[[nodiscard]] bool IsPlay() const { return Context == SceneContext::Play; }

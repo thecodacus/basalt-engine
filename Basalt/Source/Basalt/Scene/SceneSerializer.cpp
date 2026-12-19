@@ -78,7 +78,7 @@ namespace Basalt
 		// One entity object of section 5.5.1. `unknown` is the entity's bag from
 		// the last load, or null; it is written back unchanged so that data this
 		// build does not understand survives a load and save (section 5.5.3).
-		Json::Document SerializeEntity(Entity entity, const Json::Document* unknown)
+		Json::Document SerializeEntityObject(Entity entity, const Json::Document* unknown)
 		{
 			Json::Document object = Json::Document::object();
 			object["ID"] = entity.GetUUID().ToString();
@@ -248,21 +248,7 @@ namespace Basalt
 		// Section 5.5.1: omitted keys are defaults, so a scene at the defaults
 		// writes an empty object and a scene that overrides something writes only
 		// the keys it overrides.
-		Json::Document settings = Json::Document::object();
-		const SceneSettings& values = scene.GetSettings();
-		if (values.Gravity != glm::vec3(0.0f, -9.81f, 0.0f))
-		{
-			settings["Gravity"] = Json::FromVec3(values.Gravity);
-		}
-		if (values.AmbientColor != glm::vec3(0.0f, 0.0f, 0.0f))
-		{
-			settings["AmbientColor"] = Json::FromVec3(values.AmbientColor);
-		}
-		if (values.FixedDeltaTime.has_value())
-		{
-			settings["FixedDeltaTime"] = Json::FromFloat(values.FixedDeltaTime.value());
-		}
-		document["Settings"] = std::move(settings);
+		document["Settings"] = SettingsToJson(scene.GetSettings());
 		document["Entities"] = Json::Document::array();
 		for (UUID rootUuid : scene.GetRootEntities())
 		{
@@ -276,10 +262,16 @@ namespace Basalt
 			for (const Entity& entity : subtree)
 			{
 				const auto it = scene.m_UnknownEntityData.find(entity.GetUUID());
-				document["Entities"].push_back(SerializeEntity(entity, it == scene.m_UnknownEntityData.end() ? nullptr : &it->second));
+				document["Entities"].push_back(SerializeEntityObject(entity, it == scene.m_UnknownEntityData.end() ? nullptr : &it->second));
 			}
 		}
 		return document;
+	}
+
+	Json::Document SceneSerializer::SerializeEntity(const Scene& scene, Entity entity)
+	{
+		const auto it = scene.m_UnknownEntityData.find(entity.GetUUID());
+		return SerializeEntityObject(entity, it == scene.m_UnknownEntityData.end() ? nullptr : &it->second);
 	}
 
 	Json::Document SceneSerializer::SerializeEntities(const Scene& scene, Entity root)
@@ -294,7 +286,7 @@ namespace Basalt
 		for (const Entity& entity : subtree)
 		{
 			const auto it = scene.m_UnknownEntityData.find(entity.GetUUID());
-			entities.push_back(SerializeEntity(entity, it == scene.m_UnknownEntityData.end() ? nullptr : &it->second));
+			entities.push_back(SerializeEntityObject(entity, it == scene.m_UnknownEntityData.end() ? nullptr : &it->second));
 		}
 		return entities;
 	}
@@ -404,67 +396,13 @@ namespace Basalt
 
 	Result<void> SceneSerializer::LoadSettings(const Json::Document& document, Scene& scene)
 	{
-		if (!document.is_object())
-		{
-			return MakeError(ErrorCode::ValidationFailed, "/Settings: must be an object");
-		}
-
 		SceneSettings settings;
-		if (const Json::Document* gravity = Json::FindMember(document, "Gravity"); gravity != nullptr)
+		// The ranges and the error messages belong to the values themselves
+		// (Scene.h), not to the file format: the RPC of 11-AgentControl.md section
+		// 11.4.4 holds the same three values.
+		if (Result<void> decoded = SettingsFromJson(document, settings); !decoded)
 		{
-			const Result<glm::vec3> read = Json::ToVec3(*gravity, "/Settings/Gravity");
-			if (!read)
-			{
-				return read.GetError();
-			}
-			const glm::vec3 value = read.GetValue();
-			for (uint32_t axis = 0; axis < 3; ++axis)
-			{
-				if (value[axis] < -1000.0f || value[axis] > 1000.0f)
-				{
-					return MakeError(ErrorCode::ValidationFailed, "/Settings/Gravity: {} is outside [-1000, 1000]", value[axis]);
-				}
-			}
-			settings.Gravity = value;
-		}
-		if (const Json::Document* ambient = Json::FindMember(document, "AmbientColor"); ambient != nullptr)
-		{
-			const Result<glm::vec3> read = Json::ToVec3(*ambient, "/Settings/AmbientColor");
-			if (!read)
-			{
-				return read.GetError();
-			}
-			const glm::vec3 value = read.GetValue();
-			for (uint32_t channel = 0; channel < 3; ++channel)
-			{
-				if (value[channel] < 0.0f || value[channel] > 100.0f)
-				{
-					return MakeError(ErrorCode::ValidationFailed, "/Settings/AmbientColor: {} is outside [0, 100]", value[channel]);
-				}
-			}
-			settings.AmbientColor = value;
-		}
-		if (const Json::Document* fixedDt = Json::FindMember(document, "FixedDeltaTime"); fixedDt != nullptr)
-		{
-			if (fixedDt->is_null())
-			{
-				// Section 5.1.2: null is the project's fixed rate, the same as absent.
-				settings.FixedDeltaTime.reset();
-			}
-			else
-			{
-				const Result<float> value = Json::ToFloat(*fixedDt, "/Settings/FixedDeltaTime");
-				if (!value)
-				{
-					return value.GetError();
-				}
-				if (value.GetValue() < 1.0f / 240.0f || value.GetValue() > 1.0f / 20.0f)
-				{
-					return MakeError(
-						ErrorCode::ValidationFailed, "/Settings/FixedDeltaTime: {} is outside [1/240, 1/20]", value.GetValue());
-				}
-				settings.FixedDeltaTime = value.GetValue();
-			}
+			return decoded.GetError();
 		}
 		scene.SetSettings(settings);
 		return {};

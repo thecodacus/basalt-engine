@@ -58,6 +58,20 @@ namespace Basalt
 		}
 	};
 
+	// Section 5.5.1's `Settings` object and section 5.1.2's values, in both
+	// directions. The scene file's loader and the RPC of 11-AgentControl.md
+	// section 11.4.4 hold the same three values, so the ranges are checked here once
+	// rather than twice.
+	//
+	// `SettingsToJson` writes only the keys the scene overrides, which is what section
+	// 5.5.1's "omitted keys are defaults" means, and is also what makes a merge patch
+	// over the settings read the way section 11.4.4 describes: a key that is not
+	// there is a value the scene never overrode.
+	[[nodiscard]] Result<void> SettingsFromJson(const Json::Document& document, SceneSettings& out);
+	// Section 5.1.2's ranges, for a caller that holds values rather than a document.
+	[[nodiscard]] Result<void> CheckSceneSettings(const SceneSettings& settings);
+	[[nodiscard]] Json::Document SettingsToJson(const SceneSettings& settings);
+
 	// The state a scene is in (section 5.1.2). Only a Running or Paused scene
 	// owns runtime state: physics bodies, audio instances, accumulated time.
 	enum class SceneState : uint8_t
