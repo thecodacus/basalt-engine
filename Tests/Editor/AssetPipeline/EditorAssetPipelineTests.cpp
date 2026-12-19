@@ -1555,6 +1555,15 @@ namespace Basalt::Testing
 					byType[sub->Type].push_back(subAsset);
 					// Section 4.1.1: a sub-asset's path is its parent's plus its key.
 					CHECK_MESSAGE(sub->Path == path + "#" + sub->SubAssetKey, sub->Path << " is not the parent's path plus the key");
+					// Section 4.3.1 step 2 registers the sub-assets of a `.meta`
+					// again on the next start-up, reading their type out of the key.
+					// A key whose tag does not name its type is dropped there, and a
+					// model then reopens with its textures missing.
+					const std::string::size_type separator = sub->SubAssetKey.find(':');
+					CHECK_MESSAGE(separator != std::string::npos, model << " has a sub-asset key with no tag: " << sub->SubAssetKey);
+					if (separator == std::string::npos) continue;
+					CHECK_MESSAGE(Editor::AssetTypeFromSubAssetKeyTag(sub->SubAssetKey.substr(0, separator)) == sub->Type,
+						model << " has a sub-asset key whose tag does not name its type: " << sub->SubAssetKey);
 				}
 
 				const auto expectedCount = [&](std::string_view key)

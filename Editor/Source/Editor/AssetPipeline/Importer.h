@@ -19,6 +19,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Basalt
@@ -49,6 +50,26 @@ namespace Basalt::Editor
 	};
 
 	// Section 4.4's ImportedSubAsset.
+	// The tag in front of a sub-asset key's name: `Mesh:Helmet`, `Texture:Default_
+	// albedo` (section 4.1.1's `.meta` example and section 4.4.4). A texture's tag
+	// is `Texture`, not the name of its `AssetType`, which is `Texture2D`; the two
+	// names are not interchangeable, because the tag is what a `.meta` written by an
+	// older build carries and what a hand-written one is most likely to say.
+	// `AssetTypeFromSubAssetKeyTag` is the only way back from a tag to a type, and
+	// every reader of a key goes through it.
+	inline std::string_view SubAssetKeyTag(AssetType type)
+	{
+		// Everything else is named by its `AssetType`, and `Texture2D` is the one
+		// that is not.
+		return type == AssetType::Texture2D ? std::string_view{ "Texture" } : std::string_view{ AssetTypeToString(type) };
+	}
+
+	inline AssetType AssetTypeFromSubAssetKeyTag(std::string_view tag)
+	{
+		if (tag == "Texture") return AssetType::Texture2D;
+		return AssetTypeFromString(tag);
+	}
+
 	struct ImportedSubAsset
 	{
 		// "<Type>:<Name>" (section 4.4.4).

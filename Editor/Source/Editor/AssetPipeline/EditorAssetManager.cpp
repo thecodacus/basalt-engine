@@ -783,7 +783,8 @@ namespace Basalt::Editor
 			for (const auto& [key, subHandle] : entry.Meta.SubAssets)
 			{
 				const std::string::size_type separator = key.find(':');
-				const AssetType subType = separator == std::string::npos ? AssetType::None : AssetTypeFromString(key.substr(0, separator));
+				const AssetType subType =
+					separator == std::string::npos ? AssetType::None : AssetTypeFromSubAssetKeyTag(key.substr(0, separator));
 				if (subType == AssetType::None || !subHandle.IsValid())
 				{
 					BS_CORE_WARN_TAG("Asset", "'{}' has an invalid sub-asset entry '{}'; ignored", entry.AssetsRelativePath, key);

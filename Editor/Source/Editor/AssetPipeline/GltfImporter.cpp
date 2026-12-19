@@ -901,7 +901,7 @@ namespace Basalt::Editor
 				name.Name = plan.Name;
 				names.push_back(name);
 			}
-			AssignKeys(names, "Texture", existing);
+			AssignKeys(names, SubAssetKeyTag(AssetType::Texture2D), existing);
 
 			for (size_t index = 0; index < plans.size(); ++index)
 			{
@@ -910,7 +910,7 @@ namespace Basalt::Editor
 				std::string name = names[index].Name;
 				if (plan.Usage != TextureUsage::Color && colourImages.contains(plan.ImageIndex)) name += ":Linear";
 				if (samplersPerUse[{ plan.ImageIndex, plan.Usage }].size() > 1) name += ":S" + std::to_string(plan.SamplerIndex);
-				plan.Key = "Texture:" + name;
+				plan.Key = std::string{ SubAssetKeyTag(AssetType::Texture2D) } + ":" + name;
 				plan.Handle = names[index].Handle;
 				plan.Name = name;
 			}
