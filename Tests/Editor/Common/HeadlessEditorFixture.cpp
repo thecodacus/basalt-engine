@@ -150,6 +150,17 @@ namespace Basalt::Testing
 		return m_Application->GetEditorLayer();
 	}
 
+	RpcConnection HeadlessEditorFixture::GetRpc()
+	{
+		Editor::RpcServer* server = GetEditorLayer().GetRpcServer();
+		REQUIRE_MESSAGE(server != nullptr, "the running editor has no rpc server");
+		REQUIRE_MESSAGE(server->GetPort() != 0, "the editor's rpc server is not listening");
+		RpcEndpoint endpoint;
+		endpoint.Port = server->GetPort();
+		endpoint.Token = server->GetToken();
+		return RpcConnection(endpoint);
+	}
+
 	EditorAssetManager& HeadlessEditorFixture::GetAssets()
 	{
 		EditorAssetManager* assets = GetEditorLayer().GetContext().GetAssetManager();

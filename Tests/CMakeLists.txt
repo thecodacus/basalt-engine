@@ -174,6 +174,8 @@ add_executable(BasaltEditorTests
 	Editor/Common/HeadlessEditorFixture.cpp
 	Editor/Rpc/RpcDispatcherTests.cpp
 	Editor/Rpc/RpcServerTests.cpp
+	Editor/Rpc/EditorRpcTests.cpp
+	Editor/Rpc/SchemaTests.cpp
 	Common/TestEnvironment.cpp)
 
 target_compile_definitions(BasaltEditorTests PRIVATE

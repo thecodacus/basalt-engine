@@ -2,9 +2,9 @@
 // TestEnvironment that runs a complete editor in-process, headless, against a
 // temporary copy of a project, with the test thread acting as the main thread.
 //
-// M4.3 delivers the start/stop/tick operations and the project copy. The RPC
-// clients of sections 13.2.3 and 13.2.4 arrive with the RPC server (M10); see
-// the NOTE comments.
+// M4.3 delivers the start/stop/tick operations and the project copy. M10.2 adds
+// GetRpc(), the HTTP client for the server the fixture's editor started itself;
+// the four operations of section 13.2.4 arrive with the command handlers.
 
 #pragma once
 
@@ -13,6 +13,7 @@
 #include "Editor/AssetPipeline/DerivedDataCache.h"
 #include "Editor/AssetPipeline/EditorAssetManager.h"
 #include "Editor/EditorApplication.h"
+#include "RpcTestClient.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -87,6 +88,12 @@ namespace Basalt::Testing
 
 		// The running editor's asset manager.
 		EditorAssetManager& GetAssets();
+
+		// A client for the editor's own RPC server (11-AgentControl.md section
+		// 11.2.2): the editor owns the server, so the port and the token are the ones
+		// it picked at start-up. Fails the test when the editor was started with
+		// --no-rpc or its server could not bind.
+		RpcConnection GetRpc();
 		const std::filesystem::path& GetProjectDirectory() const { return m_ProjectDirectory; }
 
 		// True between Start and Stop.

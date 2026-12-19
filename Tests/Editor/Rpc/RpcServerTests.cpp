@@ -14,11 +14,15 @@
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Common/TestEnvironment.h"
 #include "Editor/Rpc/CommandRegistry.h"
+#include "Editor/Rpc/Handlers/EngineCommands.h"
 #include "Editor/Rpc/RpcProtocol.h"
+#include "Editor/Rpc/SchemaBuilder.h"
+#include "Editor/Rpc/SchemaValidator.h"
 
 #include <doctest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -510,4 +514,173 @@ TEST_CASE("Rpc: the connection info says who to talk to")
 
 	server.Stop();
 	std::filesystem::remove_all(directory);
+}
+
+TEST_CASE("Rpc: schemas match registry")
+{
+	// Section 13.3.3: `engine.listCommands` returns every registered command, and
+	// every schema it returns is one this build can enforce. The generated
+	// reference and the MCP tool list are built from the same documents, so a schema
+	// the validator does not understand would be a promise to the agent that the
+	// engine never keeps.
+	RpcTestClient client;
+	client.GetContext().SetCommandRegistry(&client.GetRegistry());
+	RegisterEngineCommands(client.GetRegistry());
+
+	// A second command with a schema of its own, so the test asserts over more than
+	// one entry: an unknown parameter has to be refused for a real command too.
+	RpcCommandInfo spawn;
+	spawn.Method = "test.spawn";
+	spawn.Description = "a command with a schema the validator has to enforce";
+	spawn.Flags = RpcCommandFlag::Mutating | RpcCommandFlag::Undoable;
+	spawn.ParamsSchema = Basalt::Editor::ParamsSchemaBuilder()
+							 .Entity("Entity", true)
+							 .Vector("Translation", 3)
+							 .Enum("Kind", { "Prop", "Enemy" })
+							 .Integer("Count", 1, 64)
+							 .Build();
+	spawn.ResultSchema = Basalt::Editor::ResultSchemaBuilder().Integer("Created").Build();
+	client.GetRegistry().Register(std::move(spawn),
+		[](Basalt::Editor::EditorContext&, const Json::Document& params)
+		{
+			Json::Document result = Json::Document::object();
+			result["Created"] = params.contains("Count") ? params["Count"] : 0;
+			return RpcHandlerResult::Ok(std::move(result));
+		});
+
+	std::atomic<int> ran{ 0 };
+	const auto build = [](size_t, size_t)
+	{
+		Json::Document request = Json::Document::object();
+		request["jsonrpc"] = Editor::JsonRpcVersion;
+		request["id"] = 1;
+		request["method"] = "engine.listCommands";
+		request["params"] = Json::Document::object();
+		return Json::DumpCompact(request);
+	};
+	const RpcTestClient::ConcurrentResult listing = client.RunConcurrent(1, 1, build, [&ran] { ++ran; });
+	REQUIRE(listing.Replies.size() == 1);
+	REQUIRE(listing.Replies[0].Status == 200);
+
+	const Json::Document commands = listing.Replies[0].ResultJson()["Commands"];
+	REQUIRE(commands.is_array());
+
+	// Every registered method, sorted by method (section 11.2.1's List).
+	std::vector<std::string> listed;
+	std::vector<Json::Document> schemas;
+	for (const Json::Document& entry : commands)
+	{
+		listed.push_back(entry["Method"].get<std::string>());
+		schemas.push_back(entry["ParamsSchema"]);
+		schemas.push_back(entry["ResultSchema"]);
+	}
+	REQUIRE(std::is_sorted(listed.begin(), listed.end()));
+	for (const Basalt::Editor::RpcCommandInfo* info : client.GetRegistry().List())
+	{
+		CAPTURE(info->Method);
+		CHECK(std::find(listed.begin(), listed.end(), info->Method) != listed.end());
+	}
+	CHECK(listed.size() == client.GetRegistry().GetCount());
+
+	// The flags are the legend's names, not the letters of section 11.3.6.
+	for (const Json::Document& entry : commands)
+	{
+		if (entry["Method"] != "test.spawn") continue;
+		CHECK(entry["Flags"].size() == 2);
+		CHECK(entry["Flags"][0] == "Mutating");
+		CHECK(entry["Flags"][1] == "Undoable");
+	}
+
+	// Every schema this build serves is one this build enforces.
+	for (size_t index = 0; index < schemas.size(); ++index)
+	{
+		CAPTURE(index);
+		const std::vector<Basalt::Editor::RpcValidationError> problems = Basalt::Editor::CheckSchema(schemas[index], listed.at(index / 2));
+		CHECK(problems.empty());
+	}
+
+	// The dispatcher recorded the call, which is what the coverage gate of section
+	// 13.6 counts.
+	CHECK(client.GetRegistry().GetCallCount("engine.listCommands").Calls == 1);
+	const std::vector<std::string> uncalled = client.GetRegistry().GetUncalledMethods();
+	CHECK(std::find(uncalled.begin(), uncalled.end(), "test.spawn") != uncalled.end());
+	CHECK(std::find(uncalled.begin(), uncalled.end(), "engine.listCommands") == uncalled.end());
+}
+
+TEST_CASE("Rpc: invalid params never reach the main thread")
+{
+	// Section 11.2.4 step 6: the schema is checked on the HTTP thread, so a request
+	// the handler could not have run never enters the queue at all -- the agent gets
+	// every problem in one reply and the editor's frame is not touched.
+	RpcTestClient client;
+	int ran = 0;
+	RpcCommandInfo info = MakeEchoInfo();
+	info.Method = "test.shaped";
+	info.ParamsSchema = Basalt::Editor::ParamsSchemaBuilder().Entity("Entity", true).Integer("Count", 1, 8).Build();
+	client.GetRegistry().Register(std::move(info),
+		[&ran](Basalt::Editor::EditorContext&, const Json::Document&) -> RpcHandlerResult
+		{
+			++ran;
+			return RpcHandlerResult::Ok(Json::Document::object());
+		});
+
+	const auto build = [](size_t, size_t index)
+	{
+		Json::Document request = Json::Document::object();
+		request["jsonrpc"] = Editor::JsonRpcVersion;
+		request["id"] = static_cast<int>(index) + 1;
+		request["method"] = "test.shaped";
+
+		if (index == 0)
+		{
+			// Nothing wrong.
+			request["params"] = Json::Document({
+				{ "Entity", "9f3c0a1b22e4d5f6" },
+                { "Count",  3                  }
+            });
+		}
+		else if (index == 1)
+		{
+			// An unknown parameter and a value out of range, together.
+			request["params"] = Json::Document({
+				{ "Entity", "9f3c0a1b22e4d5f6" },
+                { "Count",  99                 },
+                { "Wifth",  2                  }
+            });
+		}
+		else
+		{
+			// A missing required parameter.
+			request["params"] = Json::Document::object();
+		}
+		return Json::DumpCompact(request);
+	};
+
+	const RpcTestClient::ConcurrentResult replies = client.RunConcurrent(1, 3, build);
+	REQUIRE(replies.Replies.size() == 3);
+
+	CHECK(replies.Replies[0].Status == 200);
+	// A result, not an error: `error.code` is absent when the call succeeded.
+	CHECK(replies.Replies[0].ResultJson().is_object());
+
+	CHECK(replies.Replies[1].Status == 200);
+	REQUIRE(replies.Replies[1].ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+	const Json::Document errors = replies.Replies[1].Parsed()["error"]["data"]["Errors"];
+	REQUIRE(errors.is_array());
+	// Two problems, one reply: Path and Message each, section 11.3.5.
+	CHECK(errors.size() == 2);
+	// doctest forbids `||` inside its macros, so the "either one" is decided here.
+	const bool countReported = errors[0]["Path"] == "Count" || errors[1]["Path"] == "Count";
+	CHECK(countReported);
+	CHECK(errors[0]["Message"].is_string());
+
+	REQUIRE(replies.Replies[2].ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+	const Json::Document missing = replies.Replies[2].Parsed()["error"]["data"]["Errors"];
+	REQUIRE(missing.is_array());
+	CHECK(missing.size() == 1);
+	const std::string missingMessage = missing[0]["Message"].get<std::string>();
+	CHECK(missingMessage.find("Entity") != std::string::npos);
+
+	// Only the first request ran: the other two were answered where they arrived.
+	CHECK(ran == 1);
 }

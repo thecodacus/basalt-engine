@@ -41,33 +41,22 @@ namespace Basalt::Testing
 	using Editor::RpcServer;
 	using Editor::RpcServerSpecification;
 
-	// An editor that listens: a context, a registry, a queue and a real server on
-	// 127.0.0.1 with an ephemeral port and a token of its own. The instance directory
-	// is empty, so nothing is written outside the test's own temporary files.
-	class RpcTestClient
+	// Where to send requests: a port and the token that editor picked. Two ways to
+	// get one: RpcTestClient starts a server of its own, and
+	// HeadlessEditorFixture::GetRpc() points at the editor that is already running.
+	struct RpcEndpoint
+	{
+		std::uint16_t Port = 0;
+		std::string Token;
+	};
+
+	// Sends JSON-RPC over HTTP and parses the reply. Owns nothing: the editor it
+	// talks to does.
+	class RpcConnection
 	{
 	public:
-		RpcTestClient()
-		{
-			RpcServerSpecification specification;
-			specification.InstanceDirectory.clear();
-			specification.Dispatcher = &m_Dispatcher;
-			specification.Registry = &m_Registry;
-			const Result<std::uint16_t> started = m_Server.Start(specification);
-			BS_CORE_ASSERT(started.IsOk(), "the test rpc server did not start: {}", started.IsError() ? started.GetError().Message : "");
-			m_Port = started.GetValue();
-		}
-
-		~RpcTestClient() { m_Server.Stop(); }
-
-		RpcTestClient(const RpcTestClient&) = delete;
-		RpcTestClient& operator=(const RpcTestClient&) = delete;
-
-		[[nodiscard]] std::uint16_t GetPort() const { return m_Port; }
-		[[nodiscard]] const std::string& GetToken() const { return m_Server.GetToken(); }
-		[[nodiscard]] CommandRegistry& GetRegistry() { return m_Registry; }
-		[[nodiscard]] RpcDispatcher& GetDispatcher() { return m_Dispatcher; }
-		[[nodiscard]] EditorContext& GetContext() { return m_Context; }
+		RpcConnection() = default;
+		explicit RpcConnection(RpcEndpoint endpoint) : m_Endpoint(std::move(endpoint)) {}
 
 		struct Reply
 		{
@@ -115,10 +104,14 @@ namespace Basalt::Testing
 			std::string Method = "POST";
 		};
 
-		[[nodiscard]] Reply Send(const Request& request) const
+		// `readTimeoutSeconds` bounds how long the reply may take to arrive. The
+		// default is what a test of the transport itself wants -- a hung server is a
+		// failure, not a slow machine -- and a test driving a real editor passes a
+		// larger one, because under load a frame of that editor can take a second.
+		[[nodiscard]] Reply Send(const Request& request, int readTimeoutSeconds = 30) const
 		{
-			httplib::Client client("127.0.0.1", static_cast<int>(m_Port));
-			client.set_read_timeout(30);
+			httplib::Client client("127.0.0.1", static_cast<int>(m_Endpoint.Port));
+			client.set_read_timeout(readTimeoutSeconds);
 			client.set_connection_timeout(10);
 
 			httplib::Request outgoing;
@@ -130,7 +123,7 @@ namespace Basalt::Testing
 			// The Host is the client's own unless the caller set one: two Host lines
 			// are rejected outright (RFC 9112 section 3.2), and the transport tests
 			// need to send a Host of their own.
-			if (!outgoing.has_header("Host")) outgoing.headers.emplace("Host", "127.0.0.1:" + std::to_string(m_Port));
+			if (!outgoing.has_header("Host")) outgoing.headers.emplace("Host", "127.0.0.1:" + std::to_string(m_Endpoint.Port));
 			outgoing.body = request.Body;
 
 			httplib::Response response;
@@ -165,6 +158,41 @@ namespace Basalt::Testing
 			outgoing.Headers["Authorization"] = "Bearer " + GetToken();
 			return Send(outgoing);
 		}
+
+		[[nodiscard]] std::uint16_t GetPort() const { return m_Endpoint.Port; }
+		[[nodiscard]] const std::string& GetToken() const { return m_Endpoint.Token; }
+
+	protected:
+		RpcEndpoint m_Endpoint;
+	};
+
+	// An editor that listens: a context, a registry, a queue and a real server on
+	// 127.0.0.1 with an ephemeral port and a token of its own. The instance directory
+	// is empty, so nothing is written outside the test's own temporary files.
+	class RpcTestClient : public RpcConnection
+	{
+	public:
+		RpcTestClient()
+		{
+			RpcServerSpecification specification;
+			specification.InstanceDirectory.clear();
+			specification.Dispatcher = &m_Dispatcher;
+			specification.Registry = &m_Registry;
+			const Result<std::uint16_t> started = m_Server.Start(specification);
+			BS_CORE_ASSERT(started.IsOk(), "the test rpc server did not start: {}", started.IsError() ? started.GetError().Message : "");
+			m_Port = started.GetValue();
+			m_Endpoint.Port = m_Port;
+			m_Endpoint.Token = m_Server.GetToken();
+		}
+
+		~RpcTestClient() { m_Server.Stop(); }
+
+		RpcTestClient(const RpcTestClient&) = delete;
+		RpcTestClient& operator=(const RpcTestClient&) = delete;
+
+		[[nodiscard]] CommandRegistry& GetRegistry() { return m_Registry; }
+		[[nodiscard]] RpcDispatcher& GetDispatcher() { return m_Dispatcher; }
+		[[nodiscard]] EditorContext& GetContext() { return m_Context; }
 
 		// Section 13.3.3's concurrency case: `clientCount` threads each send
 		// `requestsPerClient` calls, and the test thread ticks the queue until every

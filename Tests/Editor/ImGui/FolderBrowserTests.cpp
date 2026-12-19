@@ -8,6 +8,7 @@
 
 #include "Basalt/Core/Base.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Common/TestEnvironment.h"
 
 #include <doctest.h>
 
@@ -21,8 +22,16 @@ using Basalt::Editor::FolderBrowser;
 
 TEST_CASE("FolderBrowser: the list is the parent first, then the folders")
 {
-	const std::filesystem::path root = std::filesystem::temp_directory_path() / "basalt-folder-browser-test";
-	std::filesystem::remove_all(root);
+	// A directory of this run's own, under the test environment's. A fixed name here
+	// would be shared with every other BasaltEditorTests process on the machine, and
+	// two of them would delete each other's folders out from under the other.
+	struct Fixture : Basalt::Testing::TestEnvironment
+	{
+		Fixture() { std::filesystem::create_directories(GetTempDirectory() / "Roots"); }
+		std::filesystem::path GetRoot() const { return GetTempDirectory() / "Roots"; }
+	};
+	Fixture fixture;
+	const std::filesystem::path root = fixture.GetRoot();
 	std::filesystem::create_directories(root / "Beta");
 	std::filesystem::create_directories(root / "alpha");
 	std::filesystem::create_directories(root / ".basalt");
@@ -54,8 +63,8 @@ TEST_CASE("FolderBrowser: the list is the parent first, then the folders")
 	// A path that is not a folder lists nothing rather than throwing or listing the disk.
 	CHECK(FolderBrowser::ListRows(root / "Notes.txt").empty());
 	CHECK(FolderBrowser::ListRows(root / "DoesNotExist").empty());
-
-	std::filesystem::remove_all(root);
+	// The test environment removes its own directory, and only when the test passed,
+	// so a failure leaves the folders behind to look at.
 }
 
 TEST_CASE("FolderBrowser: a result is taken once and only once")
