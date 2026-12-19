@@ -72,8 +72,9 @@ namespace Basalt::Editor
 				// engine cannot itself create.
 				return MakeError(ErrorCode::Unsupported, "prefab documents are not supported yet");
 			default:
-				return MakeError(ErrorCode::ValidationFailed, "'{}' is a {} asset; only a Material, a Prefab or a Scene has content to read",
-								 metadata.Path, AssetTypeToString(metadata.Type));
+				return MakeError(ErrorCode::ValidationFailed,
+					"'{}' is a {} asset; only a Material, a Prefab or a Scene has content to read", metadata.Path,
+					AssetTypeToString(metadata.Type));
 		}
 	}
 } // namespace Basalt::Editor

@@ -1396,6 +1396,16 @@ three lists the rescan produced and what is still running goes to the log.
 
 **`play.setTimeScale`**: flags M, P, R. Params: `TimeScale` (float 0–100). Result `{ Previous: float }`.
 
+> **NOTE (implementation, M10.6).** `Frame`, `Time` and `TimeScale` are the runtime
+> scene's own `TimeState` (03-CoreSystems.md §3.7), not a second clock the editor keeps:
+> a session's frame count is the frames its scene has simulated, and the scale is written
+> through the scene, so it stops with the session. `play.step` and `play.runFrames` queue
+> their frames through `EditorLayer::StepPlay`, which pauses a running session first, so
+> both end in `Paused` and both answer with the frame the session reached. `ScriptErrors`,
+> `FaultedScripts` and `runFrames`' `Errors` are empty in this build: they are §9's, and
+> there is no VM yet. `play.waitUntil` answers `Unsupported` rather than a timeout, because
+> there is no VM to evaluate the chunk in.
+
 ```json
 { "TimeScale": 4.0 }
 { "Previous": 1.0 }

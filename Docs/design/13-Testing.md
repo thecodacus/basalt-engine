@@ -722,6 +722,10 @@ Cross-cutting tests:
 | `Rpc: asset.move rejects invalid params` | a running editor | no `NewPath`, then a reference in no project | `ValidationFailed`, then `NotFound` |
 | `Rpc: asset.delete succeeds` | a running editor with one material | `asset.delete`, then the same call again | the file and its `.meta` gone from the project, and a second delete is not a success |
 | `Rpc: asset.delete rejects invalid params` | a running editor | no `Asset`, then a reference in no project | `ValidationFailed`, then `NotFound` |
+| `Rpc: play.start succeeds` | a running editor with an open project | `play.start` with `StartPaused`, then `play.stop` | the context is playing and paused, then Edit with the state restored |
+| `Rpc: play.state reports the session` | a running editor | `play.state`, a start, `play.step` of 5, `play.state`, a stop | Edit at frame 0 with a scale of 1, then Paused at frame 5 with `FramesRun` 5 and no script errors |
+| `Rpc: play.setTimeScale reports the previous scale` | a running editor with a session | `play.setTimeScale` to 4, then `play.state` | `Previous` 1, and the state reports 4 |
+| `Rpc: play rejects invalid params` | a running editor | the session commands with no session, `Frames` 0, a scale over 100, then `play.waitUntil` | every one is rejected: a session command without a session, a range the schema bounds, and `Unsupported` for the chunk |
 
 | `Editor: creating an entity under a parent puts it there` | the command fixture's scene | `CreateEntityCommand` with a parent | the entity is under that parent with its own local transform, and undo takes it away |
 | `Rpc: every namespace rejects invalid params` | every command in a running editor's registry | each is sent with one unknown parameter | every one answers `ValidationFailed`, and no handler runs -- which is why `editor.quit` can be in this list |

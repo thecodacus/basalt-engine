@@ -4414,3 +4414,125 @@ TEST_CASE("Rpc: every namespace rejects invalid params")
 		CHECK(reply.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Section 11.4.10: the play commands. Every one of these drives the real state
+// machine of 10-Editor.md section 10.5, so the session really is created, stepped
+// and thrown away.
+// ---------------------------------------------------------------------------
+namespace
+{
+	Json::Document PlayParams(const char* name, bool value)
+	{
+		Json::Document params = Json::Document::object();
+		params[name] = value;
+		return params;
+	}
+
+	Json::Document PlayParams(const char* name, int value)
+	{
+		Json::Document params = Json::Document::object();
+		params[name] = value;
+		return params;
+	}
+
+	Json::Document PlayParams(const char* name, double value)
+	{
+		Json::Document params = Json::Document::object();
+		params[name] = value;
+		return params;
+	}
+} // namespace
+
+TEST_CASE("Rpc: play.start succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+
+	const Json::Document paused = PlayParams("StartPaused", true);
+	const Basalt::Testing::RpcConnection::Reply started = fixture.Call("play.start", &paused);
+	CHECK(started.Status == 200);
+	CHECK(started.ResultJson()["State"] == "Paused");
+	CHECK(fixture.GetEditorLayer().GetContext().IsPlaying());
+
+	const Basalt::Testing::RpcConnection::Reply stopped = fixture.Call("play.stop");
+	CHECK(stopped.Status == 200);
+	CHECK_FALSE(fixture.GetEditorLayer().GetContext().IsPlaying());
+	CHECK(stopped.ResultJson()["State"] == "Edit");
+}
+
+TEST_CASE("Rpc: play.state reports the session")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+
+	const Basalt::Testing::RpcConnection::Reply idle = fixture.Call("play.state");
+	CHECK(idle.Status == 200);
+	CHECK(idle.ResultJson()["State"] == "Edit");
+	CHECK(idle.ResultJson()["Frame"] == 0);
+	CHECK(idle.ResultJson()["TimeScale"] == 1.0);
+
+	const Json::Document paused = PlayParams("StartPaused", true);
+	const Json::Document five = PlayParams("Frames", 5);
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("play.start", &paused);
+	CHECK(first.Status == 200);
+	const Basalt::Testing::RpcConnection::Reply stepped = fixture.Call("play.step", &five);
+	CHECK(stepped.Status == 200);
+	CHECK(stepped.ResultJson()["Frame"] == 5);
+	CHECK(stepped.ResultJson()["FramesRun"] == 5);
+
+	const Basalt::Testing::RpcConnection::Reply state = fixture.Call("play.state");
+	CHECK(state.ResultJson()["State"] == "Paused");
+	CHECK(state.ResultJson()["Frame"] == 5);
+	CHECK(state.ResultJson()["Deterministic"] == false);
+	CHECK(state.ResultJson()["Simulate"] == false);
+	CHECK(state.ResultJson()["ScriptErrors"] == 0);
+	CHECK(state.ResultJson()["FaultedScripts"].is_array());
+	CHECK(fixture.Call("play.stop").Status == 200);
+}
+
+TEST_CASE("Rpc: play.setTimeScale reports the previous scale")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	const Json::Document paused = PlayParams("StartPaused", true);
+	const Json::Document four = PlayParams("TimeScale", 4.0);
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("play.start", &paused);
+	CHECK(first.Status == 200);
+
+	const Basalt::Testing::RpcConnection::Reply scaled = fixture.Call("play.setTimeScale", &four);
+	CHECK(scaled.Status == 200);
+	CHECK(scaled.ResultJson()["Previous"] == 1.0);
+	CHECK(fixture.Call("play.state").ResultJson()["TimeScale"] == 4.0);
+	CHECK(fixture.Call("play.stop").Status == 200);
+}
+
+TEST_CASE("Rpc: play rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+
+	const Json::Document paused = PlayParams("StartPaused", true);
+	const Json::Document four = PlayParams("TimeScale", 4.0);
+	const Json::Document huge = PlayParams("TimeScale", 4000.0);
+	const Json::Document zero = PlayParams("Frames", 0);
+	Json::Document chunk = Json::Document::object();
+	chunk["Lua"] = "return true";
+
+	// The session commands need a session, and `play.start` needs no session to end.
+	CHECK(fixture.Call("play.stop").ErrorCode() != 0);
+	CHECK(fixture.Call("play.pause").ErrorCode() != 0);
+	CHECK(fixture.Call("play.setTimeScale", &four).ErrorCode() != 0);
+	CHECK(fixture.Call("play.setTimeScale", &huge).ErrorCode() != 0);
+	CHECK(fixture.Call("play.runFrames").ErrorCode() != 0);
+	CHECK(fixture.Call("play.step", &zero).ErrorCode() != 0);
+
+	// The script engine does not exist in this build (§9), so waiting on a chunk is a
+	// different answer from "the condition was not met".
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("play.start", &paused);
+	CHECK(first.Status == 200);
+	CHECK(fixture.Call("play.waitUntil", &chunk).ErrorCode() != 0);
+	CHECK(fixture.Call("play.start", &paused).ErrorCode() != 0);
+	const Basalt::Testing::RpcConnection::Reply last = fixture.Call("play.stop");
+	CHECK(last.Status == 200);
+}
