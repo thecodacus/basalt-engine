@@ -9,22 +9,18 @@
 
 namespace Basalt::Editor
 {
-	namespace
-	{
-		// Section 10.4.2: the four identity fields stay out of the command, so
-		// undoing a settings change can never rename the project or change the
-		// file format.
-		constexpr std::string_view IdentityKeys[] = { "Format", "Version", "Name", "EngineVersion" };
+	// Section 10.4.2: the four identity fields stay out of the command, so undoing a
+	// settings change can never rename the project or change the file format.
+	constexpr std::string_view IdentityKeys[] = { "Format", "Version", "Name", "EngineVersion" };
 
-		bool IsIdentityKey(std::string_view key)
+	bool IsProjectIdentityKey(const std::string_view key)
+	{
+		for (const std::string_view identity : IdentityKeys)
 		{
-			for (const std::string_view identity : IdentityKeys)
-			{
-				if (key == identity) return true;
-			}
-			return false;
+			if (key == identity) return true;
 		}
-	} // namespace
+		return false;
+	}
 
 	Json::Document MakeSettingsDocument(const ProjectFile& file)
 	{
@@ -34,7 +30,7 @@ namespace Basalt::Editor
 		const Json::Document full = file.ToJson(/* omitDefaults */ false);
 		for (const auto& entry : full.items())
 		{
-			if (!IsIdentityKey(entry.key())) document[entry.key()] = entry.value();
+			if (!IsProjectIdentityKey(entry.key())) document[entry.key()] = entry.value();
 		}
 		return document;
 	}
@@ -49,7 +45,7 @@ namespace Basalt::Editor
 		}
 		for (const auto& entry : changes.items())
 		{
-			if (IsIdentityKey(entry.key())) continue;
+			if (IsProjectIdentityKey(entry.key())) continue;
 			merged[entry.key()] = entry.value();
 		}
 		return merged;

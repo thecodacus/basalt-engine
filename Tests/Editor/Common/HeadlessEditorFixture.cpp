@@ -9,7 +9,10 @@
 
 #include <doctest.h>
 
+#include <atomic>
+#include <chrono>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace Basalt::Testing
@@ -159,6 +162,42 @@ namespace Basalt::Testing
 		endpoint.Port = server->GetPort();
 		endpoint.Token = server->GetToken();
 		return RpcConnection(endpoint);
+	}
+
+	RpcConnection::Reply HeadlessEditorFixture::Call(
+		const std::string_view method, const Basalt::Json::Document* params, const int expectedStatus, const std::int64_t id)
+	{
+		RpcConnection connection = GetRpc();
+
+		RpcConnection::Request outgoing;
+		Json::Document request = Json::Document::object();
+		request["jsonrpc"] = Editor::JsonRpcVersion;
+		request["id"] = static_cast<std::int64_t>(id);
+		request["method"] = std::string(method);
+		if (params != nullptr) request["params"] = *params;
+		outgoing.Body = Json::DumpCompact(request);
+		outgoing.Headers["Authorization"] = "Bearer " + connection.GetToken();
+
+		// A long read timeout and a wall-clock deadline: under load one frame of this
+		// editor takes a second rather than a millisecond, and a slow machine is not a
+		// failure of the command under test.
+		RpcConnection::Reply reply;
+		std::atomic<bool> answered{ false };
+		std::thread sender(
+			[&]
+			{
+				reply = connection.Send(outgoing, 180);
+				answered.store(true);
+			});
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(180);
+		while (!answered.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+		{
+			Tick();
+		}
+		sender.join();
+
+		REQUIRE_MESSAGE(reply.Status == expectedStatus, "rpc call '" << method << "' answered " << reply.Status);
+		return reply;
 	}
 
 	EditorAssetManager& HeadlessEditorFixture::GetAssets()

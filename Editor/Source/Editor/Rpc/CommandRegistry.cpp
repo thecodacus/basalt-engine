@@ -23,6 +23,17 @@ namespace Basalt::Editor
 		return result;
 	}
 
+	RpcHandlerResult RpcHandlerResult::FailedWith(RpcErrorObject error)
+	{
+		RpcHandlerResult result;
+		result.Status = RpcStatus::Completed;
+		result.WireError = std::move(error);
+		// `Value` still holds its default error: a handler that answered failed has
+		// no value, and -32603 is what a reader of `Value` alone would conclude --
+		// which is only read once `WireError` is absent.
+		return result;
+	}
+
 	RpcHandlerResult RpcHandlerResult::Deferred(std::function<std::optional<Result<Json::Document>>(EditorContext&)> continuation)
 	{
 		RpcHandlerResult result;

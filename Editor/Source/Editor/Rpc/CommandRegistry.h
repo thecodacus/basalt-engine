@@ -82,11 +82,19 @@ namespace Basalt::Editor
 		// Called once per frame while Pending. An empty optional means "still
 		// pending"; a value -- ok or error -- completes the request.
 		std::function<std::optional<Result<Json::Document>>(EditorContext&)> Continuation;
+		// A wire error the handler named itself, sent instead of one mapped from
+		// `Value`'s error. Section 11.3.2's Ambiguous has to carry
+		// `data.Candidates`, and the engine's Error has no room for data by design
+		// (03 section 3.1.3: a code and a message).
+		std::optional<RpcErrorObject> WireError;
 
-		// The three ways a handler answers. Written out here so a handler reads as
-		// `return RpcHandlerResult::Completed(document);`.
+		// The ways a handler answers. Written out here so a handler reads as
+		// `return RpcHandlerResult::Failed(...);`.
 		[[nodiscard]] static RpcHandlerResult Ok(Json::Document value);
 		[[nodiscard]] static RpcHandlerResult Failed(Error error);
+		// A failure whose wire form is not the mapping of an engine code: a code
+		// that exists only on the wire, or one that carries data of its own.
+		[[nodiscard]] static RpcHandlerResult FailedWith(RpcErrorObject error);
 		[[nodiscard]] static RpcHandlerResult Deferred(std::function<std::optional<Result<Json::Document>>(EditorContext&)> continuation);
 	};
 

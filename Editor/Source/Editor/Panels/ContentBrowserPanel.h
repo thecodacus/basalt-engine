@@ -19,11 +19,11 @@
 
 #pragma once
 
+#include "../ImGui/TreeRows.h"
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Core/UUID.h"
 #include "EditorPanel.h"
-#include "../ImGui/TreeRows.h"
 
 #include <filesystem>
 #include <set>

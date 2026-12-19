@@ -23,6 +23,22 @@ namespace Basalt::Editor
 		Paused,
 	};
 
+	// The exact enumerator name of a play state: engine.info, editor.getState and
+	// play.getState all report it, so it is spelled in one place.
+	inline constexpr std::string_view PlayStateToString(const PlayState state)
+	{
+		switch (state)
+		{
+			case PlayState::Playing:
+				return "Playing";
+			case PlayState::Paused:
+				return "Paused";
+			case PlayState::Edit:
+				break;
+		}
+		return "Edit";
+	}
+
 	// Which scene a caller means, for `EditorContext::GetScene` (section 10.1.2).
 	enum class SceneContext : uint8_t
 	{

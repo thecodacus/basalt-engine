@@ -13,7 +13,6 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
-#include <ctime>
 #include <fstream>
 #include <random>
 #include <utility>
@@ -81,23 +80,6 @@ namespace Basalt::Editor
 			std::string lower(text);
 			std::transform(lower.begin(), lower.end(), lower.begin(), [](char character) { return ToLowerChar(character); });
 			return lower;
-		}
-
-		// ISO 8601 UTC, second resolution: what section 11.2.2's StartTime holds.
-		std::string FormatUtcNow()
-		{
-			const std::time_t now = std::time(nullptr);
-			std::tm parts{};
-#ifdef _WIN32
-			gmtime_s(&parts, &now);
-#else
-			gmtime_r(&now, &parts);
-#endif
-			// fmt rather than snprintf: the year and the time fields are ints of a
-			// range gcc cannot bound against a fixed buffer, and a truncation warning
-			// here would be a warning nobody could act on.
-			return fmt::format("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", parts.tm_year + 1900, parts.tm_mon + 1, parts.tm_mday, parts.tm_hour,
-				parts.tm_min, parts.tm_sec);
 		}
 
 		std::int32_t CurrentProcessId()
@@ -397,7 +379,7 @@ namespace Basalt::Editor
 		m_ProjectDirectory =
 			specification.ProjectPath.empty() ? std::filesystem::path{} : std::filesystem::path(specification.ProjectPath).parent_path();
 		m_EngineVersion = EngineVersionString;
-		m_StartTime = FormatUtcNow();
+		m_StartTime = FormatUtcTime(std::chrono::system_clock::now());
 
 		httplib::Server& server = m_Impl->Server;
 		m_Impl->Owner = this;
@@ -512,7 +494,7 @@ namespace Basalt::Editor
 		info.Token = m_Token;
 		info.Pid = CurrentProcessId();
 		info.EngineVersion = m_EngineVersion;
-		info.ProtocolVersion = 1;
+		info.ProtocolVersion = RpcProtocolVersion;
 		info.ProjectPath = m_ProjectPath.empty() ? std::filesystem::path{} : std::filesystem::path(m_ProjectPath);
 		info.StartTime = m_StartTime;
 

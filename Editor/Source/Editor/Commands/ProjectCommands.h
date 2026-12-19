@@ -20,6 +20,12 @@ namespace Basalt::Editor
 	// Settings object.
 	[[nodiscard]] Json::Document MakeSettingsDocument(const ProjectFile& file);
 
+	// Section 10.4.2: true for the four fields that name the project file itself --
+	// Format, Version, Name and EngineVersion -- rather than its settings. A caller
+	// that merges into a settings document refuses a patch naming one of these before
+	// it merges, so the list lives here rather than at each call site.
+	[[nodiscard]] bool IsProjectIdentityKey(std::string_view key);
+
 	// Overlays `changes` on `base`, dropping the keys `changes` does not have: the
 	// merge a caller of project.setSettings does by hand.
 	[[nodiscard]] Json::Document ApplySettingsChanges(const Json::Document& base, const Json::Document& changes);

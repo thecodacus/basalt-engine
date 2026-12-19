@@ -82,6 +82,15 @@ namespace Basalt::Testing
 				const auto found = parsed.find("result");
 				return found != parsed.end() ? *found : Json::Document();
 			}
+			// `reply.error`, or null when the reply carried a result.
+			[[nodiscard]] Json::Document ErrorJson() const
+			{
+				const Json::Document parsed = Parsed();
+				if (!parsed.is_object()) return Json::Document();
+				const auto found = parsed.find("error");
+				if (found == parsed.end() || !found->is_object()) return Json::Document();
+				return *found;
+			}
 			[[nodiscard]] int ErrorCode() const
 			{
 				const Json::Document parsed = Parsed();

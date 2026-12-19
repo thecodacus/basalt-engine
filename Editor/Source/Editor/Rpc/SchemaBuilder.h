@@ -66,6 +66,11 @@ namespace Basalt::Editor
 
 		// An array of `count` entries, each matching `item`.
 		[[nodiscard]] Json::Document Array(size_t count, Json::Document item);
+		// An array of at least `minimum` and at most `maximum` entries, each matching
+		// `item`. Section 11.4's ranges -- `selection.set`'s 0-10000 entities, for
+		// instance -- are bounds rather than a fixed length, which is what
+		// `minItems`/`maxItems` say and `Array` does not.
+		[[nodiscard]] Json::Document ArrayRange(size_t minimum, size_t maximum, Json::Document item);
 		// An array of any number of entries, each matching `item` -- a list a
 		// command builds rather than one an agent sends.
 		[[nodiscard]] Json::Document List(Json::Document item);
@@ -74,6 +79,11 @@ namespace Basalt::Editor
 		[[nodiscard]] Json::Document FreeFormObject();
 		// Any of `alternatives`.
 		[[nodiscard]] Json::Document AnyOf(std::vector<Json::Document> alternatives);
+		// `schema`, or null. Half the command reference is written "X|null", and
+		// spelling it as an anyOf with the null type is what a client that reads the
+		// schema needs to see; writing it by hand at forty call sites is how the
+		// forty stop agreeing.
+		[[nodiscard]] Json::Document Nullable(Json::Document schema);
 	}
 
 	// Builds one command's params schema. `Build` fills in the two things section

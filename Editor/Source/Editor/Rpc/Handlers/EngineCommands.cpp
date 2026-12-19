@@ -2,9 +2,19 @@
 
 #include "EngineCommands.h"
 
+#include "Basalt/Core/Application.h"
+#include "Basalt/Core/Log.h"
+#include "Basalt/Core/Version.h"
+#include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/Platform/PlatformUtils.h"
+#include "Basalt/Renderer/GraphicsDevice.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorLayer.h"
+#include "Editor/PlaySession.h"
+#include "Editor/Project/Project.h"
 #include "Editor/Rpc/CommandRegistry.h"
 #include "Editor/Rpc/RpcDispatcher.h"
+#include "Editor/Rpc/RpcProtocol.h"
 #include "Editor/Rpc/SchemaBuilder.h"
 
 namespace Basalt::Editor
@@ -66,6 +76,78 @@ namespace Basalt::Editor
 			result["Commands"] = std::move(commands);
 			return RpcHandlerResult::Ok(std::move(result));
 		}
+
+		// Section 11.4.1's BuildConfig. The editor is never built as Dist, so that
+		// branch exists only so the answer is never empty.
+		std::string_view BuildConfigName()
+		{
+#if BS_DEBUG
+			return "Debug";
+#elif BS_RELEASE
+			return "Release";
+#else
+			return "Dist";
+#endif
+		}
+
+		// `{ Name, Path }`, or null with no project open -- which is what an agent
+		// that has not opened one yet is looking at.
+		Json::Document ProjectJson(const EditorContext& context)
+		{
+			const Project* project = context.GetActiveProject();
+			if (project == nullptr) return Json::Document();
+			Json::Document document = Json::Document::object();
+			document["Name"] = project->GetName();
+			document["Path"] = FileSystem::ToUtf8(project->GetFilePath());
+			return document;
+		}
+
+		// Section 6.2.1's GpuInfo as engine.info reports it, and null under
+		// --null-gpu: an agent that cannot see it has no GPU has to be told so.
+		Json::Document GpuJson(const GraphicsDevice* device)
+		{
+			if (device == nullptr) return Json::Document();
+			const GpuInfo& info = device->GetGpuInfo();
+			Json::Document document = Json::Document::object();
+			document["Name"] = info.Name;
+			document["VendorID"] = info.VendorID;
+			document["DriverVersion"] = info.DriverVersion;
+			// Vulkan packs the version as MAJOR * 1000000 + MINOR * 1000 + PATCH; the
+			// dotted string is what an agent prints in a bug report.
+			document["ApiVersion"] =
+				fmt::format("{}.{}.{}", info.ApiVersion / 1'000'000U, (info.ApiVersion / 1'000U) % 1'000U, info.ApiVersion % 1'000U);
+			return document;
+		}
+
+		RpcHandlerResult EngineInfo(EditorContext& context, const Json::Document& params)
+		{
+			(void)params;
+			const Application& application = Application::Get();
+			Json::Document result = Json::Document::object();
+			result["EngineVersion"] = EngineVersionString;
+			result["ProtocolVersion"] = RpcProtocolVersion;
+			result["BuildConfig"] = std::string(BuildConfigName());
+			result["Platform"] = PlatformUtils::GetPlatformName();
+			result["Headless"] = application.GetSpecification().Headless;
+			result["NullGpu"] = application.GetSpecification().NullGpu;
+			result["Gpu"] = GpuJson(context.GetDevice());
+			result["Project"] = ProjectJson(context);
+			result["PlayState"] = std::string(PlayStateToString(context.GetPlayState()));
+			result["Frame"] = application.GetFrameIndex();
+			return RpcHandlerResult::Ok(std::move(result));
+		}
+
+		RpcHandlerResult EnginePing(EditorContext& context, const Json::Document& params)
+		{
+			(void)context;
+			(void)params;
+			Json::Document result = Json::Document::object();
+			result["Frame"] = Application::Get().GetFrameIndex();
+			// Millisecond resolution: a ping that a caller measures has to resolve
+			// better than the second its own round trip may take.
+			result["Time"] = FormatUtcTime(std::chrono::system_clock::now(), true);
+			return RpcHandlerResult::Ok(std::move(result));
+		}
 	} // namespace
 
 	void RegisterEngineCommands(CommandRegistry& registry)
@@ -83,5 +165,39 @@ namespace Basalt::Editor
 		entries["type"] = "object";
 		info.ResultSchema = ResultSchemaBuilder().Add("Commands", Schema::List(std::move(entries))).Build();
 		registry.Register(std::move(info), &ListCommands);
+
+		info = RpcCommandInfo{};
+		info.Method = "engine.info";
+		info.Description = "What this editor is: versions, platform, GPU, open project and play state.";
+		info.Flags = 0;
+		info.ParamsSchema = ParamsSchemaBuilder().Build();
+		info.Example = Json::Document::object();
+		Json::Document resultSchema = Json::Document::object();
+		resultSchema["type"] = "object";
+		resultSchema["properties"] = Json::Document::object();
+		resultSchema["properties"]["EngineVersion"] = Schema::String();
+		resultSchema["properties"]["ProtocolVersion"] = Schema::Integer(0, 255);
+		resultSchema["properties"]["BuildConfig"] = Schema::Enum({ "Debug", "Release", "Dist" });
+		resultSchema["properties"]["Platform"] = Schema::Enum({ "Windows", "macOS", "Linux" });
+		resultSchema["properties"]["Headless"] = Schema::Boolean();
+		resultSchema["properties"]["NullGpu"] = Schema::Boolean();
+		resultSchema["properties"]["Gpu"] = Schema::FreeFormObject();
+		resultSchema["properties"]["Project"] = Schema::FreeFormObject();
+		resultSchema["properties"]["PlayState"] = Schema::Enum({ "Edit", "Playing", "Paused" });
+		resultSchema["properties"]["Frame"] = Schema::Integer(0, std::numeric_limits<std::int64_t>::max());
+		info.ResultSchema = std::move(resultSchema);
+		registry.Register(info, &EngineInfo);
+
+		info = RpcCommandInfo{};
+		info.Method = "engine.ping";
+		info.Description = "Proves the server answers, and reports the frame it answered on.";
+		info.Flags = 0;
+		info.ParamsSchema = ParamsSchemaBuilder().Build();
+		info.Example = Json::Document::object();
+		info.ResultSchema = ResultSchemaBuilder()
+								.Add("Frame", Schema::Integer(0, std::numeric_limits<std::int64_t>::max()))
+								.Add("Time", Schema::String())
+								.Build();
+		registry.Register(std::move(info), &EnginePing);
 	}
 } // namespace Basalt::Editor

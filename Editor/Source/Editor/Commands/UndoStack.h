@@ -23,8 +23,15 @@ namespace Basalt::Editor
 		uint64_t Index = 0;
 		Scope<EditorCommand> Command;
 		CommandSource Source = CommandSource::UI;
-		// The time of the push, or of the last merge into this entry.
+		// The time of the push, or of the last merge into this entry. Steady: the
+		// merge window is a duration, and a wall clock that jumps would either merge
+		// two edits that were seconds apart or refuse two that were.
 		std::chrono::steady_clock::time_point Time{};
+		// The same moment on the wall clock, which is what editor.history reports
+		// (11-AgentControl.md section 11.4.2). A steady clock cannot be printed as a
+		// time of day, and an agent comparing an entry with a file timestamp needs the
+		// wall clock's answer.
+		std::chrono::system_clock::time_point WallTime{};
 	};
 
 	class UndoStack

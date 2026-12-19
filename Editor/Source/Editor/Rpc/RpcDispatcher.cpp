@@ -218,6 +218,10 @@ namespace Basalt::Editor
 			{
 				Complete(request, result.Value.GetValue());
 			}
+			else if (result.WireError.has_value())
+			{
+				CompleteWithError(request, *result.WireError);
+			}
 			else
 			{
 				CompleteWithError(request, FromEngineError(result.Value.GetError()));

@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 namespace Basalt::Testing
 {
@@ -94,6 +95,18 @@ namespace Basalt::Testing
 		// it picked at start-up. Fails the test when the editor was started with
 		// --no-rpc or its server could not bind.
 		RpcConnection GetRpc();
+
+		// Calls `method` on the running editor and returns the reply. The handler
+		// runs on the main thread, which in a fixture is the test thread, so the
+		// request is sent from a helper thread while this one ticks the editor:
+		// sending it here and ticking afterwards would wait for a queue that only
+		// this thread runs (11-AgentControl.md section 11.2.4).
+		//
+		// `params` is sent as the params object; a null document sends none.
+		// `expectedStatus` is 200 unless the test expects a transport-level failure.
+		[[nodiscard]] RpcConnection::Reply Call(
+			std::string_view method, const Basalt::Json::Document* params = nullptr, int expectedStatus = 200, std::int64_t id = 1);
+
 		const std::filesystem::path& GetProjectDirectory() const { return m_ProjectDirectory; }
 
 		// True between Start and Stop.

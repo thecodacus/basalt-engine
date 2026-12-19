@@ -33,6 +33,7 @@ namespace Basalt::Editor
 					return merged.GetError();
 				}
 				top.Time = now;
+				top.WallTime = std::chrono::system_clock::now();
 				return top.Index;
 			}
 		}
@@ -46,7 +47,7 @@ namespace Basalt::Editor
 
 		// Step 4.
 		const uint64_t index = m_NextIndex++;
-		m_Entries.push_back(UndoEntry{ index, std::move(command), source, now });
+		m_Entries.push_back(UndoEntry{ index, std::move(command), source, now, std::chrono::system_clock::now() });
 		++m_Cursor;
 
 		// Step 5: trim, and remember when the trim took the save point away.

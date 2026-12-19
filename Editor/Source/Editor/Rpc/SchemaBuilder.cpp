@@ -160,6 +160,16 @@ namespace Basalt::Editor::Schema
 		return schema;
 	}
 
+	Json::Document ArrayRange(size_t minimum, size_t maximum, Json::Document item)
+	{
+		Json::Document schema = Json::Document::object();
+		schema["type"] = "array";
+		schema["items"] = std::move(item);
+		schema["minItems"] = static_cast<std::int64_t>(minimum);
+		schema["maxItems"] = static_cast<std::int64_t>(maximum);
+		return schema;
+	}
+
 	Json::Document List(Json::Document item)
 	{
 		Json::Document schema = Json::Document::object();
@@ -187,6 +197,14 @@ namespace Basalt::Editor::Schema
 			list.push_back(std::move(alternative));
 		schema["anyOf"] = std::move(list);
 		return schema;
+	}
+
+	Json::Document Nullable(Json::Document schema)
+	{
+		return AnyOf({
+			std::move(schema), Json::Document({ { "type", "null" } }
+             )
+        });
 	}
 } // namespace Basalt::Editor::Schema
 
