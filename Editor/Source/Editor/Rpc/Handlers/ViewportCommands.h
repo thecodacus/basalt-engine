@@ -1,14 +1,13 @@
 // Section 11.4.12's viewport camera commands: what §11-AgentControl.md
 // 11.4.12 asks of the editor's own view.
 //
-// NOTE (M10.6). The four commands of section 11.4.12 that change no pixel --
-// `getCamera`, `setCamera`, `focus` and `setDebugView` -- are registered here.
-// The image commands are not: `screenshot`, `captureSequence`, `pick` and
-// `captureRenderDoc` all need a render at a size and a target the viewport panel
-// does not have today, because the panel renders into the offscreen target its
-// ImGui image is taken from and defers a resize to the next frame
-// (10-Editor.md 10.3.1). That is a piece of machinery of its own and comes
-// after these, rather than a screenshot of whatever size the panel happens to be.
+// NOTE (M10.6/M10.8). All eight commands of section 11.4.12 are registered here.
+// The image commands go through `ViewportPanel::Capture` and `ViewportPanel::Pick`,
+// which render one frame at the size that is asked for and put the panel's own size
+// back inside the same call (10-Editor.md 10.3.1). `captureSequence` is the one that
+// spans frames: it queues the frames in batches of `Every` and takes a picture after
+// each, and `captureRenderDoc` can only give the precondition error until there is a
+// loader for the in-app API (the NOTE in 11-AgentControl.md 11.4.12).
 
 #pragma once
 

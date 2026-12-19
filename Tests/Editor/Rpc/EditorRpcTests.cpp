@@ -5158,8 +5158,12 @@ TEST_CASE("Rpc: viewport camera succeeds")
 	CHECK(focused.ResultJson()["FocalDistance"].is_number());
 
 	Json::Document debug = Json::Document::object();
-	debug["Mode"] = "Overdraw";
-	CHECK(fixture.Call("viewport.setDebugView", &debug).Status == 200);
+	debug["View"] = "Overdraw";
+	const Basalt::Testing::RpcConnection::Reply setView = fixture.Call("viewport.setDebugView", &debug);
+	CHECK_MESSAGE(setView.Status == 200, setView.Body);
+	// Section 11.4.12 answers with the view the panel was showing, so a client can put
+	// it back without a second call.
+	CHECK(setView.ResultJson()["Previous"] == "Lit");
 	CHECK(fixture.Call("viewport.getCamera").ResultJson()["DebugView"] == "Overdraw");
 }
 
@@ -5236,6 +5240,128 @@ TEST_CASE("Rpc: viewport screenshot writes a PNG at the size asked for")
 	CHECK(fixture.Call("viewport.screenshot", &wrong).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
 }
 
+TEST_CASE("Rpc: viewport pick answers with the entity under a pixel")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+
+	// A cube at the origin, and the editor camera looking straight at it, so the middle
+	// pixel of the view is a pixel of the cube and a corner is empty space.
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const UUID cube = PushOneEntity(context, "Picked");
+	Json::Document mesh = Json::Document::object();
+	mesh["Mesh"] = UUID(BuiltinAssets::MeshCube).ToString();
+	PushOneComponent(context, cube, "Mesh", mesh);
+
+	Json::Document pose = Json::Document::object();
+	pose["Position"] = Json::Document::array({ 0.0, 0.0, 6.0 });
+	pose["Pitch"] = 0.0;
+	pose["Yaw"] = 0.0;
+	REQUIRE(fixture.Call("viewport.setCamera", &pose).Status == 200);
+
+	Json::Document centre = Json::Document::object();
+	centre["X"] = 640.0;
+	centre["Y"] = 360.0;
+	const Basalt::Testing::RpcConnection::Reply hit = fixture.Call("viewport.pick", &centre);
+	CHECK_MESSAGE(hit.ErrorCode() == 0, hit.ErrorJson().dump());
+	// Section 11.4.12: the answer is the entity's UUID, or null for empty space.
+	REQUIRE(hit.ResultJson().contains("Entity"));
+	CHECK(hit.ResultJson()["Entity"].get<std::string>() == cube.ToString());
+
+	Json::Document corner = Json::Document::object();
+	corner["X"] = 8.0;
+	corner["Y"] = 8.0;
+	const Basalt::Testing::RpcConnection::Reply miss = fixture.Call("viewport.pick", &corner);
+	CHECK_MESSAGE(miss.ErrorCode() == 0, miss.ErrorJson().dump());
+	CHECK(miss.ResultJson()["Entity"].is_null());
+
+	// The same view at another size still answers about the same cube: the pixel is
+	// logical, the frame is rendered at the size that follows from it.
+	Json::Document small = Json::Document::object();
+	small["X"] = 32.0;
+	small["Y"] = 18.0;
+	small["Width"] = 64;
+	small["Height"] = 36;
+	CHECK(fixture.Call("viewport.pick", &small).ResultJson()["Entity"].get<std::string>() == cube.ToString());
+}
+
+TEST_CASE("Rpc: viewport captureSequence captures a PNG every Nth frame")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	Json::Document start = PlayParams("StartPaused", true);
+	REQUIRE(fixture.Call("play.start", &start).Status == 200);
+
+	const uint64_t before = context.GetRuntimeScene() != nullptr ? context.GetRuntimeScene()->GetTime().FrameCount : 0;
+
+	Json::Document params = Json::Document::object();
+	params["Frames"] = 6;
+	params["Every"] = 2;
+	params["Width"] = 32;
+	params["Height"] = 24;
+	const Basalt::Testing::RpcConnection::Reply sequence = fixture.Call("viewport.captureSequence", &params);
+	CHECK_MESSAGE(sequence.ErrorCode() == 0, sequence.ErrorJson().dump());
+
+	// Frames 6 and every 2 is three pictures: frames 2, 4 and 6.
+	Json::Document pictures = sequence.ResultJson()["PngPaths"];
+	REQUIRE(pictures.is_array());
+	CHECK(pictures.size() == 3);
+	std::string previousName;
+	for (const Json::Document& picture : pictures)
+	{
+		const std::filesystem::path path(picture.get<std::string>());
+		const bool inFolder = path.parent_path().filename() == "screenshots";
+		CHECK_MESSAGE(inFolder, "the picture is in the folder the section keeps");
+		std::ifstream file(path, std::ios::binary);
+		REQUIRE_MESSAGE(file.is_open(), "the picture is where the answer says it is");
+		std::uint8_t header[8] = {};
+		file.read(reinterpret_cast<char*>(header), sizeof(header));
+		CHECK(header[0] == 0x89);
+		CHECK(header[1] == 'P');
+		CHECK(header[2] == 'N');
+		CHECK(header[3] == 'G');
+		// The pictures of one sequence are neighbours by name, which is how a client
+		// tells one sequence from the next.
+		const std::string name = FileSystem::ToUtf8(path.filename());
+		const bool laterName = previousName.empty() || name > previousName;
+		CHECK(laterName);
+		previousName = name;
+	}
+
+	// The frames were run, not just waited for.
+	const uint64_t after = context.GetRuntimeScene() != nullptr ? context.GetRuntimeScene()->GetTime().FrameCount : 0;
+	CHECK(after >= before + 6);
+
+	// A session that stopped mid-sequence cannot give the frames it was asked for.
+	Json::Document tooMany = Json::Document::object();
+	tooMany["Frames"] = 6000;
+	tooMany["Every"] = 10;
+	CHECK(fixture.Call("viewport.captureSequence", &tooMany).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	REQUIRE(fixture.Call("play.stop").Status == 200);
+}
+
+TEST_CASE("Rpc: viewport captureRenderDoc is deferred until the API loader lands")
+{
+	// The in-app API of section 11.4.12 is loaded only when the editor was started with
+	// `--renderdoc`, and this build has no loader for it, so the command can only ever
+	// answer the documented precondition. It is on the coverage gate's deferral list
+	// until the loader lands, and this case is what keeps that list honest.
+	Basalt::Editor::DeferRpcCoverage(
+		"viewport.captureRenderDoc", "the RenderDoc API loader", "there is no loader for the in-app API in this build");
+
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+
+	const Basalt::Testing::RpcConnection::Reply capture = fixture.Call("viewport.captureRenderDoc");
+	CHECK(capture.ErrorCode() == static_cast<int>(RpcErrorCode::InvalidState));
+	// The reason is how a client tells this from a busy editor.
+	CHECK(capture.ErrorJson()["data"]["Reason"] == "RenderDocNotLoaded");
+	CHECK(fixture.Call("viewport.captureRenderDoc").Body.find("--renderdoc") != std::string::npos);
+}
+
 TEST_CASE("Rpc: viewport rejects invalid params")
 {
 	HeadlessEditorFixture fixture;
@@ -5244,12 +5370,24 @@ TEST_CASE("Rpc: viewport rejects invalid params")
 	CHECK(fixture.Call("viewport.focus").ErrorCode() != 0);
 	CHECK(fixture.Call("viewport.setDebugView").ErrorCode() != 0);
 	Json::Document badMode = Json::Document::object();
-	badMode["Mode"] = "Ultra";
+	badMode["View"] = "Ultra";
 	CHECK(fixture.Call("viewport.setDebugView", &badMode).ErrorCode() != 0);
 	// Over the camera's own limit, so the schema rejects it.
 	Json::Document badPitch = Json::Document::object();
 	badPitch["Pitch"] = 500.0;
 	CHECK(fixture.Call("viewport.setCamera", &badPitch).ErrorCode() != 0);
+	// A pick with no pixel, and a pixel outside the view the caller named.
+	CHECK(fixture.Call("viewport.pick").ErrorCode() != 0);
+	Json::Document outside = Json::Document::object();
+	outside["X"] = 640.0;
+	outside["Y"] = 360.0;
+	outside["Width"] = 128;
+	outside["Height"] = 72;
+	CHECK(fixture.Call("viewport.pick", &outside).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+	// A sequence outside a session, and one whose pictures would be more than 120.
+	Json::Document noSession = Json::Document::object();
+	noSession["Frames"] = 4;
+	CHECK(fixture.Call("viewport.captureSequence", &noSession).ErrorCode() == static_cast<int>(RpcErrorCode::InvalidState));
 	const Json::Document unknown = PlayParams("NoSuchParameter", 1);
 	CHECK(fixture.Call("viewport.getCamera", &unknown).ErrorCode() != 0);
 }

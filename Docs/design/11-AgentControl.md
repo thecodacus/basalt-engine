@@ -1507,14 +1507,25 @@ At least one of `Position`, `Button` or `Scroll` is required.
 
 ### 11.4.12 `viewport`
 
-> **NOTE (implementation, M10.6/M10.8).** Five commands are registered:
-> `viewport.getCamera`, `viewport.setCamera`, `viewport.focus`, `viewport.setDebugView`
-> and `viewport.screenshot`. The three image commands that stay out — `viewport.pick`,
-> `viewport.captureSequence` and `viewport.captureRenderDoc` — each need a render the
-> panel cannot be asked for on the spot: a pick needs the entity-id target at the pixel
-> a client names, a sequence needs the simulation advanced between captures, and a
-> RenderDoc capture needs a marker inside one frame. `viewport.screenshot` needs none of
-> that: one frame at a chosen size is all it takes (§11.4.12's algorithm, below).
+> **NOTE (implementation, M10.6/M10.8).** All eight commands of this section are
+> registered. The three that came last take what `viewport.screenshot` already had — a
+> frame the panel renders on demand at a size that is asked for — and one more thing each:
+>
+> - **`viewport.pick`** renders the frame offscreen at the size that follows from the
+>   caller's `Width × Height` and the window's content scale (§11.3.1), then asks
+>   `EntityPicker::PickImmediate` (§6.12.2), which renders nothing of its own and reads
+>   the texel of the frame it was given. Empty space is `null`.
+> - **`viewport.captureSequence`** queues the frames in batches of `Every` through the
+>   play session's step queue (§10.5.1) and takes a picture after every full batch, so it
+>   is the one command here whose flag F really spans frames: the request is open across
+>   the run. A batch shorter than `Every` is the remainder of `Frames`; it is run, and no
+>   picture follows it, because the pictures are of frames `k × Every`. The files are
+>   `<stamp>-seq-NNN.png` in `.basalt/screenshots`, beside the screenshots rather than in
+>   a folder of their own, because the 500-file prune below reads that folder alone.
+>   `Frames / Every` is refused with `ValidationFailed` outside 1–120 — a call that could
+>   not return a single picture is a caller's mistake rather than an empty answer.
+> - **`viewport.captureRenderDoc`** is registered with the documented precondition and
+>   nothing else; see the note under it.
 
 **`viewport.screenshot`**: flags P, F.
 
@@ -1647,6 +1658,17 @@ At least one of `Position`, `Button` or `Scroll` is required.
 - `.basalt/renderdoc/` keeps at most 20 captures; the oldest are deleted.
 - RenderDoc API names verified against `renderdoc_app.h` on the RenderDoc `v1.x` branch (in-app API `1.6.0`, `eRENDERDOC_API_Version_1_6_0`), checked 2026-12-12. RenderDoc is a run-time tool, not a pinned dependency of [§2.3](02-RepoAndBuild.md).
 - Result: `{ CapturePath: string (absolute), Frame: int }`.
+
+> **NOTE (implementation, M10.6).** Registered, and it can only answer the precondition
+> error so far: this build has no loader for the in-app API, so `--renderdoc` loads
+> nothing and the error is the same with the flag as without it. What is missing is the
+> `RENDERDOC_GetAPI` load, the capture keys, the capture path template and the two
+> markers around one frame. The ABI is a run-time contract that cannot be checked without
+> a RenderDoc installation, and no CI job has one, so it is written against the header
+> with the debug-gpu work rather than from memory (§15). Until then the coverage gate
+> carries the command as deferred (§13.6.3), and the F12 shortcut of
+> [§10.3.12](10-Editor.md) calls this command and shows what it says.
+
 
 ```json
 {}

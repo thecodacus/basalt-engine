@@ -53,6 +53,10 @@ namespace Basalt::Editor
 		// while the layer is attached.
 		[[nodiscard]] ImGuiRendererNvrhi* GetRenderer() const { return m_Renderer.get(); }
 
+		// The window the ImGui context is built for. Section 11.3.1's content scale is a
+		// property of it, and the viewport panel measures the scale from it while it draws.
+		[[nodiscard]] Window& GetWindow() const { return m_Window; }
+
 		// Section 10.1.1 step 7: the views render their scenes into offscreen targets
 		// inside the one GPU frame this layer owns, just after it opens and before the
 		// UI draw list goes down. A panel cannot open a frame of its own: BeginFrame

@@ -18,6 +18,7 @@
 #include "Basalt/Core/Input.h"
 #include "Basalt/Core/KeyCodes.h"
 #include "Basalt/Core/Log.h"
+#include "Basalt/Core/Window.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Renderer/RenderScene.h"
 #include "Basalt/Renderer/Renderer.h"
@@ -362,6 +363,33 @@ namespace Basalt::Editor
 		return pixels;
 	}
 
+	std::optional<Basalt::UUID> ViewportPanel::Pick(EditorContext& context, const ViewportPickSpecification& pick)
+	{
+		if (!EnsureRenderer(context) || m_Picker == nullptr) return std::nullopt;
+
+		// The same deferral a capture makes: the panel renders at its own size again
+		// before returning, whether the pick answered or not.
+		const uint32_t panelWidth = std::max(1u, m_MeasuredWidth);
+		const uint32_t panelHeight = std::max(1u, m_MeasuredHeight);
+
+		// No overlays: the entity ID buffer is what the answer comes out of, and the grid
+		// and the icons are drawn over the frame afterwards.
+		Basalt::RenderScene renderScene;
+		if (!BuildView(context, pick.Width, pick.Height, Basalt::DebugViewMode::Lit, /*overlays=*/false, pick.Camera, pick.CameraEntity,
+				renderScene))
+		{
+			return std::nullopt;
+		}
+
+		// PickImmediate renders the frame itself, which is where the copy of the texel is
+		// recorded (section 6.12.2), so there is no second render here.
+		const Basalt::UUID entity = m_Picker->PickImmediate(*m_Renderer, renderScene, pick.X, pick.Y);
+
+		if (m_Renderer != nullptr) m_Renderer->SetOutputSize(panelWidth, panelHeight);
+		context.GetCamera().SetViewportSize(panelWidth, panelHeight);
+		return entity;
+	}
+
 	void ViewportPanel::RenderView(EditorContext& context)
 	{
 		if (!EnsureRenderer(context)) return;
@@ -639,6 +667,19 @@ namespace Basalt::Editor
 
 		const ImVec2 available = ImGui::GetContentRegionAvail();
 		SetImageSize(static_cast<uint32_t>(std::max(1.0f, available.x)), static_cast<uint32_t>(std::max(1.0f, available.y)));
+
+		// Section 11.3.1's content scale: physical pixels per logical one, which is what
+		// a logical pixel costs on this display. It is measured while a frame is drawn
+		// because only then is there a window to ask, and it is 1 in a headless editor
+		// until then.
+		if (layer != nullptr)
+		{
+			const glm::vec2 scale = layer->GetWindow().GetContentScale();
+			if (scale.y > 0.0f)
+			{
+				context.SetContentScale(scale.y);
+			}
+		}
 
 		if (image == nullptr || backend == nullptr)
 		{

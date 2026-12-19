@@ -101,6 +101,22 @@ namespace Basalt::Editor
 		Basalt::Entity CameraEntity;
 	};
 
+	// Section 11.4.12's `viewport.pick`: one frame of the viewport, rendered at a size
+	// the caller names, and the entity under one pixel of it. The pixel is in the same
+	// pixels as the size, so a caller that thinks in logical pixels converts once and
+	// passes the converted pair.
+	struct ViewportPickSpecification
+	{
+		// The size of the view the pixel belongs to, in physical pixels (section 11.3.1).
+		uint32_t Width = 1280;
+		uint32_t Height = 720;
+		// The pixel to answer for, origin top-left, in the pixels above.
+		uint32_t X = 0;
+		uint32_t Y = 0;
+		CaptureCamera Camera = CaptureCamera::Panel;
+		Basalt::Entity CameraEntity;
+	};
+
 	class ViewportPanel final : public EditorPanel
 	{
 	public:
@@ -124,6 +140,12 @@ namespace Basalt::Editor
 		// Empty when there is no device, no project or no scene -- which is also what a
 		// null-GPU editor has -- rather than an image of nothing.
 		[[nodiscard]] std::optional<std::vector<uint8_t>> Capture(EditorContext& context, const ViewportCaptureSpecification& capture);
+
+		// Section 11.4.12's `viewport.pick`: the entity under one pixel of a view of the
+		// given size, rendered offscreen for the answer (section 6.12.2's synchronous
+		// path). The null UUID is empty space, exactly as it is for a click, and an empty
+		// optional means the panel could not render at all.
+		[[nodiscard]] std::optional<Basalt::UUID> Pick(EditorContext& context, const ViewportPickSpecification& pick);
 
 		// The renderer the panel owns, or null before the first render. An RPC that
 		// asks for an image of the viewport (10-Editor.md section 10.9) and the tests

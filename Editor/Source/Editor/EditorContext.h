@@ -76,6 +76,12 @@ namespace Basalt::Editor
 		void SetCommandRegistry(CommandRegistry* registry) { m_Commands = registry; }
 		[[nodiscard]] CommandRegistry* GetCommandRegistry() const { return m_Commands; }
 
+		// Section 11.3.1's content scale: physical pixels per logical one, measured by
+		// the viewport while it draws (11-AgentControl.md 11.3.1). It is 1 in a headless
+		// editor, which is every editor that answers over RPC before the first frame.
+		void SetContentScale(float scale) { m_ContentScale = scale > 0.0f ? scale : 1.0f; }
+		[[nodiscard]] float GetContentScale() const { return m_ContentScale; }
+
 		// Section 4.7 step 1: starts the project's file watcher over its
 		// `Assets/` directory with the section 3.8.5 poll and debounce. `clock`
 		// drives both, and null means the process steady clock; a test drives the
@@ -243,6 +249,7 @@ namespace Basalt::Editor
 		ImGuiLayer* m_ImGuiLayer = nullptr;
 		VirtualFileSystem* m_FileSystem = nullptr;
 		CommandRegistry* m_Commands = nullptr;
+		float m_ContentScale = 1.0f;
 		Ref<Project> m_Project;
 		Scope<EditorAssetManager> m_Assets;
 		std::unique_ptr<Jobs> m_Jobs;
