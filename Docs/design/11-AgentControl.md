@@ -2206,6 +2206,20 @@ It follows the dual-era rules of the MCP versioning page (`https://modelcontextp
 >   modern methods, which a strict reading makes it a `_meta`-only method; a client that sends
 >   it without `_meta` is a legacy client, and answering it "method not found" helps nobody.
 >   Every request attaches, not only the three named ones, for the same reason.
+> - **Attaching starts, and says why it could not.** §11.5.6 says the first request starts an
+>   editor when none is running, so `Attach` runs §11.5.5's algorithm on the session's project
+>   when discovery finds nothing (§11.5.5 step 1 requires a project, so a session with none
+>   still reports the discovery failure). The editor it starts is **not** stopped when the MCP
+>   process exits: an agent's server disappearing must not take the editor's unsaved scene with
+>   it, and `stop` is how one is asked to leave.
+> - **The stub editor is a real program.** §11.5.5 is about a child process, so
+>   `Tests/Editor/Enginectl/StubEditor.cpp` is the smallest thing that is an editor from
+>   `basaltctl`'s point of view — an info file, `engine.ping`, `engine.info`,
+>   `engine.listCommands` and `editor.quit` — and it takes BasaltEditor's option names, so
+>   `start --editor` spawns it with the command line it would give the real thing. What it
+>   does instead of becoming ready (`never-ready`, `exit:<code>`, `ignore-quit`) comes from
+>   `BS_STUB_EDITOR_MODE`, because the client passes the child a command line, not options of
+>   its own.
 > - **`resources/read` answers `-32002` until M10.10.** The three documents are served by
 >   `engine.docs`, which does not exist, so there is nothing to read: `resources/list` still
 >   names all three URIs and mime types, and reading one says the document is not generated

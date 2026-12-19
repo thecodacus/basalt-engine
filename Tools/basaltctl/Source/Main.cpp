@@ -207,10 +207,13 @@ int RunMcp(const Basaltctl::ParseResult& parsed)
 	Basaltctl::McpSession session;
 	session.Project = parsed.Project;
 	session.Windowed = parsed.Windowed;
+	session.EditorPath = parsed.Editor;
+	session.WaitSeconds = static_cast<double>(parsed.WaitSeconds);
 	session.Client.SetTimeoutMs(parsed.TimeoutMs);
 
-	// The first request attaches, so a `basaltctl mcp` started before an editor
-	// still works once one appears.
+	// The first request attaches, and a `basaltctl mcp` started before an editor
+	// starts one: section 11.5.6 attaches, and with nothing to attach to it runs
+	// section 11.5.5's algorithm on the project it was given.
 	std::string line;
 	while (std::getline(std::cin, line))
 	{

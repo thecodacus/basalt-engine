@@ -2,6 +2,8 @@
 
 #include "Mcp.h"
 
+#include "EditorProcess.h"
+
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -175,20 +177,41 @@ namespace Basaltctl
 			return nlohmann::json::array({ ModernRevision, LegacyRevision, OldestRevision });
 		}
 
-		// Section 11.5.6's editor session: attach on the first request. Section
-		// 11.5.5's start algorithm is not implemented, so a `basaltctl mcp` with no
-		// running editor says so; the caller's project decides where to look.
+		// Section 11.5.6's editor session: attach on the first request, and start an
+		// editor with section 11.5.5's algorithm when there is none to attach to. The
+		// caller's project decides where to look and what to start.
 		void Attach(McpSession& session)
 		{
 			if (session.Attached) return;
 
 			std::string reason;
-			const std::optional<EndpointInfo> endpoint =
+			std::optional<EndpointInfo> endpoint =
 				DiscoverEndpoint(session.Project.empty() ? std::filesystem::path{} : std::filesystem::path(session.Project), reason);
+
 			if (!endpoint.has_value())
 			{
-				session.AttachError = reason;
-				return;
+				// Section 11.5.5 step 1 needs a project, so a session with none has
+				// nothing to start and says why it could not attach.
+				if (session.Project.empty())
+				{
+					session.AttachError = reason;
+					return;
+				}
+
+				StartRequest request;
+				request.EditorPath = session.EditorPath;
+				request.Project = session.Project;
+				request.ProjectDirectory = session.Project;
+				request.Headless = !session.Windowed;
+				request.WaitSeconds = session.WaitSeconds;
+
+				const StartOutcome started = StartEditor(request);
+				if (!started.HasInfo && started.Endpoint.Port == 0)
+				{
+					session.AttachError = started.Reason.empty() ? reason : started.Reason;
+					return;
+				}
+				endpoint = started.Endpoint;
 			}
 
 			session.Client.SetEndpoint(*endpoint);

@@ -507,6 +507,32 @@ TEST_CASE("Enginectl: endpoint discovery and start")
 		CHECK(reason.empty());
 	}
 
+	SUBCASE("the first request starts an editor when there is none")
+	{
+		// Section 11.5.6: a `basaltctl mcp` started before an editor works once an editor
+		// exists, and with a project it starts one itself. The stub is the editor here,
+		// and it answers `engine.listCommands`, which is what the tools are made from.
+		const std::filesystem::path project = MakeProject("McpStarts");
+		Basaltctl::McpSession session;
+		session.Project = Basalt::FileSystem::ToUtf8(project);
+		session.EditorPath = BS_STUB_EDITOR_EXECUTABLE;
+		session.WaitSeconds = 20.0;
+
+		std::string reason;
+		CHECK_FALSE(Basaltctl::DiscoverEndpoint(project, reason).has_value());
+
+		const std::string answer = Basaltctl::HandleLine(session, R"({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}})");
+		INFO("the session said: " << session.AttachError);
+		CHECK(session.Attached);
+		REQUIRE_MESSAGE(answer.find("engine_engine_ping") != std::string::npos, "the stub's one command became a tool");
+
+		// The editor it started writes its own info file, which is what the next client
+		// finds; stopping it leaves nothing reachable behind.
+		const Basaltctl::StopOutcome stopped =
+			Basaltctl::StopEditor(session.Client.GetEndpoint(), project, /*force=*/true, /*kill=*/true, 2.0);
+		CHECK(stopped.Stopped);
+	}
+
 	SUBCASE("start spawns the editor and returns what it answers")
 	{
 		SetStubMode(nullptr);

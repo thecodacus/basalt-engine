@@ -47,9 +47,12 @@ namespace Basaltctl
 		// command line, and the first request is what connects them.
 		std::string Project;
 		bool Windowed = false;
-		// Filled in by the caller: how to reach an editor, and how to start one when
-		// there is none. Section 11.5.6's "starts one with the start algorithm" is
-		// not implemented, so `Attach` only ever attaches.
+		// Section 11.5.6's "starts one with the start algorithm" (§11.5.5): which
+		// editor to start when no editor is reachable, and how long to wait. Both come
+		// from the command line; the headless default follows `--windowed`.
+		std::string EditorPath;
+		double WaitSeconds = 60.0;
+
 		bool Attached = false;
 		std::string AttachError;
 	};
