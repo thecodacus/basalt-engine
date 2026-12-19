@@ -708,6 +708,12 @@ Cross-cutting tests:
 | `Rpc: asset.getData rejects invalid params` | a running editor | no `Asset`, an unknown path, then a built-in mesh | `ValidationFailed`, `NotFound`, then `ValidationFailed`: only a Material, a Prefab or a Scene has content to read |
 | `Rpc: asset.thumbnail succeeds` | a running editor with a texture copied into `Assets/` | `asset.thumbnail` | a `PngPath` that is absolute and exists on disk |
 | `Rpc: asset.thumbnail rejects invalid params` | a running editor | no `Asset`, an unknown path, then a `Size` of 8 | `ValidationFailed`, `NotFound`, then `ValidationFailed` -- §11.4.7 bounds `Size` at 32 to 1024 |
+| `Rpc: asset.refresh succeeds` | a running editor | a file copied into `Assets/` behind the editor's back, then a refresh with `Wait`, then two refreshes with nothing to do | the four lists, nothing failed, the asset `Ok`, and two settled answers with nothing added or changed |
+| `Rpc: asset.refresh rejects invalid params` | a running editor | `Wait` as a string | `ValidationFailed` -- §11.4.7 types it a boolean |
+| `Rpc: asset.import succeeds` | a running editor | an outside file imported into `Textures` | a `JobID` whose job succeeds with `{ Handle, Path, Type, SubAssets }`, the file and its `.meta` in the project, and the asset `Ok` |
+| `Rpc: asset.import rejects invalid params` | a running editor | a missing source, a `.txt`, then an existing target with and without `Overwrite` | `NotFound`, `ValidationFailed`, then `ValidationFailed` and a job that keeps the handle -- §11.4.7 keeps identity across an overwrite |
+| `Rpc: asset.reimport succeeds` | a running editor | an imported asset reimported with `Settings` | a job that succeeds, and `asset.info` reads the merged setting back |
+| `Rpc: asset.reimport rejects invalid params` | a running editor | no `Asset`, an unknown path, then a `Settings` that is not an object | `ValidationFailed`, `NotFound`, then `ValidationFailed` |
 
 | `Editor: creating an entity under a parent puts it there` | the command fixture's scene | `CreateEntityCommand` with a parent | the entity is under that parent with its own local transform, and undo takes it away |
 | `Rpc: every namespace rejects invalid params` | every command in a running editor's registry | each is sent with one unknown parameter | every one answers `ValidationFailed`, and no handler runs -- which is why `editor.quit` can be in this list |

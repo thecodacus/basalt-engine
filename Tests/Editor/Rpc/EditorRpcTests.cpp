@@ -3847,6 +3847,268 @@ TEST_CASE("Rpc: asset.thumbnail rejects invalid params")
 	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
 }
 
+// Section 11.4.7 of 11-AgentControl.md: the three commands that change the project's
+// asset pipeline.
+//
+// They are tested end to end -- a file on disk in, a job that finishes, an asset in the
+// registry -- because that is the whole of what they do. The imports they queue run for
+// real, which is also what keeps `asset.refresh`'s `Wait` honest.
+
+namespace
+{
+	// A file to import, outside the project, with an extension the editor imports.
+	std::filesystem::path CopyIncomingImage(const std::filesystem::path& directory)
+	{
+		const std::filesystem::path source = Basalt::Testing::TestEnvironment::GetDataDirectory() / "Textures" / "Checker_256.png";
+		REQUIRE(std::filesystem::exists(source));
+		(void)FileSystem::CreateDirectories(directory);
+		const Result<void> copied = FileSystem::Copy(source, directory / "Checker.png", true);
+		REQUIRE(copied.IsOk());
+		return directory / "Checker.png";
+	}
+
+	// The `JobID` of a reply that answered one.
+	std::string JobIdOf(const Basalt::Testing::RpcConnection::Reply& reply)
+	{
+		REQUIRE_MESSAGE(reply.ErrorCode() == 0, "the command did not answer a job");
+		return reply.ResultJson()["JobID"].get<std::string>();
+	}
+
+	// Waits for a job and answers with its status document.
+	Json::Document WaitForJob(HeadlessEditorFixture& fixture, const std::string& jobId, int id)
+	{
+		Json::Document params = Json::Document::object();
+		params["JobID"] = jobId;
+		params["TimeoutMs"] = 60000;
+		const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("job.wait", &params, 200, id);
+		REQUIRE_MESSAGE(reply.Status == 200, "the wait was not answered");
+		return reply.ResultJson();
+	}
+} // namespace
+
+TEST_CASE("Rpc: asset.refresh succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	const std::filesystem::path incoming = CopyIncomingImage(fixture.GetTempDirectory() / "Incoming");
+	const std::filesystem::path folder = fixture.GetProjectDirectory() / "Assets" / "Textures";
+	(void)FileSystem::CreateDirectories(folder);
+	const Result<void> copied = FileSystem::Copy(incoming, folder / "Checker.png", true);
+	REQUIRE(copied.IsOk());
+
+	Json::Document params = Json::Document::object();
+	params["Wait"] = true;
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("asset.refresh", &params);
+	REQUIRE(reply.Status == 200);
+	REQUIRE(reply.ErrorCode() == 0);
+	// Section 11.4.7: four lists of paths, and nothing failed.
+	CHECK(reply.ResultJson()["Added"].is_array());
+	CHECK(reply.ResultJson()["Removed"].is_array());
+	CHECK(reply.ResultJson()["Changed"].is_array());
+	CHECK(reply.ResultJson()["Failed"].size() == 0u);
+
+	// What the refresh queued ran, so the asset has an object behind it. Whether the editor's
+	// own file watcher saw the file first, or the refresh did, is a race the command cannot
+	// lose either way: both paths import it, and only the first reports it.
+	Json::Document byPath = Json::Document::object();
+	byPath["Asset"] = "Textures/Checker.png";
+	const Basalt::Testing::RpcConnection::Reply info = fixture.Call("asset.info", &byPath, 200, 2);
+	REQUIRE(info.Status == 200);
+	CHECK(info.ResultJson()["ImportStatus"].get<std::string>() == "Ok");
+
+	// A refresh with nothing changed reports nothing. It is asked twice because the file
+	// watcher runs beside it: whichever of the two sees a difference first, the other has to
+	// agree that the project is settled.
+	CHECK(std::filesystem::remove(folder / "Checker.png"));
+	CHECK(std::filesystem::remove(folder / "Checker.png.meta"));
+	for (int id = 3; id <= 4; ++id)
+	{
+		const Basalt::Testing::RpcConnection::Reply settled = fixture.Call("asset.refresh", nullptr, 200, id);
+		REQUIRE(settled.Status == 200);
+		CHECK(settled.ResultJson()["Added"].size() == 0u);
+		CHECK(settled.ResultJson()["Changed"].size() == 0u);
+		CHECK(settled.ResultJson()["Failed"].size() == 0u);
+	}
+
+	// Without `Wait` the answer is the scan alone, and it carries the same four keys.
+	const Result<void> again = FileSystem::Copy(incoming, folder / "Checker.png", true);
+	REQUIRE(again.IsOk());
+	Json::Document noWait = Json::Document::object();
+	noWait["Wait"] = false;
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("asset.refresh", &noWait, 200, 5);
+	REQUIRE(third.Status == 200);
+	CHECK(third.ResultJson()["Failed"].size() == 0u);
+	CHECK(third.ResultJson()["Added"].is_array());
+}
+
+TEST_CASE("Rpc: asset.refresh rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// `Wait` is a boolean.
+	Json::Document params = Json::Document::object();
+	params["Wait"] = "yes";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("asset.refresh", &params);
+	REQUIRE(reply.Status == 200);
+	CHECK(reply.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: asset.import succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	const std::filesystem::path source = CopyIncomingImage(fixture.GetTempDirectory() / "Incoming");
+
+	Json::Document params = Json::Document::object();
+	params["SourcePath"] = FileSystem::ToUtf8(source);
+	params["Destination"] = "Textures";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("asset.import", &params);
+	const std::string jobId = JobIdOf(reply);
+	CHECK_FALSE(jobId.empty());
+
+	// The job's result is what section 11.4.7 says an import answers with.
+	const Json::Document status = WaitForJob(fixture, jobId, 2);
+	CHECK(status["State"].get<std::string>() == "Succeeded");
+	const Json::Document imported = status["Result"];
+	CHECK(imported["Path"].get<std::string>() == "Textures/Checker.png");
+	CHECK(imported["Type"].get<std::string>() == "Texture2D");
+	CHECK(imported["Handle"].get<std::string>().size() == 16u);
+	CHECK(imported["SubAssets"].is_object());
+
+	// The file is in the project with a `.meta`, and the registry knows the asset.
+	CHECK(std::filesystem::exists(fixture.GetProjectDirectory() / "Assets" / "Textures" / "Checker.png"));
+	CHECK(std::filesystem::exists(fixture.GetProjectDirectory() / "Assets" / "Textures" / "Checker.png.meta"));
+	const Basalt::Testing::RpcConnection::Reply info = fixture.Call("asset.info", nullptr, 200, 3);
+	(void)info;
+	Json::Document byPath = Json::Document::object();
+	byPath["Asset"] = "Textures/Checker.png";
+	const Basalt::Testing::RpcConnection::Reply fourth = fixture.Call("asset.info", &byPath, 200, 4);
+	REQUIRE(fourth.Status == 200);
+	CHECK(fourth.ResultJson()["ImportStatus"].get<std::string>() == "Ok");
+}
+
+TEST_CASE("Rpc: asset.import rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// A source that is not a file.
+	Json::Document missing = Json::Document::object();
+	missing["SourcePath"] = "/tmp/definitely-not-here-8f3a2b.txt";
+	missing["Destination"] = "Textures";
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("asset.import", &missing);
+	REQUIRE(first.Status == 200);
+	CHECK(first.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// An extension the editor does not import, which section 11.4.7 answers as a bad request.
+	const std::filesystem::path incoming = fixture.GetTempDirectory() / "Incoming";
+	(void)FileSystem::CreateDirectories(incoming);
+	const std::filesystem::path notes = incoming / "readme.txt";
+	(void)FileSystem::WriteText(notes, "not an asset");
+	Json::Document wrongType = Json::Document::object();
+	wrongType["SourcePath"] = FileSystem::ToUtf8(notes);
+	wrongType["Destination"] = "Textures";
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("asset.import", &wrongType, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// A target that is not there yet: a job, and the asset it ends with.
+	const std::filesystem::path source = CopyIncomingImage(incoming);
+	Json::Document existing = Json::Document::object();
+	existing["SourcePath"] = FileSystem::ToUtf8(source);
+	existing["Destination"] = "Textures";
+	const Basalt::Testing::RpcConnection::Reply imported = fixture.Call("asset.import", &existing, 200, 3);
+	const std::string jobId = JobIdOf(imported);
+	const Json::Document status = WaitForJob(fixture, jobId, 4);
+	CHECK(status["State"].get<std::string>() == "Succeeded");
+	const std::string handle = status["Result"]["Handle"].get<std::string>();
+	CHECK_FALSE(handle.empty());
+
+	// The same target with nothing forced is a bad request, and the import that forces it
+	// keeps the handle the first one made: section 11.4.7 says an overwrite replaces the
+	// contents and not the identity.
+	const Basalt::Testing::RpcConnection::Reply refused = fixture.Call("asset.import", &existing, 200, 5);
+	CHECK(refused.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document forced = existing;
+	forced["Overwrite"] = true;
+	const Basalt::Testing::RpcConnection::Reply overwritten = fixture.Call("asset.import", &forced, 200, 6);
+	const Json::Document again = WaitForJob(fixture, JobIdOf(overwritten), 7);
+	CHECK(again["State"].get<std::string>() == "Succeeded");
+	CHECK(again["Result"]["Handle"].get<std::string>() == handle);
+
+	// A missing required parameter never reaches the handler.
+	Json::Document noSource = Json::Document::object();
+	noSource["Destination"] = "Textures";
+	const Basalt::Testing::RpcConnection::Reply last = fixture.Call("asset.import", &noSource, 200, 8);
+	CHECK(last.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: asset.reimport succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	const std::filesystem::path source = CopyIncomingImage(fixture.GetTempDirectory() / "Incoming");
+	Json::Document import = Json::Document::object();
+	import["SourcePath"] = FileSystem::ToUtf8(source);
+	import["Destination"] = "Textures";
+	const Basalt::Testing::RpcConnection::Reply imported = fixture.Call("asset.import", &import);
+	const Json::Document importStatus = WaitForJob(fixture, JobIdOf(imported), 2);
+	CHECK(importStatus["State"].get<std::string>() == "Succeeded");
+
+	// A merge patch into the `.meta`'s settings, which `asset.info` reads back.
+	Json::Document params = Json::Document::object();
+	params["Asset"] = "Textures/Checker.png";
+	Json::Document settings = Json::Document::object();
+	settings["MaxSize"] = 512;
+	params["Settings"] = settings;
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("asset.reimport", &params);
+	const std::string jobId = JobIdOf(reply);
+
+	const Json::Document status = WaitForJob(fixture, jobId, 3);
+	CHECK(status["State"].get<std::string>() == "Succeeded");
+	CHECK(status["Result"]["Path"].get<std::string>() == "Textures/Checker.png");
+
+	Json::Document byPath = Json::Document::object();
+	byPath["Asset"] = "Textures/Checker.png";
+	const Basalt::Testing::RpcConnection::Reply info = fixture.Call("asset.info", &byPath, 200, 4);
+	REQUIRE(info.Status == 200);
+	CHECK(info.ResultJson()["Settings"]["MaxSize"].get<int>() == 512);
+}
+
+TEST_CASE("Rpc: asset.reimport rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document missing = Json::Document::object();
+	const Basalt::Testing::RpcConnection::Reply noAsset = fixture.Call("asset.reimport", &missing);
+	REQUIRE(noAsset.Status == 200);
+	CHECK(noAsset.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// A reference in no project is not a bad request.
+	Json::Document unknown = Json::Document::object();
+	unknown["Asset"] = "Textures/NoSuch.png";
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("asset.reimport", &unknown, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	// `Settings` is an object.
+	Json::Document badSettings = Json::Document::object();
+	badSettings["Asset"] = "Textures/NoSuch.png";
+	badSettings["Settings"] = 4;
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("asset.reimport", &badSettings, 200, 3);
+	CHECK(third.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
 TEST_CASE("Rpc: every namespace rejects invalid params")
 {
 	HeadlessEditorFixture fixture;

@@ -1082,6 +1082,12 @@ everything below it. `Folder` is a directory prefix, so `Materials` reaches `Mat
 - Rescans `Assets/`: creates `.meta` files for new files, retires orphans, and queues imports for changed files.
 - Result: `{ Added: [AssetsPath], Removed: [AssetsPath], Changed: [AssetsPath], Failed: [{ Path, Message }] }`.
 
+**NOTE (implementation, M10.5):** the rescan itself finishes in one pass and the imports it queued do not, so
+`Wait` waits on the editor's import queue rather than on the rescan. `Failed` lists the assets this refresh added
+or changed and found in a failed state when the wait ended -- a rescan cannot fail on its own, and an asset that
+failed to import earlier is `asset.info`'s business. The wait is bounded: when it runs out, the answer is the
+three lists the rescan produced and what is still running goes to the log.
+
 ```json
 {}
 { "Added": [ "Audio/clear.wav" ], "Removed": [], "Changed": [], "Failed": [] }

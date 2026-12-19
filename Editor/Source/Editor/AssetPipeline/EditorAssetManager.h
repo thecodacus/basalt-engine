@@ -129,9 +129,39 @@ namespace Basalt::Editor
 		// the caller calls it once per frame.
 		// Returns 0 when the handle is unknown, missing or has no importer, in
 		// which case the entry is marked Failed.
-		// NOTE (M4.7): Reimport and ImportExternalFile arrive with the asset
-		// pipeline RPC commands.
 		uint64_t ImportAsync(AssetHandle handle);
+
+		// Section 4.3.1's authoring operation and 11-AgentControl.md section 11.4.7's
+		// `asset.reimport`: merges `settings` into the `.meta` as a merge patch, writes
+		// it, records the new settings in the registry and re-imports. The registry has
+		// to agree with the file, or the next scan sees a difference and imports the
+		// asset a second time -- the same trap `CreateAsset` records.
+		// Answers with the job the import runs as, or 0 when the handle is unknown, its
+		// source is gone, its `.meta` cannot be read, or nothing can import its type.
+		uint64_t Reimport(AssetHandle handle, const Json::Document& settings);
+
+		// What one `ImportExternalFile` did: the asset it made and the job its import
+		// runs as, which is 0 when nothing can import its type.
+		struct ExternalImport
+		{
+			AssetHandle Handle = AssetHandle(0);
+			std::string AssetsRelativePath;
+			uint64_t Job = 0;
+		};
+
+		// Section 4.3.1's import of a file from outside the project and
+		// 11-AgentControl.md section 11.4.7's `asset.import`: copies `source` into
+		// `destination` under `Assets/` under `name` (the source's file name when empty,
+		// and always the source's extension), gives it a `.meta` unless one is already
+		// there for that path, and imports it.
+		// With `overwrite` an existing target keeps its handle and its `.meta` and only
+		// its contents are replaced; without it an existing target is an error. The
+		// copied file is kept even when the import fails, so `Reimport` can fix it.
+		// Fails with: NotFound (the source is not a readable file), UnsupportedFormat (an
+		// extension the editor does not import), ValidationFailed (the target exists and
+		// `overwrite` is false, or the destination is not inside `Assets/`).
+		[[nodiscard]] Result<ExternalImport> ImportExternalFile(const std::filesystem::path& source, std::string_view destination,
+			std::string_view name, const Json::Document& settings, bool overwrite);
 
 		// Main thread only.
 		void PumpImports();

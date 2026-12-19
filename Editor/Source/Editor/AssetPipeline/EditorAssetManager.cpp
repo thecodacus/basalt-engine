@@ -1343,6 +1343,180 @@ namespace Basalt::Editor
 		return handle;
 	}
 
+	uint64_t EditorAssetManager::Reimport(AssetHandle handle, const Json::Document& settings)
+	{
+		const AssetMetadata* metadata = GetMetadata(handle);
+		if (metadata == nullptr) return 0;
+		if (metadata->State == AssetState::Missing)
+		{
+			BS_CORE_WARN_TAG("Asset", "Asset '{}' is missing (handle {})", metadata->Path, AssetHandleToString(handle));
+			return 0;
+		}
+
+		const std::filesystem::path source = m_AssetsDirectory / FileSystem::FromUtf8(metadata->Path);
+		const Result<AssetMetaFile> existing = AssetMetaFile::ReadFile(MetaPathFor(source));
+		if (existing.IsError())
+		{
+			BS_CORE_ERROR_TAG("Asset", "Cannot reimport '{}': its meta cannot be read", metadata->Path);
+			return 0;
+		}
+
+		AssetMetaFile meta = existing.GetValue();
+		// Section 11.4.7: a merge patch, so a field the patch names replaces and one it
+		// leaves out keeps the value the `.meta` had.
+		if (!settings.is_null() && !settings.empty())
+		{
+			const Result<Json::Document> merged = Json::MergePatch(meta.Settings, settings);
+			if (merged.IsError())
+			{
+				BS_CORE_ERROR_TAG("Asset", "Cannot reimport '{}': {}", metadata->Path, merged.GetError().Message);
+				return 0;
+			}
+			meta.Settings = merged.GetValue();
+		}
+
+		const Result<void> written = meta.WriteFile(MetaPathFor(source));
+		if (written.IsError())
+		{
+			BS_CORE_ERROR_TAG("Asset", "Cannot reimport '{}': its meta cannot be written", metadata->Path);
+			return 0;
+		}
+
+		// The registry follows the file. `UpdateAssetMetadata` rather than
+		// `RegisterMetadata`, because an asset that is loaded keeps its object and only
+		// its metadata changes (section 4.7's hot reload).
+		(void)UpdateAssetMetadata(handle,
+			[&meta](AssetMetadata& entry)
+			{
+				entry.Settings = meta.Settings;
+				entry.ImporterVersion = meta.ImporterVersion;
+			});
+
+		return ImportAsyncInternal(handle, IsAssetLoaded(handle));
+	}
+
+	Result<EditorAssetManager::ExternalImport> EditorAssetManager::ImportExternalFile(const std::filesystem::path& source,
+		const std::string_view destination, const std::string_view name, const Json::Document& settings, const bool overwrite)
+	{
+		if (!FileSystem::Exists(source) || FileSystem::IsDirectory(source))
+		{
+			return MakeError(ErrorCode::NotFound, "'{}' is not a file", FileSystem::ToUtf8(source));
+		}
+
+		const AssetType type = AssetMetaFile::TypeForExtension(source);
+		if (type == AssetType::None)
+		{
+			// Section 11.4.7 answers a bad extension with `ValidationFailed`, not with the
+			// engine's `UnsupportedFormat`: nothing was written yet, so the caller's request
+			// is what is wrong.
+			return MakeError(ErrorCode::ValidationFailed, "'{}' has an extension the editor does not import", FileSystem::ToUtf8(source));
+		}
+
+		std::filesystem::path folder = m_AssetsDirectory;
+		if (!destination.empty()) folder = folder / FileSystem::FromUtf8(destination);
+		if (!IsInsideAssetsDirectory(folder))
+		{
+			return MakeError(ErrorCode::ValidationFailed, "'{}' is not inside the project's Assets folder", std::string(destination));
+		}
+
+		// Section 11.4.7: the target keeps the source's extension whether the caller named
+		// the file or not, so `import` of `Logo.png` as `Logo` is `Logo.png` and not `Logo`.
+		std::filesystem::path target = folder / FileSystem::FromUtf8(name.empty() ? FileSystem::ToUtf8(source.filename()) : name);
+		if (target.extension().empty()) target += source.extension();
+
+		const Result<void> created = FileSystem::CreateDirectories(folder);
+		if (created.IsError())
+		{
+			return MakeError(created.GetError().Code, "'{}' cannot be created", FileSystem::ToUtf8(folder));
+		}
+
+		const std::filesystem::path metaPath = MetaPathFor(target);
+		const bool hasMeta = FileSystem::Exists(metaPath);
+		if (hasMeta && !overwrite)
+		{
+			return MakeError(ErrorCode::ValidationFailed, "'{}' already exists; pass Overwrite to replace it",
+				FileSystem::ToUtf8(std::filesystem::relative(target, m_AssetsDirectory)));
+		}
+		if (FileSystem::Exists(target) && !overwrite)
+		{
+			return MakeError(ErrorCode::ValidationFailed, "'{}' already exists; pass Overwrite to replace it",
+				FileSystem::ToUtf8(std::filesystem::relative(target, m_AssetsDirectory)));
+		}
+
+		// The copy first: a `.meta` for a file that never arrived would register an asset
+		// with no source, which the next scan retires.
+		const Result<void> copied = FileSystem::Copy(source, target, true);
+		if (copied.IsError())
+		{
+			return MakeError(copied.GetError().Code, "'{}' cannot be copied into the project", FileSystem::ToUtf8(target));
+		}
+
+		const std::string relative = FileSystem::ToUtf8(std::filesystem::relative(target, m_AssetsDirectory));
+		AssetHandle handle = AssetHandle(0);
+		if (hasMeta)
+		{
+			// Section 11.4.7: an overwrite keeps the handle and the `.meta`'s other
+			// records, so every reference to the asset survives it.
+			const Result<AssetMetaFile> existing = AssetMetaFile::ReadFile(metaPath);
+			if (existing.IsError())
+			{
+				return MakeError(existing.GetError().Code, "{}", existing.GetError().Message);
+			}
+			handle = existing.GetValue().Handle;
+			if (!settings.is_null() && !settings.empty())
+			{
+				const Result<Json::Document> merged = Json::MergePatch(existing.GetValue().Settings, settings);
+				if (merged.IsError())
+				{
+					return MakeError(merged.GetError().Code, "{}", merged.GetError().Message);
+				}
+				AssetMetaFile meta = existing.GetValue();
+				meta.Settings = merged.GetValue();
+				const Result<void> written = meta.WriteFile(metaPath);
+				if (written.IsError()) return MakeError(written.GetError().Code, "{}", written.GetError().Message);
+			}
+		}
+		else
+		{
+			AssetMetaFile meta;
+			meta.Handle = UUID();
+			meta.Type = type;
+			if (!settings.is_null() && !settings.empty())
+			{
+				const Result<Json::Document> merged = Json::MergePatch(meta.Settings, settings);
+				if (merged.IsError()) return MakeError(merged.GetError().Code, "{}", merged.GetError().Message);
+				meta.Settings = merged.GetValue();
+			}
+			const Result<void> written = meta.WriteFile(metaPath);
+			if (written.IsError()) return MakeError(written.GetError().Code, "{}", written.GetError().Message);
+
+			AssetMetadata metadata;
+			metadata.Handle = meta.Handle;
+			metadata.Path = relative;
+			metadata.Type = type;
+			// As in `CreateAsset`: the `.meta` defaults the importer version to 1 while
+			// `AssetMetadata` defaults it to 0, and leaving the two apart makes the next
+			// scan see a difference and import a second time.
+			metadata.ImporterVersion = meta.ImporterVersion;
+			metadata.Settings = meta.Settings;
+			metadata.SourceHash = SourceHashOf(target);
+			metadata.State = AssetState::NotLoaded;
+			handle = meta.Handle;
+			RegisterMetadata(std::move(metadata));
+		}
+
+		ExternalImport imported;
+		imported.Handle = handle;
+		imported.AssetsRelativePath = relative;
+		imported.Job = ImportAsyncInternal(handle, false);
+		if (imported.Job == 0)
+		{
+			// `ImportAsyncInternal` has already marked the entry Failed and logged why.
+			BS_CORE_ERROR_TAG("Asset", "Import of '{}' could not start", relative);
+		}
+		return imported;
+	}
+
 	std::filesystem::path EditorAssetManager::MetaPathOf(const std::filesystem::path& source) const
 	{
 		return MetaPathFor(source);
