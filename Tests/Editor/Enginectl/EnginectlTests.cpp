@@ -484,7 +484,14 @@ TEST_CASE("Enginectl: mcp tools list matches registry")
 
 		// A command with no parameters still has a schema, and it rejects extras.
 		const nlohmann::json ping = find("engine_engine_ping");
-		if (!ping.is_null()) CHECK(At(ping, "inputSchema").value("additionalProperties", false) == false);
+		if (!ping.is_null())
+		{
+			// `value("additionalProperties", false)` reads the flag through
+			// get<bool>, which GCC 13 flags as a possible null dereference inside
+			// nlohmann's narrowing conversion; compare the published value instead.
+			CHECK(At(ping, "inputSchema").contains("additionalProperties"));
+			CHECK(At(ping, "inputSchema").at("additionalProperties") == false);
+		}
 	}
 
 	SUBCASE("the three protocol revisions are served, and a fourth is refused")

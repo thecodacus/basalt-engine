@@ -988,6 +988,25 @@ Also a Quality preset combo that edits `Settings.Rendering.Quality`.
 - A table of the last 200 RPC requests, newest first: time, client, method, a params summary (first 80 chars of compact JSON), duration in ms, and the status (`OK`, the error name, or `…` while pending).
 - Selecting a row shows the full params and result/error JSON (each truncated to 64 KB) in a read-only text area below.
 
+**Implementation notes (M10.10):** `Editor/Source/Editor/Panels/AgentActivityPanel.{h,cpp}` draws the table; the rows come from
+`Editor/Source/Editor/Rpc/AgentActivityLog.{h,cpp}`, owned by `RpcDispatcher` because the dispatcher is the only thing that sees every
+request arrive and every answer leave. `RpcDispatcher::Enqueue` opens a row -- pending, with the first 80 characters of the compact
+parameters -- and `Complete`/`CompleteWithError` close it with the answer's `data.Name` as the status, so a frame-spanning request's
+duration covers every frame it spanned. Two refinements the section does not name:
+
+- **A request refused at the door is a row too.** Parameters are validated on the HTTP thread (§11.2.4 step 6) and an unknown method is
+  rejected there before the request is queued, so `RpcServer` opens and closes those rows itself. This is the first place an agent looks
+  when its call "did nothing", and an empty table would be the wrong answer.
+- **The pending status is drawn as `...`**, because ImGui's default font has no ellipsis glyph.
+
+"Connected clients" is the distinct `User-Agent` of the rows within the last 10 s: an HTTP client holds no connection open between calls,
+so the recent traffic is the only evidence there is. **Clear** empties the table. The **Pause agent** toggle is
+`RpcDispatcher::SetPaused`, and while it is set the header says `paused` and the status bar reads `RPC paused <endpoint>`.
+
+**Status bar (section 10.4).** The RPC field now shows the endpoint the server is listening on rather than the constant `RPC off` the
+M9.8 note left it at, and the bar's fields follow one another with a fixed gap instead of sitting at fixed offsets -- the scene path and
+the endpoint are both variable width, and a five-digit port ran into the job count.
+
 ### 10.3.10 Editor Preferences
 
 Edits `EditorSettings` (§10.7.1) with the field widgets of §10.3.4. Changes apply immediately and are written to `EditorSettings.json`.
@@ -1414,9 +1433,10 @@ An invalid file is renamed to `EditorSettings.json.bad` and defaults are used, w
 section 10.7.1's file it is read key by key, so a state an older editor wrote opens, and unlike it an invalid file is only ignored — the
 session state is a convenience and is never worth refusing a project over. `CloseProject` captures it (the open scene, the camera of that
 scene, and every panel's `IsOpen`) before the context drops the edit scene; `OpenProject` reads it before opening a scene, so
-`OpenStartupScene` prefers `LastScene` and puts the camera's saved pose back. `ContentBrowserFolder` and
-`AgentActivityClosedByUser` are stored and not yet read: the content browser has no folder navigation and the Agent Activity panel of
-section 10.3.9 does not exist.
+`OpenStartupScene` prefers `LastScene` and puts the camera's saved pose back. `ContentBrowserFolder` is stored and not yet read: the content browser has no folder navigation.
+`AgentActivityClosedByUser` is read (M10.10): section 10.3 opens the Agent Activity panel on the first RPC request of a session unless
+this is set, and the panel sets it when its window is closed -- `ImGui::Begin` returning false in the frame the close button was pressed
+is the only signal that distinguishes "closed" from "collapsed", and the panel reads it before the layer stops drawing it.
 
 ### 10.7.3 `RecentProjects.json` (per user)
 

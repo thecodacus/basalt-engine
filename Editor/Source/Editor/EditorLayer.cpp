@@ -22,6 +22,7 @@
 #include "EditorCamera.h"
 #include "EditorContext.h"
 #include "ImGui/ImGuiLayer.h"
+#include "Panels/AgentActivityPanel.h"
 #include "Panels/ConsolePanel.h"
 #include "Panels/ContentBrowserPanel.h"
 #include "Panels/EditorPreferencesPanel.h"
@@ -666,6 +667,9 @@ namespace Basalt::Editor
 		m_Panels.push_back(std::make_unique<RenderStatsPanel>());
 		m_Panels.push_back(std::make_unique<ProjectSettingsPanel>());
 		m_Panels.push_back(std::make_unique<EditorPreferencesPanel>());
+		// Section 10.3.9's panel reads the dispatcher this function creates further
+		// down; before that it says the server is not listening.
+		m_Panels.push_back(std::make_unique<AgentActivityPanel>());
 		// The pointer is kept, not taken from the list later: the list is the order the
 		// panels draw in, and a panel added after the viewport must not change which one
 		// renders.
@@ -1149,6 +1153,31 @@ namespace Basalt::Editor
 		Application::Get().Close();
 	}
 
+	void EditorLayer::SetAgentActivityClosedByUser(bool closed)
+	{
+		m_EditorState.AgentActivityClosedByUser = closed;
+	}
+
+	void EditorLayer::UpdateAgentActivityPanel()
+	{
+		if (m_RpcDispatcher == nullptr) return;
+
+		const uint64_t recorded = m_RpcDispatcher->GetActivity().TotalRecorded();
+		if (recorded == m_AgentRequestsSeen) return;
+		const bool firstOfSession = m_AgentRequestsSeen == 0;
+		m_AgentRequestsSeen = recorded;
+
+		// Section 10.3: the first request of a session opens the panel, so an agent
+		// that starts talking to the editor gets its activity on screen without anyone
+		// finding it in the View menu.
+		if (!firstOfSession || m_EditorState.AgentActivityClosedByUser) return;
+
+		for (const std::unique_ptr<EditorPanel>& panel : m_Panels)
+		{
+			if (panel != nullptr && std::string(panel->GetName()) == "Agent Activity") panel->IsOpen = true;
+		}
+	}
+
 	void EditorLayer::OnUpdate(Timestep ts)
 	{
 		// Section 10.1.1 step 1: the queued RPC requests, inside the frame budget of
@@ -1158,6 +1187,7 @@ namespace Basalt::Editor
 		// Section 10.1.4.2: a `--run-batch` request is answered by the queue above and
 		// picked up here, before anything else that could change the state it saw.
 		UpdateBatch();
+		UpdateAgentActivityPanel();
 
 		UpdateAssetImports();
 		// Section 11.6's slots and steps, after the imports so a job that watches an

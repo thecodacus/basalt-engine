@@ -37,6 +37,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Gizmos/ViewportGridPass.cpp
 	Source/Editor/GizmoTransform.cpp
 	Source/Editor/Panels/ConsolePanel.cpp
+	Source/Editor/Panels/AgentActivityPanel.cpp
 	Source/Editor/Panels/ContentBrowserPanel.cpp
 	Source/Editor/Panels/HierarchyPanel.cpp
 	Source/Editor/Panels/InspectorPanel.cpp
@@ -66,6 +67,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Rpc/Handlers/ObservationCommands.cpp
 	Source/Editor/Rpc/Handlers/ViewportCommands.cpp
 	Source/Editor/Rpc/Handlers/BatchCommands.cpp
+	Source/Editor/Rpc/AgentActivityLog.cpp
 	Source/Editor/Rpc/BatchFile.cpp
 	Source/Editor/Rpc/Handlers/InputCommands.cpp
 	Source/Editor/Rpc/Handlers/PlayCommands.cpp

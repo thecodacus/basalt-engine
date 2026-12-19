@@ -5,12 +5,14 @@
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/Version.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "RpcDispatcher.h"
 #include "SchemaValidator.h"
 
 #include <httplib.h>
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -576,6 +578,12 @@ namespace Basalt::Editor
 
 	std::optional<Json::Document> RpcServer::HandleRequestObject(const Json::Document& request, const std::string& clientName)
 	{
+		// The clock the Agent Activity rows are stamped with. A request that is
+		// refused here never reaches the dispatcher, so the row is opened and closed
+		// on this thread.
+		const auto now = std::chrono::steady_clock::now();
+		const auto wall = std::chrono::system_clock::now();
+
 		// Section 11.2.3: "not a valid request object".
 		if (!request.is_object()) return MakeErrorResponse(Json::Document(nullptr), InvalidRequest("a request is an object"));
 		const auto jsonRpc = request.find("jsonrpc");
@@ -601,6 +609,12 @@ namespace Basalt::Editor
 		if (info == nullptr)
 		{
 			const RpcErrorObject error = MethodNotFound(method, m_Registry->Suggest(method));
+			// A request the editor cannot even name is on the Agent Activity table
+			// (10-Editor.md section 10.3.9): it is the first place an agent looks when
+			// its call "did nothing".
+			AgentActivityLog& activity = m_Dispatcher->GetActivity();
+			const auto refused = activity.Begin(method, clientName, Json::Document::object(), now, wall);
+			activity.Fail(refused, error);
 			return isNotification ? std::nullopt : std::optional<Json::Document>{ MakeErrorResponse(id, error) };
 		}
 
@@ -631,6 +645,9 @@ namespace Basalt::Editor
 			for (const RpcValidationError& problem : problems)
 				details.emplace_back(problem.Path, problem.Message);
 			const RpcErrorObject error = RpcValidationFailed(details);
+			AgentActivityLog& activity = m_Dispatcher->GetActivity();
+			const auto refused = activity.Begin(method, clientName, params, now, wall);
+			activity.Fail(refused, error);
 			return isNotification ? std::nullopt : std::optional<Json::Document>{ MakeErrorResponse(id, error) };
 		}
 

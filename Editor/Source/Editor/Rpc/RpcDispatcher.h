@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "AgentActivityLog.h"
 #include "Basalt/Core/Clock.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Serialization/JsonUtils.h"
@@ -40,6 +41,10 @@ namespace Basalt::Editor
 		std::chrono::steady_clock::time_point Deadline{};
 		std::string ClientName;
 		std::promise<Json::Document> Response;
+		// The Agent Activity row for this request (10-Editor.md section 10.3.9). The
+		// dispatcher opens it in `Enqueue` and closes it when the answer exists; a
+		// request built inside a test has none until it is enqueued.
+		std::shared_ptr<AgentActivityEntry> Activity;
 		std::shared_ptr<std::atomic<bool>> Cancelled = std::make_shared<std::atomic<bool>>(false);
 
 		[[nodiscard]] bool IsCancelled() const { return Cancelled != nullptr && Cancelled->load(std::memory_order_acquire); }
@@ -100,6 +105,11 @@ namespace Basalt::Editor
 			m_BusyCheck = std::move(check);
 		}
 
+		// The Agent Activity table of section 10.3.9. Owned here because the
+		// dispatcher is the only thing that sees every request arrive and every
+		// answer leave.
+		[[nodiscard]] AgentActivityLog& GetActivity() { return m_Activity; }
+
 		[[nodiscard]] size_t GetQueueSize() const;
 		[[nodiscard]] size_t GetContinuationCount() const;
 		// Requests the queue dropped because their deadline passed. A test reads
@@ -142,6 +152,7 @@ namespace Basalt::Editor
 		std::condition_variable m_Enqueued;
 
 		std::vector<Continuation> m_Continuations;
+		AgentActivityLog m_Activity;
 		bool m_Paused = false;
 		std::function<RpcErrorObject(const std::string& method, RpcCommandFlags flags)> m_BusyCheck;
 

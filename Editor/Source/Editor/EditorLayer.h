@@ -250,6 +250,11 @@ namespace Basalt::Editor
 		// panel.
 		[[nodiscard]] std::vector<EditorPanel*> GetPanels() const;
 
+		// Section 10.3: the Agent Activity panel opens on the first RPC request of a
+		// session unless the person closed it in this project before, which is
+		// EditorState.json's `AgentActivityClosedByUser`.
+		void SetAgentActivityClosedByUser(bool closed);
+
 		// The viewport panel, which owns the SceneRenderer the frame is drawn with and
 		// so the stats of 06-Renderer.md section 6.15 that section 10.3.8's panel reads.
 		// Null before OnAttach.
@@ -286,6 +291,9 @@ namespace Basalt::Editor
 		// state the previous frame left, and finished by closing the application.
 		void StartBatch();
 		void UpdateBatch();
+
+		// Section 10.3's "opens on the first RPC request of a session".
+		void UpdateAgentActivityPanel();
 		// Sends one request of the run -- the request itself, or the `job.wait` that
 		// follows a job command -- and keeps its future for the next frame.
 		void EnqueueBatchStep(size_t index, const std::string& method, const Json::Document& params, bool forJob);
@@ -381,11 +389,12 @@ namespace Basalt::Editor
 		// viewport's renderer. Kept as a pointer rather than looked up, because the
 		// list holds base pointers.
 		ViewportPanel* m_ViewportPanel = nullptr;
-		// Section 11.2's server, its queue and the schemas they serve. Owned here
-		// because section 10.1.1's frame order owns when they run.
 		std::unique_ptr<CommandRegistry> m_Commands;
 		std::unique_ptr<RpcDispatcher> m_RpcDispatcher;
 		std::unique_ptr<RpcServer> m_RpcServer;
+		// Rows of the Agent Activity table this layer has already seen, so "the first
+		// request of this session" is one comparison rather than a scan of the log.
+		uint64_t m_AgentRequestsSeen = 0;
 		RpcOptions m_RpcOptions;
 
 		// The `--run-batch` run of section 10.1.4.2. One request is in flight at a

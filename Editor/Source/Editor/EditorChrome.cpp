@@ -20,6 +20,8 @@
 #include "PlaySession.h"
 #include "Project/Project.h"
 #include "Project/RecentProjects.h"
+#include "Rpc/RpcDispatcher.h"
+#include "Rpc/RpcServer.h"
 #include "SceneTemplate.h"
 
 #include <imgui.h>
@@ -38,6 +40,9 @@ namespace Basalt::Editor
 	{
 		// The dialogs are opened by name from a menu item and closed by the same name
 		// in the frame's second half; both halves have to agree, so the names live here.
+		// The gap between two fields of the status bar.
+		constexpr float FieldGap = 24.0F;
+
 		constexpr const char* NewProjectDialog = "BasaltNewProject";
 		constexpr const char* OpenProjectDialog = "BasaltOpenProject";
 		constexpr const char* NewSceneDialog = "BasaltNewScene";
@@ -319,7 +324,10 @@ namespace Basalt::Editor
 
 		EditorContext& context = layer.GetContext();
 		ImGui::TextUnformatted(PlayStateName(context.GetPlayState()).c_str());
-		ImGui::SameLine(120.0F);
+		// The fields follow one another with a fixed gap rather than sitting at fixed
+		// offsets: the scene path and the endpoint are both variable width, and a
+		// five-digit port pushed the job count into the endpoint's text.
+		ImGui::SameLine(0.0F, FieldGap);
 
 		// The path is what the user saved to; `*` is section 10.4.1's dirty flag, and
 		// "unsaved" is a scene that was never written to a file at all.
@@ -327,12 +335,25 @@ namespace Basalt::Editor
 		std::string sceneLabel = scenePath.empty() ? std::string("No scene") : scenePath;
 		if (context.IsProjectOpen() && context.GetUndoStack().IsDirty()) sceneLabel += " *";
 		ImGui::TextUnformatted(sceneLabel.c_str());
-		ImGui::SameLine(420.0F);
+		ImGui::SameLine(0.0F, FieldGap);
 
-		// NOTE (M9.8): the editor's JSON-RPC server has no endpoint yet, so the field
-		// reads "RPC off" until it does (15-AgentsAndSkills.md section 15.3).
-		ImGui::TextUnformatted("RPC off");
-		ImGui::SameLine(540.0F);
+		// The endpoint is what an agent connects to, so the port is here rather than
+		// only in the Agent Activity panel; a paused dispatcher is worth saying out
+		// loud, because a client that is waiting for an answer needs to know why.
+		RpcServer* server = layer.GetRpcServer();
+		RpcDispatcher* dispatcher = layer.GetRpcDispatcher();
+		if (server != nullptr && server->IsRunning())
+		{
+			const bool paused = dispatcher != nullptr && dispatcher->IsPaused();
+			ImGui::TextUnformatted((
+				std::string(paused ? "RPC paused 127.0.0.1:" : "RPC 127.0.0.1:") + std::to_string(static_cast<unsigned>(server->GetPort())))
+									   .c_str());
+		}
+		else
+		{
+			ImGui::TextDisabled("RPC off");
+		}
+		ImGui::SameLine(0.0F, FieldGap);
 
 		const size_t jobs = layer.GetRunningJobCount();
 		ImGui::TextUnformatted((jobs > 0 ? "Jobs: " + std::to_string(jobs) : std::string("Jobs: idle")).c_str());

@@ -177,6 +177,7 @@ add_executable(BasaltEditorTests
 	Editor/Jobs/JobManagerTests.cpp
 	Editor/Rpc/RpcServerTests.cpp
 	Editor/Rpc/EditorRpcTests.cpp
+	Editor/Panels/AgentActivityTests.cpp
 	Editor/Rpc/BatchFileTests.cpp
 	Editor/Rpc/SchemaTests.cpp
 	Editor/Enginectl/EnginectlTests.cpp

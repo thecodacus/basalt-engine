@@ -59,6 +59,12 @@ namespace Basalt::Editor
 
 	std::future<Json::Document> RpcDispatcher::Enqueue(PendingRequest request)
 	{
+		// Section 10.3.9's table gets its row before the request is queued, so a
+		// request that is still waiting is on screen as pending rather than appearing
+		// all at once when it finishes.
+		request.Activity = m_Activity.Begin(
+			request.Method, request.ClientName, request.Params, std::chrono::steady_clock::now(), std::chrono::system_clock::now());
+
 		std::shared_ptr<PendingRequest> shared = std::make_shared<PendingRequest>(std::move(request));
 		{
 			std::scoped_lock lock(m_Mutex);
@@ -81,6 +87,7 @@ namespace Basalt::Editor
 
 	void RpcDispatcher::Complete(const std::shared_ptr<PendingRequest>& request, const Json::Document& result)
 	{
+		m_Activity.Finish(request->Activity, MakeResultResponse(request->Id, result));
 		// Marking the request done is what stops a continuation that runs after the
 		// deadline from fulfilling a promise that is already fulfilled.
 		if (request->Cancelled != nullptr) request->Cancelled->store(true, std::memory_order_release);
@@ -97,6 +104,7 @@ namespace Basalt::Editor
 
 	void RpcDispatcher::CompleteWithError(const std::shared_ptr<PendingRequest>& request, const RpcErrorObject& error)
 	{
+		m_Activity.Finish(request->Activity, MakeErrorResponse(request->Id, error));
 		if (request->Cancelled != nullptr) request->Cancelled->store(true, std::memory_order_release);
 		try
 		{
@@ -163,6 +171,7 @@ namespace Basalt::Editor
 			if (request->IsCancelled())
 			{
 				m_Dropped.fetch_add(1, std::memory_order_relaxed);
+				m_Activity.Abandon(request->Activity, "timeout");
 				continue;
 			}
 
@@ -244,6 +253,7 @@ namespace Basalt::Editor
 			if (entry.Request->IsCancelled())
 			{
 				m_Dropped.fetch_add(1, std::memory_order_relaxed);
+				m_Activity.Abandon(entry.Request->Activity, "timeout");
 				continue;
 			}
 			if (!entry.Function)
