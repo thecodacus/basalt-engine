@@ -373,4 +373,55 @@ TEST_SUITE("Renderer")
 		context.GetGraphicsDevice().WaitIdle();
 		Renderer::Shutdown();
 	}
+
+	// Section 6.6.1 floors the internal resolution at 64x64, so a size below it does not
+	// move the internal size at all. Two output sizes that share one internal size have to
+	// be told apart anyway, because the Output target is created at the *output* size: with
+	// the internal size as the only comparison, the second size keeps the first set's
+	// Output and the pass that draws it writes outside the image -- which is what the
+	// editor's viewport screenshot ran into at 16x16 after a 64x48 frame (11-AgentControl.md
+	// section 11.4.12).
+	TEST_CASE("Renderer: an output size below the internal floor still recreates the frame")
+	{
+		GpuTestContext context;
+		REQUIRE(context.GetDevice() != nullptr);
+
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+
+		TestAssetManager assets;
+		REQUIRE(Renderer::Initialize(context.GetGraphicsDevice(), fileSystem).IsOk());
+
+		SceneRendererSpecification specification;
+		specification.DebugName = "OutputFloorTest";
+		specification.OutputWidth = 64;
+		specification.OutputHeight = 48;
+		SceneRenderer sceneRenderer(context.GetGraphicsDevice(), assets, specification);
+
+		RenderScene renderScene;
+		renderScene.Camera.View = glm::lookAtLH(glm::vec3(0.0f, 0.0f, 4.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		renderScene.Camera.Projection = glm::perspectiveLH_ZO(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
+		renderScene.Camera.Position = { 0.0f, 0.0f, 4.0f };
+		renderScene.Camera.VerticalFov = glm::radians(60.0f);
+		renderScene.Camera.AspectRatio = 1.0f;
+
+		sceneRenderer.Render(renderScene);
+		nvrhi::ITexture* output = sceneRenderer.GetOutput();
+		REQUIRE(output != nullptr);
+		CHECK(output->getDesc().width == 64);
+		CHECK(output->getDesc().height == 48);
+
+		// Both sizes below the floor land on the same internal resolution.
+		sceneRenderer.SetOutputSize(16, 16);
+		sceneRenderer.Render(renderScene);
+		CHECK(sceneRenderer.GetInternalWidth() == 64);
+		CHECK(sceneRenderer.GetInternalHeight() == 64);
+		output = sceneRenderer.GetOutput();
+		REQUIRE_MESSAGE(output != nullptr, "the frame still has an output");
+		CHECK_MESSAGE(output->getDesc().width == 16, "the output is the size that was asked for, not the one before it");
+		CHECK_MESSAGE(output->getDesc().height == 16, "in both directions");
+
+		context.GetGraphicsDevice().WaitIdle();
+		Renderer::Shutdown();
+	}
 }

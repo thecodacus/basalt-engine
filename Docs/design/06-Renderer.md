@@ -2251,6 +2251,17 @@ Created by `FrameResources::Create(device, internalSize, outputSize, quality, en
 
 **Recreation:** `SceneRenderer::Render` compares (internal size, output size, quality, EntityId flag) with the current values. On a change it drops the handles and creates new ones. NVRHI keeps the old textures alive until in-flight command lists finish, so no `WaitIdle` is needed. Hooks get `OnResize`. Cluster AABBs are flagged for rebuild, and exposure `Reset = 1`.
 
+> **NOTE (implementation).** The output size has to be compared in its own right: §6.6.1
+> floors the internal resolution at 64×64, so a 16×16 output and a 64×48 one share an
+> internal size while their `Output` targets do not. Comparing the internal size alone left
+> the smaller frame drawing into the larger set's `Output` — which the validation layers do
+> not catch, because a viewport of 16×16 into a 64×48 attachment is legal, and the readback
+> that then copies the `Output` into a staging texture of the size asked for walks off the
+> end of it. `SceneRenderer` therefore remembers the output size it built the set for
+> (`m_DesiredOutputWidth/Height`), and
+> `Tests/Basalt/Renderer/PrepassTests.cpp` "Renderer: an output size below the internal floor
+> still recreates the frame" fails without it.
+
 Two things a recreation has to carry with it, both of which fail silently if they are
 forgotten:
 

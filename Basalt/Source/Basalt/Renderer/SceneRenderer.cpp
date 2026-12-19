@@ -476,7 +476,15 @@ namespace Basalt
 		// Section 6.14.2: the set is compared against the four values it was created
 		// with. The shadow maps are sized by the preset rather than by the window, so
 		// a quality change recreates them too.
+		// Section 6.6.1 floors the internal resolution at 64x64, so two output sizes can
+		// share one internal size -- a 16x16 capture and a 64x48 one both ask for 64x64
+		// internally while their Output targets differ. Comparing the internal size alone
+		// would then keep the first set's Output, and the pass that draws the second size
+		// into it writes outside the image it binds. The output size is therefore part of
+		// the comparison as well. The output size is read from the set itself rather than
+		// from a copy kept beside the internal one, which §6.6.1's floor makes ambiguous.
 		if (m_Resources.IsValid() && m_DesiredInternalWidth == width && m_DesiredInternalHeight == height &&
+			m_Resources.GetOutputWidth() == m_Specification.OutputWidth && m_Resources.GetOutputHeight() == m_Specification.OutputHeight &&
 			m_ResourcesQuality == m_Specification.Quality && m_Resources.IsEntityIdPassEnabled() == m_Specification.EnableEntityIdPass)
 		{
 			return;
