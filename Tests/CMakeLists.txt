@@ -145,6 +145,7 @@ add_executable(BasaltEditorTests
 	Editor/ImGui/FolderBrowserTests.cpp
 	Editor/ImGui/ImGuiRendererTests.cpp
 	Editor/ImGui/ImGuiThemeTests.cpp
+	Common/ChildProcess.cpp
 	Common/EngineTestArgs.cpp
 	Common/GpuListing.cpp
 	Common/TestUtils.cpp
@@ -177,6 +178,7 @@ add_executable(BasaltEditorTests
 	Editor/Rpc/RpcServerTests.cpp
 	Editor/Rpc/EditorRpcTests.cpp
 	Editor/Rpc/SchemaTests.cpp
+	Editor/Enginectl/EnginectlTests.cpp
 	Common/TestEnvironment.cpp)
 
 target_compile_definitions(BasaltEditorTests PRIVATE
@@ -198,6 +200,21 @@ add_dependencies(BasaltEditorTests EditorShaders)
 target_include_directories(BasaltEditorTests PRIVATE
 	"${CMAKE_CURRENT_SOURCE_DIR}"
 	"${CMAKE_SOURCE_DIR}/ThirdParty/stb")
+
+# The exit-code tests RUN the CLI, so the executable has to be current when the
+# test binary is: without this a change to the parser would be tested against
+# yesterday's basaltctl.
+add_dependencies(BasaltEditorTests basaltctl)
+
+# The agent CLI's tests link the CLI's parser and client, not the executable:
+# 13-Testing.md section 13.6 tests the argument mapping with no server and the
+# exit codes against a headless editor, and both are this library plus a child
+# process rather than `main`.
+target_link_libraries(BasaltEditorTests PRIVATE basaltctl_core)
+
+target_compile_definitions(BasaltEditorTests PRIVATE
+	# The path of the CLI executable, for the exit-code tests, which run it.
+	BS_ENGINECTL_EXECUTABLE="$<TARGET_FILE:basaltctl>")
 
 # The transport tests speak real HTTP from a helper thread, so the test target
 # links the HTTP library the editor's server is built on. The editor itself keeps

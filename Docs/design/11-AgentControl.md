@@ -2058,6 +2058,28 @@ If none is found → exit 3.
 | `basaltctl commands [<namespace>] [--schemas]` | `engine.listCommands` | a table (method, flags, description), or JSON with `--schemas` |
 | `basaltctl mcp [--project <p>] [--windowed]` | MCP server (§11.5.6) | MCP on stdout |
 
+> **NOTE (implementation, M10.8).** Of the table above, `version`, `status`, `call`,
+> `commands`, the generated `<namespace> <verb>` form, `logs` and `events` are implemented.
+> `batch`, `screenshot`, `test`, `export`, `mcp` and the `start`/`new`/`stop` algorithms are
+> not: they need machinery that does not exist yet (a batch file format, a viewport capture,
+> the test runner of §11.4.19, the exporter, §11.5.6's stdio server, and a spawned child
+> process). The parser accepts all of them and the executable says so and exits 2 rather than
+> pretending. Three details of the implemented part are worth recording:
+>
+> - **A flag the schema does not declare is a usage error**, whether or not the command's
+>   schema says `additionalProperties: false`. §11.5.3 says an unknown flag is exit 2, and the
+>   schema is what says what a command takes, so a typo is caught before it is sent instead of
+>   coming back as a validation error from the editor.
+> - **A dotted flag is typed by the property at the end of its path**, not by the first
+>   segment: `--Fields.Translation` takes the type of `Fields`' `Translation`.
+> - **The command line is parsed twice.** The first pass has no registry, so it cannot know
+>   whether `entity createMany` exists or what `--Count` is; it connects, asks
+>   `engine.listCommands` with `IncludeSchemas`, and parses again. A pass with no registry
+>   never reports an unknown command.
+> - **`--endpoint` takes a path to an RpcInfo file**, not a `host:port`: the token lives in
+>   the file too, and a client that was given one by hand is given the same thing discovery
+>   would have found.
+
 ### 11.5.3 Generated subcommands and flag parsing
 
 - `basaltctl <ns> <verb>` maps to the method `<ns>.<verb>`. The verb may be written as in the method (`createMany`) or in kebab-case (`create-many`).

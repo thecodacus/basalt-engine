@@ -1,0 +1,714 @@
+// Section 11.5 of 11-AgentControl.md, Tools/basaltctl/Source/Cli.h.
+
+#include "Cli.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace Basaltctl
+{
+	namespace
+	{
+		// Section 11.5.1's global options, which every subcommand takes before its
+		// own arguments. `--pretty` and `--quiet` are output; the rest are how a
+		// call finds an editor.
+		bool IsGlobalOption(const std::string& argument)
+		{
+			static const std::vector<std::string> Options = { "--project", "--endpoint", "--token", "--editor", "--timeout", "--pretty",
+				"--quiet" };
+			return std::find(Options.begin(), Options.end(), argument) != Options.end();
+		}
+
+		std::string Lower(const std::string& text)
+		{
+			std::string lowered = text;
+			std::transform(lowered.begin(), lowered.end(), lowered.begin(),
+				[](const unsigned char character) { return static_cast<char>(std::tolower(character)); });
+			return lowered;
+		}
+
+		// Section 11.5.3: the verb may be written as in the method or in kebab-case.
+		std::string ToCamel(const std::string& text)
+		{
+			std::string result;
+			bool upper = false;
+			for (const char character : text)
+			{
+				if (character == '-' || character == '_')
+				{
+					upper = true;
+					continue;
+				}
+				result += upper ? static_cast<char>(std::toupper(static_cast<unsigned char>(character))) : character;
+				upper = false;
+			}
+			return result;
+		}
+
+		// `--Fields.Translation` sets a nested value: the flag name is the path and
+		// the value is written at the end of it.
+		void SetNested(nlohmann::json& target, const std::string& path, const nlohmann::json& value)
+		{
+			std::vector<std::string> segments;
+			std::size_t cursor = 0;
+			while (cursor < path.size())
+			{
+				const std::size_t dot = path.find('.', cursor);
+				segments.push_back(path.substr(cursor, dot == std::string::npos ? std::string::npos : dot - cursor));
+				cursor = dot == std::string::npos ? path.size() : dot + 1;
+			}
+
+			nlohmann::json* node = &target;
+			for (std::size_t index = 0; index + 1 < segments.size(); ++index)
+			{
+				if (!node->contains(segments[index]) || !(*node)[segments[index]].is_object())
+				{
+					(*node)[segments[index]] = nlohmann::json::object();
+				}
+				node = &(*node)[segments[index]];
+			}
+			(*node)[segments.back()] = value;
+		}
+
+		// What a schema says its value is. Absent means a string, the section's
+		// default for a property the command does not describe.
+		std::string SchemaType(const nlohmann::json& schema)
+		{
+			if (schema.contains("oneOf")) return "ref";
+			if (schema.contains("type") && schema["type"].is_string()) return schema["type"].get<std::string>();
+			return "string";
+		}
+
+		// The schema of one property, or null when the command does not declare it.
+		const nlohmann::json* PropertySchema(const CommandSchema& schema, const std::string& name)
+		{
+			const auto properties = schema.Params.find("properties");
+			if (properties == schema.Params.end() || !properties->is_object()) return nullptr;
+			const auto property = properties->find(name);
+			if (property == properties->end()) return nullptr;
+			return &*property;
+		}
+
+		// The schema at a dotted path: each segment descends into `properties`, and
+		// a path the command does not describe has no schema.
+		const nlohmann::json* PropertyPath(const CommandSchema& schema, const std::string& path)
+		{
+			const nlohmann::json* node = PropertySchema(schema, path);
+			if (node != nullptr) return node;
+
+			const std::size_t dot = path.find('.');
+			if (dot == std::string::npos) return nullptr;
+
+			const nlohmann::json* parent = PropertyPath(schema, path.substr(0, dot));
+			if (parent == nullptr) return nullptr;
+			const nlohmann::json* properties = parent->find("properties") == parent->end() ? nullptr : &parent->at("properties");
+			if (properties == nullptr || !properties->is_object()) return nullptr;
+			const nlohmann::json::const_iterator child = properties->find(path.substr(dot + 1));
+			return child == properties->end() ? nullptr : &*child;
+		}
+
+		// By value rather than through a static: this runs once per command per
+		// invocation, and a mutable static would be state nobody can see.
+		std::vector<std::string> RequiredParameters(const CommandSchema& schema)
+		{
+			std::vector<std::string> required;
+			const auto names = schema.Params.find("required");
+			if (names == schema.Params.end() || !names->is_array()) return required;
+
+			for (const nlohmann::json& name : *names)
+			{
+				if (name.is_string()) required.push_back(name.get<std::string>());
+			}
+			return required;
+		}
+
+		const CommandSchema* FindSchema(const std::vector<CommandSchema>& schemas, const std::string& method)
+		{
+			const auto found =
+				std::find_if(schemas.begin(), schemas.end(), [&method](const CommandSchema& schema) { return schema.Method == method; });
+			return found == schemas.end() ? nullptr : &*found;
+		}
+
+		// Section 11.5.3: `@file.json` reads a value from a file, which is how a
+		// component's fields get here without a shell quoting a whole object.
+		bool ReadFile(const std::string& path, std::string& out, std::string& outError)
+		{
+			std::ifstream stream(std::filesystem::path(path.substr(1)), std::ios::binary);
+			if (!stream)
+			{
+				outError = "cannot read " + path;
+				return false;
+			}
+			std::ostringstream contents;
+			contents << stream.rdbuf();
+			out = contents.str();
+			return true;
+		}
+
+		bool ParseInteger(const std::string& text, long long& out)
+		{
+			if (text.empty()) return false;
+			std::size_t cursor = 0;
+			if (text[0] == '+' || text[0] == '-') cursor = 1;
+			if (cursor == text.size()) return false;
+			for (std::size_t index = cursor; index < text.size(); ++index)
+			{
+				if (!std::isdigit(static_cast<unsigned char>(text[index]))) return false;
+			}
+			out = std::strtoll(text.c_str(), nullptr, 10);
+			return true;
+		}
+
+		bool ParseNumber(const std::string& text, double& out)
+		{
+			if (text.empty()) return false;
+			const char* start = text.c_str();
+			char* end = nullptr;
+			out = std::strtod(start, &end);
+			return end != nullptr && *end == '\0' && std::isfinite(out);
+		}
+		nlohmann::json ParseCallParams(const std::vector<std::string>& rest, std::string& outError)
+		{
+			// `call <method> [<json> | @file.json]`: the params are one argument of
+			// JSON, or a file holding it. Nothing else is accepted, because a raw
+			// call is what a shell does when the generated form is not enough.
+			if (rest.size() <= 1) return nlohmann::json::object();
+			const std::string& text = rest[1];
+			std::string body = text;
+			if (!text.empty() && text[0] == '@')
+			{
+				if (!ReadFile(text, body, outError)) return nlohmann::json::object();
+			}
+			nlohmann::json parsed = nlohmann::json::parse(body, nullptr, false);
+			if (parsed.is_discarded())
+			{
+				outError = "'" + text + "' is not valid JSON";
+				return nlohmann::json::object();
+			}
+			if (!parsed.is_object())
+			{
+				outError = "params must be an object";
+				return nlohmann::json::object();
+			}
+			return parsed;
+		}
+
+		// `logs` and `events` take the same flags: a level, a follow, and a filter
+		// that may be repeated.
+		void ParseLogFlags(const std::vector<std::string>& rest, ParseResult& result)
+		{
+			for (std::size_t index = 0; index < rest.size(); ++index)
+			{
+				const std::string& word = rest[index];
+				const bool hasValue = index + 1 < rest.size() && rest[index + 1].rfind("--", 0) != 0;
+				if (word == "--follow")
+				{
+					result.Follow = true;
+					continue;
+				}
+				if (word == "--json")
+				{
+					result.Json = true;
+					continue;
+				}
+				if ((word == "--level" || word == "--type") && hasValue)
+				{
+					if (word == "--level")
+					{
+						result.Level = rest[++index];
+						result.LevelSet = true;
+					}
+					else
+					{
+						// `events.poll`'s filter is a list of event types.
+						result.Positional.push_back(rest[++index]);
+					}
+					continue;
+				}
+				if (word == "--after" && hasValue)
+				{
+					long long parsed = 0;
+					if (!ParseInteger(rest[++index], parsed))
+					{
+						result.Error = "--after needs a sequence number";
+						result.Exit = ExitCode::Usage;
+						return;
+					}
+					result.Params["After"] = parsed;
+					continue;
+				}
+				if (word == "--tag" && hasValue)
+				{
+					if (!result.Params.contains("Tags")) result.Params["Tags"] = nlohmann::json::array();
+					result.Params["Tags"].push_back(rest[++index]);
+					continue;
+				}
+				result.Error = word + " is not a flag of logs";
+				result.Exit = ExitCode::Usage;
+				return;
+			}
+		}
+
+		// Section 11.5.3's flag parsing: `--Name value`, a dotted path, a `--params`
+		// base object, and `--help`. Every value is typed by the schema.
+		ParseResult ParseCommandFlags(const CommandSchema& schema, const std::vector<std::string>& rest)
+		{
+			ParseResult parsed;
+			parsed.Method = schema.Method;
+
+			if (std::find(rest.begin(), rest.end(), std::string("--help")) != rest.end())
+			{
+				parsed.HelpRequested = true;
+				parsed.Help = ParameterTable(schema);
+				return parsed;
+			}
+
+			for (std::size_t index = 0; index < rest.size(); ++index)
+			{
+				const std::string& word = rest[index];
+				if (word == "--params")
+				{
+					if (index + 1 >= rest.size())
+					{
+						parsed.Error = "--params needs JSON or @file.json";
+						return parsed;
+					}
+					const std::string& text = rest[++index];
+					std::string body = text;
+					if (!text.empty() && text[0] == '@')
+					{
+						if (!ReadFile(text, body, parsed.Error)) return parsed;
+					}
+					const nlohmann::json base = nlohmann::json::parse(body, nullptr, false);
+					if (base.is_discarded() || !base.is_object())
+					{
+						parsed.Error = "--params must be an object";
+						return parsed;
+					}
+					parsed.Params = base;
+					continue;
+				}
+
+				if (word.rfind("--", 0) != 0)
+				{
+					parsed.Error = "unexpected argument '" + word + "'";
+					return parsed;
+				}
+
+				const std::string flag = word.substr(2);
+				// Section 11.5.3: "a dotted flag sets a nested value". Its type is
+				// the type of the property at the end of the path, not of the first
+				// segment, so `--Fields.Translation` is typed by Translation.
+				const nlohmann::json* property = PropertyPath(schema, flag);
+
+				// A boolean flag with no value means true, which is the one flag
+				// shape a schema cannot show.
+				// Section 11.5.3: an unknown flag is a usage error. The schema is what
+				// says what a command takes, so a name it does not declare is one the
+				// command does not take -- a typo must not be sent and answered.
+				if (property == nullptr)
+				{
+					parsed.Error = "--" + flag + " is not a parameter of this command";
+					parsed.Help = ParameterTable(schema);
+					return parsed;
+				}
+
+				const bool hasValue = index + 1 < rest.size() && rest[index + 1].rfind("--", 0) != 0;
+				if (!hasValue)
+				{
+					if (SchemaType(*property) != "boolean")
+					{
+						parsed.Error = "--" + flag + " needs a value";
+						return parsed;
+					}
+					nlohmann::json value;
+					SetNested(parsed.Params, flag, true);
+					continue;
+				}
+
+				std::string text = rest[++index];
+				// A container takes JSON text or a file, so `@file` is resolved here
+				// rather than inside the type parser, which has no filesystem.
+				const std::string declared = property == nullptr ? std::string{} : SchemaType(*property);
+				if (!text.empty() && text[0] == '@' && (declared == "array" || declared == "object"))
+				{
+					if (!ReadFile(text, text, parsed.Error)) return parsed;
+				}
+
+				nlohmann::json value;
+				if (!ParseValue(property == nullptr ? nlohmann::json::object() : *property, text, value, parsed.Error))
+				{
+					parsed.Error = "--" + flag + ": " + parsed.Error;
+					return parsed;
+				}
+				SetNested(parsed.Params, flag, value);
+			}
+
+			// Section 11.5.3: a required parameter that is missing is a usage error,
+			// and the table is what says what was missing.
+			for (const std::string& name : RequiredParameters(schema))
+			{
+				if (!parsed.Params.contains(name))
+				{
+					parsed.Error = "--" + name + " is required";
+					parsed.Help = ParameterTable(schema);
+					return parsed;
+				}
+			}
+			return parsed;
+		}
+	} // namespace
+
+	bool ParseValue(const nlohmann::json& schema, const std::string& text, nlohmann::json& out, std::string& outError)
+	{
+		// Section 11.5.3's table. A schema that says nothing types the value as a
+		// string, which is what an unregistered command's flags get.
+		std::string type = schema.contains("type") && schema["type"].is_string() ? schema["type"].get<std::string>() : "string";
+
+		// `oneOf` is what an EntityRef or an AssetRef is: JSON text or a string.
+		if (schema.contains("oneOf"))
+		{
+			if (!text.empty() && (text[0] == '{' || text[0] == '['))
+			{
+				const nlohmann::json parsed = nlohmann::json::parse(text, nullptr, false);
+				if (parsed.is_discarded())
+				{
+					outError = "'" + text + "' is not valid JSON";
+					return false;
+				}
+				out = parsed;
+				return true;
+			}
+			out = text;
+			return true;
+		}
+
+		if (type == "array" || type == "object")
+		{
+			// A flag whose schema is a container takes JSON text, and `@file` is
+			// resolved by the caller, so by the time it gets here it is text.
+			const nlohmann::json parsed = nlohmann::json::parse(text, nullptr, false);
+			if (parsed.is_discarded())
+			{
+				outError = "'" + text + "' is not valid JSON";
+				return false;
+			}
+			out = parsed;
+			return true;
+		}
+
+		if (type == "boolean")
+		{
+			if (text == "true" || text == "1")
+			{
+				out = true;
+				return true;
+			}
+			if (text == "false" || text == "0")
+			{
+				out = false;
+				return true;
+			}
+			outError = "expected true, false, 1 or 0, got '" + text + "'";
+			return false;
+		}
+
+		if (type == "integer")
+		{
+			long long value = 0;
+			if (!ParseInteger(text, value))
+			{
+				outError = "expected an integer, got '" + text + "'";
+				return false;
+			}
+			out = value;
+			return true;
+		}
+
+		if (type == "number")
+		{
+			double value = 0.0;
+			if (!ParseNumber(text, value))
+			{
+				outError = "expected a number, got '" + text + "'";
+				return false;
+			}
+			out = value;
+			return true;
+		}
+
+		// A nullable parameter takes the literal `null`, and nothing else turns into
+		// JSON null: an empty string is an empty string.
+		if (schema.contains("type") && schema["type"].is_null())
+		{
+			out = nullptr;
+			return true;
+		}
+		if (text == "null" && schema.contains("null"))
+		{
+			out = nullptr;
+			return true;
+		}
+
+		out = text;
+		return true;
+	}
+
+	std::string ParameterTable(const CommandSchema& schema)
+	{
+		std::ostringstream table;
+		table << schema.Method << " -- " << schema.Description << "\n\nParameters:\n";
+
+		const std::vector<std::string> required = RequiredParameters(schema);
+		const auto properties = schema.Params.find("properties");
+		if (properties == schema.Params.end() || !properties->is_object() || properties->empty())
+		{
+			table << "  (none)\n";
+			return table.str();
+		}
+
+		for (const auto& [name, property] : properties->items())
+		{
+			const bool isRequired = std::find(required.begin(), required.end(), name) != required.end();
+			std::string type = "string";
+			if (property.contains("oneOf"))
+				type = "ref";
+			else if (property.contains("type") && property["type"].is_string())
+				type = property["type"].get<std::string>();
+			table << "  --" << name << " <" << type << ">" << (isRequired ? " (required)" : "") << "\n";
+			if (property.contains("enum"))
+			{
+				table << "      one of";
+				for (const nlohmann::json& value : property["enum"])
+					table << " " << value.get<std::string>();
+				table << "\n";
+			}
+		}
+		return table.str();
+	}
+
+	ExitCode ExitCodeFor(const bool parsed, const nlohmann::json* rpcError, const bool failed, const bool noEditor, const bool timedOut)
+	{
+		if (!parsed) return ExitCode::Usage;
+		if (timedOut) return ExitCode::Timeout;
+		if (noEditor) return ExitCode::NoEditor;
+		if (rpcError != nullptr) return ExitCode::RpcError;
+		if (failed) return ExitCode::RpcError;
+		return ExitCode::Success;
+	}
+
+	ParseResult ParseCommandLine(const std::vector<char*>& arguments, const std::vector<CommandSchema>& schemas)
+	{
+		ParseResult result;
+		std::vector<std::string> words;
+		words.reserve(static_cast<std::size_t>(std::max(0, static_cast<int>(arguments.size()) - 1)));
+		for (int index = 1; index < static_cast<int>(arguments.size()); ++index)
+			words.emplace_back(arguments[static_cast<std::size_t>(index)]);
+
+		// Section 11.5.1: the global options come first, and a subcommand follows
+		// them. `--pretty` and `--quiet` are the only two that change the output.
+		std::size_t cursor = 0;
+		while (cursor < words.size())
+		{
+			const std::string& word = words[cursor];
+			if (!IsGlobalOption(word)) break;
+			if (word == "--pretty")
+			{
+				result.Pretty = true;
+				++cursor;
+				continue;
+			}
+			if (cursor + 1 >= words.size())
+			{
+				result.Error = word + " needs a value";
+				result.Exit = ExitCode::Usage;
+				return result;
+			}
+			const std::string value = words[cursor + 1];
+			if (word == "--project")
+				result.Project = value;
+			else if (word == "--endpoint")
+				result.Endpoint = value;
+			else if (word == "--token")
+				result.Token = value;
+			else if (word == "--editor")
+				result.Editor = value;
+			else if (word == "--timeout")
+			{
+				double parsed = 0.0;
+				if (!ParseNumber(value, parsed) || parsed < 1000.0 || parsed > 3600000.0)
+				{
+					result.Error = "--timeout is between 1000 and 3600000 milliseconds";
+					result.Exit = ExitCode::Usage;
+					return result;
+				}
+				result.TimeoutMs = static_cast<int>(parsed);
+			}
+			cursor += 2;
+		}
+
+		if (cursor >= words.size())
+		{
+			// No subcommand at all: the version is the one thing that needs no
+			// editor and no arguments, and it is what a bare invocation shows.
+			result.SubcommandKind = Subcommand::Version;
+			return result;
+		}
+
+		const std::string name = words[cursor];
+		const std::vector<std::string> rest(words.begin() + static_cast<std::ptrdiff_t>(cursor) + 1, words.end());
+
+		// Section 11.5.2's named subcommands. `help` is the version of `--help` a
+		// shell user types.
+		const std::string lower = Lower(name);
+		if (lower == "version" || lower == "--version")
+		{
+			result.SubcommandKind = Subcommand::Version;
+			return result;
+		}
+		if (lower == "help")
+		{
+			result.SubcommandKind = Subcommand::Commands;
+			result.Schemas = false;
+			return result;
+		}
+		if (lower == "status")
+		{
+			result.SubcommandKind = Subcommand::Status;
+			return result;
+		}
+		if (lower == "call")
+		{
+			if (rest.empty())
+			{
+				result.Error = "call needs a method";
+				result.Exit = ExitCode::Usage;
+				return result;
+			}
+			result.SubcommandKind = Subcommand::Call;
+			result.Method = rest[0];
+			result.Params = ParseCallParams(rest, result.Error);
+			if (!result.Error.empty())
+			{
+				result.Exit = ExitCode::Usage;
+				return result;
+			}
+			return result;
+		}
+		if (lower == "commands")
+		{
+			result.SubcommandKind = Subcommand::Commands;
+			for (const std::string& word : rest)
+			{
+				if (word == "--schemas")
+					result.Schemas = true;
+				else
+					result.Namespace = word;
+			}
+			return result;
+		}
+		if (lower == "logs")
+		{
+			result.SubcommandKind = Subcommand::Logs;
+			ParseLogFlags(rest, result);
+			return result;
+		}
+		if (lower == "events")
+		{
+			result.SubcommandKind = Subcommand::Events;
+			ParseLogFlags(rest, result);
+			return result;
+		}
+		if (lower == "batch")
+		{
+			result.SubcommandKind = Subcommand::Batch;
+			if (rest.empty())
+			{
+				result.Error = "batch needs a file";
+				result.Exit = ExitCode::Usage;
+				return result;
+			}
+			result.Positional.push_back(rest[0]);
+			result.Atomic = std::find(rest.begin(), rest.end(), std::string("--atomic")) != rest.end();
+			return result;
+		}
+		if (lower == "start" || lower == "new" || lower == "stop" || lower == "screenshot" || lower == "test" || lower == "export" ||
+			lower == "mcp")
+		{
+			result.SubcommandKind = lower == "start" ? Subcommand::Start
+				: lower == "new"                     ? Subcommand::New
+				: lower == "stop"                    ? Subcommand::Stop
+				: lower == "screenshot"              ? Subcommand::Screenshot
+				: lower == "test"                    ? Subcommand::Test
+				: lower == "export"                  ? Subcommand::Export
+													 : Subcommand::Mcp;
+			result.Positional = rest;
+			for (const std::string& word : rest)
+			{
+				if (word == "--headless") result.Headless = true;
+				if (word == "--windowed") result.Windowed = true;
+				if (word == "--force") result.Force = true;
+				if (word == "--kill") result.Kill = true;
+				if (word == "--json") result.Json = true;
+			}
+			return result;
+		}
+
+		// Section 11.5.3's generated form: `<namespace> <verb>`, which is every
+		// registered command spelled two ways.
+		if (rest.empty())
+		{
+			result.Error = "'" + name + "' is not a basaltctl command";
+			result.Exit = ExitCode::Usage;
+			return result;
+		}
+
+		// Everything after the verb is a flag; the verb itself is not one.
+		const std::vector<std::string> flags(rest.begin() + 1, rest.end());
+		const std::string method = name + "." + ToCamel(rest[0]);
+		const CommandSchema* schema = FindSchema(schemas, method);
+		if (schema == nullptr)
+		{
+			// With no registry there is nothing to say whether the command exists, so
+			// the caller is told to fetch one and parse again rather than being told
+			// the command is unknown. Only a registry that was *given* and does not
+			// have it is an error.
+			if (schemas.empty())
+			{
+				result.SubcommandKind = Subcommand::Command;
+				result.Method = method;
+				result.NeedsRegistry = true;
+				return result;
+			}
+			result.Error = "'" + method + "' is not a command of this editor";
+			result.Exit = ExitCode::Usage;
+			return result;
+		}
+
+		const ParseResult typed = ParseCommandFlags(*schema, flags);
+		if (!typed.Error.empty())
+		{
+			result.Error = typed.Error;
+			result.Exit = ExitCode::Usage;
+			result.Help = typed.Help.empty() ? ParameterTable(*schema) : typed.Help;
+			return result;
+		}
+		if (typed.HelpRequested)
+		{
+			result.SubcommandKind = Subcommand::Command;
+			result.Method = method;
+			result.HelpRequested = true;
+			result.Help = typed.Help;
+			return result;
+		}
+		result.SubcommandKind = Subcommand::Command;
+		result.Method = method;
+		result.Params = typed.Params;
+		return result;
+	}
+} // namespace Basaltctl
