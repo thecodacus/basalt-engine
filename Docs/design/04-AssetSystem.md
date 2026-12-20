@@ -510,6 +510,7 @@ All in `Editor/AssetPipeline/`.
 4. (main) If `GpuStage` is set, run it: blocking, typically < 1 s for a 2K HDRI on a discrete GPU. Store the blob(s) in the cache.
 5. (main) `AssetSerializer::Deserialize`, then either cache the new object or `ReplaceContents` the existing one (§4.7). Update `SubAssets` in the `.meta` if keys changed (atomic write), set `SourceHash` and `State = Loaded`, record dependencies, emit `AssetImported` (or `AssetFailed`) on the event bus used by RPC `events.poll`.
 6. On failure at any step: `State = Failed`, `LastError` = the message. Log Error tag `Asset`: `"Import failed for '<path>': <message>"`. The previous object, if any, stays in use.
+7. **Exception — the asset moved while the job was in flight.** Step 3 read the path the asset had when the job started, and §4.1 lets a move change the registry's path underneath it, so the failure is about a path the asset never had. When the job's source path is no longer the registry's path for that handle, the failure is not reported and the state is not `Failed`: log Warn tag `Asset`: `"Asset '<old>' moved while it was importing; importing '<new>' instead"`, put the entry back to `NotLoaded` if the pump is the only thing holding it in `Importing`, and let the next `UpdateImports` import it from its current path. The job records the path it reads for exactly this comparison.
 
 Importers are pure functions of `(source bytes, settings, existing sub-asset handles)`. They never touch the registry, the ECS or the GPU (except in `GpuStage`).
 

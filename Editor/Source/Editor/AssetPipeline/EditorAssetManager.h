@@ -278,6 +278,10 @@ namespace Basalt::Editor
 			uint64_t Id = 0;
 			AssetHandle Handle;
 			AssetType Type = AssetType::None;
+			// The path this job reads (4.4 step 3). A move or a rename changes the
+			// registry's path while the job is on a worker, and the job's error then
+			// says nothing about the asset -- see PumpImports.
+			std::string SourceRelativePath;
 			// The CPU part's answer; `Pending` is null once it has arrived, or
 			// when the derived-data cache answered step 2 without running an
 			// importer at all.

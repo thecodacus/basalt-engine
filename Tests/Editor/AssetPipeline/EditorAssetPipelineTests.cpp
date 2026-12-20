@@ -205,6 +205,16 @@ namespace Basalt::Testing
 		}
 	} // namespace
 
+	// Section 4.4's two main-thread halves. The editor layer calls them from
+	// its update; a test that drives the sequence frame by frame calls them
+	// itself.
+	class DrivenAssetManager final : public EditorAssetManager
+	{
+	public:
+		using EditorAssetManager::PumpImports;
+		using EditorAssetManager::UpdateImports;
+	};
+
 	TEST_SUITE("Editor")
 	{
 		TEST_CASE("Asset: meta file created for new source")
@@ -325,6 +335,97 @@ namespace Basalt::Testing
 			CHECK_MESSAGE(assets.FindAssetByPath("Textures/CheckerMoved.png") == handle, "the handle the scene stores no longer resolves");
 
 			fixture.Stop();
+		}
+
+		// Section 4.4 step 3 reads the source path, and 4.1 lets a move change the
+		// registry's path while that read is on a worker. The error the read then
+		// returns is about a path the asset never had, so it must not fail the
+		// asset: the entry goes back to the queue and is imported from where it is
+		// now. `Rpc: asset.move succeeds` walks into this window by luck; here the
+		// window is held shut from the outside.
+		TEST_CASE("Asset: a move during an import imports the new path")
+		{
+			GpuTestContext gpu;
+			REQUIRE_MESSAGE(gpu.GetDevice() != nullptr, "no GPU");
+
+			const std::filesystem::path executableDirectory = std::filesystem::path(BS_TEST_EXECUTABLE).parent_path();
+			Basalt::VirtualFileSystem fileSystem;
+			const Basalt::Result<void> mounted = fileSystem.MountDirectory("engine", executableDirectory, false);
+			if (mounted.IsError()) FAIL(mounted.GetError().Message);
+			Basalt::ShaderLibrary shaders(gpu.GetGraphicsDevice().GetDevice(), &fileSystem);
+
+			const Basalt::Result<Basalt::Ref<Basalt::Editor::Project>> project =
+				Basalt::Editor::Project::New(gpu.GetTempDirectory() / "MovedWhileImporting", "MovedWhileImporting");
+			if (project.IsError()) FAIL(project.GetError().Message);
+			REQUIRE(project.IsOk());
+
+			// One worker, and a task that waits on the gate below takes it, so the
+			// import queued behind it is still in flight when the asset moves.
+			// Destroyed last, after the manager has shut the pool down.
+			Basalt::ThreadPool pool(1);
+			DrivenAssetManager assets;
+			const Basalt::Result<void> initialised = assets.Initialize(*project.GetValue(), pool, &gpu.GetGraphicsDevice(), &shaders);
+			if (initialised.IsError()) FAIL(initialised.GetError().Message);
+			REQUIRE(initialised.IsOk());
+
+			Json::Document material = Json::Document::object();
+			material["Format"] = "Material";
+			material["Version"] = 1;
+			const std::filesystem::path source = assets.GetAssetsDirectory() / "Materials" / FileSystem::FromUtf8("I.mat");
+			const Result<void> wrote = Json::WriteFile(source, material);
+			REQUIRE_MESSAGE(wrote.IsOk(), "the material could not be written");
+			assets.Refresh();
+			const AssetHandle handle = assets.FindAssetByPath("Materials/I.mat");
+			REQUIRE_MESSAGE(handle.IsValid(), "the scan did not register the material");
+
+			std::promise<void> gate;
+			std::future<void> blocker = pool.Submit([&gate] { gate.get_future().wait(); });
+
+			// Starts the import. It queues behind the gate, so nothing of it runs
+			// until the gate opens, and the entry sits in Importing.
+			assets.UpdateImports();
+
+			// The move: file and .meta together, then a scan that puts the registry
+			// back in step (4.1).
+			const std::filesystem::path movedTo = assets.GetAssetsDirectory() / "Materials" / FileSystem::FromUtf8("J.mat");
+			const Result<void> moveResult = assets.MoveSource(source, movedTo);
+			if (moveResult.IsError()) FAIL(moveResult.GetError().Message);
+			REQUIRE(moveResult.IsOk());
+
+			// The gate opens: the queued import runs against the path it started
+			// with, which no longer exists, and fails.
+			gate.set_value();
+			blocker.wait();
+			// One worker and a queue, so a task submitted behind the import is a
+			// barrier: by the time it runs, the import has.
+			pool.Submit([] {}).wait();
+
+			// The pump is where a failed import is reported. It must not report
+			// this one: TestEnvironment fails the case on an Error log it did not
+			// declare, which is what the step-6 branch writes.
+			assets.UpdateImports();
+
+			const AssetMetadata* metadata = assets.GetMetadata(handle);
+			REQUIRE_MESSAGE(metadata != nullptr, "the moved asset is no longer registered");
+			CHECK_MESSAGE(metadata->State != AssetState::Failed, "an import of a path the asset left behind failed it");
+
+			// The next update finds the entry waiting and imports it where it is
+			// now, so the move costs a frame rather than the asset. That import is
+			// a job on the pool like any other, so pump until it lands.
+			AssetState state = AssetState::Importing;
+			for (int attempt = 0; attempt < 200; ++attempt)
+			{
+				assets.UpdateImports();
+				const AssetMetadata* entry = assets.GetMetadata(handle);
+				state = entry == nullptr ? AssetState::Missing : entry->State;
+				if (state != AssetState::Importing) break;
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+			CHECK_MESSAGE(state == AssetState::Loaded, "the asset was not imported from its new path");
+			metadata = assets.GetMetadata(handle);
+			REQUIRE_MESSAGE(metadata != nullptr, "the moved asset is no longer registered");
+			CHECK_MESSAGE(metadata->Path == "Materials/J.mat", "the registry did not follow the move");
+			CHECK_MESSAGE(assets.GetAsset<Material>(handle) != nullptr, "the imported material is null");
 		}
 
 		TEST_CASE("Asset: orphaned meta is reported")

@@ -273,6 +273,26 @@ namespace Basalt::Editor
 			Result<ImportResult> result = slot->Pending->get();
 			if (!result.IsOk())
 			{
+				// 4.1: a move keeps the handle and takes the path with it. An import
+				// that was already on a worker read the path the asset had when it
+				// started, so its error is about a file that was never the asset's --
+				// reporting it would fail an asset that is fine at its new path, and
+				// leaving it Failed would keep it there. Hand it back to UpdateImports
+				// instead, which imports whatever path the registry has now.
+				const AssetMetadata* movedTo = GetMetadata(handle);
+				if (movedTo != nullptr && movedTo->Path != slot->SourceRelativePath)
+				{
+					BS_CORE_WARN_TAG("Asset", "Asset '{}' moved while it was importing; importing '{}' instead", slot->SourceRelativePath,
+						movedTo->Path);
+					// The rescan that followed the move usually leaves the entry
+					// NotLoaded already; Importing means the pump is the only thing
+					// holding it there, and an entry left Importing is never
+					// retried.
+					if (movedTo->State == AssetState::Importing) SetState(handle, AssetState::NotLoaded);
+					slot->Finished = true;
+					swept = true;
+					continue;
+				}
 				// Step 6: the entry is Failed and the previous object, if any,
 				// stays in use.
 				const std::string message = result.GetError().Message;
@@ -354,6 +374,7 @@ namespace Basalt::Editor
 		job->Id = m_NextJobId++;
 		job->Handle = handle;
 		job->Type = metadata->Type;
+		job->SourceRelativePath = metadata->Path;
 
 		ImportContext context;
 		context.Handle = handle;
