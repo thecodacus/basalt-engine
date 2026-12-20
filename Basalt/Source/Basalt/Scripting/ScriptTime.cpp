@@ -6,17 +6,14 @@
 #include "Basalt/Scripting/ScriptApiBinding.h"
 #include "Basalt/Scripting/ScriptEngine.h"
 
+#include <lauxlib.h>
+#include <lua.h>
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
-
-extern "C"
-{
-#include <lauxlib.h>
-#include <lua.h>
-}
 
 namespace Basalt::Scripting
 {

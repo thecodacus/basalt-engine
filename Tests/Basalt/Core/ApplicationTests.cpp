@@ -5,6 +5,7 @@
 #include "Basalt/Core/Application.h"
 
 #include "Basalt/Core/Events/WindowEvents.h"
+#include "Basalt/Core/Input.h"
 
 #include <doctest.h>
 
@@ -86,6 +87,22 @@ TEST_SUITE("Unit")
 		// The instance and thread queries (03 section 3.5.1).
 		CHECK(&Basalt::Application::Get() == &app);
 		CHECK(Basalt::Application::IsMainThread());
+
+		// 03 section 3.6.3: `Input` holds a bare pointer to the window for
+		// `SetCursorMode`, and the application stops pointing at it before the
+		// window is destroyed. A test that ran after this one and asked `Input` for
+		// the cursor mode would otherwise dereference a dead window.
+		CHECK_MESSAGE(Basalt::Input::GetWindow() != nullptr, "the application registered its window");
+	}
+
+	TEST_CASE("Core: input stops pointing at the window when it goes away")
+	{
+		{
+			TestApplication app(MakeHeadlessSpecification());
+			CHECK_MESSAGE(Basalt::Input::GetWindow() != nullptr, "the application registered its window");
+		} // The application and its window are destroyed here.
+
+		CHECK_MESSAGE(Basalt::Input::GetWindow() == nullptr, "the window pointer is cleared before the window dies");
 	}
 
 	TEST_CASE("Core: layer stack attach and detach order")

@@ -982,15 +982,23 @@ Keys, buttons and axes are given as enum values (`Key.Space`) or their name stri
 
 **`Key` values** (integer values equal GLFW key codes):
 
-`Space`, `Apostrophe`, `Comma`, `Minus`, `Period`, `Slash`, `D0`, `D1`, `D2`, `D3`, `D4`, `D5`, `D6`, `D7`, `D8`, `D9`, `Semicolon`, `Equal`, `A`, `B`, `C`, `D`, `E`, `F`, `G`, `H`, `I`, `J`, `K`, `L`, `M`, `N`, `O`, `P`, `Q`, `R`, `S`, `T`, `U`, `V`, `W`, `X`, `Y`, `Z`, `LeftBracket`, `Backslash`, `RightBracket`, `GraveAccent`, `Escape`, `Enter`, `Tab`, `Backspace`, `Insert`, `Delete`, `Right`, `Left`, `Down`, `Up`, `PageUp`, `PageDown`, `Home`, `End`, `CapsLock`, `ScrollLock`, `NumLock`, `PrintScreen`, `Pause`, `F1`, `F2`, `F3`, `F4`, `F5`, `F6`, `F7`, `F8`, `F9`, `F10`, `F11`, `F12`, `F13`, `F14`, `F15`, `F16`, `F17`, `F18`, `F19`, `F20`, `F21`, `F22`, `F23`, `F24`, `F25`, `KP0`, `KP1`, `KP2`, `KP3`, `KP4`, `KP5`, `KP6`, `KP7`, `KP8`, `KP9`, `KPDecimal`, `KPDivide`, `KPMultiply`, `KPSubtract`, `KPAdd`, `KPEnter`, `KPEqual`, `LeftShift`, `LeftControl`, `LeftAlt`, `LeftSuper`, `RightShift`, `RightControl`, `RightAlt`, `RightSuper`, `Menu`.
+`Space`, `Apostrophe`, `Comma`, `Minus`, `Period`, `Slash`, `D0`, `D1`, `D2`, `D3`, `D4`, `D5`, `D6`, `D7`, `D8`, `D9`, `Semicolon`, `Equal`, `A`, `B`, `C`, `D`, `E`, `F`, `G`, `H`, `I`, `J`, `K`, `L`, `M`, `N`, `O`, `P`, `Q`, `R`, `S`, `T`, `U`, `V`, `W`, `X`, `Y`, `Z`, `LeftBracket`, `Backslash`, `RightBracket`, `GraveAccent`, `Escape`, `Enter`, `Tab`, `Backspace`, `Insert`, `Delete`, `Right`, `Left`, `Down`, `Up`, `PageUp`, `PageDown`, `Home`, `End`, `CapsLock`, `ScrollLock`, `NumLock`, `PrintScreen`, `Pause`, `F1`, `F2`, `F3`, `F4`, `F5`, `F6`, `F7`, `F8`, `F9`, `F10`, `F11`, `F12`, `F13`, `F14`, `F15`, `F16`, `F17`, `F18`, `F19`, `F20`, `F21`, `F22`, `F23`, `F24`, `F25`, `KP0`, `KP1`, `KP2`, `KP3`, `KP4`, `KP5`, `KP6`, `KP7`, `KP8`, `KP9`, `KPDecimal`, `KPDivide`, `KPMultiply`, `KPSubtract`, `KPAdd`, `KPEnter`, `KPEqual`, `LeftShift`, `LeftControl`, `LeftAlt`, `LeftSuper`, `RightShift`, `RightControl`, `RightAlt`, `RightSuper`, `World1`, `World2`, `Menu`.
 
 **`Mouse` values:** `Left`, `Right`, `Middle`, `Button4`, `Button5`, `Button6`, `Button7`, `Button8`.
 
 **`Gamepad` values** (GLFW gamepad mapping):
-- buttons: `A`, `B`, `X`, `Y`, `LeftBumper`, `RightBumper`, `Back`, `Start`, `Guide`, `LeftThumb`, `RightThumb`, `DPadUp`, `DPadRight`, `DPadDown`, `DPadLeft`;
+- buttons: `A`, `B`, `X`, `Y`, `LeftBumper`, `RightBumper`, `Back`, `Start`, `Guide`, `LeftThumb`, `RightThumb`, `DpadUp`, `DpadRight`, `DpadDown`, `DpadLeft`;
 - axes: `LeftX`, `LeftY`, `RightX`, `RightY`, `LeftTrigger`, `RightTrigger`.
 
 Passing an axis to a button function, or a button to an axis function, raises.
+
+*Implementation status (M11.6).* Implemented, with three notes.
+
+**The constants are not registry entries.** `Key`, `Mouse` and `Gamepad` are empty tables whose `__index` resolves through the engine's own name tables (`KeyCodeFromString` and its three siblings), so a value a script reads and a name it may pass to `Input` are one list and cannot drift. They are deliberately not `ScriptApiRegistry` entries: §9.5.1 requires every entry to carry a description and an example, which for 161 keys would be 161 copies of one sentence, and §13.6.1's coverage kinds have no `Constant`, so describing them would fail the coverage gate by construction. A constant is a read and not a call (§9.5.3), and nothing here is counted.
+
+**A button and an axis of the same name are two different numbers.** `Gamepad.A` is 0 and so is `Gamepad.LeftX`, so a whole number is read as the calling function's own kind — `Input.GetGamepadAxis(1, 0)` is an axis — while a *name* carries its own kind and a name from the neighbouring namespace raises with what it actually is.
+
+**`Input` carries the two things a window owns.** `SetCursorMode` has to reach the window, so `Application` registers it with `Input::SetWindow` at startup and `Input` forwards; `GetCursorMode` answers from the window when there is one and from the remembered mode otherwise, so a headless or unit-test run never raises. The content scale is cached in `Input` from `WindowContentScaleEvent` for the same reason: the division §9.6.12 asks for happens in the binding (03-CoreSystems.md §3.6.3) and the value is 1 when no window has ever reported one.
 
 ### 9.6.13 Time (all read-only except `TimeScale`)
 

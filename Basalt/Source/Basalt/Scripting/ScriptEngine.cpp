@@ -10,6 +10,7 @@
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Scene.h"
 #include "ScriptEntity.h"
+#include "ScriptInput.h"
 #include "ScriptLog.h"
 #include "ScriptMath.h"
 #include "ScriptTime.h"
@@ -203,6 +204,7 @@ namespace Basalt::Scripting
 		BindScriptRandom(state, &GetApiRegistry(), settings.Deterministic, settings.Seed);
 		BindScriptLog(state, &GetApiRegistry());
 		BindScriptTime(state, &GetApiRegistry(), this);
+		BindScriptInput(state, &GetApiRegistry());
 		BindScriptEntity(state, this, &GetApiRegistry());
 
 		// The sandbox runs after the libraries are open and before anything else

@@ -5,6 +5,7 @@
 
 #include "Basalt/Core/Assert.h"
 #include "Basalt/Scripting/ScriptEntity.h"
+#include "Basalt/Scripting/ScriptInput.h"
 #include "Basalt/Scripting/ScriptLog.h"
 #include "Basalt/Scripting/ScriptMath.h"
 #include "Basalt/Scripting/ScriptTime.h"
@@ -226,6 +227,7 @@ namespace Basalt::Scripting
 		DescribeScriptRandom(registry);
 		DescribeScriptLog(registry);
 		DescribeScriptTime(registry);
+		DescribeScriptInput(registry);
 		DescribeScriptEntity(registry);
 	}
 } // namespace Basalt::Scripting

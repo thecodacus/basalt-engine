@@ -13,13 +13,10 @@
 
 struct lua_State;
 
-namespace Basalt
-{
-	class ScriptEngine;
-}
-
 namespace Basalt::Scripting
 {
+	class ScriptEngine;
+
 	// Describes `Time.DeltaTime` and its five siblings, so that the reference
 	// carries them without a session (section 9.5.1).
 	void DescribeScriptTime(ScriptApiRegistry& registry);

@@ -82,6 +82,9 @@ namespace Basalt
 		}
 		m_Window = std::move(window).GetValue();
 		m_Window->SetEventCallback([this](Event& event) { OnEvent(event); });
+		// 09 section 9.6.12: a script sets the cursor mode through `Input`, which
+		// forwards to the window it was given here.
+		Input::SetWindow(m_Window.get());
 
 		// NOTE (M2): steps 11 and 12 (GraphicsDevice, Renderer), NOTE (M8):
 		// step 13 (AudioEngine), NOTE (M7): step 14 (PhysicsSystem) and
@@ -94,6 +97,11 @@ namespace Basalt
 
 	Application::~Application()
 	{
+		// The window member destructs after this body, and `Input` keeps a bare
+		// pointer to it for `SetCursorMode`, so it stops pointing at it here rather
+		// than at a window that is about to be destroyed.
+		Input::SetWindow(nullptr);
+
 		// 01 section 1.6.2 step 1: detach layers, top to bottom. PopLayer
 		// misses the overlays and PopOverlay misses the normal layers, so
 		// trying both pops whatever is on top.

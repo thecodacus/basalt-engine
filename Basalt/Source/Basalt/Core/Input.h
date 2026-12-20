@@ -12,6 +12,7 @@
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Events/Event.h"
 #include "Basalt/Core/KeyCodes.h"
+#include "Basalt/Core/Window.h"
 
 #include <glm/glm.hpp>
 
@@ -152,6 +153,26 @@ namespace Basalt
 
 		// Input viewport in framebuffer pixels, and focus gating.
 		static void SetViewport(const glm::vec2& topLeft, const glm::vec2& size, bool gameHasFocus);
+
+		// The window input reaches. Set once by Application when it creates the
+		// window, so that SetCursorMode has somewhere to forward; null in a run
+		// with no window, where a cursor-mode request is remembered instead.
+		static void SetWindow(Window* window);
+		[[nodiscard]] static Window* GetWindow();
+
+		// The cursor mode of the window, 03 section 3.6.1. With a window the mode
+		// is the window's and GetCursorMode answers what the window holds; without
+		// one the request is remembered and answered, which is what a headless run
+		// and an injected one do (13-Testing.md: setting the cursor mode in headless
+		// mode raises no error).
+		static void SetCursorMode(CursorMode mode);
+		[[nodiscard]] static CursorMode GetCursorMode();
+
+		// The window content scale, fed by WindowContentScaleEvent in OnEvent.
+		// Framebuffer pixels are logical pixels times it, so a screen-space position
+		// an agent or a script sends or receives divides by it (11-AgentControl.md).
+		static void SetContentScale(const glm::vec2& scale);
+		[[nodiscard]] static glm::vec2 GetContentScale();
 
 		// RPC/test input (03 section 3.6.5); applied at the next BeginFrame.
 		static void Inject(const InjectedEvent& event);

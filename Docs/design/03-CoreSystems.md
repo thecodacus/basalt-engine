@@ -630,6 +630,9 @@ Gamepad conventions:
 | `IsActionDown`, `IsActionPressed`, `IsActionReleased` | `bool (std::string_view action)` | rules below |
 | `GetActionValue` | `float (std::string_view action)` | in [0, 1] |
 | `GetState` | `const InputState& GetState()` | the current snapshot |
+| `SetWindow` / `GetWindow` | `void SetWindow(Window*)` / `Window* GetWindow()` | the window that owns the cursor. `Application` registers its own at startup |
+| `SetCursorMode` / `GetCursorMode` | `void SetCursorMode(CursorMode)` / `CursorMode GetCursorMode()` | forwards to the window when there is one, and remembers the request either way (§3.6.3) |
+| `SetContentScale` / `GetContentScale` | `void SetContentScale(const glm::vec2&)` / `glm::vec2 GetContentScale()` | last reported scale, per axis; 1 until one arrives |
 
 **Rules:**
 - **Collection:** window events feed an internal `InputCollector` (keys, buttons, motion, scroll, typed text) during `PollEvents`. Gamepads are polled with `glfwGetGamepadState` in `BeginFrame`.
@@ -647,6 +650,7 @@ Gamepad conventions:
   - Actions are one-directional. Opposite directions are two actions (`MoveLeft` / `MoveRight`), and a script computes `GetActionValue("MoveRight") - GetActionValue("MoveLeft")` for an axis.
   - `IsActionPressed` = Down now and not Down last frame, **or** any key/button binding has a PressedThisFrame edge. `IsActionReleased` is symmetric.
   - An injected action (`InjectAction(name, value, frames)`, value clamped to [0, 1], value > 0) makes the action Down with that value for `frames` frames (≥ 1), then releases it. The release frame reports `IsActionReleased`.
+- **Cursor and scale:** `Input` is static and has no window of its own, so the two things that belong to one are handed to it. `SetCursorMode` forwards to the window registered with `SetWindow` and also remembers the mode, and `GetCursorMode` answers from the window when there is one and from the remembered mode otherwise, so a headless or injected run answers instead of raising. The content scale is cached from `WindowContentScaleEvent` in `OnEvent`; only the Lua and UI bindings divide by it (§3.6.3, *Logical pixels for Lua and UI*), so an injected position is used unchanged while the scale is still 1.
 - **Errors:** querying an action name that doesn't exist returns false/0 and logs `BS_CORE_WARN_TAG("Input", "Unknown input action '{}'", name)` once per name per session. `HasAction` never logs. An index ≥ `MaxGamepads` returns false/0 (with an assert in Debug).
 
 ### 3.6.4 Input actions in the project file

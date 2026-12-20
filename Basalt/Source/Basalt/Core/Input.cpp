@@ -13,6 +13,7 @@
 
 #include "Basalt/Core/Assert.h"
 #include "Basalt/Core/Events/InputEvents.h"
+#include "Basalt/Core/Events/WindowEvents.h"
 #include "Basalt/Core/Log.h"
 
 #include <GLFW/glfw3.h>
@@ -160,6 +161,13 @@ namespace Basalt
 		static inline glm::vec2 s_ViewportTopLeft;
 		static inline glm::vec2 s_ViewportSize;
 		static inline bool s_GameHasFocus = true;
+
+		// The window input reaches, the cursor mode asked for while it was absent
+		// and the content scale its last event reported (03 sections 3.6.1 and
+		// 3.6.3).
+		static inline Window* s_Window = nullptr;
+		static inline CursorMode s_CursorMode = CursorMode::Normal;
+		static inline glm::vec2 s_ContentScale{ 1.0f, 1.0f };
 
 		static inline bool s_Initialized = false;
 
@@ -497,6 +505,16 @@ namespace Basalt
 	{
 		InputCollectorState::EnsureInitialized();
 
+		// The content scale is not collector state: it is a property of the window
+		// and applies to every pixel read from now on, so it is stored here and the
+		// switch below never sees it.
+		if (event.GetEventType() == EventType::WindowContentScale)
+		{
+			const auto& scaled = static_cast<const WindowContentScaleEvent&>(event);
+			InputCollectorState::s_ContentScale = glm::vec2(scaled.GetScaleX(), scaled.GetScaleY());
+			return;
+		}
+
 		CollectedEvent collected;
 		switch (event.GetEventType())
 		{
@@ -823,5 +841,40 @@ namespace Basalt
 	const InputState& Input::GetState()
 	{
 		return InputCollectorState::s_Current;
+	}
+
+	void Input::SetWindow(Window* window)
+	{
+		InputCollectorState::s_Window = window;
+	}
+
+	Window* Input::GetWindow()
+	{
+		return InputCollectorState::s_Window;
+	}
+
+	void Input::SetCursorMode(CursorMode mode)
+	{
+		InputCollectorState::s_CursorMode = mode;
+		if (InputCollectorState::s_Window != nullptr) InputCollectorState::s_Window->SetCursorMode(mode);
+	}
+
+	CursorMode Input::GetCursorMode()
+	{
+		// The window is the one source of truth when there is one: it is the thing
+		// the OS applies the mode to, and a mode set behind Input's back is still a
+		// mode.
+		if (InputCollectorState::s_Window != nullptr) return InputCollectorState::s_Window->GetCursorMode();
+		return InputCollectorState::s_CursorMode;
+	}
+
+	void Input::SetContentScale(const glm::vec2& scale)
+	{
+		InputCollectorState::s_ContentScale = scale;
+	}
+
+	glm::vec2 Input::GetContentScale()
+	{
+		return InputCollectorState::s_ContentScale;
 	}
 }
