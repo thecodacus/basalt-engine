@@ -87,164 +87,169 @@ namespace
 	}
 } // namespace
 
-TEST_CASE("Editor: viewport icons")
+TEST_SUITE("Editor")
 {
-	GpuTestContext gpu;
-	REQUIRE_MESSAGE(gpu.GetDevice() != nullptr, "no GPU");
-
-	Basalt::VirtualFileSystem fileSystem;
-	REQUIRE(MountEngineDirectory(fileSystem));
-	const Result<void> initialized = Basalt::Renderer::Initialize(gpu.GetGraphicsDevice(), fileSystem);
-	if (initialized.IsError()) FAIL(initialized.GetError().Message);
-	REQUIRE(initialized.IsOk());
-
-	Basalt::ThreadPool pool(2);
-	const Result<Ref<Basalt::Editor::Project>> project = Basalt::Editor::Project::New(gpu.GetTempDirectory() / "Project", "IconProject");
-	if (project.IsError()) FAIL(project.GetError().Message);
-	REQUIRE(project.IsOk());
-
-	auto assets = std::make_unique<Basalt::Editor::EditorAssetManager>();
-	const Result<void> assetsReady = assets->Initialize(*project.GetValue(), pool, &gpu.GetGraphicsDevice());
-	if (assetsReady.IsError()) FAIL(assetsReady.GetError().Message);
-	REQUIRE(assetsReady.IsOk());
-	Basalt::BuiltinAssets::Register(*assets, &gpu.GetGraphicsDevice());
-
-	Ref<Scene> scene = Basalt::CreateRef<Scene>("Icons");
-	Entity lightEntity = scene->CreateEntity("Light");
-	TransformComponent& lightTransform = lightEntity.GetOrAddComponent<TransformComponent>();
-	lightTransform.Translation = glm::vec3(0.0f, 0.0f, 0.0f);
-	Basalt::PointLightComponent& light = lightEntity.AddComponent<Basalt::PointLightComponent>();
-	light.Color = LightColour;
-	light.Intensity = 10.0f;
-	light.Range = 10.0f;
-	Basalt::TransformSystem::Update(*scene);
-
-	Basalt::SceneRendererSpecification specification;
-	specification.OutputWidth = FrameWidth;
-	specification.OutputHeight = FrameHeight;
-	specification.DebugName = "IconTest";
-	specification.PresentToBackbuffer = false;
-	// Section 6.12.1: the icon writes its pick id into the entity ID buffer, so this view
-	// renders one.
-	specification.EnableEntityIdPass = true;
-	Basalt::SceneRenderer renderer(gpu.GetGraphicsDevice(), *assets, specification);
-	static_cast<void>(renderer.AddPassHook(Basalt::PassHookPoint::AfterPrepass, std::make_unique<Basalt::Editor::EntityIdPass>()));
-	IconPass& iconId = *static_cast<IconPass*>(
-		renderer.AddPassHook(Basalt::PassHookPoint::AfterPrepass, std::make_unique<IconPass>(IconPass::Target::EntityId, fileSystem)));
-	EntityPicker& picker =
-		*static_cast<EntityPicker*>(renderer.AddPassHook(Basalt::PassHookPoint::AfterPrepass, std::make_unique<EntityPicker>()));
-	IconPass& iconVisible = *static_cast<IconPass*>(
-		renderer.AddPassHook(Basalt::PassHookPoint::AfterTonemap, std::make_unique<IconPass>(IconPass::Target::Frame, fileSystem)));
-	// The two instances are separate rows of the pass timers, so each has its own name.
-	const bool named = iconId.GetName() != nullptr && iconVisible.GetName() != nullptr;
-	CHECK_MESSAGE(named, "both instances have a name for the timers");
-	CHECK_MESSAGE(std::string(iconId.GetName()) != std::string(iconVisible.GetName()), "the two instances are told apart in the timings");
-
-	const float aspect = static_cast<float>(FrameWidth) / static_cast<float>(FrameHeight);
-	const float fieldOfView = FieldOfView * 0.017453292519943295f;
-	const glm::mat4 view = glm::lookAt(CameraEye, CameraTarget, glm::vec3(0.0f, 1.0f, 0.0f));
-	const glm::mat4 projection = Basalt::Math::PerspectiveReversedZ(fieldOfView, aspect, NearClip, FarClip);
-
-	Basalt::RenderScene renderScene;
-	// BuildRenderScene clears the frame it fills, the camera and the post chain included,
-	// and this scene has no camera entity: both are handed back every frame.
-	const auto renderFrame = [&]()
+	TEST_CASE("Editor: viewport icons")
 	{
+		GpuTestContext gpu;
+		REQUIRE_MESSAGE(gpu.GetDevice() != nullptr, "no GPU");
+
+		Basalt::VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+		const Result<void> initialized = Basalt::Renderer::Initialize(gpu.GetGraphicsDevice(), fileSystem);
+		if (initialized.IsError()) FAIL(initialized.GetError().Message);
+		REQUIRE(initialized.IsOk());
+
+		Basalt::ThreadPool pool(2);
+		const Result<Ref<Basalt::Editor::Project>> project =
+			Basalt::Editor::Project::New(gpu.GetTempDirectory() / "Project", "IconProject");
+		if (project.IsError()) FAIL(project.GetError().Message);
+		REQUIRE(project.IsOk());
+
+		auto assets = std::make_unique<Basalt::Editor::EditorAssetManager>();
+		const Result<void> assetsReady = assets->Initialize(*project.GetValue(), pool, &gpu.GetGraphicsDevice());
+		if (assetsReady.IsError()) FAIL(assetsReady.GetError().Message);
+		REQUIRE(assetsReady.IsOk());
+		Basalt::BuiltinAssets::Register(*assets, &gpu.GetGraphicsDevice());
+
+		Ref<Scene> scene = Basalt::CreateRef<Scene>("Icons");
+		Entity lightEntity = scene->CreateEntity("Light");
+		TransformComponent& lightTransform = lightEntity.GetOrAddComponent<TransformComponent>();
+		lightTransform.Translation = glm::vec3(0.0f, 0.0f, 0.0f);
+		Basalt::PointLightComponent& light = lightEntity.AddComponent<Basalt::PointLightComponent>();
+		light.Color = LightColour;
+		light.Intensity = 10.0f;
+		light.Range = 10.0f;
+		Basalt::TransformSystem::Update(*scene);
+
+		Basalt::SceneRendererSpecification specification;
+		specification.OutputWidth = FrameWidth;
+		specification.OutputHeight = FrameHeight;
+		specification.DebugName = "IconTest";
+		specification.PresentToBackbuffer = false;
+		// Section 6.12.1: the icon writes its pick id into the entity ID buffer, so this view
+		// renders one.
+		specification.EnableEntityIdPass = true;
+		Basalt::SceneRenderer renderer(gpu.GetGraphicsDevice(), *assets, specification);
+		static_cast<void>(renderer.AddPassHook(Basalt::PassHookPoint::AfterPrepass, std::make_unique<Basalt::Editor::EntityIdPass>()));
+		IconPass& iconId = *static_cast<IconPass*>(
+			renderer.AddPassHook(Basalt::PassHookPoint::AfterPrepass, std::make_unique<IconPass>(IconPass::Target::EntityId, fileSystem)));
+		EntityPicker& picker =
+			*static_cast<EntityPicker*>(renderer.AddPassHook(Basalt::PassHookPoint::AfterPrepass, std::make_unique<EntityPicker>()));
+		IconPass& iconVisible = *static_cast<IconPass*>(
+			renderer.AddPassHook(Basalt::PassHookPoint::AfterTonemap, std::make_unique<IconPass>(IconPass::Target::Frame, fileSystem)));
+		// The two instances are separate rows of the pass timers, so each has its own name.
+		const bool named = iconId.GetName() != nullptr && iconVisible.GetName() != nullptr;
+		CHECK_MESSAGE(named, "both instances have a name for the timers");
+		CHECK_MESSAGE(
+			std::string(iconId.GetName()) != std::string(iconVisible.GetName()), "the two instances are told apart in the timings");
+
+		const float aspect = static_cast<float>(FrameWidth) / static_cast<float>(FrameHeight);
+		const float fieldOfView = FieldOfView * 0.017453292519943295f;
+		const glm::mat4 view = glm::lookAt(CameraEye, CameraTarget, glm::vec3(0.0f, 1.0f, 0.0f));
+		const glm::mat4 projection = Basalt::Math::PerspectiveReversedZ(fieldOfView, aspect, NearClip, FarClip);
+
+		Basalt::RenderScene renderScene;
+		// BuildRenderScene clears the frame it fills, the camera and the post chain included,
+		// and this scene has no camera entity: both are handed back every frame.
+		const auto renderFrame = [&]()
+		{
+			scene->BuildRenderScene(renderScene, assets.get(), FrameWidth, FrameHeight);
+			renderScene.Camera.View = view;
+			renderScene.Camera.Projection = projection;
+			renderScene.Camera.Position = CameraEye;
+			renderScene.Camera.AspectRatio = aspect;
+			renderScene.Camera.VerticalFov = fieldOfView;
+			renderScene.Camera.NearClip = NearClip;
+			renderScene.Camera.FarClip = FarClip;
+			// An empty scene is its own grey, and the automatic exposure of section 6.10.3
+			// settles over the first frames: two frames captured apart would then differ
+			// everywhere, which is exactly the difference the test reads the icon from.
+			renderScene.PostProcess.Exposure = Basalt::ExposureMode::Manual;
+			iconId.Update(*scene, renderScene);
+			iconVisible.Update(*scene, renderScene);
+			renderer.Render(renderScene);
+		};
+		// The icon of the light, appended to the frame's pick-id table: extraction gives an id
+		// only to what it draws, and a light draws nothing. Index 0 is the table's placeholder
+		// for "not pickable" (section 6.4.3), so the light lands at 1.
 		scene->BuildRenderScene(renderScene, assets.get(), FrameWidth, FrameHeight);
 		renderScene.Camera.View = view;
 		renderScene.Camera.Projection = projection;
-		renderScene.Camera.Position = CameraEye;
-		renderScene.Camera.AspectRatio = aspect;
-		renderScene.Camera.VerticalFov = fieldOfView;
-		renderScene.Camera.NearClip = NearClip;
-		renderScene.Camera.FarClip = FarClip;
-		// An empty scene is its own grey, and the automatic exposure of section 6.10.3
-		// settles over the first frames: two frames captured apart would then differ
-		// everywhere, which is exactly the difference the test reads the icon from.
-		renderScene.PostProcess.Exposure = Basalt::ExposureMode::Manual;
 		iconId.Update(*scene, renderScene);
-		iconVisible.Update(*scene, renderScene);
-		renderer.Render(renderScene);
-	};
-	// The icon of the light, appended to the frame's pick-id table: extraction gives an id
-	// only to what it draws, and a light draws nothing. Index 0 is the table's placeholder
-	// for "not pickable" (section 6.4.3), so the light lands at 1.
-	scene->BuildRenderScene(renderScene, assets.get(), FrameWidth, FrameHeight);
-	renderScene.Camera.View = view;
-	renderScene.Camera.Projection = projection;
-	iconId.Update(*scene, renderScene);
-	CHECK_MESSAGE(renderScene.PickIdToEntity.size() == 2u, "the light's icon appended one pick id after the placeholder");
-	CHECK_MESSAGE(renderScene.PickIdToEntity.at(1) == lightEntity.GetUUID(), "the pick id the icon appended is the light's own");
+		CHECK_MESSAGE(renderScene.PickIdToEntity.size() == 2u, "the light's icon appended one pick id after the placeholder");
+		CHECK_MESSAGE(renderScene.PickIdToEntity.at(1) == lightEntity.GetUUID(), "the pick id the icon appended is the light's own");
 
-	// A frame read back soon after a renderer is built can come back unread -- black, or
-	// the white of memory nothing has written -- and two captures taken apart then differ
-	// over the whole frame, which has nothing to do with the icon. So each state is
-	// captured until two captures of it agree exactly, and a state that never settles is
-	// a failure rather than something to compare around.
-	const auto captureSettled = [&](bool showIcon)
-	{
-		iconId.SetVisible(showIcon);
-		iconVisible.SetVisible(showIcon);
-		return gpu.CaptureSettledFrames(
-			renderFrame, [&] { return renderer.GetOutput(); }, FrameWidth, FrameHeight, 6, nvrhi::ResourceStates::RenderTarget);
-	};
-
-	const Image withoutIcon = captureSettled(false);
-	REQUIRE_MESSAGE(withoutIcon.Width == FrameWidth, "the frame did not come back at its own width");
-	REQUIRE_MESSAGE(withoutIcon.Height == FrameHeight, "the frame did not come back at its own height");
-
-	const Image withIcon = captureSettled(true);
-	const size_t changed = CountChangedPixels(withoutIcon, withIcon);
-	CHECK_MESSAGE(changed > 0u, "the icon was not drawn at all");
-	// A 32-pixel square in a 200x120 frame is 1024 pixels, and the icon is smaller than
-	// that once its transparent corners are cut: a quarter of the frame is the most it
-	// could cover and still be an icon rather than a full-screen quad.
-	CHECK_MESSAGE(changed < FrameWidth * FrameHeight / 4, "the icon covered the whole frame");
-
-	SUBCASE("the icon is tinted with the light's colour")
-	{
-		// Section 6.12.4's tint. The pixel in the middle of the frame is where the light
-		// is, and the icon's own art is white there, so the frame carries the light's red.
-		const glm::ivec2 centre = PixelOf(projection * view, glm::vec3(0.0f, 0.0f, 0.0f));
-		bool foundRed = false;
-		for (int dy = -6; dy <= 6; ++dy)
+		// A frame read back soon after a renderer is built can come back unread -- black, or
+		// the white of memory nothing has written -- and two captures taken apart then differ
+		// over the whole frame, which has nothing to do with the icon. So each state is
+		// captured until two captures of it agree exactly, and a state that never settles is
+		// a failure rather than something to compare around.
+		const auto captureSettled = [&](bool showIcon)
 		{
-			for (int dx = -6; dx <= 6; ++dx)
+			iconId.SetVisible(showIcon);
+			iconVisible.SetVisible(showIcon);
+			return gpu.CaptureSettledFrames(
+				renderFrame, [&] { return renderer.GetOutput(); }, FrameWidth, FrameHeight, 6, nvrhi::ResourceStates::RenderTarget);
+		};
+
+		const Image withoutIcon = captureSettled(false);
+		REQUIRE_MESSAGE(withoutIcon.Width == FrameWidth, "the frame did not come back at its own width");
+		REQUIRE_MESSAGE(withoutIcon.Height == FrameHeight, "the frame did not come back at its own height");
+
+		const Image withIcon = captureSettled(true);
+		const size_t changed = CountChangedPixels(withoutIcon, withIcon);
+		CHECK_MESSAGE(changed > 0u, "the icon was not drawn at all");
+		// A 32-pixel square in a 200x120 frame is 1024 pixels, and the icon is smaller than
+		// that once its transparent corners are cut: a quarter of the frame is the most it
+		// could cover and still be an icon rather than a full-screen quad.
+		CHECK_MESSAGE(changed < FrameWidth * FrameHeight / 4, "the icon covered the whole frame");
+
+		SUBCASE("the icon is tinted with the light's colour")
+		{
+			// Section 6.12.4's tint. The pixel in the middle of the frame is where the light
+			// is, and the icon's own art is white there, so the frame carries the light's red.
+			const glm::ivec2 centre = PixelOf(projection * view, glm::vec3(0.0f, 0.0f, 0.0f));
+			bool foundRed = false;
+			for (int dy = -6; dy <= 6; ++dy)
 			{
-				const int x = centre.x + dx;
-				const int y = centre.y + dy;
-				if (x < 0 || y < 0 || x >= static_cast<int>(FrameWidth) || y >= static_cast<int>(FrameHeight))
+				for (int dx = -6; dx <= 6; ++dx)
 				{
-					continue;
+					const int x = centre.x + dx;
+					const int y = centre.y + dy;
+					if (x < 0 || y < 0 || x >= static_cast<int>(FrameWidth) || y >= static_cast<int>(FrameHeight))
+					{
+						continue;
+					}
+					foundRed = RedDominates(withIcon, static_cast<size_t>(y) * FrameWidth + static_cast<size_t>(x), 40);
+					if (foundRed)
+					{
+						break;
+					}
 				}
-				foundRed = RedDominates(withIcon, static_cast<size_t>(y) * FrameWidth + static_cast<size_t>(x), 40);
 				if (foundRed)
 				{
 					break;
 				}
 			}
-			if (foundRed)
-			{
-				break;
-			}
+			CHECK_MESSAGE(foundRed, "the icon was not tinted with the light's colour");
 		}
-		CHECK_MESSAGE(foundRed, "the icon was not tinted with the light's colour");
+
+		SUBCASE("the icon is pickable")
+		{
+			// Section 6.12.1: the icon writes its entity's pick id, so a click on it selects
+			// the light. The pixel is the middle of the frame, where the light is.
+			const glm::ivec2 centre = PixelOf(projection * view, glm::vec3(0.0f, 0.0f, 0.0f));
+			const Basalt::UUID picked =
+				picker.PickImmediate(renderer, renderScene, static_cast<uint32_t>(centre.x), static_cast<uint32_t>(centre.y));
+			CHECK_MESSAGE(picked == lightEntity.GetUUID(), "the pixel under the icon did not pick the light");
+
+			// And a pixel in the corner is still empty space: the icon is a patch, not the
+			// frame, and nothing else in the scene draws.
+			const Basalt::UUID corner = picker.PickImmediate(renderer, renderScene, 2, 2);
+			CHECK_MESSAGE(corner == Basalt::UUID::Invalid(), "a corner pixel picked something");
+		}
+
+		Basalt::Renderer::Shutdown();
 	}
-
-	SUBCASE("the icon is pickable")
-	{
-		// Section 6.12.1: the icon writes its entity's pick id, so a click on it selects
-		// the light. The pixel is the middle of the frame, where the light is.
-		const glm::ivec2 centre = PixelOf(projection * view, glm::vec3(0.0f, 0.0f, 0.0f));
-		const Basalt::UUID picked =
-			picker.PickImmediate(renderer, renderScene, static_cast<uint32_t>(centre.x), static_cast<uint32_t>(centre.y));
-		CHECK_MESSAGE(picked == lightEntity.GetUUID(), "the pixel under the icon did not pick the light");
-
-		// And a pixel in the corner is still empty space: the icon is a patch, not the
-		// frame, and nothing else in the scene draws.
-		const Basalt::UUID corner = picker.PickImmediate(renderer, renderScene, 2, 2);
-		CHECK_MESSAGE(corner == Basalt::UUID::Invalid(), "a corner pixel picked something");
-	}
-
-	Basalt::Renderer::Shutdown();
 }

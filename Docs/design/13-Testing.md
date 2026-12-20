@@ -31,7 +31,8 @@ Implement the tests exactly as listed here. Adding tests beyond this list is enc
   - `Gpu`: needs a Vulkan device (lavapipe is enough). Always runs with Vulkan validation enabled.
   - `Editor`: lives in `BasaltEditorTests` and uses `HeadlessEditorFixture` (§13.2.3). Needs a Vulkan device unless the fixture is started with `NullGpu`.
   - `Slow`: any test taking more than 5 s (fuzz replay, export round trips). Runs in CI; developers may skip it locally.
-- **CTest labels** equal suite names: test discovery is configured with `ADD_LABELS` ([02-RepoAndBuild.md §2.2.8](02-RepoAndBuild.md)), so `ctest -L Unit` runs exactly the `Unit` suite.
+- **CTest labels** equal suite names: test discovery is configured with `ADD_LABELS` ([02-RepoAndBuild.md §2.2.8](02-RepoAndBuild.md)), so `ctest -L Unit` runs exactly the `Unit` suite. A case in no suite therefore carries **no label**, and every selection in this repository is a label, so such a case runs in nothing; §13.3's rows are the check.
+- **The one exception is the `Rpc` suite** (`Tests/Editor/Rpc/EditorRpcTests.cpp`). Its 150 cases are selected by the coverage gate of §13.6.3 (`--test-case=Rpc:*`), which is itself a CTest test in the `Editor` label, so labelling the cases `Editor` as well would run all 150 twice in every job that selects `Editor` — the gate is the longest test in CI and the duplicate would be its equal. The file says so at its top.
 - **One test file per class or feature**, mirroring the source path. For example, `Basalt/Source/Basalt/Scene/SceneSerializer.cpp` is tested in `Tests/Basalt/Scene/SceneSerializerTests.cpp`.
 - Each test name listed in §13.3 is one doctest test case. Variants inside it (doctest subcases) are free-form.
 - **No wall-clock time.** Tests never sleep on real time. Anything time-dependent uses `FakeClock` (§13.2.5) or deterministic frame stepping. The one exception is the watchdog test, which measures a bounded wall time by design.

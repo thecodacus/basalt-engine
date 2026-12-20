@@ -137,30 +137,33 @@ TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the keyboard shortcuts select,
 using Basalt::Editor::UnsavedAnswer;
 using Basalt::Editor::UnsavedChangesPrompt;
 
-TEST_CASE("Editor: the unsaved-changes prompt answers once and is then gone")
+TEST_SUITE("Editor")
 {
-	UnsavedChangesPrompt prompt;
-	CHECK_FALSE(prompt.IsShowing());
+	TEST_CASE("Editor: the unsaved-changes prompt answers once and is then gone")
+	{
+		UnsavedChangesPrompt prompt;
+		CHECK_FALSE(prompt.IsShowing());
 
-	prompt.Request("Main.scene");
-	CHECK(prompt.IsShowing());
-	CHECK(prompt.SceneName() == "Main.scene");
-	CHECK(prompt.Answer() == UnsavedAnswer::Pending);
+		prompt.Request("Main.scene");
+		CHECK(prompt.IsShowing());
+		CHECK(prompt.SceneName() == "Main.scene");
+		CHECK(prompt.Answer() == UnsavedAnswer::Pending);
 
-	// A second request while it is up does not restart it: the user is answering
-	// about the scene the prompt already names.
-	prompt.Request("Other.scene");
-	CHECK(prompt.SceneName() == "Main.scene");
+		// A second request while it is up does not restart it: the user is answering
+		// about the scene the prompt already names.
+		prompt.Request("Other.scene");
+		CHECK(prompt.SceneName() == "Main.scene");
 
-	prompt.AnswerWith(UnsavedAnswer::Save);
-	CHECK_FALSE(prompt.IsShowing());
-	CHECK(prompt.Answer() == UnsavedAnswer::Save);
+		prompt.AnswerWith(UnsavedAnswer::Save);
+		CHECK_FALSE(prompt.IsShowing());
+		CHECK(prompt.Answer() == UnsavedAnswer::Save);
 
-	// A new question starts clean again.
-	prompt.Request("Third.scene");
-	CHECK(prompt.Answer() == UnsavedAnswer::Pending);
-	prompt.Dismiss();
-	CHECK_FALSE(prompt.IsShowing());
-	CHECK(prompt.Answer() == UnsavedAnswer::Cancel);
-	CHECK(prompt.SceneName().empty());
+		// A new question starts clean again.
+		prompt.Request("Third.scene");
+		CHECK(prompt.Answer() == UnsavedAnswer::Pending);
+		prompt.Dismiss();
+		CHECK_FALSE(prompt.IsShowing());
+		CHECK(prompt.Answer() == UnsavedAnswer::Cancel);
+		CHECK(prompt.SceneName().empty());
+	}
 }

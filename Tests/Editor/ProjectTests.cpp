@@ -105,454 +105,459 @@ namespace
 	}
 } // namespace
 
-TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: unsaved quit is refused without force")
+TEST_SUITE("Editor")
 {
-	Start({});
-
-	EditorLayer& layer = GetEditorLayer();
-	EditorContext& context = layer.GetContext();
-	Scene* editScene = context.GetEditScene();
-	REQUIRE_MESSAGE(editScene != nullptr, "an open project has an edit scene");
-	CHECK_FALSE(context.GetUndoStack().IsDirty());
-
-	CHECK_FALSE(Basalt::Application::Get().IsCloseRequested());
-
-	// --- One undoable edit makes the scene dirty ---
-	const size_t entitiesBefore = editScene->GetEntityCount();
-	const Result<void> edited = MakeOneEdit(layer, *editScene, entitiesBefore);
-	// The message outlives the macro: a temporary would dangle by the time doctest
-	// prints it.
-	const std::string editedMessage = edited.IsOk() ? std::string("the command executed") : edited.GetError().Message;
-	REQUIRE_MESSAGE(edited.IsOk(), editedMessage.c_str());
-	REQUIRE_MESSAGE(context.GetUndoStack().IsDirty(), "the stack reports unsaved changes");
-
-	// --- Section 10.6.3: the refusal ---
-	const Result<void> refused = layer.RequestQuit(false);
-	CHECK_FALSE_MESSAGE(refused.IsOk(), "a quit that would lose work is refused");
-	CHECK_MESSAGE(refused.GetError().Code == ErrorCode::InvalidState, "the refusal is InvalidState");
-
-	// The editor is still running: a refused quit closes nothing.
-	CHECK_MESSAGE(IsRunning(), "a refused quit leaves the editor running");
-	CHECK_FALSE(Basalt::Application::Get().IsCloseRequested());
-	Tick(1);
-	CHECK_MESSAGE(context.GetUndoStack().IsDirty(), "the scene is still dirty");
-
-	// --- Section 10.6.3: Force discards the changes and quits ---
-	CHECK_MESSAGE(layer.RequestQuit(true).IsOk(), "Force discards the changes");
-	CHECK_MESSAGE(Basalt::Application::Get().IsCloseRequested(), "the application was asked to close");
-}
-
-TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: a new scene is created, saved and reloaded")
-{
-	Start({});
-
-	EditorLayer& layer = GetEditorLayer();
-	EditorContext& context = layer.GetContext();
-	EditorAssetManager& assets = GetAssets();
-	const std::filesystem::path scenesDirectory = GetProjectDirectory() / "Assets" / "Scenes";
-	const auto sceneFile = [&](const std::string& relative) { return scenesDirectory / FileSystem::FromUtf8(relative); };
-
-	// --- Section 10.1.2: NewScene writes the Default3D template and opens it ---
-	const Result<AssetHandle> created = layer.NewScene("Scenes/Level.scene");
-	const std::string createdMessage = created.IsOk() ? std::string("NewScene") : created.GetError().Message;
-	REQUIRE_MESSAGE(created.IsOk(), createdMessage.c_str());
-	const AssetHandle level = created.GetValue();
-	CHECK_MESSAGE(level.IsValid(), "the new scene has a handle");
-	CHECK_MESSAGE(FileSystem::Exists(sceneFile("Level.scene")), "the scene file was written");
-	CHECK_MESSAGE(FileSystem::Exists(sceneFile("Level.scene.meta")), "and its .meta with it");
-	CHECK_MESSAGE(context.GetEditSceneHandle() == level, "the editor followed the scene it made");
-	CHECK_MESSAGE(context.GetEditScenePath() == std::filesystem::path("Scenes/Level.scene"), "and knows where it lives");
-	CHECK_MESSAGE(context.GetEditScene()->FindEntityByName("Main Camera").IsValid(), "Default3D brings a camera");
-	CHECK_MESSAGE(context.GetEditScene()->FindEntityByName("Sky Light").IsValid(), "Default3D brings a sky light");
-
-	// The `.meta` carries the same handle the registry gave out: section 4.7 step 3
-	// re-imports an asset whose two disagree.
-	const AssetMetadata* metadata = assets.GetMetadata(level);
-	REQUIRE_MESSAGE(metadata != nullptr, "the new scene is registered");
-	CHECK_MESSAGE(metadata->Type == AssetType::Scene, "it is registered as a scene");
-	const AssetHandle metaHandle = Basalt::Editor::AssetMetaFile::ReadFile(sceneFile("Level.scene.meta")).GetValue().Handle;
-	CHECK_MESSAGE(metaHandle == level, "the .meta names the same handle");
-
-	// --- The refusals ---
-	// A path outside the scenes folder is still fine; a path that is not a scene is not.
-	const Result<AssetHandle> notAScene = layer.NewScene("Scenes/Level.txt");
-	CHECK_FALSE(notAScene.IsOk());
-	CHECK_MESSAGE(notAScene.GetError().Code == ErrorCode::ValidationFailed, "only .scene files are scenes");
-	const Result<AssetHandle> escapes = layer.NewScene("../Outside.scene");
-	CHECK_FALSE(escapes.IsOk());
-	CHECK_MESSAGE(escapes.GetError().Code == ErrorCode::ValidationFailed, "a path cannot leave Assets/");
-	// An existing file is work: it is only replaced when Overwrite says so.
-	const Result<AssetHandle> taken = layer.NewScene("Scenes/Level.scene");
-	CHECK_FALSE(taken.IsOk());
-	CHECK_MESSAGE(taken.GetError().Code == ErrorCode::AlreadyExists, "an existing scene is not replaced silently");
-
-	// --- An Empty scene has no entities of its own, and Open: false leaves the ---
-	// --- scene that was open alone ---
-	const Result<AssetHandle> blank = layer.NewScene("Scenes/Blank.scene", SceneTemplate::Empty, false);
-	CHECK_MESSAGE(blank.IsOk(), "an empty scene is created");
-	CHECK_MESSAGE(FileSystem::Exists(sceneFile("Blank.scene")), "the file is there to open later");
-	CHECK_MESSAGE(context.GetEditSceneHandle() == level, "Open: false left the scene that was open alone");
-	const Result<void> openedBlank = layer.OpenScene(blank.GetValue(), true);
-	CHECK_MESSAGE(openedBlank.IsOk(), "the empty scene opens");
-	CHECK_MESSAGE(context.GetEditScene()->GetEntityCount() == 0, "Empty has no entities");
-	CHECK_MESSAGE(layer.OpenScene(level, true).IsOk(), "and the level opens again");
-
-	// --- Section 10.1.2: SaveScene writes what the editor holds ---
-	Scene* editScene = context.GetEditScene();
-	REQUIRE_MESSAGE(editScene != nullptr, "the level is open");
-	Entity box = editScene->CreateEntity("Box");
-	CHECK(box.IsValid());
-	CHECK_MESSAGE(layer.SaveScene().IsOk(), "the open scene saves to its own path");
-	CHECK_FALSE(context.GetUndoStack().IsDirty());
-
-	const Document written = Basalt::Json::ParseFile(sceneFile("Level.scene")).GetValue();
-	const Document* nameValue = Basalt::Json::FindMember(written, "Name");
-	REQUIRE_MESSAGE(nameValue != nullptr, "the saved file says what it is called");
-	const std::string sceneName = Basalt::Json::ToString(*nameValue, "/Name").GetValue();
-	CHECK_MESSAGE(sceneName == "Level", "the file is named after the scene");
-
-	const Document* entitiesValue = Basalt::Json::FindMember(written, "Entities");
-	const bool entitiesFound = entitiesValue != nullptr;
-	REQUIRE_MESSAGE(entitiesFound, "the saved file holds the entities");
-	REQUIRE_MESSAGE(entitiesValue->is_array(), "Entities is a list");
-	bool foundBox = false;
-	for (const Document& entity : *entitiesValue)
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: unsaved quit is refused without force")
 	{
-		const Document* entityName = Basalt::Json::FindMember(entity, "Name");
-		if (entityName != nullptr && Basalt::Json::ToString(*entityName, "/Name").GetValue() == "Box") foundBox = true;
-	}
-	CHECK_MESSAGE(foundBox, "the entity the editor added is in the file");
+		Start({});
 
-	// --- And OpenScene reads it back ---
-	const Result<void> reloaded = layer.OpenScene(level, true);
-	CHECK_MESSAGE(reloaded.IsOk(), "the saved scene reopens");
-	CHECK_MESSAGE(context.GetEditScene()->FindEntityByName("Box").IsValid(), "what was saved comes back");
-
-	// --- Section 10.1.2: a save to another path is a new asset ---
-	{
-		const Result<AssetHandle> saved = layer.NewScene("Scenes/Draft.scene", SceneTemplate::Empty, true);
-		REQUIRE_MESSAGE(saved.IsOk(), "a second scene is open");
-		const Result<void> edited = MakeOneEdit(layer, *context.GetEditScene(), context.GetEditScene()->GetEntityCount());
-		CHECK_MESSAGE(edited.IsOk(), "the test edited the draft");
-
-		const Result<AssetHandle> renamed = layer.SaveScene("Scenes/Draft2.scene");
-		CHECK_MESSAGE(renamed.IsOk(), "the scene saves under a new name");
-		const AssetHandle renamedHandle = renamed.IsOk() ? renamed.GetValue() : AssetHandle(0);
-		CHECK_MESSAGE(renamedHandle != saved.GetValue(), "a save-as is a new asset");
-		CHECK_MESSAGE(context.GetEditSceneHandle() == renamedHandle, "the editor follows the new asset");
-		CHECK_MESSAGE(FileSystem::Exists(sceneFile("Draft2.scene")), "the new file is there");
-		CHECK_MESSAGE(FileSystem::Exists(sceneFile("Draft.scene")), "the file it was made from is not deleted");
+		EditorLayer& layer = GetEditorLayer();
+		EditorContext& context = layer.GetContext();
+		Scene* editScene = context.GetEditScene();
+		REQUIRE_MESSAGE(editScene != nullptr, "an open project has an edit scene");
 		CHECK_FALSE(context.GetUndoStack().IsDirty());
+
+		CHECK_FALSE(Basalt::Application::Get().IsCloseRequested());
+
+		// --- One undoable edit makes the scene dirty ---
+		const size_t entitiesBefore = editScene->GetEntityCount();
+		const Result<void> edited = MakeOneEdit(layer, *editScene, entitiesBefore);
+		// The message outlives the macro: a temporary would dangle by the time doctest
+		// prints it.
+		const std::string editedMessage = edited.IsOk() ? std::string("the command executed") : edited.GetError().Message;
+		REQUIRE_MESSAGE(edited.IsOk(), editedMessage.c_str());
+		REQUIRE_MESSAGE(context.GetUndoStack().IsDirty(), "the stack reports unsaved changes");
+
+		// --- Section 10.6.3: the refusal ---
+		const Result<void> refused = layer.RequestQuit(false);
+		CHECK_FALSE_MESSAGE(refused.IsOk(), "a quit that would lose work is refused");
+		CHECK_MESSAGE(refused.GetError().Code == ErrorCode::InvalidState, "the refusal is InvalidState");
+
+		// The editor is still running: a refused quit closes nothing.
+		CHECK_MESSAGE(IsRunning(), "a refused quit leaves the editor running");
+		CHECK_FALSE(Basalt::Application::Get().IsCloseRequested());
+		Tick(1);
+		CHECK_MESSAGE(context.GetUndoStack().IsDirty(), "the scene is still dirty");
+
+		// --- Section 10.6.3: Force discards the changes and quits ---
+		CHECK_MESSAGE(layer.RequestQuit(true).IsOk(), "Force discards the changes");
+		CHECK_MESSAGE(Basalt::Application::Get().IsCloseRequested(), "the application was asked to close");
 	}
 
-	// --- Section 10.1.2: project.save writes the scene when it is dirty ---
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: a new scene is created, saved and reloaded")
 	{
-		const Result<void> edited = MakeOneEdit(layer, *context.GetEditScene(), context.GetEditScene()->GetEntityCount());
-		CHECK_MESSAGE(edited.IsOk(), "the test edited the draft again");
-		REQUIRE_MESSAGE(context.GetUndoStack().IsDirty(), "the scene is dirty");
+		Start({});
 
-		const Result<EditorLayer::SaveProjectResult> saved = layer.SaveProject();
-		CHECK_MESSAGE(saved.IsOk(), "project.save writes a dirty scene that has a path");
-		if (saved.IsOk())
-		{
-			CHECK_MESSAGE(saved.GetValue().SavedScenePath == "Scenes/Draft2.scene", "and says which scene it wrote");
-			// Nothing changed the project file in memory: it is not rewritten.
-			CHECK_FALSE(saved.GetValue().ProjectWritten);
-		}
+		EditorLayer& layer = GetEditorLayer();
+		EditorContext& context = layer.GetContext();
+		EditorAssetManager& assets = GetAssets();
+		const std::filesystem::path scenesDirectory = GetProjectDirectory() / "Assets" / "Scenes";
+		const auto sceneFile = [&](const std::string& relative) { return scenesDirectory / FileSystem::FromUtf8(relative); };
+
+		// --- Section 10.1.2: NewScene writes the Default3D template and opens it ---
+		const Result<AssetHandle> created = layer.NewScene("Scenes/Level.scene");
+		const std::string createdMessage = created.IsOk() ? std::string("NewScene") : created.GetError().Message;
+		REQUIRE_MESSAGE(created.IsOk(), createdMessage.c_str());
+		const AssetHandle level = created.GetValue();
+		CHECK_MESSAGE(level.IsValid(), "the new scene has a handle");
+		CHECK_MESSAGE(FileSystem::Exists(sceneFile("Level.scene")), "the scene file was written");
+		CHECK_MESSAGE(FileSystem::Exists(sceneFile("Level.scene.meta")), "and its .meta with it");
+		CHECK_MESSAGE(context.GetEditSceneHandle() == level, "the editor followed the scene it made");
+		CHECK_MESSAGE(context.GetEditScenePath() == std::filesystem::path("Scenes/Level.scene"), "and knows where it lives");
+		CHECK_MESSAGE(context.GetEditScene()->FindEntityByName("Main Camera").IsValid(), "Default3D brings a camera");
+		CHECK_MESSAGE(context.GetEditScene()->FindEntityByName("Sky Light").IsValid(), "Default3D brings a sky light");
+
+		// The `.meta` carries the same handle the registry gave out: section 4.7 step 3
+		// re-imports an asset whose two disagree.
+		const AssetMetadata* metadata = assets.GetMetadata(level);
+		REQUIRE_MESSAGE(metadata != nullptr, "the new scene is registered");
+		CHECK_MESSAGE(metadata->Type == AssetType::Scene, "it is registered as a scene");
+		const AssetHandle metaHandle = Basalt::Editor::AssetMetaFile::ReadFile(sceneFile("Level.scene.meta")).GetValue().Handle;
+		CHECK_MESSAGE(metaHandle == level, "the .meta names the same handle");
+
+		// --- The refusals ---
+		// A path outside the scenes folder is still fine; a path that is not a scene is not.
+		const Result<AssetHandle> notAScene = layer.NewScene("Scenes/Level.txt");
+		CHECK_FALSE(notAScene.IsOk());
+		CHECK_MESSAGE(notAScene.GetError().Code == ErrorCode::ValidationFailed, "only .scene files are scenes");
+		const Result<AssetHandle> escapes = layer.NewScene("../Outside.scene");
+		CHECK_FALSE(escapes.IsOk());
+		CHECK_MESSAGE(escapes.GetError().Code == ErrorCode::ValidationFailed, "a path cannot leave Assets/");
+		// An existing file is work: it is only replaced when Overwrite says so.
+		const Result<AssetHandle> taken = layer.NewScene("Scenes/Level.scene");
+		CHECK_FALSE(taken.IsOk());
+		CHECK_MESSAGE(taken.GetError().Code == ErrorCode::AlreadyExists, "an existing scene is not replaced silently");
+
+		// --- An Empty scene has no entities of its own, and Open: false leaves the ---
+		// --- scene that was open alone ---
+		const Result<AssetHandle> blank = layer.NewScene("Scenes/Blank.scene", SceneTemplate::Empty, false);
+		CHECK_MESSAGE(blank.IsOk(), "an empty scene is created");
+		CHECK_MESSAGE(FileSystem::Exists(sceneFile("Blank.scene")), "the file is there to open later");
+		CHECK_MESSAGE(context.GetEditSceneHandle() == level, "Open: false left the scene that was open alone");
+		const Result<void> openedBlank = layer.OpenScene(blank.GetValue(), true);
+		CHECK_MESSAGE(openedBlank.IsOk(), "the empty scene opens");
+		CHECK_MESSAGE(context.GetEditScene()->GetEntityCount() == 0, "Empty has no entities");
+		CHECK_MESSAGE(layer.OpenScene(level, true).IsOk(), "and the level opens again");
+
+		// --- Section 10.1.2: SaveScene writes what the editor holds ---
+		Scene* editScene = context.GetEditScene();
+		REQUIRE_MESSAGE(editScene != nullptr, "the level is open");
+		Entity box = editScene->CreateEntity("Box");
+		CHECK(box.IsValid());
+		CHECK_MESSAGE(layer.SaveScene().IsOk(), "the open scene saves to its own path");
 		CHECK_FALSE(context.GetUndoStack().IsDirty());
-	}
-}
 
-TEST_CASE("Editor: editor settings load, clamp and reset")
-{
-	// A TestEnvironment owns a private temp directory and removes it on destruction,
-	// which is where the settings files of this test are written.
-	Basalt::Testing::TestEnvironment environment;
-	const std::filesystem::path directory = environment.GetTempDirectory();
-	const std::filesystem::path settingsFile = directory / ".basalt" / "EditorSettings.json";
+		const Document written = Basalt::Json::ParseFile(sceneFile("Level.scene")).GetValue();
+		const Document* nameValue = Basalt::Json::FindMember(written, "Name");
+		REQUIRE_MESSAGE(nameValue != nullptr, "the saved file says what it is called");
+		const std::string sceneName = Basalt::Json::ToString(*nameValue, "/Name").GetValue();
+		CHECK_MESSAGE(sceneName == "Level", "the file is named after the scene");
 
-	// Section 10.7.1's table is the default of every field.
-	{
-		const EditorSettings defaults;
-		CHECK_MESSAGE(defaults.FontSize == 15, "the font size defaults to 15");
-		CHECK_MESSAGE(defaults.AutosaveIntervalSeconds == 120, "autosave defaults to 120 s");
-		CHECK_MESSAGE(defaults.ClearConsoleOnPlay, "the console clears on play");
-		CHECK_MESSAGE(defaults.ExternalScriptEditor.empty(), "no external editor is assumed");
-		CHECK_MESSAGE(defaults.ShowGrid, "the grid is shown");
-		CHECK_MESSAGE(defaults.ShowIcons, "and so are the icons");
-		CHECK_FALSE_MESSAGE(defaults.ShowColliders, "colliders are not drawn until the debug renderer exists");
-		CHECK(defaults.Gizmo.Mode == GizmoMode::Translate);
-		CHECK_MESSAGE(defaults.Gizmo.TranslateSnap == 0.5f, "the translate snap defaults to half a metre");
-
-		// A project with no file uses the defaults, and writing nothing is not an error.
-		const Result<EditorSettings> loaded = LoadEditorSettings(directory);
-		CHECK_MESSAGE(loaded.IsOk(), "a project with no settings file opens with the defaults");
-		CHECK_FALSE(FileSystem::Exists(settingsFile));
-	}
-
-	// A written file reads back, and a value outside a range is clamped rather than
-	// rejected: an editor that will not start over a typo is worse than one that does.
-	{
-		EditorSettings written;
-		written.FontSize = 99;
-		written.AutosaveIntervalSeconds = 5;
-		written.ShowGrid = false;
-		written.ExternalScriptEditor = "code -g {file}:{line}";
-		written.Gizmo.Mode = GizmoMode::Rotate;
-		written.Gizmo.TranslateSnap = 2.0f;
-		written.Camera.FieldOfView = 75.0f;
-
-		CHECK_MESSAGE(SaveEditorSettings(directory, written).IsOk(), "the file is written");
-		CHECK_MESSAGE(FileSystem::Exists(settingsFile), "and it is where section 10.7.1 says");
-
-		const Result<EditorSettings> read = LoadEditorSettings(directory);
-		CHECK_MESSAGE(read.IsOk(), "the file reads back");
-		if (read.IsOk())
+		const Document* entitiesValue = Basalt::Json::FindMember(written, "Entities");
+		const bool entitiesFound = entitiesValue != nullptr;
+		REQUIRE_MESSAGE(entitiesFound, "the saved file holds the entities");
+		REQUIRE_MESSAGE(entitiesValue->is_array(), "Entities is a list");
+		bool foundBox = false;
+		for (const Document& entity : *entitiesValue)
 		{
-			CHECK_MESSAGE(read.GetValue().FontSize == 24, "a font size over the range is clamped to it");
-			CHECK_MESSAGE(read.GetValue().AutosaveIntervalSeconds == 30, "an autosave under the range is clamped to it");
-			CHECK_FALSE(read.GetValue().ShowGrid);
-			CHECK(read.GetValue().Gizmo.Mode == GizmoMode::Rotate);
-			CHECK_MESSAGE(read.GetValue().Gizmo.TranslateSnap == 2.0f, "a value inside its range is kept");
-			CHECK_MESSAGE(read.GetValue().Camera.FieldOfView == 75.0f, "the camera subset comes back");
-			CHECK_MESSAGE(read.GetValue().ExternalScriptEditor == "code -g {file}:{line}", "the command line comes back");
+			const Document* entityName = Basalt::Json::FindMember(entity, "Name");
+			if (entityName != nullptr && Basalt::Json::ToString(*entityName, "/Name").GetValue() == "Box") foundBox = true;
+		}
+		CHECK_MESSAGE(foundBox, "the entity the editor added is in the file");
+
+		// --- And OpenScene reads it back ---
+		const Result<void> reloaded = layer.OpenScene(level, true);
+		CHECK_MESSAGE(reloaded.IsOk(), "the saved scene reopens");
+		CHECK_MESSAGE(context.GetEditScene()->FindEntityByName("Box").IsValid(), "what was saved comes back");
+
+		// --- Section 10.1.2: a save to another path is a new asset ---
+		{
+			const Result<AssetHandle> saved = layer.NewScene("Scenes/Draft.scene", SceneTemplate::Empty, true);
+			REQUIRE_MESSAGE(saved.IsOk(), "a second scene is open");
+			const Result<void> edited = MakeOneEdit(layer, *context.GetEditScene(), context.GetEditScene()->GetEntityCount());
+			CHECK_MESSAGE(edited.IsOk(), "the test edited the draft");
+
+			const Result<AssetHandle> renamed = layer.SaveScene("Scenes/Draft2.scene");
+			CHECK_MESSAGE(renamed.IsOk(), "the scene saves under a new name");
+			const AssetHandle renamedHandle = renamed.IsOk() ? renamed.GetValue() : AssetHandle(0);
+			CHECK_MESSAGE(renamedHandle != saved.GetValue(), "a save-as is a new asset");
+			CHECK_MESSAGE(context.GetEditSceneHandle() == renamedHandle, "the editor follows the new asset");
+			CHECK_MESSAGE(FileSystem::Exists(sceneFile("Draft2.scene")), "the new file is there");
+			CHECK_MESSAGE(FileSystem::Exists(sceneFile("Draft.scene")), "the file it was made from is not deleted");
+			CHECK_FALSE(context.GetUndoStack().IsDirty());
 		}
 
-		// 0 disables the autosave rather than being clamped up to the minimum.
-		EditorSettings disabled;
-		disabled.AutosaveIntervalSeconds = 0;
-		CHECK_MESSAGE(SaveEditorSettings(directory, disabled).IsOk(), "the disabled setting is written");
-		const Result<EditorSettings> disabledRead = LoadEditorSettings(directory);
-		const int disabledInterval = disabledRead.IsOk() ? disabledRead.GetValue().AutosaveIntervalSeconds : -1;
-		CHECK_MESSAGE(disabledInterval == 0, "0 keeps meaning disabled");
-	}
-
-	// Section 10.7.1: a file that is not editor settings is set aside and the defaults
-	// are used. A file this machine cannot parse is the same story.
-	{
-		const std::string foreignDocument = "{ \"Format\": \"Project\", \"Name\": \"Tetris\" }";
-		CHECK_MESSAGE(FileSystem::WriteText(settingsFile, foreignDocument).IsOk(), "a foreign document is written over the settings");
-		const Result<EditorSettings> foreign = LoadEditorSettings(directory);
-		CHECK_MESSAGE(foreign.IsOk(), "the editor still starts");
-		const int foreignFontSize = foreign.IsOk() ? foreign.GetValue().FontSize : 0;
-		CHECK_MESSAGE(foreignFontSize == 15, "and it starts with the defaults");
-		CHECK_MESSAGE(FileSystem::Exists(directory / ".basalt" / "EditorSettings.json.bad"),
-			"the file is kept as EditorSettings.json.bad rather than deleted");
-
-		CHECK_MESSAGE(FileSystem::WriteText(settingsFile, "{ not json").IsOk(), "an unparseable file is written");
-		const Result<EditorSettings> broken = LoadEditorSettings(directory);
-		CHECK_MESSAGE(broken.IsOk(), "an unparseable file does not stop the editor either");
-		const bool brokenShowsIcons = broken.IsOk() ? broken.GetValue().ShowIcons : false;
-		CHECK_MESSAGE(brokenShowsIcons, "and the defaults are used");
-	}
-}
-
-TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the entity menu creates the entities it names")
-{
-	Start({});
-
-	EditorLayer& layer = GetEditorLayer();
-	EditorContext& context = layer.GetContext();
-	Scene* scene = context.GetEditScene();
-	REQUIRE_MESSAGE(scene != nullptr, "the fixture has a scene open");
-
-	// Section 10.3's Entity menu, one item at a time, each through the same
-	// CreateEntityCommand the hierarchy's create menu pushes: an entity made from the
-	// menu is an undoable scene edit, not a scene mutation of its own.
-	const Result<Entity> camera = scene->FindEntityByName("Main Camera");
-	REQUIRE_MESSAGE(camera.IsOk(), "the startup scene holds a camera");
-
-	auto Create = [&context, scene](BuiltinEntity kind, const UUID& parent) -> Entity
-	{
-		const std::string name = MakeBuiltinEntityName(*scene, kind);
-		const Result<uint64_t> pushed = PushCommand(
-			context, CreateScope<CreateEntityCommand>(MakeBuiltinEntityDocument(*scene, kind, parent), parent, -1), CommandSource::UI);
-		CHECK_MESSAGE(pushed.IsOk(), "the create command ran");
-		if (!pushed.IsOk()) return Entity{};
-		const Result<Entity> created = scene->FindEntityByName(name);
-		CHECK_MESSAGE(created.IsOk(), (std::string("the created entity is named '") + name + "'").c_str());
-		return created.IsOk() ? created.GetValue() : Entity{};
-	};
-
-	const Entity cube = Create(BuiltinEntity::Cube, UUID::Invalid());
-	CHECK_MESSAGE(cube.IsValid(), "Create Cube made an entity");
-	if (cube.IsValid())
-	{
-		const MeshComponent& mesh = cube.GetComponent<MeshComponent>();
-		CHECK_MESSAGE(mesh.Mesh == UUID(Basalt::BuiltinAssets::MeshCube), "the cube carries the built-in cube mesh");
-		CHECK_MESSAGE(mesh.Materials.size() == 1, "and exactly one material");
-		if (!mesh.Materials.empty())
+		// --- Section 10.1.2: project.save writes the scene when it is dirty ---
 		{
-			CHECK_MESSAGE(mesh.Materials[0] == UUID(Basalt::BuiltinAssets::MaterialDefaultLit), "which is the built-in lit one");
+			const Result<void> edited = MakeOneEdit(layer, *context.GetEditScene(), context.GetEditScene()->GetEntityCount());
+			CHECK_MESSAGE(edited.IsOk(), "the test edited the draft again");
+			REQUIRE_MESSAGE(context.GetUndoStack().IsDirty(), "the scene is dirty");
+
+			const Result<EditorLayer::SaveProjectResult> saved = layer.SaveProject();
+			CHECK_MESSAGE(saved.IsOk(), "project.save writes a dirty scene that has a path");
+			if (saved.IsOk())
+			{
+				CHECK_MESSAGE(saved.GetValue().SavedScenePath == "Scenes/Draft2.scene", "and says which scene it wrote");
+				// Nothing changed the project file in memory: it is not rewritten.
+				CHECK_FALSE(saved.GetValue().ProjectWritten);
+			}
+			CHECK_FALSE(context.GetUndoStack().IsDirty());
 		}
-		CHECK_MESSAGE(cube.GetComponent<TransformComponent>().Translation == glm::vec3(0.0F, 0.0F, 0.0F),
-			"a created entity appears at its parent's origin");
 	}
 
-	// Every kind carries the components its name promises.
-	struct Expectation
+	TEST_CASE("Editor: editor settings load, clamp and reset")
 	{
-		BuiltinEntity Kind;
-		std::string_view Name;
-		void (*Check)(const Entity&);
-	};
+		// A TestEnvironment owns a private temp directory and removes it on destruction,
+		// which is where the settings files of this test are written.
+		Basalt::Testing::TestEnvironment environment;
+		const std::filesystem::path directory = environment.GetTempDirectory();
+		const std::filesystem::path settingsFile = directory / ".basalt" / "EditorSettings.json";
 
-	const Entity sphere = Create(BuiltinEntity::Sphere, UUID::Invalid());
-	CHECK(sphere.IsValid());
-	if (sphere.IsValid())
-		CHECK_MESSAGE(sphere.GetComponent<MeshComponent>().Mesh == UUID(Basalt::BuiltinAssets::MeshSphere),
-			"the sphere carries the built-in sphere mesh");
+		// Section 10.7.1's table is the default of every field.
+		{
+			const EditorSettings defaults;
+			CHECK_MESSAGE(defaults.FontSize == 15, "the font size defaults to 15");
+			CHECK_MESSAGE(defaults.AutosaveIntervalSeconds == 120, "autosave defaults to 120 s");
+			CHECK_MESSAGE(defaults.ClearConsoleOnPlay, "the console clears on play");
+			CHECK_MESSAGE(defaults.ExternalScriptEditor.empty(), "no external editor is assumed");
+			CHECK_MESSAGE(defaults.ShowGrid, "the grid is shown");
+			CHECK_MESSAGE(defaults.ShowIcons, "and so are the icons");
+			CHECK_FALSE_MESSAGE(defaults.ShowColliders, "colliders are not drawn until the debug renderer exists");
+			CHECK(defaults.Gizmo.Mode == GizmoMode::Translate);
+			CHECK_MESSAGE(defaults.Gizmo.TranslateSnap == 0.5f, "the translate snap defaults to half a metre");
 
-	const Entity skyLight = Create(BuiltinEntity::SkyLight, UUID::Invalid());
-	CHECK(skyLight.IsValid());
-	if (skyLight.IsValid())
-	{
-		CHECK_MESSAGE(skyLight.GetComponent<SkyLightComponent>().Environment == UUID(Basalt::BuiltinAssets::EnvironmentDefaultSky),
-			"a sky light carries the built-in sky");
+			// A project with no file uses the defaults, and writing nothing is not an error.
+			const Result<EditorSettings> loaded = LoadEditorSettings(directory);
+			CHECK_MESSAGE(loaded.IsOk(), "a project with no settings file opens with the defaults");
+			CHECK_FALSE(FileSystem::Exists(settingsFile));
+		}
+
+		// A written file reads back, and a value outside a range is clamped rather than
+		// rejected: an editor that will not start over a typo is worse than one that does.
+		{
+			EditorSettings written;
+			written.FontSize = 99;
+			written.AutosaveIntervalSeconds = 5;
+			written.ShowGrid = false;
+			written.ExternalScriptEditor = "code -g {file}:{line}";
+			written.Gizmo.Mode = GizmoMode::Rotate;
+			written.Gizmo.TranslateSnap = 2.0f;
+			written.Camera.FieldOfView = 75.0f;
+
+			CHECK_MESSAGE(SaveEditorSettings(directory, written).IsOk(), "the file is written");
+			CHECK_MESSAGE(FileSystem::Exists(settingsFile), "and it is where section 10.7.1 says");
+
+			const Result<EditorSettings> read = LoadEditorSettings(directory);
+			CHECK_MESSAGE(read.IsOk(), "the file reads back");
+			if (read.IsOk())
+			{
+				CHECK_MESSAGE(read.GetValue().FontSize == 24, "a font size over the range is clamped to it");
+				CHECK_MESSAGE(read.GetValue().AutosaveIntervalSeconds == 30, "an autosave under the range is clamped to it");
+				CHECK_FALSE(read.GetValue().ShowGrid);
+				CHECK(read.GetValue().Gizmo.Mode == GizmoMode::Rotate);
+				CHECK_MESSAGE(read.GetValue().Gizmo.TranslateSnap == 2.0f, "a value inside its range is kept");
+				CHECK_MESSAGE(read.GetValue().Camera.FieldOfView == 75.0f, "the camera subset comes back");
+				CHECK_MESSAGE(read.GetValue().ExternalScriptEditor == "code -g {file}:{line}", "the command line comes back");
+			}
+
+			// 0 disables the autosave rather than being clamped up to the minimum.
+			EditorSettings disabled;
+			disabled.AutosaveIntervalSeconds = 0;
+			CHECK_MESSAGE(SaveEditorSettings(directory, disabled).IsOk(), "the disabled setting is written");
+			const Result<EditorSettings> disabledRead = LoadEditorSettings(directory);
+			const int disabledInterval = disabledRead.IsOk() ? disabledRead.GetValue().AutosaveIntervalSeconds : -1;
+			CHECK_MESSAGE(disabledInterval == 0, "0 keeps meaning disabled");
+		}
+
+		// Section 10.7.1: a file that is not editor settings is set aside and the defaults
+		// are used. A file this machine cannot parse is the same story.
+		{
+			const std::string foreignDocument = "{ \"Format\": \"Project\", \"Name\": \"Tetris\" }";
+			CHECK_MESSAGE(FileSystem::WriteText(settingsFile, foreignDocument).IsOk(), "a foreign document is written over the settings");
+			const Result<EditorSettings> foreign = LoadEditorSettings(directory);
+			CHECK_MESSAGE(foreign.IsOk(), "the editor still starts");
+			const int foreignFontSize = foreign.IsOk() ? foreign.GetValue().FontSize : 0;
+			CHECK_MESSAGE(foreignFontSize == 15, "and it starts with the defaults");
+			CHECK_MESSAGE(FileSystem::Exists(directory / ".basalt" / "EditorSettings.json.bad"),
+				"the file is kept as EditorSettings.json.bad rather than deleted");
+
+			CHECK_MESSAGE(FileSystem::WriteText(settingsFile, "{ not json").IsOk(), "an unparseable file is written");
+			const Result<EditorSettings> broken = LoadEditorSettings(directory);
+			CHECK_MESSAGE(broken.IsOk(), "an unparseable file does not stop the editor either");
+			const bool brokenShowsIcons = broken.IsOk() ? broken.GetValue().ShowIcons : false;
+			CHECK_MESSAGE(brokenShowsIcons, "and the defaults are used");
+		}
 	}
 
-	const Entity cameraEntity = Create(BuiltinEntity::Camera, UUID::Invalid());
-	CHECK(cameraEntity.IsValid());
-	if (cameraEntity.IsValid())
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the entity menu creates the entities it names")
 	{
-		CHECK_MESSAGE(cameraEntity.HasComponent<CameraComponent>(), "Create Camera made a camera");
-		CHECK_MESSAGE(cameraEntity.HasComponent<PostProcessComponent>(), "and the post process a camera needs to render");
+		Start({});
+
+		EditorLayer& layer = GetEditorLayer();
+		EditorContext& context = layer.GetContext();
+		Scene* scene = context.GetEditScene();
+		REQUIRE_MESSAGE(scene != nullptr, "the fixture has a scene open");
+
+		// Section 10.3's Entity menu, one item at a time, each through the same
+		// CreateEntityCommand the hierarchy's create menu pushes: an entity made from the
+		// menu is an undoable scene edit, not a scene mutation of its own.
+		const Result<Entity> camera = scene->FindEntityByName("Main Camera");
+		REQUIRE_MESSAGE(camera.IsOk(), "the startup scene holds a camera");
+
+		auto Create = [&context, scene](BuiltinEntity kind, const UUID& parent) -> Entity
+		{
+			const std::string name = MakeBuiltinEntityName(*scene, kind);
+			const Result<uint64_t> pushed = PushCommand(
+				context, CreateScope<CreateEntityCommand>(MakeBuiltinEntityDocument(*scene, kind, parent), parent, -1), CommandSource::UI);
+			CHECK_MESSAGE(pushed.IsOk(), "the create command ran");
+			if (!pushed.IsOk()) return Entity{};
+			const Result<Entity> created = scene->FindEntityByName(name);
+			CHECK_MESSAGE(created.IsOk(), (std::string("the created entity is named '") + name + "'").c_str());
+			return created.IsOk() ? created.GetValue() : Entity{};
+		};
+
+		const Entity cube = Create(BuiltinEntity::Cube, UUID::Invalid());
+		CHECK_MESSAGE(cube.IsValid(), "Create Cube made an entity");
+		if (cube.IsValid())
+		{
+			const MeshComponent& mesh = cube.GetComponent<MeshComponent>();
+			CHECK_MESSAGE(mesh.Mesh == UUID(Basalt::BuiltinAssets::MeshCube), "the cube carries the built-in cube mesh");
+			CHECK_MESSAGE(mesh.Materials.size() == 1, "and exactly one material");
+			if (!mesh.Materials.empty())
+			{
+				CHECK_MESSAGE(mesh.Materials[0] == UUID(Basalt::BuiltinAssets::MaterialDefaultLit), "which is the built-in lit one");
+			}
+			CHECK_MESSAGE(cube.GetComponent<TransformComponent>().Translation == glm::vec3(0.0F, 0.0F, 0.0F),
+				"a created entity appears at its parent's origin");
+		}
+
+		// Every kind carries the components its name promises.
+		struct Expectation
+		{
+			BuiltinEntity Kind;
+			std::string_view Name;
+			void (*Check)(const Entity&);
+		};
+
+		const Entity sphere = Create(BuiltinEntity::Sphere, UUID::Invalid());
+		CHECK(sphere.IsValid());
+		if (sphere.IsValid())
+			CHECK_MESSAGE(sphere.GetComponent<MeshComponent>().Mesh == UUID(Basalt::BuiltinAssets::MeshSphere),
+				"the sphere carries the built-in sphere mesh");
+
+		const Entity skyLight = Create(BuiltinEntity::SkyLight, UUID::Invalid());
+		CHECK(skyLight.IsValid());
+		if (skyLight.IsValid())
+		{
+			CHECK_MESSAGE(skyLight.GetComponent<SkyLightComponent>().Environment == UUID(Basalt::BuiltinAssets::EnvironmentDefaultSky),
+				"a sky light carries the built-in sky");
+		}
+
+		const Entity cameraEntity = Create(BuiltinEntity::Camera, UUID::Invalid());
+		CHECK(cameraEntity.IsValid());
+		if (cameraEntity.IsValid())
+		{
+			CHECK_MESSAGE(cameraEntity.HasComponent<CameraComponent>(), "Create Camera made a camera");
+			CHECK_MESSAGE(cameraEntity.HasComponent<PostProcessComponent>(), "and the post process a camera needs to render");
+		}
+
+		const Entity pointLight = Create(BuiltinEntity::PointLight, UUID::Invalid());
+		CHECK(pointLight.IsValid());
+		CHECK_MESSAGE(pointLight.HasComponent<PointLightComponent>(), "Create Point Light made a point light");
+		const Entity spotLight = Create(BuiltinEntity::SpotLight, UUID::Invalid());
+		CHECK(spotLight.IsValid());
+		CHECK_MESSAGE(spotLight.HasComponent<SpotLightComponent>(), "Create Spot Light made a spot light");
+		const Entity directional = Create(BuiltinEntity::DirectionalLight, UUID::Invalid());
+		CHECK(directional.IsValid());
+		CHECK_MESSAGE(directional.HasComponent<DirectionalLightComponent>(), "Create Directional Light made a directional light");
+
+		const Entity audio = Create(BuiltinEntity::AudioSource, UUID::Invalid());
+		CHECK(audio.IsValid());
+		if (audio.IsValid())
+		{
+			CHECK_MESSAGE(audio.GetComponent<AudioSourceComponent>().Clip == UUID(Basalt::BuiltinAssets::AudioSilent),
+				"an audio source carries the silent clip until the user replaces it");
+		}
+		const Entity text = Create(BuiltinEntity::Text, UUID::Invalid());
+		CHECK(text.IsValid());
+		if (text.IsValid())
+		{
+			CHECK_MESSAGE(
+				text.GetComponent<TextComponent>().Font == UUID(Basalt::BuiltinAssets::FontDefault), "text carries the default font");
+		}
+		const Entity empty = Create(BuiltinEntity::Empty, UUID::Invalid());
+		CHECK(empty.IsValid());
+		CHECK_MESSAGE(!empty.HasComponent<MeshComponent>(), "Create Empty made a bare entity");
+
+		// The five remaining primitives.
+		for (const BuiltinEntity kind : { BuiltinEntity::Plane, BuiltinEntity::Capsule, BuiltinEntity::Cylinder, BuiltinEntity::Cone })
+		{
+			const Entity primitive = Create(kind, UUID::Invalid());
+			CHECK(primitive.IsValid());
+			CHECK_MESSAGE(
+				primitive.HasComponent<MeshComponent>(), (std::string(GetBuiltinEntityMenuName(kind)) + " made a mesh entity").c_str());
+		}
+
+		// A second Cube is named "Cube 1" rather than taking the first one's name.
+		const Entity secondCube = Create(BuiltinEntity::Cube, UUID::Invalid());
+		CHECK(secondCube.IsValid());
+		if (secondCube.IsValid()) CHECK_MESSAGE(secondCube.GetName() == "Cube 1", "a second cube is named Cube 1");
+		CHECK_MESSAGE(MakeBuiltinEntityName(*scene, BuiltinEntity::Cube) == "Cube 2", "and the next one is Cube 2");
+
+		// Created under the selection: the parent is the entity the menu was opened on.
+		Entity child = Create(BuiltinEntity::Cube, camera.GetValue().GetUUID());
+		CHECK_MESSAGE(child.IsValid(), "a child cube was created");
+		if (child.IsValid())
+		{
+			const Result<Entity> parent = child.GetParent();
+			CHECK(parent.IsOk());
+			if (parent.IsOk())
+				CHECK_MESSAGE(parent.GetValue().GetUUID() == camera.GetValue().GetUUID(), "the cube is a child of the camera");
+		}
+
+		// Section 10.4: everything the menu made is undoable, one entry each.
+		const size_t made = scene->GetEntityCount();
+		CHECK(made > 15);
+		for (int step = 0; step < 3; ++step)
+			CHECK_MESSAGE(context.GetUndoStack().Undo(context).IsOk(), "an undo ran");
+		CHECK_MESSAGE(scene->GetEntityCount() == made - 3, "three of the entities the menu made are gone again");
 	}
 
-	const Entity pointLight = Create(BuiltinEntity::PointLight, UUID::Invalid());
-	CHECK(pointLight.IsValid());
-	CHECK_MESSAGE(pointLight.HasComponent<PointLightComponent>(), "Create Point Light made a point light");
-	const Entity spotLight = Create(BuiltinEntity::SpotLight, UUID::Invalid());
-	CHECK(spotLight.IsValid());
-	CHECK_MESSAGE(spotLight.HasComponent<SpotLightComponent>(), "Create Spot Light made a spot light");
-	const Entity directional = Create(BuiltinEntity::DirectionalLight, UUID::Invalid());
-	CHECK(directional.IsValid());
-	CHECK_MESSAGE(directional.HasComponent<DirectionalLightComponent>(), "Create Directional Light made a directional light");
-
-	const Entity audio = Create(BuiltinEntity::AudioSource, UUID::Invalid());
-	CHECK(audio.IsValid());
-	if (audio.IsValid())
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: opening a project opens its startup scene")
 	{
-		CHECK_MESSAGE(audio.GetComponent<AudioSourceComponent>().Clip == UUID(Basalt::BuiltinAssets::AudioSilent),
-			"an audio source carries the silent clip until the user replaces it");
+		Start({});
+
+		EditorLayer& layer = GetEditorLayer();
+		EditorContext& context = layer.GetContext();
+		Scene* editScene = context.GetEditScene();
+		REQUIRE_MESSAGE(editScene != nullptr, "an open project has an edit scene");
+
+		// Section 10.2.3: Project::New writes Assets/Scenes/Main.scene and points
+		// StartupScene at it, so opening the project opens that scene (10.1.1 step 6).
+		const Project* project = context.GetActiveProject();
+		REQUIRE_MESSAGE(project != nullptr, "the fixture has a project open");
+		CHECK_MESSAGE(project->GetFile().StartupScene.IsValid(), "the skeleton names a startup scene");
+		CHECK_MESSAGE(context.GetEditSceneHandle() == project->GetFile().StartupScene, "the edit scene is the startup scene");
+		// The path is relative to the project's Assets directory, which is what the
+		// metadata holds (04-AssetSystem.md section 4.2).
+		CHECK_MESSAGE(context.GetEditScenePath() == std::filesystem::path("Scenes/Main.scene"),
+			("the edit scene's path is the scene file's, got '" + Basalt::FileSystem::ToUtf8(context.GetEditScenePath()) + "'"));
+
+		// Section 10.7.1: a project that has no settings file of its own opens with the
+		// defaults, which is also what the View menu and the gizmo toolbar start from.
+		CHECK_MESSAGE(context.GetSettings().ShowGrid, "the grid starts on");
+		CHECK_MESSAGE(context.GetGizmo().Mode == GizmoMode::Translate, "the gizmo starts on Translate");
+
+		Scene& scene = *context.GetEditScene();
+		CHECK_MESSAGE(scene.GetEntityCount() >= 3, "the startup scene holds the starter entities");
+		CHECK_MESSAGE(scene.FindEntityByName("Main Camera").IsValid(), "the starter camera is there");
+		CHECK_MESSAGE(scene.FindEntityByName("Directional Light").IsValid(), "the starter light is there");
+
+		// --- Section 10.1.2: OpenScene replaces the edit scene ---
+		const size_t before = scene.GetEntityCount();
+		Entity extra = scene.CreateEntity("Not saved");
+		CHECK(extra.IsValid());
+		CHECK(scene.GetEntityCount() == before + 1);
+
+		const UUID selected = extra.GetUUID();
+		context.GetSelection().Select(selected);
+		CHECK(context.GetSelection().GetCount() == 1);
+
+		// One command makes the scene dirty, and section 10.6.3 then refuses to throw it
+		// away without being told to.
+		const Result<void> edited = MakeOneEdit(layer, scene, scene.GetEntityCount());
+		const std::string editedMessage = edited.IsOk() ? std::string("the command executed") : edited.GetError().Message;
+		REQUIRE_MESSAGE(edited.IsOk(), editedMessage.c_str());
+		const Result<void> refused = layer.OpenScene(project->GetFile().StartupScene);
+		CHECK_FALSE_MESSAGE(refused.IsOk(), "a dirty scene is not replaced without Force");
+		CHECK_MESSAGE(refused.GetError().Code == ErrorCode::InvalidState, "the refusal is InvalidState");
+
+		// Opening the startup scene again throws the unsaved entity away and clears the
+		// selection, which named an entity of the scene that is going away.
+		const Result<void> reopened = layer.OpenScene(project->GetFile().StartupScene, true);
+		const std::string reopenedMessage = reopened.IsOk() ? std::string("OpenScene") : reopened.GetError().Message;
+		CHECK_MESSAGE(reopened.IsOk(), reopenedMessage.c_str());
+		CHECK_MESSAGE(context.GetSelection().GetCount() == 0, "opening a scene clears the selection");
+		CHECK_MESSAGE(context.GetEditSceneHandle() == project->GetFile().StartupScene, "the identity follows the scene");
+		CHECK_MESSAGE(context.GetEditScene() != editScene, "the edit scene is a new scene");
+		CHECK_FALSE(context.GetEditScene()->FindEntityByUUID(selected).IsValid());
+
+		// --- The refusals of section 10.1.2 ---
+		// A handle that is not in the project is NotFound.
+		const Result<void> missing = layer.OpenScene(UUID{}, true);
+		CHECK_FALSE(missing.IsOk());
+		CHECK(missing.GetError().Code == ErrorCode::NotFound);
+
+		CHECK_MESSAGE(layer.StartPlay().IsOk(), "the session starts");
+		const Result<void> playing = layer.OpenScene(project->GetFile().StartupScene, true);
+		CHECK_FALSE(playing.IsOk());
+		CHECK_MESSAGE(playing.GetError().Code == ErrorCode::InvalidState, "opening a scene while playing is refused");
+		static_cast<void>(layer.StopPlay());
+
+		// The entity the test created never went through a command, so the scene is
+		// still clean and a quit needs no Force (section 10.6.3).
+		CHECK_FALSE(context.GetUndoStack().IsDirty());
+		CHECK_MESSAGE(layer.RequestQuit(false).IsOk(), "a clean scene quits without Force");
+		CHECK(Basalt::Application::Get().IsCloseRequested());
 	}
-	const Entity text = Create(BuiltinEntity::Text, UUID::Invalid());
-	CHECK(text.IsValid());
-	if (text.IsValid())
-	{
-		CHECK_MESSAGE(text.GetComponent<TextComponent>().Font == UUID(Basalt::BuiltinAssets::FontDefault), "text carries the default font");
-	}
-	const Entity empty = Create(BuiltinEntity::Empty, UUID::Invalid());
-	CHECK(empty.IsValid());
-	CHECK_MESSAGE(!empty.HasComponent<MeshComponent>(), "Create Empty made a bare entity");
-
-	// The five remaining primitives.
-	for (const BuiltinEntity kind : { BuiltinEntity::Plane, BuiltinEntity::Capsule, BuiltinEntity::Cylinder, BuiltinEntity::Cone })
-	{
-		const Entity primitive = Create(kind, UUID::Invalid());
-		CHECK(primitive.IsValid());
-		CHECK_MESSAGE(
-			primitive.HasComponent<MeshComponent>(), (std::string(GetBuiltinEntityMenuName(kind)) + " made a mesh entity").c_str());
-	}
-
-	// A second Cube is named "Cube 1" rather than taking the first one's name.
-	const Entity secondCube = Create(BuiltinEntity::Cube, UUID::Invalid());
-	CHECK(secondCube.IsValid());
-	if (secondCube.IsValid()) CHECK_MESSAGE(secondCube.GetName() == "Cube 1", "a second cube is named Cube 1");
-	CHECK_MESSAGE(MakeBuiltinEntityName(*scene, BuiltinEntity::Cube) == "Cube 2", "and the next one is Cube 2");
-
-	// Created under the selection: the parent is the entity the menu was opened on.
-	Entity child = Create(BuiltinEntity::Cube, camera.GetValue().GetUUID());
-	CHECK_MESSAGE(child.IsValid(), "a child cube was created");
-	if (child.IsValid())
-	{
-		const Result<Entity> parent = child.GetParent();
-		CHECK(parent.IsOk());
-		if (parent.IsOk()) CHECK_MESSAGE(parent.GetValue().GetUUID() == camera.GetValue().GetUUID(), "the cube is a child of the camera");
-	}
-
-	// Section 10.4: everything the menu made is undoable, one entry each.
-	const size_t made = scene->GetEntityCount();
-	CHECK(made > 15);
-	for (int step = 0; step < 3; ++step)
-		CHECK_MESSAGE(context.GetUndoStack().Undo(context).IsOk(), "an undo ran");
-	CHECK_MESSAGE(scene->GetEntityCount() == made - 3, "three of the entities the menu made are gone again");
-}
-
-TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: opening a project opens its startup scene")
-{
-	Start({});
-
-	EditorLayer& layer = GetEditorLayer();
-	EditorContext& context = layer.GetContext();
-	Scene* editScene = context.GetEditScene();
-	REQUIRE_MESSAGE(editScene != nullptr, "an open project has an edit scene");
-
-	// Section 10.2.3: Project::New writes Assets/Scenes/Main.scene and points
-	// StartupScene at it, so opening the project opens that scene (10.1.1 step 6).
-	const Project* project = context.GetActiveProject();
-	REQUIRE_MESSAGE(project != nullptr, "the fixture has a project open");
-	CHECK_MESSAGE(project->GetFile().StartupScene.IsValid(), "the skeleton names a startup scene");
-	CHECK_MESSAGE(context.GetEditSceneHandle() == project->GetFile().StartupScene, "the edit scene is the startup scene");
-	// The path is relative to the project's Assets directory, which is what the
-	// metadata holds (04-AssetSystem.md section 4.2).
-	CHECK_MESSAGE(context.GetEditScenePath() == std::filesystem::path("Scenes/Main.scene"),
-		("the edit scene's path is the scene file's, got '" + Basalt::FileSystem::ToUtf8(context.GetEditScenePath()) + "'"));
-
-	// Section 10.7.1: a project that has no settings file of its own opens with the
-	// defaults, which is also what the View menu and the gizmo toolbar start from.
-	CHECK_MESSAGE(context.GetSettings().ShowGrid, "the grid starts on");
-	CHECK_MESSAGE(context.GetGizmo().Mode == GizmoMode::Translate, "the gizmo starts on Translate");
-
-	Scene& scene = *context.GetEditScene();
-	CHECK_MESSAGE(scene.GetEntityCount() >= 3, "the startup scene holds the starter entities");
-	CHECK_MESSAGE(scene.FindEntityByName("Main Camera").IsValid(), "the starter camera is there");
-	CHECK_MESSAGE(scene.FindEntityByName("Directional Light").IsValid(), "the starter light is there");
-
-	// --- Section 10.1.2: OpenScene replaces the edit scene ---
-	const size_t before = scene.GetEntityCount();
-	Entity extra = scene.CreateEntity("Not saved");
-	CHECK(extra.IsValid());
-	CHECK(scene.GetEntityCount() == before + 1);
-
-	const UUID selected = extra.GetUUID();
-	context.GetSelection().Select(selected);
-	CHECK(context.GetSelection().GetCount() == 1);
-
-	// One command makes the scene dirty, and section 10.6.3 then refuses to throw it
-	// away without being told to.
-	const Result<void> edited = MakeOneEdit(layer, scene, scene.GetEntityCount());
-	const std::string editedMessage = edited.IsOk() ? std::string("the command executed") : edited.GetError().Message;
-	REQUIRE_MESSAGE(edited.IsOk(), editedMessage.c_str());
-	const Result<void> refused = layer.OpenScene(project->GetFile().StartupScene);
-	CHECK_FALSE_MESSAGE(refused.IsOk(), "a dirty scene is not replaced without Force");
-	CHECK_MESSAGE(refused.GetError().Code == ErrorCode::InvalidState, "the refusal is InvalidState");
-
-	// Opening the startup scene again throws the unsaved entity away and clears the
-	// selection, which named an entity of the scene that is going away.
-	const Result<void> reopened = layer.OpenScene(project->GetFile().StartupScene, true);
-	const std::string reopenedMessage = reopened.IsOk() ? std::string("OpenScene") : reopened.GetError().Message;
-	CHECK_MESSAGE(reopened.IsOk(), reopenedMessage.c_str());
-	CHECK_MESSAGE(context.GetSelection().GetCount() == 0, "opening a scene clears the selection");
-	CHECK_MESSAGE(context.GetEditSceneHandle() == project->GetFile().StartupScene, "the identity follows the scene");
-	CHECK_MESSAGE(context.GetEditScene() != editScene, "the edit scene is a new scene");
-	CHECK_FALSE(context.GetEditScene()->FindEntityByUUID(selected).IsValid());
-
-	// --- The refusals of section 10.1.2 ---
-	// A handle that is not in the project is NotFound.
-	const Result<void> missing = layer.OpenScene(UUID{}, true);
-	CHECK_FALSE(missing.IsOk());
-	CHECK(missing.GetError().Code == ErrorCode::NotFound);
-
-	CHECK_MESSAGE(layer.StartPlay().IsOk(), "the session starts");
-	const Result<void> playing = layer.OpenScene(project->GetFile().StartupScene, true);
-	CHECK_FALSE(playing.IsOk());
-	CHECK_MESSAGE(playing.GetError().Code == ErrorCode::InvalidState, "opening a scene while playing is refused");
-	static_cast<void>(layer.StopPlay());
-
-	// The entity the test created never went through a command, so the scene is
-	// still clean and a quit needs no Force (section 10.6.3).
-	CHECK_FALSE(context.GetUndoStack().IsDirty());
-	CHECK_MESSAGE(layer.RequestQuit(false).IsOk(), "a clean scene quits without Force");
-	CHECK(Basalt::Application::Get().IsCloseRequested());
 }

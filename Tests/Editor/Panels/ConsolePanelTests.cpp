@@ -39,111 +39,114 @@ namespace
 	}
 } // namespace
 
-TEST_CASE("Editor: the console filters, collapses and clears the log it shows")
+TEST_SUITE("Editor")
 {
-	const std::vector<LogRecord> records = {
-		MakeRecord(1, LogLevel::Trace, "Renderer", "frame started"),
-		MakeRecord(2, LogLevel::Info, "Editor", "Opened the project"),
-		MakeRecord(3, LogLevel::Warn, "Renderer", "128 lights exceeded"),
-		MakeRecord(4, LogLevel::Error, "Script", "attempt to index a nil value"),
-		MakeRecord(5, LogLevel::Critical, "Core", "out of memory"),
-		MakeRecord(6, LogLevel::Info, "Editor", "Opened the project"),
-	};
-
-	SUBCASE("every level shows until its filter is turned off")
+	TEST_CASE("Editor: the console filters, collapses and clears the log it shows")
 	{
-		ConsoleFilter filter;
-		CHECK(SelectConsoleRows(records, filter).size() == records.size());
+		const std::vector<LogRecord> records = {
+			MakeRecord(1, LogLevel::Trace, "Renderer", "frame started"),
+			MakeRecord(2, LogLevel::Info, "Editor", "Opened the project"),
+			MakeRecord(3, LogLevel::Warn, "Renderer", "128 lights exceeded"),
+			MakeRecord(4, LogLevel::Error, "Script", "attempt to index a nil value"),
+			MakeRecord(5, LogLevel::Critical, "Core", "out of memory"),
+			MakeRecord(6, LogLevel::Info, "Editor", "Opened the project"),
+		};
 
-		// Index 2 of FilteredLevels is Warn.
-		filter.ShowLevel[2] = false;
-		const std::vector<ConsoleRow> rows = SelectConsoleRows(records, filter);
-		CHECK(rows.size() == records.size() - 1);
-		for (const ConsoleRow& row : rows)
-			CHECK(row.Record->Level != LogLevel::Warn);
-	}
+		SUBCASE("every level shows until its filter is turned off")
+		{
+			ConsoleFilter filter;
+			CHECK(SelectConsoleRows(records, filter).size() == records.size());
 
-	SUBCASE("critical is always shown")
-	{
-		ConsoleFilter filter;
-		filter.ShowLevel[0] = false;
-		filter.ShowLevel[1] = false;
-		filter.ShowLevel[2] = false;
-		filter.ShowLevel[3] = false;
-		const std::vector<ConsoleRow> rows = SelectConsoleRows(records, filter);
-		REQUIRE(rows.size() == 1);
-		CHECK(rows.front().Record->Level == LogLevel::Critical);
-	}
+			// Index 2 of FilteredLevels is Warn.
+			filter.ShowLevel[2] = false;
+			const std::vector<ConsoleRow> rows = SelectConsoleRows(records, filter);
+			CHECK(rows.size() == records.size() - 1);
+			for (const ConsoleRow& row : rows)
+				CHECK(row.Record->Level != LogLevel::Warn);
+		}
 
-	SUBCASE("a hidden tag hides every record carrying it")
-	{
-		ConsoleFilter filter;
-		filter.HiddenTags = { "Renderer" };
-		const std::vector<std::string> texts = RowTexts(SelectConsoleRows(records, filter));
-		CHECK(texts.size() == 4);
-		for (const std::string& text : texts)
-			CHECK(text != "frame started");
-	}
+		SUBCASE("critical is always shown")
+		{
+			ConsoleFilter filter;
+			filter.ShowLevel[0] = false;
+			filter.ShowLevel[1] = false;
+			filter.ShowLevel[2] = false;
+			filter.ShowLevel[3] = false;
+			const std::vector<ConsoleRow> rows = SelectConsoleRows(records, filter);
+			REQUIRE(rows.size() == 1);
+			CHECK(rows.front().Record->Level == LogLevel::Critical);
+		}
 
-	SUBCASE("the search is a case-insensitive substring of the message or the tag")
-	{
-		ConsoleFilter filter;
-		filter.Search = "PROJECT";
-		CHECK(SelectConsoleRows(records, filter).size() == 2);
+		SUBCASE("a hidden tag hides every record carrying it")
+		{
+			ConsoleFilter filter;
+			filter.HiddenTags = { "Renderer" };
+			const std::vector<std::string> texts = RowTexts(SelectConsoleRows(records, filter));
+			CHECK(texts.size() == 4);
+			for (const std::string& text : texts)
+				CHECK(text != "frame started");
+		}
 
-		filter.Search = "script";
-		CHECK(SelectConsoleRows(records, filter).size() == 1);
+		SUBCASE("the search is a case-insensitive substring of the message or the tag")
+		{
+			ConsoleFilter filter;
+			filter.Search = "PROJECT";
+			CHECK(SelectConsoleRows(records, filter).size() == 2);
 
-		filter.Search = "nothing matches this";
-		CHECK(SelectConsoleRows(records, filter).empty());
-	}
+			filter.Search = "script";
+			CHECK(SelectConsoleRows(records, filter).size() == 1);
 
-	SUBCASE("clear hides what was already logged and nothing after it")
-	{
-		ConsoleFilter filter;
-		filter.HiddenThrough = 3;
-		const std::vector<std::string> texts = RowTexts(SelectConsoleRows(records, filter));
-		CHECK(texts.size() == 3);
-		CHECK(texts[0] == "attempt to index a nil value");
-	}
+			filter.Search = "nothing matches this";
+			CHECK(SelectConsoleRows(records, filter).empty());
+		}
 
-	SUBCASE("collapse merges adjacent identical records into one row with a count")
-	{
-		ConsoleFilter filter;
-		CHECK(SelectConsoleRows(records, filter).size() == records.size());
+		SUBCASE("clear hides what was already logged and nothing after it")
+		{
+			ConsoleFilter filter;
+			filter.HiddenThrough = 3;
+			const std::vector<std::string> texts = RowTexts(SelectConsoleRows(records, filter));
+			CHECK(texts.size() == 3);
+			CHECK(texts[0] == "attempt to index a nil value");
+		}
 
-		filter.Collapse = true;
-		const std::vector<ConsoleRow> collapsed = SelectConsoleRows(records, filter);
-		// Records 2 and 6 are identical but not adjacent, so they stay apart.
-		CHECK(collapsed.size() == records.size());
-		for (const ConsoleRow& row : collapsed)
-			CHECK(row.Repeats == 1);
+		SUBCASE("collapse merges adjacent identical records into one row with a count")
+		{
+			ConsoleFilter filter;
+			CHECK(SelectConsoleRows(records, filter).size() == records.size());
 
-		std::vector<LogRecord> repeated = records;
-		repeated.push_back(MakeRecord(7, LogLevel::Info, "Editor", "Opened the project"));
-		repeated.push_back(MakeRecord(8, LogLevel::Info, "Editor", "Opened the project"));
-		const std::vector<ConsoleRow> runs = SelectConsoleRows(repeated, filter);
-		// 7 and 8 follow record 6, so the run of three replaces the row it extends:
-		// six records in, one row out for the whole run.
-		REQUIRE(runs.size() == records.size());
-		CHECK(runs.back().Record->Message == "Opened the project");
-		CHECK(runs.back().Repeats == 3);
+			filter.Collapse = true;
+			const std::vector<ConsoleRow> collapsed = SelectConsoleRows(records, filter);
+			// Records 2 and 6 are identical but not adjacent, so they stay apart.
+			CHECK(collapsed.size() == records.size());
+			for (const ConsoleRow& row : collapsed)
+				CHECK(row.Repeats == 1);
 
-		// A different level breaks the run even when the text matches.
-		repeated.push_back(MakeRecord(9, LogLevel::Warn, "Editor", "Opened the project"));
-		CHECK(SelectConsoleRows(repeated, filter).size() == runs.size() + 1);
-	}
+			std::vector<LogRecord> repeated = records;
+			repeated.push_back(MakeRecord(7, LogLevel::Info, "Editor", "Opened the project"));
+			repeated.push_back(MakeRecord(8, LogLevel::Info, "Editor", "Opened the project"));
+			const std::vector<ConsoleRow> runs = SelectConsoleRows(repeated, filter);
+			// 7 and 8 follow record 6, so the run of three replaces the row it extends:
+			// six records in, one row out for the whole run.
+			REQUIRE(runs.size() == records.size());
+			CHECK(runs.back().Record->Message == "Opened the project");
+			CHECK(runs.back().Repeats == 3);
 
-	SUBCASE("a row's text carries the time, the level, the tag and the collapse count")
-	{
-		const LogRecord record = MakeRecord(1, LogLevel::Warn, "Renderer", "128 lights exceeded");
-		const std::string text = Basalt::Editor::ConsolePanel::FormatRow(record, 1);
-		CHECK(text.find("[Renderer]") != std::string::npos);
-		CHECK(text.find("WARN") != std::string::npos);
-		CHECK(text.find("128 lights exceeded") != std::string::npos);
-		CHECK(text.find("(x") == std::string::npos);
+			// A different level breaks the run even when the text matches.
+			repeated.push_back(MakeRecord(9, LogLevel::Warn, "Editor", "Opened the project"));
+			CHECK(SelectConsoleRows(repeated, filter).size() == runs.size() + 1);
+		}
 
-		const std::string counted = Basalt::Editor::ConsolePanel::FormatRow(record, 3);
-		CHECK(counted.find("(x3)") != std::string::npos);
+		SUBCASE("a row's text carries the time, the level, the tag and the collapse count")
+		{
+			const LogRecord record = MakeRecord(1, LogLevel::Warn, "Renderer", "128 lights exceeded");
+			const std::string text = Basalt::Editor::ConsolePanel::FormatRow(record, 1);
+			CHECK(text.find("[Renderer]") != std::string::npos);
+			CHECK(text.find("WARN") != std::string::npos);
+			CHECK(text.find("128 lights exceeded") != std::string::npos);
+			CHECK(text.find("(x") == std::string::npos);
+
+			const std::string counted = Basalt::Editor::ConsolePanel::FormatRow(record, 3);
+			CHECK(counted.find("(x3)") != std::string::npos);
+		}
 	}
 }

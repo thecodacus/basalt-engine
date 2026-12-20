@@ -71,108 +71,111 @@ namespace
 #endif
 } // namespace
 
-TEST_CASE("Editor: the recent projects list keeps the newest project first")
+TEST_SUITE("Editor")
 {
-	TestEnvironment environment;
+	TEST_CASE("Editor: the recent projects list keeps the newest project first")
+	{
+		TestEnvironment environment;
 
-	const std::filesystem::path scratch =
-		std::filesystem::temp_directory_path() / ("BasaltRecentProjects-" + std::to_string(PlatformUtils::GetProcessId()));
-	REQUIRE(FileSystem::CreateDirectories(scratch).IsOk());
+		const std::filesystem::path scratch =
+			std::filesystem::temp_directory_path() / ("BasaltRecentProjects-" + std::to_string(PlatformUtils::GetProcessId()));
+		REQUIRE(FileSystem::CreateDirectories(scratch).IsOk());
 
 #if !defined(BS_PLATFORM_WINDOWS)
-	ScopedConfigHome guard{ scratch };
+		ScopedConfigHome guard{ scratch };
 
-	const std::filesystem::path first = scratch / "One" / "One.bsproj";
-	const std::filesystem::path second = scratch / "Two" / "Two.bsproj";
-	const std::filesystem::path third = scratch / "Three" / "Three.bsproj";
+		const std::filesystem::path first = scratch / "One" / "One.bsproj";
+		const std::filesystem::path second = scratch / "Two" / "Two.bsproj";
+		const std::filesystem::path third = scratch / "Three" / "Three.bsproj";
 
-	SUBCASE("a missing file is an empty list")
-	{
-		ClearList();
-		CHECK_FALSE(FileSystem::Exists(RecentProjectsPath()));
-		CHECK(LoadRecentProjects().empty());
-	}
-
-	SUBCASE("remembering moves a project to the front and writes the file")
-	{
-		ClearList();
-		REQUIRE(RememberProject(first).IsOk());
-		REQUIRE(RememberProject(second).IsOk());
-		CHECK_MESSAGE(LoadRecentProjects().front() == second, "the newest is first");
-		CHECK(LoadRecentProjects().size() == 2);
-
-		REQUIRE(RememberProject(first).IsOk());
-		const std::vector<std::filesystem::path> projects = LoadRecentProjects();
-		CHECK_MESSAGE(projects.front() == first, "opening an older one moves it to the front");
-		CHECK_MESSAGE(projects.size() == 2, "rather than adding a second entry for it");
-		CHECK_MESSAGE(ReadFile(RecentProjectsPath()).find("RecentProjects") != std::string::npos, "the file names its format");
-	}
-
-	SUBCASE("entries that are not projects are dropped")
-	{
-		ClearList();
-		REQUIRE(RememberProject(first).IsOk());
-		CHECK_MESSAGE(RememberProject(scratch / "notes.txt").IsError(), "a .txt is not a project");
-		CHECK(LoadRecentProjects().size() == 1);
-	}
-
-	SUBCASE("forgetting removes one entry and leaves the rest alone")
-	{
-		ClearList();
-		REQUIRE(RememberProject(first).IsOk());
-		REQUIRE(RememberProject(second).IsOk());
-
-		REQUIRE(ForgetProject(first).IsOk());
-		CHECK_MESSAGE(LoadRecentProjects() == std::vector<std::filesystem::path>{ second }, "only the other one is left");
-		CHECK_MESSAGE(ForgetProject(third).IsOk(), "forgetting what is not there still succeeds");
-		CHECK(LoadRecentProjects().size() == 1);
-	}
-
-	SUBCASE("the list never grows past the limit")
-	{
-		ClearList();
-		std::vector<std::filesystem::path> everything;
-		for (size_t index = 0; index < RecentProjectsLimit + 5; ++index)
+		SUBCASE("a missing file is an empty list")
 		{
-			const std::filesystem::path project = scratch / ("Project" + std::to_string(index)) / "P.bsproj";
-			everything.push_back(project);
-			REQUIRE(RememberProject(project).IsOk());
+			ClearList();
+			CHECK_FALSE(FileSystem::Exists(RecentProjectsPath()));
+			CHECK(LoadRecentProjects().empty());
 		}
 
-		const std::vector<std::filesystem::path> projects = LoadRecentProjects();
-		CHECK_MESSAGE(projects.size() == RecentProjectsLimit, "the list is capped");
-		CHECK_MESSAGE(projects.front() == everything.back(), "and the newest survived");
-		CHECK_MESSAGE(projects.back() == everything[everything.size() - RecentProjectsLimit], "the oldest entries fell off");
-	}
+		SUBCASE("remembering moves a project to the front and writes the file")
+		{
+			ClearList();
+			REQUIRE(RememberProject(first).IsOk());
+			REQUIRE(RememberProject(second).IsOk());
+			CHECK_MESSAGE(LoadRecentProjects().front() == second, "the newest is first");
+			CHECK(LoadRecentProjects().size() == 2);
 
-	SUBCASE("a file this build cannot read is ignored, not fatal")
-	{
-		ClearList();
-		REQUIRE(RememberProject(first).IsOk());
+			REQUIRE(RememberProject(first).IsOk());
+			const std::vector<std::filesystem::path> projects = LoadRecentProjects();
+			CHECK_MESSAGE(projects.front() == first, "opening an older one moves it to the front");
+			CHECK_MESSAGE(projects.size() == 2, "rather than adding a second entry for it");
+			CHECK_MESSAGE(ReadFile(RecentProjectsPath()).find("RecentProjects") != std::string::npos, "the file names its format");
+		}
 
-		// A relative path is not an absolute .bsproj path, so section 10.7.3's
-		// launcher has nothing to show for it.
-		std::ofstream broken(RecentProjectsPath());
-		broken << R"({ "Format": "SomethingElse", "Version": 1, "Projects": [ "relative/P.bsproj" ] })";
-		broken.close();
+		SUBCASE("entries that are not projects are dropped")
+		{
+			ClearList();
+			REQUIRE(RememberProject(first).IsOk());
+			CHECK_MESSAGE(RememberProject(scratch / "notes.txt").IsError(), "a .txt is not a project");
+			CHECK(LoadRecentProjects().size() == 1);
+		}
 
-		CHECK(LoadRecentProjects().empty());
+		SUBCASE("forgetting removes one entry and leaves the rest alone")
+		{
+			ClearList();
+			REQUIRE(RememberProject(first).IsOk());
+			REQUIRE(RememberProject(second).IsOk());
 
-		// And the next remember replaces the bad file.
-		REQUIRE(RememberProject(second).IsOk());
-		CHECK(LoadRecentProjects() == std::vector<std::filesystem::path>{ second });
-	}
+			REQUIRE(ForgetProject(first).IsOk());
+			CHECK_MESSAGE(LoadRecentProjects() == std::vector<std::filesystem::path>{ second }, "only the other one is left");
+			CHECK_MESSAGE(ForgetProject(third).IsOk(), "forgetting what is not there still succeeds");
+			CHECK(LoadRecentProjects().size() == 1);
+		}
 
-	SUBCASE("saving writes at most the limit and skips what is not a project")
-	{
-		ClearList();
-		std::vector<std::filesystem::path> many;
-		for (size_t index = 0; index < RecentProjectsLimit + 3; ++index)
-			many.push_back(scratch / ("Save" + std::to_string(index)) / "P.bsproj");
-		many.push_back(scratch / "notes.txt");
+		SUBCASE("the list never grows past the limit")
+		{
+			ClearList();
+			std::vector<std::filesystem::path> everything;
+			for (size_t index = 0; index < RecentProjectsLimit + 5; ++index)
+			{
+				const std::filesystem::path project = scratch / ("Project" + std::to_string(index)) / "P.bsproj";
+				everything.push_back(project);
+				REQUIRE(RememberProject(project).IsOk());
+			}
 
-		REQUIRE(SaveRecentProjects(many).IsOk());
-		CHECK(LoadRecentProjects().size() == RecentProjectsLimit);
-	}
+			const std::vector<std::filesystem::path> projects = LoadRecentProjects();
+			CHECK_MESSAGE(projects.size() == RecentProjectsLimit, "the list is capped");
+			CHECK_MESSAGE(projects.front() == everything.back(), "and the newest survived");
+			CHECK_MESSAGE(projects.back() == everything[everything.size() - RecentProjectsLimit], "the oldest entries fell off");
+		}
+
+		SUBCASE("a file this build cannot read is ignored, not fatal")
+		{
+			ClearList();
+			REQUIRE(RememberProject(first).IsOk());
+
+			// A relative path is not an absolute .bsproj path, so section 10.7.3's
+			// launcher has nothing to show for it.
+			std::ofstream broken(RecentProjectsPath());
+			broken << R"({ "Format": "SomethingElse", "Version": 1, "Projects": [ "relative/P.bsproj" ] })";
+			broken.close();
+
+			CHECK(LoadRecentProjects().empty());
+
+			// And the next remember replaces the bad file.
+			REQUIRE(RememberProject(second).IsOk());
+			CHECK(LoadRecentProjects() == std::vector<std::filesystem::path>{ second });
+		}
+
+		SUBCASE("saving writes at most the limit and skips what is not a project")
+		{
+			ClearList();
+			std::vector<std::filesystem::path> many;
+			for (size_t index = 0; index < RecentProjectsLimit + 3; ++index)
+				many.push_back(scratch / ("Save" + std::to_string(index)) / "P.bsproj");
+			many.push_back(scratch / "notes.txt");
+
+			REQUIRE(SaveRecentProjects(many).IsOk());
+			CHECK(LoadRecentProjects().size() == RecentProjectsLimit);
+		}
 #endif
+	}
 }

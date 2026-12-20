@@ -80,144 +80,147 @@ namespace
 	}
 } // namespace
 
-TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: play stop leaves edit scene unchanged")
+TEST_SUITE("Editor")
 {
-	const EditorFixtureOptions options;
-	Start(options);
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: play stop leaves edit scene unchanged")
+	{
+		const EditorFixtureOptions options;
+		Start(options);
 
-	EditorLayer& layer = GetEditorLayer();
-	EditorContext& context = layer.GetContext();
-	Scene* editScene = context.GetEditScene();
-	REQUIRE_MESSAGE(editScene != nullptr, "an open project has an edit scene");
-	CHECK(context.GetPlayState() == PlayState::Edit);
+		EditorLayer& layer = GetEditorLayer();
+		EditorContext& context = layer.GetContext();
+		Scene* editScene = context.GetEditScene();
+		REQUIRE_MESSAGE(editScene != nullptr, "an open project has an edit scene");
+		CHECK(context.GetPlayState() == PlayState::Edit);
 
-	const EditSceneContent content = BuildContent(*editScene);
-	context.GetSelection().Select(content.Child);
-	context.GetSelection().Select(content.Doomed, Basalt::Editor::SelectionMode::Add);
-	CHECK(context.GetSelection().GetCount() == 2);
+		const EditSceneContent content = BuildContent(*editScene);
+		context.GetSelection().Select(content.Child);
+		context.GetSelection().Select(content.Doomed, Basalt::Editor::SelectionMode::Add);
+		CHECK(context.GetSelection().GetCount() == 2);
 
-	const uint32_t entitiesBefore = editScene->GetEntityCount();
-	const std::string before = Snapshot(*editScene);
+		const uint32_t entitiesBefore = editScene->GetEntityCount();
+		const std::string before = Snapshot(*editScene);
 
-	// --- Section 10.5.1: the transitions that do not apply are refused ---
-	CHECK_FALSE(layer.PausePlay().IsOk());
-	CHECK_FALSE(layer.ResumePlay().IsOk());
-	CHECK_FALSE(layer.StepPlay(1).IsOk());
-	CHECK_FALSE(layer.StopPlay().IsOk());
-	CHECK(context.GetPlayState() == PlayState::Edit);
+		// --- Section 10.5.1: the transitions that do not apply are refused ---
+		CHECK_FALSE(layer.PausePlay().IsOk());
+		CHECK_FALSE(layer.ResumePlay().IsOk());
+		CHECK_FALSE(layer.StepPlay(1).IsOk());
+		CHECK_FALSE(layer.StopPlay().IsOk());
+		CHECK(context.GetPlayState() == PlayState::Edit);
 
-	// --- StartPlay ---
-	const Result<void> started = layer.StartPlay();
-	REQUIRE_MESSAGE(started.IsOk(), (started.IsOk() ? std::string("StartPlay") : started.GetError().Message).c_str());
-	CHECK(context.GetPlayState() == PlayState::Playing);
-	CHECK_FALSE(layer.StartPlay(PlaySessionOptions{}).IsOk());
+		// --- StartPlay ---
+		const Result<void> started = layer.StartPlay();
+		REQUIRE_MESSAGE(started.IsOk(), (started.IsOk() ? std::string("StartPlay") : started.GetError().Message).c_str());
+		CHECK(context.GetPlayState() == PlayState::Playing);
+		CHECK_FALSE(layer.StartPlay(PlaySessionOptions{}).IsOk());
 
-	Scene* runtime = context.GetRuntimeScene().get();
-	REQUIRE_MESSAGE(runtime != nullptr, "a session has a runtime scene");
-	CHECK_MESSAGE(runtime != editScene, "the runtime scene is a copy, not the edit scene");
-	CHECK(context.GetActiveScene() == runtime);
-	CHECK(context.GetScene(SceneContext::Play) == runtime);
-	CHECK(context.GetScene(SceneContext::Edit) == editScene);
-	CHECK(runtime->GetEntityCount() == entitiesBefore);
+		Scene* runtime = context.GetRuntimeScene().get();
+		REQUIRE_MESSAGE(runtime != nullptr, "a session has a runtime scene");
+		CHECK_MESSAGE(runtime != editScene, "the runtime scene is a copy, not the edit scene");
+		CHECK(context.GetActiveScene() == runtime);
+		CHECK(context.GetScene(SceneContext::Play) == runtime);
+		CHECK(context.GetScene(SceneContext::Edit) == editScene);
+		CHECK(runtime->GetEntityCount() == entitiesBefore);
 
-	// Section 10.1.2: the selection survives the copy because UUIDs do.
-	CHECK(context.GetSelection().GetCount() == 2);
-	CHECK_MESSAGE(runtime->FindEntityByUUID(content.Root).IsValid(), "the copy keeps the UUIDs");
+		// Section 10.1.2: the selection survives the copy because UUIDs do.
+		CHECK(context.GetSelection().GetCount() == 2);
+		CHECK_MESSAGE(runtime->FindEntityByUUID(content.Root).IsValid(), "the copy keeps the UUIDs");
 
-	// --- The session mutates its own scene ---
-	Entity runtimeRoot = runtime->FindEntityByUUID(content.Root);
-	REQUIRE_MESSAGE(runtimeRoot.IsValid(), "the copied root exists");
-	runtimeRoot.GetComponent<Basalt::TransformComponent>().Translation = { 100.0f, 200.0f, 300.0f };
-	Entity added = runtime->CreateEntity("Runtime only");
-	CHECK(added.IsValid());
-	runtime->DestroyEntity(added);
-	runtime->DestroyEntity(runtime->FindEntityByUUID(content.Doomed));
+		// --- The session mutates its own scene ---
+		Entity runtimeRoot = runtime->FindEntityByUUID(content.Root);
+		REQUIRE_MESSAGE(runtimeRoot.IsValid(), "the copied root exists");
+		runtimeRoot.GetComponent<Basalt::TransformComponent>().Translation = { 100.0f, 200.0f, 300.0f };
+		Entity added = runtime->CreateEntity("Runtime only");
+		CHECK(added.IsValid());
+		runtime->DestroyEntity(added);
+		runtime->DestroyEntity(runtime->FindEntityByUUID(content.Doomed));
 
-	Tick(3);
-	CHECK(context.GetPlayState() == PlayState::Playing);
-	CHECK_MESSAGE(runtime->FindEntityByUUID(content.Doomed).IsValid() == false, "the destroy the session made happened in the copy");
+		Tick(3);
+		CHECK(context.GetPlayState() == PlayState::Playing);
+		CHECK_MESSAGE(runtime->FindEntityByUUID(content.Doomed).IsValid() == false, "the destroy the session made happened in the copy");
 
-	// --- Pause, step and resume ---
-	REQUIRE(layer.PausePlay().IsOk());
-	CHECK(context.GetPlayState() == PlayState::Paused);
-	// Section 10.5.2: pausing an already paused session succeeds and changes nothing.
-	REQUIRE(layer.PausePlay().IsOk());
-	CHECK(context.GetPlayState() == PlayState::Paused);
+		// --- Pause, step and resume ---
+		REQUIRE(layer.PausePlay().IsOk());
+		CHECK(context.GetPlayState() == PlayState::Paused);
+		// Section 10.5.2: pausing an already paused session succeeds and changes nothing.
+		REQUIRE(layer.PausePlay().IsOk());
+		CHECK(context.GetPlayState() == PlayState::Paused);
 
-	REQUIRE(layer.StepPlay(3).IsOk());
-	CHECK(context.GetPendingStepFrames() == 3);
-	// Section 10.5.1: stepping from a running session pauses it first.
-	REQUIRE(layer.ResumePlay().IsOk());
-	CHECK(context.GetPlayState() == PlayState::Playing);
-	CHECK(context.GetPendingStepFrames() == 0);
-	REQUIRE(layer.PausePlay().IsOk());
-	REQUIRE(layer.StepPlay(2).IsOk());
-	CHECK(context.GetPendingStepFrames() == 2);
-	Tick(1);
-	CHECK(context.GetPendingStepFrames() == 1);
-	Tick(1);
-	CHECK(context.GetPendingStepFrames() == 0);
-	// Section 10.5.1's range.
-	CHECK_FALSE(layer.StepPlay(0).IsOk());
-	CHECK_FALSE(layer.StepPlay(100001).IsOk());
+		REQUIRE(layer.StepPlay(3).IsOk());
+		CHECK(context.GetPendingStepFrames() == 3);
+		// Section 10.5.1: stepping from a running session pauses it first.
+		REQUIRE(layer.ResumePlay().IsOk());
+		CHECK(context.GetPlayState() == PlayState::Playing);
+		CHECK(context.GetPendingStepFrames() == 0);
+		REQUIRE(layer.PausePlay().IsOk());
+		REQUIRE(layer.StepPlay(2).IsOk());
+		CHECK(context.GetPendingStepFrames() == 2);
+		Tick(1);
+		CHECK(context.GetPendingStepFrames() == 1);
+		Tick(1);
+		CHECK(context.GetPendingStepFrames() == 0);
+		// Section 10.5.1's range.
+		CHECK_FALSE(layer.StepPlay(0).IsOk());
+		CHECK_FALSE(layer.StepPlay(100001).IsOk());
 
-	// --- StopPlay ---
-	REQUIRE(layer.StopPlay().IsOk());
-	CHECK(context.GetPlayState() == PlayState::Edit);
-	CHECK(context.GetRuntimeScene() == nullptr);
-	CHECK(context.GetActiveScene() == editScene);
-	CHECK_FALSE(layer.StopPlay().IsOk());
+		// --- StopPlay ---
+		REQUIRE(layer.StopPlay().IsOk());
+		CHECK(context.GetPlayState() == PlayState::Edit);
+		CHECK(context.GetRuntimeScene() == nullptr);
+		CHECK(context.GetActiveScene() == editScene);
+		CHECK_FALSE(layer.StopPlay().IsOk());
 
-	// --- The edit scene is what it was ---
-	CHECK_MESSAGE(Snapshot(*editScene) == before, "stopping play changed the edit scene");
-	CHECK(editScene->GetEntityCount() == entitiesBefore);
-	CHECK_MESSAGE(editScene->FindEntityByUUID(content.Doomed).IsValid(), "the session's destroy did not reach the edit scene");
-	CHECK_MESSAGE(editScene->FindEntityByName("Runtime only").IsValid() == false, "the session's entity did not reach the edit scene");
-	CHECK(context.GetSelection().GetCount() == 2);
+		// --- The edit scene is what it was ---
+		CHECK_MESSAGE(Snapshot(*editScene) == before, "stopping play changed the edit scene");
+		CHECK(editScene->GetEntityCount() == entitiesBefore);
+		CHECK_MESSAGE(editScene->FindEntityByUUID(content.Doomed).IsValid(), "the session's destroy did not reach the edit scene");
+		CHECK_MESSAGE(editScene->FindEntityByName("Runtime only").IsValid() == false, "the session's entity did not reach the edit scene");
+		CHECK(context.GetSelection().GetCount() == 2);
 
-	const Entity root = editScene->FindEntityByUUID(content.Root);
-	REQUIRE_MESSAGE(root.IsValid(), "the edit scene's root survived");
-	CHECK(root.GetComponent<Basalt::TransformComponent>().Translation == glm::vec3{ 1.0f, 2.0f, 3.0f });
-}
+		const Entity root = editScene->FindEntityByUUID(content.Root);
+		REQUIRE_MESSAGE(root.IsValid(), "the edit scene's root survived");
+		CHECK(root.GetComponent<Basalt::TransformComponent>().Translation == glm::vec3{ 1.0f, 2.0f, 3.0f });
+	}
 
-TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: play starts from the options and steps a paused session")
-{
-	const EditorFixtureOptions options;
-	Start(options);
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: play starts from the options and steps a paused session")
+	{
+		const EditorFixtureOptions options;
+		Start(options);
 
-	EditorLayer& layer = GetEditorLayer();
-	EditorContext& context = layer.GetContext();
-	Scene* editScene = context.GetEditScene();
-	REQUIRE_MESSAGE(editScene != nullptr, "an open project has an edit scene");
+		EditorLayer& layer = GetEditorLayer();
+		EditorContext& context = layer.GetContext();
+		Scene* editScene = context.GetEditScene();
+		REQUIRE_MESSAGE(editScene != nullptr, "an open project has an edit scene");
 
-	// A moving entity: the session's frames are what would move it, and the edit
-	// scene's own copy of the transform is what must not move.
-	Entity mover = editScene->CreateEntity("Mover");
-	mover.GetOrAddComponent<Basalt::TransformComponent>().Translation = { 0.0f, 0.0f, 0.0f };
-	Basalt::TransformSystem::Update(*editScene);
-	const std::string before = Snapshot(*editScene);
-	const UUID moverId = mover.GetUUID();
+		// A moving entity: the session's frames are what would move it, and the edit
+		// scene's own copy of the transform is what must not move.
+		Entity mover = editScene->CreateEntity("Mover");
+		mover.GetOrAddComponent<Basalt::TransformComponent>().Translation = { 0.0f, 0.0f, 0.0f };
+		Basalt::TransformSystem::Update(*editScene);
+		const std::string before = Snapshot(*editScene);
+		const UUID moverId = mover.GetUUID();
 
-	// Section 10.5.2 step 8: StartPaused enters Paused, so no frame runs until one is
-	// asked for.
-	const Result<void> started = layer.StartPlay(PlaySessionOptions{ .StartPaused = true });
-	REQUIRE_MESSAGE(started.IsOk(), (started.IsOk() ? std::string("StartPlay") : started.GetError().Message).c_str());
-	CHECK(context.GetPlayState() == PlayState::Paused);
-	CHECK(context.GetPlayOptions().StartPaused);
+		// Section 10.5.2 step 8: StartPaused enters Paused, so no frame runs until one is
+		// asked for.
+		const Result<void> started = layer.StartPlay(PlaySessionOptions{ .StartPaused = true });
+		REQUIRE_MESSAGE(started.IsOk(), (started.IsOk() ? std::string("StartPlay") : started.GetError().Message).c_str());
+		CHECK(context.GetPlayState() == PlayState::Paused);
+		CHECK(context.GetPlayOptions().StartPaused);
 
-	Scene* runtime = context.GetRuntimeScene().get();
-	REQUIRE_MESSAGE(runtime != nullptr, "a paused session still has a runtime scene");
+		Scene* runtime = context.GetRuntimeScene().get();
+		REQUIRE_MESSAGE(runtime != nullptr, "a paused session still has a runtime scene");
 
-	// The runtime scene is running even though it is paused: section 10.5.1 starts it
-	// and Paused only withholds the frames.
-	REQUIRE(layer.StepPlay(1).IsOk());
-	Tick(1);
-	CHECK(context.GetPendingStepFrames() == 0);
+		// The runtime scene is running even though it is paused: section 10.5.1 starts it
+		// and Paused only withholds the frames.
+		REQUIRE(layer.StepPlay(1).IsOk());
+		Tick(1);
+		CHECK(context.GetPendingStepFrames() == 0);
 
-	// The step ran the runtime scene, and the edit scene was not touched.
-	CHECK_MESSAGE(Snapshot(*editScene) == before, "stepping a paused session changed the edit scene");
-	CHECK_MESSAGE(runtime->FindEntityByUUID(moverId).IsValid(), "the copy has the mover");
+		// The step ran the runtime scene, and the edit scene was not touched.
+		CHECK_MESSAGE(Snapshot(*editScene) == before, "stepping a paused session changed the edit scene");
+		CHECK_MESSAGE(runtime->FindEntityByUUID(moverId).IsValid(), "the copy has the mover");
 
-	REQUIRE(layer.StopPlay().IsOk());
-	CHECK(context.GetPlayState() == PlayState::Edit);
+		REQUIRE(layer.StopPlay().IsOk());
+		CHECK(context.GetPlayState() == PlayState::Edit);
+	}
 }

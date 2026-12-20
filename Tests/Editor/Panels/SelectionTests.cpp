@@ -59,68 +59,71 @@ namespace
 	};
 } // namespace
 
-TEST_CASE_FIXTURE(SelectionFixture, "Editor: selection combines, validates and orders")
+TEST_SUITE("Editor")
 {
-	Selection& selection = Context.GetSelection();
-	const UUID alpha = ID("Alpha");
-	const UUID beta = ID("Beta");
-	const UUID gamma = ID("Gamma");
-
-	SUBCASE("an empty selection has no active entity")
+	TEST_CASE_FIXTURE(SelectionFixture, "Editor: selection combines, validates and orders")
 	{
-		CHECK(selection.IsEmpty());
-		CHECK(selection.GetCount() == 0);
-		CHECK(selection.GetActive() == UUID::Invalid());
-		CHECK(!selection.Contains(alpha));
-	}
+		Selection& selection = Context.GetSelection();
+		const UUID alpha = ID("Alpha");
+		const UUID beta = ID("Beta");
+		const UUID gamma = ID("Gamma");
 
-	SUBCASE("Replace keeps exactly one entity and makes it active")
-	{
-		selection.Select(alpha, SelectionMode::Add);
-		selection.Select(beta);
-		CHECK(selection.GetCount() == 1);
-		CHECK(selection.GetActive() == beta);
-		CHECK(Names(selection) == std::vector<std::string>{ "Beta" });
-	}
+		SUBCASE("an empty selection has no active entity")
+		{
+			CHECK(selection.IsEmpty());
+			CHECK(selection.GetCount() == 0);
+			CHECK(selection.GetActive() == UUID::Invalid());
+			CHECK(!selection.Contains(alpha));
+		}
 
-	SUBCASE("Add appends once and Toggle flips membership")
-	{
-		selection.Select(alpha, SelectionMode::Add);
-		selection.Select(beta, SelectionMode::Add);
-		selection.Select(alpha, SelectionMode::Add);
-		CHECK(Names(selection) == std::vector<std::string>{ "Alpha", "Beta" });
-		CHECK(selection.GetActive() == beta);
+		SUBCASE("Replace keeps exactly one entity and makes it active")
+		{
+			selection.Select(alpha, SelectionMode::Add);
+			selection.Select(beta);
+			CHECK(selection.GetCount() == 1);
+			CHECK(selection.GetActive() == beta);
+			CHECK(Names(selection) == std::vector<std::string>{ "Beta" });
+		}
 
-		selection.Select(alpha, SelectionMode::Toggle);
-		CHECK(Names(selection) == std::vector<std::string>{ "Beta" });
-		selection.Select(alpha, SelectionMode::Toggle);
-		CHECK(selection.GetActive() == alpha);
+		SUBCASE("Add appends once and Toggle flips membership")
+		{
+			selection.Select(alpha, SelectionMode::Add);
+			selection.Select(beta, SelectionMode::Add);
+			selection.Select(alpha, SelectionMode::Add);
+			CHECK(Names(selection) == std::vector<std::string>{ "Alpha", "Beta" });
+			CHECK(selection.GetActive() == beta);
 
-		selection.Select(beta, SelectionMode::Remove);
-		CHECK(Names(selection) == std::vector<std::string>{ "Alpha" });
-		selection.Select(alpha, SelectionMode::Remove);
-		CHECK(selection.IsEmpty());
-	}
+			selection.Select(alpha, SelectionMode::Toggle);
+			CHECK(Names(selection) == std::vector<std::string>{ "Beta" });
+			selection.Select(alpha, SelectionMode::Toggle);
+			CHECK(selection.GetActive() == alpha);
 
-	SUBCASE("Set keeps the order and drops later duplicates")
-	{
-		selection.Set({ alpha, beta, alpha, gamma });
-		CHECK(Names(selection) == std::vector<std::string>{ "Alpha", "Beta", "Gamma" });
-		selection.Set({ gamma, alpha });
-		CHECK(Names(selection) == std::vector<std::string>{ "Gamma", "Alpha" });
-		CHECK(selection.GetActive() == alpha);
-	}
+			selection.Select(beta, SelectionMode::Remove);
+			CHECK(Names(selection) == std::vector<std::string>{ "Alpha" });
+			selection.Select(alpha, SelectionMode::Remove);
+			CHECK(selection.IsEmpty());
+		}
 
-	SUBCASE("Validate drops the UUIDs the scene does not hold")
-	{
-		selection.Set({ alpha, UUID(0x1234ULL), beta });
-		selection.Validate(GetScene());
-		CHECK(Names(selection) == std::vector<std::string>{ "Alpha", "Beta" });
+		SUBCASE("Set keeps the order and drops later duplicates")
+		{
+			selection.Set({ alpha, beta, alpha, gamma });
+			CHECK(Names(selection) == std::vector<std::string>{ "Alpha", "Beta", "Gamma" });
+			selection.Set({ gamma, alpha });
+			CHECK(Names(selection) == std::vector<std::string>{ "Gamma", "Alpha" });
+			CHECK(selection.GetActive() == alpha);
+		}
 
-		// A destroyed entity leaves the selection the same way a foreign UUID does.
-		const Entity betaEntity = GetScene().FindEntityByName("Beta");
-		Scene_->DestroyEntity(betaEntity);
-		selection.Validate(GetScene());
-		CHECK(Names(selection) == std::vector<std::string>{ "Alpha" });
+		SUBCASE("Validate drops the UUIDs the scene does not hold")
+		{
+			selection.Set({ alpha, UUID(0x1234ULL), beta });
+			selection.Validate(GetScene());
+			CHECK(Names(selection) == std::vector<std::string>{ "Alpha", "Beta" });
+
+			// A destroyed entity leaves the selection the same way a foreign UUID does.
+			const Entity betaEntity = GetScene().FindEntityByName("Beta");
+			Scene_->DestroyEntity(betaEntity);
+			selection.Validate(GetScene());
+			CHECK(Names(selection) == std::vector<std::string>{ "Alpha" });
+		}
 	}
 }

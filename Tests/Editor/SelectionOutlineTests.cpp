@@ -104,139 +104,143 @@ namespace
 	}
 } // namespace
 
-TEST_CASE("Editor: selection outline")
+TEST_SUITE("Editor")
 {
-	GpuTestContext gpu;
-	REQUIRE_MESSAGE(gpu.GetDevice() != nullptr, "no GPU");
-
-	Basalt::VirtualFileSystem fileSystem;
-	REQUIRE(MountEngineDirectory(fileSystem));
-	const Result<void> initialized = Basalt::Renderer::Initialize(gpu.GetGraphicsDevice(), fileSystem);
-	if (initialized.IsError()) FAIL(initialized.GetError().Message);
-	REQUIRE(initialized.IsOk());
-
-	Basalt::ThreadPool pool(2);
-	const Result<Ref<Basalt::Editor::Project>> project = Basalt::Editor::Project::New(gpu.GetTempDirectory() / "Project", "OutlineProject");
-	if (project.IsError()) FAIL(project.GetError().Message);
-	REQUIRE(project.IsOk());
-
-	auto assets = std::make_unique<Basalt::Editor::EditorAssetManager>();
-	const Result<void> assetsReady = assets->Initialize(*project.GetValue(), pool, &gpu.GetGraphicsDevice());
-	if (assetsReady.IsError()) FAIL(assetsReady.GetError().Message);
-	REQUIRE(assetsReady.IsOk());
-	Basalt::BuiltinAssets::Register(*assets, &gpu.GetGraphicsDevice());
-
-	// A cube in the middle of the frame and an empty parent above it: the parent has no
-	// mesh of its own, so selecting it outlines only its child, in yellow.
-	Ref<Scene> scene = Basalt::CreateRef<Scene>("Outline");
-	Entity cubeEntity = scene->CreateEntity("Cube");
-	TransformComponent& cubeTransform = cubeEntity.GetOrAddComponent<TransformComponent>();
-	cubeTransform.Translation = glm::vec3(0.0f, 0.0f, 0.0f);
-	Basalt::MeshComponent& mesh = cubeEntity.AddComponent<Basalt::MeshComponent>();
-	mesh.Mesh = AssetHandle(Basalt::BuiltinAssets::MeshCube);
-	mesh.Materials = { AssetHandle(Basalt::BuiltinAssets::MaterialDefaultLit) };
-	const Entity parent = scene->CreateEntity("Parent");
-	static_cast<void>(scene->SetParent(cubeEntity, parent));
-	scene->NotifyTransformChanged(cubeEntity);
-	Basalt::TransformSystem::Update(*scene);
-
-	Basalt::SceneRendererSpecification specification;
-	specification.OutputWidth = FrameWidth;
-	specification.OutputHeight = FrameHeight;
-	specification.DebugName = "OutlineTest";
-	specification.PresentToBackbuffer = false;
-	// The outline reads the entity ID buffer, so the view has to render one.
-	specification.EnableEntityIdPass = true;
-	Basalt::SceneRenderer renderer(gpu.GetGraphicsDevice(), *assets, specification);
-	static_cast<void>(renderer.AddPassHook(Basalt::PassHookPoint::AfterPrepass, std::make_unique<EntityIdPass>()));
-	SelectionOutlinePass& outline = *static_cast<SelectionOutlinePass*>(
-		renderer.AddPassHook(Basalt::PassHookPoint::AfterTonemap, std::make_unique<SelectionOutlinePass>()));
-
-	const float aspect = static_cast<float>(FrameWidth) / static_cast<float>(FrameHeight);
-	const float fieldOfView = FieldOfView * 0.017453292519943295f;
-	Basalt::RenderScene renderScene;
-	const glm::vec3 cameraEye(0.0f, 0.0f, 6.0f);
-	const glm::mat4 view = glm::lookAt(cameraEye, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-	const glm::mat4 projection = Basalt::Math::PerspectiveReversedZ(fieldOfView, aspect, NearClip, FarClip);
-
-	// BuildRenderScene clears the frame it fills -- the camera and the post chain
-	// included -- and this scene has no camera entity, so the camera is handed back
-	// every frame. Without it the renderer draws with an identity one and the cube
-	// fills a quarter of the frame instead of standing in it.
-	const auto renderFrame = [&](const Selection& selection)
+	TEST_CASE("Editor: selection outline")
 	{
-		scene->BuildRenderScene(renderScene, assets.get(), FrameWidth, FrameHeight);
-		renderScene.Camera.View = view;
-		renderScene.Camera.Projection = projection;
-		renderScene.Camera.Position = cameraEye;
-		renderScene.Camera.AspectRatio = aspect;
-		renderScene.Camera.VerticalFov = fieldOfView;
-		renderScene.Camera.NearClip = NearClip;
-		renderScene.Camera.FarClip = FarClip;
-		// An empty scene is its own grey, and section 6.10.3's automatic exposure
-		// settles over the first frames; a manual one keeps two frames captured apart
-		// comparable.
-		renderScene.PostProcess.Exposure = Basalt::ExposureMode::Manual;
-		outline.Update(*scene, renderScene, selection);
-		renderer.Render(renderScene);
-	};
-	// Each state is captured until two captures of it agree exactly: a frame read back
-	// soon after a renderer is built can come back unread, and two frames captured apart
-	// then differ over the whole frame, which has nothing to do with the outline.
-	const auto capture = [&](const Selection& selection)
-	{
-		return gpu.CaptureSettledFrames([&] { renderFrame(selection); }, [&] { return renderer.GetOutput(); }, FrameWidth, FrameHeight, 6,
-			nvrhi::ResourceStates::RenderTarget);
-	};
+		GpuTestContext gpu;
+		REQUIRE_MESSAGE(gpu.GetDevice() != nullptr, "no GPU");
 
-	const glm::ivec2 centre = PixelOf(projection * view, glm::vec3(0.0f, 0.0f, 0.0f));
-	REQUIRE_MESSAGE(centre.x > 4, "the cube does not project inside the frame");
-	REQUIRE_MESSAGE(centre.y > 4, "the cube does not project inside the frame");
-	// The cube's half-width in pixels, from its own projection: a unit cube seen from
-	// 6 m with a 50 degree field of view is a small square in the middle of the frame.
-	const glm::ivec2 edge = PixelOf(projection * view, glm::vec3(0.5f, 0.0f, 0.0f));
-	const int halfWidth = edge.x - centre.x;
-	REQUIRE_MESSAGE(halfWidth > 6, "the cube projects to fewer pixels than the ring needs");
+		Basalt::VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+		const Result<void> initialized = Basalt::Renderer::Initialize(gpu.GetGraphicsDevice(), fileSystem);
+		if (initialized.IsError()) FAIL(initialized.GetError().Message);
+		REQUIRE(initialized.IsOk());
 
-	// Nothing selected: the frame is drawn without a ring, and the pixel in the middle
-	// of the cube is the cube's own shading.
-	const Selection empty;
-	const Image plain = capture(empty);
-	REQUIRE_MESSAGE(plain.Width == FrameWidth, "the frame did not come back at its own width");
-	REQUIRE_MESSAGE(plain.Height == FrameHeight, "the frame did not come back at its own height");
-	const size_t plainOrange = CountColour(plain, Orange, 12);
-	CHECK_MESSAGE(plainOrange == 0u, "a frame with nothing selected grew an outline");
-	const uint8_t cubeRed = PixelAt(plain, centre);
+		Basalt::ThreadPool pool(2);
+		const Result<Ref<Basalt::Editor::Project>> project =
+			Basalt::Editor::Project::New(gpu.GetTempDirectory() / "Project", "OutlineProject");
+		if (project.IsError()) FAIL(project.GetError().Message);
+		REQUIRE(project.IsOk());
 
-	SUBCASE("a selected entity is ringed from outside")
-	{
-		Selection selected;
-		selected.Select(cubeEntity.GetUUID());
-		const Image ringed = capture(selected);
+		auto assets = std::make_unique<Basalt::Editor::EditorAssetManager>();
+		const Result<void> assetsReady = assets->Initialize(*project.GetValue(), pool, &gpu.GetGraphicsDevice());
+		if (assetsReady.IsError()) FAIL(assetsReady.GetError().Message);
+		REQUIRE(assetsReady.IsOk());
+		Basalt::BuiltinAssets::Register(*assets, &gpu.GetGraphicsDevice());
 
-		// The ring: a few pixels wide, all of them orange.
-		const size_t ring = CountColour(ringed, Orange, 12);
-		CHECK_MESSAGE(ring > 0u, "a selected entity grew no outline");
-		CHECK_MESSAGE(ring < FrameWidth * FrameHeight / 10, "the outline covered the frame rather than the silhouette");
-		// Section 6.12.3: the ring is drawn *around* the selection, so the pixel under
-		// the cursor keeps the entity's own shading.
-		CHECK_MESSAGE(PixelAt(ringed, centre) == cubeRed, "the outline was drawn over the selected entity");
+		// A cube in the middle of the frame and an empty parent above it: the parent has no
+		// mesh of its own, so selecting it outlines only its child, in yellow.
+		Ref<Scene> scene = Basalt::CreateRef<Scene>("Outline");
+		Entity cubeEntity = scene->CreateEntity("Cube");
+		TransformComponent& cubeTransform = cubeEntity.GetOrAddComponent<TransformComponent>();
+		cubeTransform.Translation = glm::vec3(0.0f, 0.0f, 0.0f);
+		Basalt::MeshComponent& mesh = cubeEntity.AddComponent<Basalt::MeshComponent>();
+		mesh.Mesh = AssetHandle(Basalt::BuiltinAssets::MeshCube);
+		mesh.Materials = { AssetHandle(Basalt::BuiltinAssets::MaterialDefaultLit) };
+		const Entity parent = scene->CreateEntity("Parent");
+		static_cast<void>(scene->SetParent(cubeEntity, parent));
+		scene->NotifyTransformChanged(cubeEntity);
+		Basalt::TransformSystem::Update(*scene);
+
+		Basalt::SceneRendererSpecification specification;
+		specification.OutputWidth = FrameWidth;
+		specification.OutputHeight = FrameHeight;
+		specification.DebugName = "OutlineTest";
+		specification.PresentToBackbuffer = false;
+		// The outline reads the entity ID buffer, so the view has to render one.
+		specification.EnableEntityIdPass = true;
+		Basalt::SceneRenderer renderer(gpu.GetGraphicsDevice(), *assets, specification);
+		static_cast<void>(renderer.AddPassHook(Basalt::PassHookPoint::AfterPrepass, std::make_unique<EntityIdPass>()));
+		SelectionOutlinePass& outline = *static_cast<SelectionOutlinePass*>(
+			renderer.AddPassHook(Basalt::PassHookPoint::AfterTonemap, std::make_unique<SelectionOutlinePass>()));
+
+		const float aspect = static_cast<float>(FrameWidth) / static_cast<float>(FrameHeight);
+		const float fieldOfView = FieldOfView * 0.017453292519943295f;
+		Basalt::RenderScene renderScene;
+		const glm::vec3 cameraEye(0.0f, 0.0f, 6.0f);
+		const glm::mat4 view = glm::lookAt(cameraEye, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		const glm::mat4 projection = Basalt::Math::PerspectiveReversedZ(fieldOfView, aspect, NearClip, FarClip);
+
+		// BuildRenderScene clears the frame it fills -- the camera and the post chain
+		// included -- and this scene has no camera entity, so the camera is handed back
+		// every frame. Without it the renderer draws with an identity one and the cube
+		// fills a quarter of the frame instead of standing in it.
+		const auto renderFrame = [&](const Selection& selection)
+		{
+			scene->BuildRenderScene(renderScene, assets.get(), FrameWidth, FrameHeight);
+			renderScene.Camera.View = view;
+			renderScene.Camera.Projection = projection;
+			renderScene.Camera.Position = cameraEye;
+			renderScene.Camera.AspectRatio = aspect;
+			renderScene.Camera.VerticalFov = fieldOfView;
+			renderScene.Camera.NearClip = NearClip;
+			renderScene.Camera.FarClip = FarClip;
+			// An empty scene is its own grey, and section 6.10.3's automatic exposure
+			// settles over the first frames; a manual one keeps two frames captured apart
+			// comparable.
+			renderScene.PostProcess.Exposure = Basalt::ExposureMode::Manual;
+			outline.Update(*scene, renderScene, selection);
+			renderer.Render(renderScene);
+		};
+		// Each state is captured until two captures of it agree exactly: a frame read back
+		// soon after a renderer is built can come back unread, and two frames captured apart
+		// then differ over the whole frame, which has nothing to do with the outline.
+		const auto capture = [&](const Selection& selection)
+		{
+			return gpu.CaptureSettledFrames([&] { renderFrame(selection); }, [&] { return renderer.GetOutput(); }, FrameWidth, FrameHeight,
+				6, nvrhi::ResourceStates::RenderTarget);
+		};
+
+		const glm::ivec2 centre = PixelOf(projection * view, glm::vec3(0.0f, 0.0f, 0.0f));
+		REQUIRE_MESSAGE(centre.x > 4, "the cube does not project inside the frame");
+		REQUIRE_MESSAGE(centre.y > 4, "the cube does not project inside the frame");
+		// The cube's half-width in pixels, from its own projection: a unit cube seen from
+		// 6 m with a 50 degree field of view is a small square in the middle of the frame.
+		const glm::ivec2 edge = PixelOf(projection * view, glm::vec3(0.5f, 0.0f, 0.0f));
+		const int halfWidth = edge.x - centre.x;
+		REQUIRE_MESSAGE(halfWidth > 6, "the cube projects to fewer pixels than the ring needs");
+
+		// Nothing selected: the frame is drawn without a ring, and the pixel in the middle
+		// of the cube is the cube's own shading.
+		const Selection empty;
+		const Image plain = capture(empty);
+		REQUIRE_MESSAGE(plain.Width == FrameWidth, "the frame did not come back at its own width");
+		REQUIRE_MESSAGE(plain.Height == FrameHeight, "the frame did not come back at its own height");
+		const size_t plainOrange = CountColour(plain, Orange, 12);
+		CHECK_MESSAGE(plainOrange == 0u, "a frame with nothing selected grew an outline");
+		const uint8_t cubeRed = PixelAt(plain, centre);
+
+		SUBCASE("a selected entity is ringed from outside")
+		{
+			Selection selected;
+			selected.Select(cubeEntity.GetUUID());
+			const Image ringed = capture(selected);
+
+			// The ring: a few pixels wide, all of them orange.
+			const size_t ring = CountColour(ringed, Orange, 12);
+			CHECK_MESSAGE(ring > 0u, "a selected entity grew no outline");
+			CHECK_MESSAGE(ring < FrameWidth * FrameHeight / 10, "the outline covered the frame rather than the silhouette");
+			// Section 6.12.3: the ring is drawn *around* the selection, so the pixel under
+			// the cursor keeps the entity's own shading.
+			CHECK_MESSAGE(PixelAt(ringed, centre) == cubeRed, "the outline was drawn over the selected entity");
+		}
+
+		SUBCASE("a descendant of the selection is ringed in yellow")
+		{
+			Selection selected;
+			// The empty parent: it has no silhouette of its own, so only the cube gets a
+			// ring, and in yellow.
+			selected.Select(parent.GetUUID());
+			const Image ringed = capture(selected);
+
+			const size_t yellow = CountColour(ringed, Yellow, 20);
+			CHECK_MESSAGE(yellow > 0u, "a descendant of the selection grew no outline");
+			CHECK_MESSAGE(yellow < FrameWidth * FrameHeight / 10, "the descendant's outline covered the frame");
+			CHECK_MESSAGE(CountColour(ringed, Orange, 12) == 0u, "a descendant was outlined as if it were selected");
+		}
+
+		assets->Shutdown();
+		Basalt::Renderer::Shutdown();
 	}
-
-	SUBCASE("a descendant of the selection is ringed in yellow")
-	{
-		Selection selected;
-		// The empty parent: it has no silhouette of its own, so only the cube gets a
-		// ring, and in yellow.
-		selected.Select(parent.GetUUID());
-		const Image ringed = capture(selected);
-
-		const size_t yellow = CountColour(ringed, Yellow, 20);
-		CHECK_MESSAGE(yellow > 0u, "a descendant of the selection grew no outline");
-		CHECK_MESSAGE(yellow < FrameWidth * FrameHeight / 10, "the descendant's outline covered the frame");
-		CHECK_MESSAGE(CountColour(ringed, Orange, 12) == 0u, "a descendant was outlined as if it were selected");
-	}
-
-	assets->Shutdown();
-	Basalt::Renderer::Shutdown();
 }

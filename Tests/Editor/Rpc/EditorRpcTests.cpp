@@ -1,6 +1,15 @@
 // The RPC server as the editor itself runs it, docs/design/11-AgentControl.md
 // sections 11.2.1 and 11.4.1.
 //
+// These cases are in no doctest suite, which is the one place in the repository
+// that is true. CTest labels equal suite names (ADD_LABELS), so a case in no suite
+// carries no label -- but every one of them is selected by the coverage gate of
+// 13-Testing.md section 13.6.3, which runs `--test-case=Rpc:*` as a CTest test of
+// its own in the Editor label. Putting them in the Editor suite as well would run
+// all 150 twice in every job that selects Editor, and the gate is the longest test
+// in CI, so the duplicate would be its equal. 13-Testing.md section 13.3 records
+// the exception.
+//
 // RpcServerTests.cpp builds its own registry and its own server; this file drives
 // a real headless editor and talks to the server the editor started for itself,
 // which is the only way to test that the layer wired the two together -- that the

@@ -163,49 +163,52 @@ TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: autosave and recovery")
 	CHECK_FALSE(std::filesystem::exists(sceneFile));
 	CHECK_FALSE(std::filesystem::exists(recordFile));
 }
-TEST_CASE("Editor: an autosave record reads back and a foreign one is refused")
+TEST_SUITE("Editor")
 {
-	AutosaveRecord record;
-	record.Scene = AssetHandle(0xAbCdULL);
-	record.ScenePath = "Scenes/Main.scene";
-	record.Time = "2026-12-18T10:11:12Z";
-	record.SessionPid = 4242;
-	record.UndoIndex = 9;
+	TEST_CASE("Editor: an autosave record reads back and a foreign one is refused")
+	{
+		AutosaveRecord record;
+		record.Scene = AssetHandle(0xAbCdULL);
+		record.ScenePath = "Scenes/Main.scene";
+		record.Time = "2026-12-18T10:11:12Z";
+		record.SessionPid = 4242;
+		record.UndoIndex = 9;
 
-	const Json::Document document = record.ToJson();
-	CHECK_MESSAGE(Json::FindMember(document, "Format") != nullptr, "the record names itself");
+		const Json::Document document = record.ToJson();
+		CHECK_MESSAGE(Json::FindMember(document, "Format") != nullptr, "the record names itself");
 
-	AutosaveRecord read;
-	REQUIRE_MESSAGE(AutosaveRecord::FromJson(document, read), "the record the editor wrote did not read back");
-	CHECK(read.Scene.has_value());
-	CHECK(read.Scene.value() == AssetHandle(0xAbCdULL));
-	CHECK(read.ScenePath == "Scenes/Main.scene");
-	CHECK(read.Time == "2026-12-18T10:11:12Z");
-	CHECK(read.SessionPid == 4242U);
-	CHECK(read.UndoIndex == 9U);
+		AutosaveRecord read;
+		REQUIRE_MESSAGE(AutosaveRecord::FromJson(document, read), "the record the editor wrote did not read back");
+		CHECK(read.Scene.has_value());
+		CHECK(read.Scene.value() == AssetHandle(0xAbCdULL));
+		CHECK(read.ScenePath == "Scenes/Main.scene");
+		CHECK(read.Time == "2026-12-18T10:11:12Z");
+		CHECK(read.SessionPid == 4242U);
+		CHECK(read.UndoIndex == 9U);
 
-	// A never-saved scene has no handle and no path, and still reads back.
-	Json::Document untitled = record.ToJson();
-	untitled["Scene"] = nullptr;
-	untitled["ScenePath"] = "";
-	AutosaveRecord untitledRead;
-	REQUIRE_MESSAGE(AutosaveRecord::FromJson(untitled, untitledRead), "an untitled record did not read back");
-	CHECK_FALSE(untitledRead.Scene.has_value());
-	CHECK(untitledRead.ScenePath.empty());
+		// A never-saved scene has no handle and no path, and still reads back.
+		Json::Document untitled = record.ToJson();
+		untitled["Scene"] = nullptr;
+		untitled["ScenePath"] = "";
+		AutosaveRecord untitledRead;
+		REQUIRE_MESSAGE(AutosaveRecord::FromJson(untitled, untitledRead), "an untitled record did not read back");
+		CHECK_FALSE(untitledRead.Scene.has_value());
+		CHECK(untitledRead.ScenePath.empty());
 
-	// Another file's format, another version, and a non-document are each refused.
-	Json::Document foreign = document;
-	foreign["Format"] = "EditorState";
-	CHECK_FALSE(AutosaveRecord::FromJson(foreign, untitledRead));
-	foreign = document;
-	foreign["Version"] = 2U;
-	CHECK_FALSE(AutosaveRecord::FromJson(foreign, untitledRead));
-	CHECK_FALSE(AutosaveRecord::FromJson(Json::Document::array(), untitledRead));
+		// Another file's format, another version, and a non-document are each refused.
+		Json::Document foreign = document;
+		foreign["Format"] = "EditorState";
+		CHECK_FALSE(AutosaveRecord::FromJson(foreign, untitledRead));
+		foreign = document;
+		foreign["Version"] = 2U;
+		CHECK_FALSE(AutosaveRecord::FromJson(foreign, untitledRead));
+		CHECK_FALSE(AutosaveRecord::FromJson(Json::Document::array(), untitledRead));
 
-	// The file names of section 10.6.1 follow from the key.
-	CHECK(AutosaveService::KeyFor(AssetHandle(0xAbCdULL)) == AssetHandleToString(AssetHandle(0xAbCdULL)));
-	CHECK(AutosaveService::KeyFor(AssetHandle::Invalid()) == "untitled");
-	CHECK(AutosaveService::SceneFile("/tmp/a", "untitled") == std::filesystem::path{ "/tmp/a/untitled.scene" });
-	CHECK(AutosaveService::RecordFile("/tmp/a", "untitled") == std::filesystem::path{ "/tmp/a/untitled.autosave.json" });
-	CHECK(AutosaveService::AutosaveDirectory("/tmp/project") == std::filesystem::path{ "/tmp/project/.basalt/autosave" });
+		// The file names of section 10.6.1 follow from the key.
+		CHECK(AutosaveService::KeyFor(AssetHandle(0xAbCdULL)) == AssetHandleToString(AssetHandle(0xAbCdULL)));
+		CHECK(AutosaveService::KeyFor(AssetHandle::Invalid()) == "untitled");
+		CHECK(AutosaveService::SceneFile("/tmp/a", "untitled") == std::filesystem::path{ "/tmp/a/untitled.scene" });
+		CHECK(AutosaveService::RecordFile("/tmp/a", "untitled") == std::filesystem::path{ "/tmp/a/untitled.autosave.json" });
+		CHECK(AutosaveService::AutosaveDirectory("/tmp/project") == std::filesystem::path{ "/tmp/project/.basalt/autosave" });
+	}
 }

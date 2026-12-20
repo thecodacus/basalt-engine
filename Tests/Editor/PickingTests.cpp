@@ -127,6 +127,8 @@ namespace
 	}
 } // namespace
 
+TEST_SUITE("Editor")
+{
 	TEST_CASE("Picking")
 	{
 		GpuTestContext gpu;
@@ -276,3 +278,4 @@ namespace
 		assets->Shutdown();
 		Basalt::Renderer::Shutdown();
 	}
+}
