@@ -12,7 +12,8 @@
 
 #include <algorithm>
 #include <chrono>
-#include <ctime>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string_view>
 
@@ -23,13 +24,25 @@ namespace Basalt::Editor
 		// ISO 8601 UTC with second precision, the shape 10.6.1 and 10.6.2 name. It is
 		// compared against a file's modification time, so it has to be sortable as text
 		// and it has to be UTC (a session may span a daylight-saving change).
+		//
+		// Counted from the epoch with <chrono> rather than broken down with <ctime>:
+		// the POSIX spelling of that is gmtime_r and strftime and the Microsoft one is
+		// gmtime_s, and strftime's %Y is not required to pad the year to four digits,
+		// which the parser below insists on. Counting has one spelling.
 		std::string NowUtcIso8601()
 		{
-			const std::time_t now = std::time(nullptr);
-			std::tm parts{};
-			gmtime_r(&now, &parts);
+			const std::chrono::system_clock::time_point now = std::chrono::system_clock::now();
+			const auto dayStart = std::chrono::floor<std::chrono::days>(now);
+			const std::chrono::year_month_day calendar{ dayStart };
+			const auto timeOfDay = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()) -
+				std::chrono::duration_cast<std::chrono::seconds>(dayStart.time_since_epoch());
+			const auto hour = std::chrono::duration_cast<std::chrono::hours>(timeOfDay).count();
+			const auto minute = std::chrono::duration_cast<std::chrono::minutes>(timeOfDay).count() % 60;
+			const auto second = std::chrono::duration_cast<std::chrono::seconds>(timeOfDay).count() % 60;
 			char buffer[32] = {};
-			std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%SZ", &parts);
+			std::snprintf(buffer, sizeof(buffer), "%04d-%02u-%02uT%02lld:%02lld:%02lldZ", static_cast<int>(calendar.year()),
+				static_cast<unsigned>(calendar.month()), static_cast<unsigned>(calendar.day()), static_cast<long long>(hour),
+				static_cast<long long>(minute), static_cast<long long>(second));
 			return buffer;
 		}
 
@@ -57,7 +70,6 @@ namespace Basalt::Editor
 		// ("YYYY-MM-DDTHH:MM:SSZ"), so it is parsed rather than compared as text.
 		std::optional<double> SecondsOfIso8601(std::string_view text)
 		{
-			std::tm parts{};
 			if (text.size() != 20 || text[4] != '-' || text[7] != '-' || text[10] != 'T' || text[13] != ':' || text[16] != ':' ||
 				text[19] != 'Z')
 			{
@@ -79,18 +91,17 @@ namespace Basalt::Editor
 				if (end == fields[index] || parsed < 0) return std::nullopt;
 				values[index] = static_cast<int>(parsed);
 			}
-			// year-1900 because time_t's tm wants it, and tm_isdst = 0 because the
-			// string is UTC and timegm interprets it as such.
-			parts.tm_year = values[0] - 1900;
-			parts.tm_mon = values[1] - 1;
-			parts.tm_mday = values[2];
-			parts.tm_hour = values[3];
-			parts.tm_min = values[4];
-			parts.tm_sec = values[5];
-			parts.tm_isdst = 0;
-			const std::time_t seconds = timegm(&parts);
-			if (seconds == static_cast<std::time_t>(-1)) return std::nullopt;
-			return static_cast<double>(seconds);
+			// Counted rather than handed to timegm, which is called _mkgmtime on the
+			// Microsoft side and does the same arithmetic either way: the proleptic
+			// Gregorian day number times 86400, plus the time of day. A date that is
+			// not one -- a month of 13, say -- has no day number and is rejected here
+			// rather than normalised into a different day.
+			const std::chrono::year_month_day calendar{ std::chrono::year{ values[0] },
+				std::chrono::month{ static_cast<unsigned>(values[1]) }, std::chrono::day{ static_cast<unsigned>(values[2]) } };
+			if (!calendar.ok()) return std::nullopt;
+			const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::sys_days{ calendar }.time_since_epoch()) +
+				std::chrono::hours{ values[3] } + std::chrono::minutes{ values[4] } + std::chrono::seconds{ values[5] };
+			return static_cast<double>(seconds.count());
 		}
 
 		// The modification time of a scene file, or nothing when it does not exist.

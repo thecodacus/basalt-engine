@@ -36,7 +36,11 @@ namespace Basalt::Editor
 			const std::time_t seconds = std::chrono::system_clock::to_time_t(time);
 			const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(time.time_since_epoch()).count() % 1000;
 			std::tm parts{};
+#if defined(_WIN32)
+			gmtime_s(&parts, &seconds);
+#else
 			gmtime_r(&seconds, &parts);
+#endif
 			char buffer[40] = {};
 			std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%S", &parts);
 			std::snprintf(buffer + std::strlen(buffer), sizeof(buffer) - std::strlen(buffer), ".%03ldZ", static_cast<long>(millis));
