@@ -48,10 +48,14 @@ TEST_SUITE("Unit")
 		// than an assumption: the moment a module describes something undocumented,
 		// the generated reference grows a hole and this case goes red.
 		ScriptEngine::InitializeGlobal();
-		const ScriptApiRegistry& processWide = ScriptEngine::GetApiRegistry();
+		// Held as a count and not as a reference: the case shuts the registry down and
+		// builds it again at the end, and a reference taken here would be left pointing
+		// at a released registry. Reading it through the engine each time is what the
+		// rest of the case does anyway.
+		const std::size_t describedAtStart = ScriptEngine::GetApiRegistry().GetEntries().size();
 
 		std::size_t described = 0;
-		for (const ScriptApiEntry& entry : processWide.GetEntries())
+		for (const ScriptApiEntry& entry : ScriptEngine::GetApiRegistry().GetEntries())
 		{
 			CAPTURE(entry.Module);
 			CAPTURE(entry.Name);
@@ -64,7 +68,7 @@ TEST_SUITE("Unit")
 			CHECK_MESSAGE(entry.ID == described, "the entry's ID is not its position in the list");
 			++described;
 		}
-		CHECK_MESSAGE(processWide.GetEntries().size() == described, "an entry was skipped by the check above");
+		CHECK_MESSAGE(ScriptEngine::GetApiRegistry().GetEntries().size() == described, "an entry was skipped by the check above");
 
 		// The mechanics need entries, and the process-wide registry is the wrong
 		// place to put throwaway ones: it outlives this case and every later case in
@@ -156,7 +160,7 @@ TEST_SUITE("Unit")
 		// that knows whether it is still there.
 		ScriptEngine::ShutdownGlobal();
 		ScriptEngine::InitializeGlobal();
-		CHECK_MESSAGE(ScriptEngine::GetApiRegistry().GetEntries().size() == processWide.GetEntries().size(),
-			"the registry did not come back the same size");
+		CHECK_MESSAGE(
+			ScriptEngine::GetApiRegistry().GetEntries().size() == describedAtStart, "the registry did not come back the same size");
 	}
 }
