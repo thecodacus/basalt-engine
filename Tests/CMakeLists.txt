@@ -48,6 +48,7 @@ add_executable(BasaltTests
 	Basalt/Scripting/ScriptPropertiesTests.cpp
 	Basalt/Scripting/ScriptLifecycleTests.cpp
 	Basalt/Scripting/ScriptScratchTests.cpp
+	Basalt/Scripting/ScriptValueTypeTests.cpp
 	Basalt/Serialization/BinaryStreamTests.cpp
 	Basalt/Serialization/JsonMigrationsTests.cpp
 	Basalt/Serialization/JsonUtilsTests.cpp

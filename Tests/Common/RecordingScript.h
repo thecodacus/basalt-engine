@@ -14,6 +14,7 @@
 
 #include <sol/sol.hpp>
 
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -55,7 +56,11 @@ namespace Basalt::Testing
 			"function Class:OnCreate() Record(self, \"OnCreate\") end\n"
 			"function Class:OnEnable() Record(self, \"OnEnable\") end\n"
 			"function Class:OnDisable() Record(self, \"OnDisable\") end\n"
-			"function Class:OnFixedUpdate(dt) Record(self, \"OnFixedUpdate\") end\n"
+			// The fixed step is kept aside rather than recorded in the log: 09
+			// section 9.6.1's table gives OnFixedUpdate an argument and no other
+			// callback one, and a binding that dropped it would otherwise look
+			// identical in the order.
+			"function Class:OnFixedUpdate(dt) Record(self, \"OnFixedUpdate\") Trace().FixedDelta = dt end\n"
 			"function Class:OnUpdate(dt)\n"
 			"\tRecord(self, \"OnUpdate\")\n" +
 			updateBody +
@@ -110,5 +115,30 @@ namespace Basalt::Testing
 		Scripting::ScriptInstance* const instance = engine.GetInstance(entity);
 		if (instance == nullptr) return sol::table{};
 		return instance->GetSelf()["Log"].get<sol::table>();
+	}
+
+	// The `dt` of the last OnFixedUpdate this instance saw, or a NaN when it has seen
+	// none. 09 section 9.6.1's table gives that one callback an argument and no other
+	// one an argument, and a binding that dropped it would look identical in the
+	// recorded order. It lives beside the log rather than in it because `ReadScriptLog`
+	// walks the array part, and a named key is not in it.
+	//
+	// Read with the C API for the same reason ReadScriptLog is: a sol2 index of a
+	// table returns a proxy, and turning one into a value is ambiguous for some
+	// compilers.
+	inline double FixedDeltaOf(const Scripting::ScriptEngine& engine, const Entity& entity)
+	{
+		const sol::table log = ScriptLogOf(engine, entity);
+		if (!log.valid()) return std::numeric_limits<double>::quiet_NaN();
+
+		lua_State* const state = log.lua_state();
+		const int base = lua_gettop(state);
+		sol::stack::push(state, log);
+		lua_getfield(state, -1, "FixedDelta");
+		const double delta = lua_tonumber(state, -1);
+		const bool present = !lua_isnoneornil(state, -1);
+		lua_settop(state, base);
+		BS_CORE_ASSERT(lua_gettop(state) == base, "reading a recording left the stack behind");
+		return present ? delta : std::numeric_limits<double>::quiet_NaN();
 	}
 } // namespace Basalt::Testing

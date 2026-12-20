@@ -263,6 +263,10 @@ TEST_SUITE("Unit")
 					"OnLateUpdate" }));
 		CHECK_MESSAGE(Recording() == expected, "two frames of two fixed steps each run in the order section 5.8.1 fixes");
 
+		// Section 9.6.1's table gives OnFixedUpdate one argument and no other
+		// callback one: the fixed step, not the frame.
+		CHECK(Basalt::Testing::FixedDeltaOf(scripts, only) == doctest::Approx(fixedDt));
+
 		scene.OnRuntimeStop();
 	}
 

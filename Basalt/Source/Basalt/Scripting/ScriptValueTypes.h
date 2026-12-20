@@ -13,6 +13,7 @@
 #pragma once
 
 #include "Basalt/Core/Base.h"
+#include "Basalt/Scripting/ScriptApiRegistry.h"
 
 #include <cstdint>
 #include <span>
@@ -66,13 +67,19 @@ namespace Basalt::Scripting
 		float W = 1.0f;
 	};
 
-	// NOTE (M11.5): the operators, `Color.FromHex`, `Quat.Euler` and the
-	// conversions to and from the engine's math types arrive with the VM.
+	// Describes every callable and property the value types install, so that the
+	// reference and the LuaLS stubs carry them without a session (section 9.5.1).
+	void DescribeScriptValueTypes(ScriptApiRegistry& registry);
 
 	// Registers the constructors (`Vec3(x, y, z)`), the component fields
-	// (`v.x`, `c.r`) and `Quat.Identity` on `state`. Calling it twice is a
-	// programmer error.
-	void BindScriptValueTypes(lua_State* state);
+	// (`v.x`, `c.r`), the methods, the operators and the constants of section
+	// 9.6.2 on `state`, counting every call against `registry`. Calling it twice
+	// on one state is a programmer error.
+	//
+	// `registry` may be null, which installs the same callables uncounted. Only
+	// the scratch state of ScriptScratch.h does that: it parses a class table, it
+	// does not run a game, and coverage is a property of a session.
+	void BindScriptValueTypes(lua_State* state, const ScriptApiRegistry* registry);
 
 	// True when `index` holds one of the value types; `components` then receives
 	// its components in declaration order and `name` the Lua name of the type.

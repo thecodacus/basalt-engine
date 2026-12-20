@@ -129,7 +129,7 @@ namespace Basalt::Scripting
 			// lua_newstate takes the allocator, so the libraries are opened here
 			// rather than by luaL_newstate.
 			luaL_openlibs(State);
-			BindScriptValueTypes(State);
+			BindScriptValueTypes(State, nullptr);
 			// A class table is read, not run: its print goes to the log at trace
 			// and none of a session's extras are wanted.
 			ApplyScriptSandbox(State, ScriptSandboxSettings{ LogLevel::Trace, false });

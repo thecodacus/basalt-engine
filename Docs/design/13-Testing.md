@@ -542,6 +542,7 @@ The following tests are added by this chapter:
 | `Scripting: property values are typed` | a `Float` script property | a string override is assigned in `ScriptComponent` | the assignment fails with `ValidationFailed` |
 | `Scripting: require resolves through vfs` | a module `Utils/Math.lua` inside a test pak | `require("Utils.Math")` is called twice | the module loads through the VFS and the second call returns the cached table |
 | `Scripting: api registry entries are documented` | the script API registry | its entries are listed | every entry has a non-empty signature and doc string |
+| `Scripting: value types` | a session VM | the constructors, the component fields, the operators, the methods, the statics and the constants of [09-Scripting.md §9.6.2](09-Scripting.md) | each returns what the table says; a rotation compares within 1e-4 because a quaternion product accumulates a single-precision error; `Vec3(a)` copies and `local b = a` shares |
 
 ### 13.3.3 Required test cases — `BasaltEditorTests` (`Tests/Editor/`)
 

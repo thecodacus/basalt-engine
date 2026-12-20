@@ -4,6 +4,7 @@
 #include "Basalt/Scripting/ScriptApiRegistry.h"
 
 #include "Basalt/Core/Assert.h"
+#include "Basalt/Scripting/ScriptValueTypes.h"
 
 #include <algorithm>
 
@@ -216,6 +217,6 @@ namespace Basalt::Scripting
 		// Assets, Physics, Audio, UI, Debug, Renderer, Application, Storage, Test
 		// and the coroutine methods. The list fills up as M11.5 to M11.8 land, and
 		// each entry is one Describe<Module>(registry) call in that order.
-		(void)registry;
+		DescribeScriptValueTypes(registry);
 	}
 } // namespace Basalt::Scripting

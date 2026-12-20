@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <ranges>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -173,6 +174,10 @@ namespace Basalt::Scripting
 	{
 		if (m_Impl->Active) return MakeError(ErrorCode::InvalidState, "a script session is already running");
 
+		// Every binding counts against the registry of section 9.5.1, and an engine
+		// that was built before the application described anything still has one.
+		InitializeGlobal();
+
 		m_Impl->Settings = settings;
 		m_Impl->Memory = ScriptMemoryState{ 0, 0, settings.SoftMemoryLimitBytes, settings.HardMemoryLimitBytes, false, false };
 		m_Impl->ErrorCount = 0;
@@ -188,7 +193,7 @@ namespace Basalt::Scripting
 		// state uses too: once `_G` is strict a global can still be read and
 		// overwritten by its real entry, but a class table that builds a Vec3 at
 		// load time (09-Scripting.md section 9.2.2) needs `Vec3` to exist first.
-		BindScriptValueTypes(state);
+		BindScriptValueTypes(state, &GetApiRegistry());
 
 		// The sandbox runs after the libraries are open and before anything else
 		// touches a global: from here on `_G` raises on a name it does not know.
@@ -565,7 +570,13 @@ namespace Basalt::Scripting
 		lua_State* const state = m_Impl->State();
 		const int base = lua_gettop(state);
 		sol::stack::push(state, instance.m_Self);
-		lua_getfield(state, -1, ScriptCallbackNames[static_cast<std::size_t>(callback)].data());
+		// Section 9.6.1's table gives exactly one callback an argument:
+		// `OnFixedUpdate(dt)`, the fixed step rather than the frame. It goes on
+		// before the lookup so that the function lands below it.
+		if (argument.has_value()) lua_pushnumber(state, static_cast<double>(*argument));
+		// An absolute index: the instance sits at base + 1 whether or not the
+		// argument went on after it.
+		lua_getfield(state, base + 1, ScriptCallbackNames[static_cast<std::size_t>(callback)].data());
 		if (!lua_isfunction(state, -1))
 		{
 			// The class says it declares the callback and the table says otherwise,
@@ -600,8 +611,11 @@ namespace Basalt::Scripting
 			ReportScriptError(&instance, text);
 			return true;
 		}
-		// The successful call popped itself, so the stack is where it started.
-		BS_CORE_ASSERT(lua_gettop(state) == base, "a script call left the stack behind");
+		// Read before the assert rather than inside it: a condition with a side
+		// effect is checked in a debug build and thrown away in a release one, and
+		// the stack is exactly the thing worth checking in both.
+		[[maybe_unused]] const int after = lua_gettop(state);
+		BS_CORE_ASSERT(after == base, "a script call left the stack behind");
 		return true;
 	}
 
@@ -643,9 +657,9 @@ namespace Basalt::Scripting
 		// Section 9.3.6: reverse creation order, so a child leaves before its
 		// parent and a script that queries another's state during teardown still
 		// finds it.
-		for (auto it = m_Impl->Ordered.rbegin(); it != m_Impl->Ordered.rend(); ++it)
+		for (ScriptInstance* const instance : std::views::reverse(m_Impl->Ordered))
 		{
-			RunTeardown(**it);
+			RunTeardown(*instance);
 		}
 		m_Impl->Ordered.clear();
 		m_Impl->Instances.clear();
