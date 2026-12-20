@@ -17,6 +17,7 @@
 #include "ScriptMath.h"
 #include "ScriptScene.h"
 #include "ScriptStorage.h"
+#include "ScriptTest.h"
 #include "ScriptTime.h"
 #include "ScriptVM.h"
 #include "ScriptValueTypes.h"
@@ -247,6 +248,9 @@ namespace Basalt::Scripting
 		// Non-owning: the scene outlives the session's instances, not the other
 		// way round, and section 9.3.5 resolves an Entity property against it.
 		Scene* ActiveScene = nullptr;
+		// 09-Scripting.md section 9.6.20's run state, which `BindScriptTest` hands
+		// the module when the session was started with `TestMode` and nothing else.
+		TestRun Test;
 
 		[[nodiscard]] lua_State* State() const { return Lua != nullptr ? Lua->lua_state() : nullptr; }
 	};
@@ -269,6 +273,9 @@ namespace Basalt::Scripting
 		InitializeGlobal();
 
 		m_Impl->Settings = settings;
+		// A session that is not a test run binds `Test` with no run, and one that is
+		// starts from a clean slate rather than from the run the last test left.
+		m_Impl->Test = TestRun{};
 		m_Impl->Memory = ScriptMemoryState{ 0, 0, settings.SoftMemoryLimitBytes, settings.HardMemoryLimitBytes, false, false };
 		m_Impl->ErrorCount = 0;
 		m_Impl->Lua = std::make_unique<sol::state>(sol::default_at_panic, &ScriptAllocator, &m_Impl->Memory);
@@ -300,6 +307,10 @@ namespace Basalt::Scripting
 		// Section 9.3.2 step 9 loads the store as the session starts. A session with
 		// no storage path gets no `Storage` at all (ScriptStorage.h).
 		BindScriptStorage(state, &GetApiRegistry(), settings.StoragePath);
+		// Section 9.6.20: `Test` is a global of every session, test run or not, so
+		// that a session that is not one raises the message the section names rather
+		// than "attempt to index a nil value".
+		BindScriptTest(state, &GetApiRegistry(), settings.TestMode ? &m_Impl->Test : nullptr);
 
 		// The sandbox runs after the libraries are open and before anything else
 		// touches a global: from here on `_G` raises on a name it does not know.
@@ -1150,6 +1161,11 @@ namespace Basalt::Scripting
 	Scene* ScriptEngine::GetActiveScene() const
 	{
 		return m_Impl->ActiveScene;
+	}
+
+	TestRun& ScriptEngine::GetTestRun()
+	{
+		return m_Impl->Test;
 	}
 
 	bool ScriptEngine::IsScenePaused() const

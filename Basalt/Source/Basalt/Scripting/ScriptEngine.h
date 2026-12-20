@@ -36,6 +36,8 @@ namespace Basalt
 
 namespace Basalt::Scripting
 {
+	struct TestRun;
+
 	// How a session is configured, 09-Scripting.md section 9.3.1.
 	struct ScriptSessionSettings
 	{
@@ -169,6 +171,13 @@ namespace Basalt::Scripting
 		// a copy, because a session outlives the scene it ran in and the scene is the
 		// one that owns both the entity list and the asset manager.
 		[[nodiscard]] Scene* GetActiveScene() const;
+
+		// 09-Scripting.md section 9.8.2: what the `Test` module of section 9.6.20
+		// writes while this session runs a script test, and only when
+		// `TestMode` was on -- a session that is not a test run binds `Test` with no
+		// run to write to, so every function there raises. The runner reads it after
+		// the test's function returns and clears it before it starts one.
+		[[nodiscard]] TestRun& GetTestRun();
 
 		// The session's VM, or nullptr between sessions. 09-Scripting.md section
 		// 9.6.14's pump resumes Lua threads, which is the one operation that needs

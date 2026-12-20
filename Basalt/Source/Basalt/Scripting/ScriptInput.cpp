@@ -593,4 +593,14 @@ namespace Basalt::Scripting
 		InstallTable(state, "Mouse", &IndexMouseButton, static_cast<int>(MouseButtonCount));
 		InstallTable(state, "Gamepad", &IndexGamepad, static_cast<int>(GamepadButtonCount + GamepadAxisCount));
 	}
+
+	KeyCode ReadScriptKey(lua_State* state, const int index, const std::string_view function)
+	{
+		return ReadKey(state, index, function);
+	}
+
+	MouseButton ReadScriptMouseButton(lua_State* state, const int index, const std::string_view function)
+	{
+		return ReadMouseButton(state, index, function);
+	}
 } // namespace Basalt::Scripting

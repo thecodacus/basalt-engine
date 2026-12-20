@@ -9,7 +9,10 @@
 #pragma once
 
 #include "Basalt/Core/Base.h"
+#include "Basalt/Core/KeyCodes.h"
 #include "Basalt/Scripting/ScriptApiRegistry.h"
+
+#include <string_view>
 
 struct lua_State;
 
@@ -24,4 +27,14 @@ namespace Basalt::Scripting
 	// counting every call against `registry`. A null `registry` installs the same
 	// callables uncounted.
 	void BindScriptInput(lua_State* state, const ScriptApiRegistry* registry);
+
+	// One value of the `Key` and `Mouse` namespaces, read the way section 9.6.12
+	// reads it: `Key.Space` or `"Space"`, or a whole number in the range. Raises
+	// "<function>: <reason>" on anything else, and a raise unwinds the caller, so
+	// the value the reader gives back afterwards is one for the compiler rather
+	// than one for the caller to use. The `Test` module (section 9.6.20) takes the
+	// same two namespaces as arguments and reads them here rather than keeping a
+	// second copy of the rule.
+	[[nodiscard]] KeyCode ReadScriptKey(lua_State* state, int index, std::string_view function);
+	[[nodiscard]] MouseButton ReadScriptMouseButton(lua_State* state, int index, std::string_view function);
 } // namespace Basalt::Scripting

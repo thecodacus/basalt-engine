@@ -1205,6 +1205,48 @@ Functions marked *yields* may only be called from the test's `Run` coroutine. Th
 | `Test.MouseClick(button, x, y)` *yields* | `x, y` in logical pixels; move, press for 1 frame, release; returns after 2 frames |
 | `Test.Screenshot(name)` | captures the game camera at the end of this frame to `<Project>/.basalt/test-results/<test>/<name>.png`; `name` `[A-Za-z0-9_-]{1,64}` |
 
+#### Implementation notes (M11.8)
+
+- **The run belongs to the session, not to the runner** (§9.8.2 step 2 hands the runner a
+  `TestRun` it did not create). `ScriptEngine::BeginSession` resets a `TestRun` and hands its
+  address to `BindScriptTest` only when `ScriptSessionSettings::TestMode` is on; §9.8.2's rules are
+  then written onto it through `ScriptEngine::GetTestRun()`. The binding happens inside the session,
+  before a runner exists, so it cannot be the other way round.
+- **`Test` is a global of every session, not only a test run's.** The section requires the message
+  `"Test API is only available in test runs"`, which a missing global cannot produce, so each of the
+  sixteen functions raises it when the session has no run to write to. The module is described in
+  `ScriptApiRegistry` either way, so the coverage gate and `script.apiReference` see it.
+- **A failure is recorded and then raised.** `Test.Assert`, `Test.AssertEqual`, `Test.AssertNear`,
+  `Test.Fail` and `Test.Pass` all end the test's function with an error, which is the only way a C
+  function stops the rest of a Lua function from running. The runner reads `TestRun::Status` before
+  it reads the error, so the raise is a way out and not a second failure: the first failure of a test
+  is the one that is kept (§9.8.2 step 5).
+- **`Test.AssertEqual`'s message names the first differing key** -- `"key 'B': actual 2, expected 3"`,
+  `"key 'A' is missing"`, or, when the shapes differ, both tables. Tables are rejected in O(1) by
+  counting entries first, which is why a table of a different size never walks.
+- **The six waits are the module's only interface with the runner.** A C function that returns from
+  inside a coroutine does not suspend it, so each wait pushes a marker light userdata and its payload
+  and yields; the runner reads the pair with `ClassifyTestYield` and does the frame arithmetic. The
+  markers are the `Test` module's own rather than §9.6.14's, because a test coroutine belongs to the
+  runner rather than to a `ScriptInstance` and the two sets have different rules (`WaitFrames` wants
+  n ≥ 1, `WaitUntil` has a timeout). A yield with no marker is not a wait, so a runner that cannot
+  read one treats it as a bare `coroutine.yield` instead of holding the test forever.
+- **`PressKey`, `PressAction` and `MouseClick` hand the runner the whole schedule**, not a request:
+  the code after a `lua_yieldk` never runs again, so one C function cannot inject, wait, release and
+  wait. The runner owns `Input::Inject`, so it holds the key from the next frame for `frames` frames,
+  releases it for one observable frame and only then resumes the test (§9.6.20's "returns one frame
+  after the release").
+- **The logical-pixel division is the binding's** (§11-AgentControl.md's rule, applied where the
+  script's numbers arrive): `MouseMove` and `MouseClick` multiply by `Input::GetContentScale()` before
+  injecting, so the input system keeps working in framebuffer pixels.
+- **`Test.Screenshot` records a name and the runner takes the picture.** The module has neither the
+  game camera nor a way to read a framebuffer, so the request lands in `TestRun::Screenshots` and the
+  runner drains it after the frame is rendered, into the test's own results directory.
+- **A wait outside the test's function raises**, named by the call that was made:
+  `"Test.WaitFrames: can only be called from the test's Run function"`. `lua_isyieldable` is the test.
+- **Key and mouse-button names are §9.6.12's rule, not a second copy of it**: the module reads them
+  through `ReadScriptKey` and `ReadScriptMouseButton`, which `ScriptInput` exposes for this.
+
 ## 9.7 Agent and editor support
 
 ### 9.7.1 Generated reference and stubs
