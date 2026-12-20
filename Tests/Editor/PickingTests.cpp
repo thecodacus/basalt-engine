@@ -68,6 +68,23 @@ namespace
 		glm::vec3(2.0f, 0.0f, 0.0f),
 	};
 
+	// One frame of the protocol of 06-Renderer.md section 6.2.7, which is what every
+	// frame of a running game goes through and what GpuTestContext's own helpers do.
+	//
+	// Rendering without it is not a shorter frame, it is an unthrottled one: BeginFrame
+	// is the step that waits on the fence, so a test that only calls Render submits as
+	// many frames as the CPU can record. The volatile constant buffers of section
+	// 6.4.7 are sized for two frames in flight, and NVRHI says so when that stops being
+	// true -- which is exactly what happened here, on GTAOConstants, once this test had
+	// rendered more than two frames between fences.
+	void RenderFrame(Basalt::GraphicsDevice& device, Basalt::SceneRenderer& renderer, Basalt::RenderScene& scene)
+	{
+		REQUIRE_MESSAGE(device.BeginFrame(), "BeginFrame failed");
+		renderer.Render(scene);
+		device.EndFrame();
+		device.Present();
+	}
+
 	// The engine scheme is mounted at the executable directory (03 section 3.8.3, X79),
 	// which is where the shader blobs live.
 	bool MountEngineDirectory(Basalt::VirtualFileSystem& fileSystem)
@@ -81,8 +98,8 @@ namespace
 	// Section 6.12.2's whole path: ask, render the frame that records the copy, and poll
 	// until the picker answers. Four frames is more than the two of latency it needs, so
 	// running out of them is a failure rather than a slower answer.
-	std::optional<UUID> PickAt(
-		EntityPicker& picker, Basalt::SceneRenderer& renderer, Basalt::RenderScene& renderScene, uint32_t pixelX, uint32_t pixelY)
+	std::optional<UUID> PickAt(Basalt::GraphicsDevice& device, EntityPicker& picker, Basalt::SceneRenderer& renderer,
+		Basalt::RenderScene& renderScene, uint32_t pixelX, uint32_t pixelY)
 	{
 		if (!picker.RequestPick(renderer, pixelX, pixelY))
 		{
@@ -90,7 +107,7 @@ namespace
 		}
 		for (int frame = 0; frame < 4; ++frame)
 		{
-			renderer.Render(renderScene);
+			RenderFrame(device, renderer, renderScene);
 			if (std::optional<UUID> answer = picker.PollResult())
 			{
 				return answer;
@@ -110,152 +127,152 @@ namespace
 	}
 } // namespace
 
-TEST_CASE("Picking")
-{
-	GpuTestContext gpu;
-	REQUIRE_MESSAGE(gpu.GetDevice() != nullptr, "no GPU");
-
-	Basalt::VirtualFileSystem fileSystem;
-	REQUIRE(MountEngineDirectory(fileSystem));
-	const Result<void> initialized = Basalt::Renderer::Initialize(gpu.GetGraphicsDevice(), fileSystem);
-	if (initialized.IsError()) FAIL(initialized.GetError().Message);
-	REQUIRE(initialized.IsOk());
-
-	Basalt::ThreadPool pool(2);
-	const Result<Basalt::Ref<Basalt::Editor::Project>> project =
-		Basalt::Editor::Project::New(gpu.GetTempDirectory() / "Project", "PickingProject");
-	if (project.IsError()) FAIL(project.GetError().Message);
-	REQUIRE(project.IsOk());
-
-	auto assets = std::make_unique<Basalt::Editor::EditorAssetManager>();
-	const Result<void> initialised = assets->Initialize(*project.GetValue(), pool, &gpu.GetGraphicsDevice());
-	if (initialised.IsError()) FAIL(initialised.GetError().Message);
-	REQUIRE(initialised.IsOk());
-	Basalt::BuiltinAssets::Register(*assets, &gpu.GetGraphicsDevice());
-
-	Ref<Scene> scene = Basalt::CreateRef<Scene>("Picking");
-	std::array<UUID, 3> cubes;
-	for (size_t index = 0; index < CubePositions.size(); ++index)
+	TEST_CASE("Picking")
 	{
-		Entity cube = scene->CreateEntity("Cube" + std::to_string(index));
-		cubes[index] = cube.GetUUID();
-		TransformComponent& transform = cube.GetOrAddComponent<TransformComponent>();
-		transform.Translation = CubePositions[index];
-		MeshComponent& mesh = cube.AddComponent<MeshComponent>();
-		mesh.Mesh = AssetHandle(Basalt::BuiltinAssets::MeshCube);
-		mesh.Materials = { AssetHandle(Basalt::BuiltinAssets::MaterialDefaultLit) };
-		scene->NotifyTransformChanged(cube);
-	}
-	Basalt::TransformSystem::Update(*scene);
+		GpuTestContext gpu;
+		REQUIRE_MESSAGE(gpu.GetDevice() != nullptr, "no GPU");
 
-	// Section 6.12.1: the editor's view renders an entity ID buffer, and the pass that
-	// fills it is the editor's own, registered at the point of the frame after the
-	// prepass.
-	Basalt::SceneRendererSpecification specification;
-	specification.OutputWidth = FrameWidth;
-	specification.OutputHeight = FrameHeight;
-	specification.DebugName = "PickingTest";
-	specification.PresentToBackbuffer = false;
-	specification.EnableEntityIdPass = true;
-	Basalt::SceneRenderer renderer(gpu.GetGraphicsDevice(), *assets, specification);
-	static_cast<void>(renderer.AddPassHook(Basalt::PassHookPoint::AfterPrepass, std::make_unique<EntityIdPass>()));
+		Basalt::VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+		const Result<void> initialized = Basalt::Renderer::Initialize(gpu.GetGraphicsDevice(), fileSystem);
+		if (initialized.IsError()) FAIL(initialized.GetError().Message);
+		REQUIRE(initialized.IsOk());
 
-	Basalt::RenderScene renderScene;
-	scene->BuildRenderScene(renderScene, assets.get(), FrameWidth, FrameHeight);
-	const float aspect = static_cast<float>(FrameWidth) / static_cast<float>(FrameHeight);
-	renderScene.Camera.View = glm::lookAt(glm::vec3(0.0f, 0.0f, 6.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-	renderScene.Camera.Projection = Basalt::Math::PerspectiveReversedZ(FieldOfView * 0.017453292519943295f, aspect, NearClip, FarClip);
-	renderScene.Camera.Position = glm::vec3(0.0f, 0.0f, 6.0f);
-	renderScene.Camera.AspectRatio = aspect;
-	renderScene.Camera.VerticalFov = FieldOfView * 0.017453292519943295f;
-	renderScene.Camera.NearClip = NearClip;
-	renderScene.Camera.FarClip = FarClip;
+		Basalt::ThreadPool pool(2);
+		const Result<Basalt::Ref<Basalt::Editor::Project>> project =
+			Basalt::Editor::Project::New(gpu.GetTempDirectory() / "Project", "PickingProject");
+		if (project.IsError()) FAIL(project.GetError().Message);
+		REQUIRE(project.IsOk());
 
-	// The table the answers resolve through has to name the three cubes: an id is its
-	// index in it (section 6.12.1).
-	REQUIRE_MESSAGE(renderScene.PickIdToEntity.size() >= 4u, "the scene built no pick table");
-	for (size_t index = 0; index < cubes.size(); ++index)
-	{
-		const bool named = std::find(renderScene.PickIdToEntity.begin(), renderScene.PickIdToEntity.end(), cubes[index]) !=
-			renderScene.PickIdToEntity.end();
-		CHECK_MESSAGE(named, "a cube is not in the frame's pick table");
-	}
+		auto assets = std::make_unique<Basalt::Editor::EditorAssetManager>();
+		const Result<void> initialised = assets->Initialize(*project.GetValue(), pool, &gpu.GetGraphicsDevice());
+		if (initialised.IsError()) FAIL(initialised.GetError().Message);
+		REQUIRE(initialised.IsOk());
+		Basalt::BuiltinAssets::Register(*assets, &gpu.GetGraphicsDevice());
 
-	const glm::mat4 viewProjection = renderScene.Camera.Projection * renderScene.Camera.View;
-	const std::array<glm::ivec2, 3> pixels = [&]
-	{
-		std::array<glm::ivec2, 3> result;
+		Ref<Scene> scene = Basalt::CreateRef<Scene>("Picking");
+		std::array<UUID, 3> cubes;
 		for (size_t index = 0; index < CubePositions.size(); ++index)
 		{
-			result[index] = PixelOf(viewProjection, CubePositions[index]);
+			Entity cube = scene->CreateEntity("Cube" + std::to_string(index));
+			cubes[index] = cube.GetUUID();
+			TransformComponent& transform = cube.GetOrAddComponent<TransformComponent>();
+			transform.Translation = CubePositions[index];
+			MeshComponent& mesh = cube.AddComponent<MeshComponent>();
+			mesh.Mesh = AssetHandle(Basalt::BuiltinAssets::MeshCube);
+			mesh.Materials = { AssetHandle(Basalt::BuiltinAssets::MaterialDefaultLit) };
+			scene->NotifyTransformChanged(cube);
 		}
-		return result;
-	}();
+		Basalt::TransformSystem::Update(*scene);
 
-	// One frame, so the frame textures exist: the entity ID target is made by the first
-	// Render. Section 6.12.2's readback is a hook of its own, registered after the pass it
-	// copies out of.
-	renderer.Render(renderScene);
-	REQUIRE_MESSAGE(renderer.GetEntityId() != nullptr, "the renderer made no entity ID target");
-	EntityPicker& picker =
-		*static_cast<EntityPicker*>(renderer.AddPassHook(Basalt::PassHookPoint::AfterPrepass, std::make_unique<EntityPicker>()));
+		// Section 6.12.1: the editor's view renders an entity ID buffer, and the pass that
+		// fills it is the editor's own, registered at the point of the frame after the
+		// prepass.
+		Basalt::SceneRendererSpecification specification;
+		specification.OutputWidth = FrameWidth;
+		specification.OutputHeight = FrameHeight;
+		specification.DebugName = "PickingTest";
+		specification.PresentToBackbuffer = false;
+		specification.EnableEntityIdPass = true;
+		Basalt::SceneRenderer renderer(gpu.GetGraphicsDevice(), *assets, specification);
+		static_cast<void>(renderer.AddPassHook(Basalt::PassHookPoint::AfterPrepass, std::make_unique<EntityIdPass>()));
 
-	SUBCASE("every cube is picked at its own pixel")
-	{
+		Basalt::RenderScene renderScene;
+		scene->BuildRenderScene(renderScene, assets.get(), FrameWidth, FrameHeight);
+		const float aspect = static_cast<float>(FrameWidth) / static_cast<float>(FrameHeight);
+		renderScene.Camera.View = glm::lookAt(glm::vec3(0.0f, 0.0f, 6.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		renderScene.Camera.Projection = Basalt::Math::PerspectiveReversedZ(FieldOfView * 0.017453292519943295f, aspect, NearClip, FarClip);
+		renderScene.Camera.Position = glm::vec3(0.0f, 0.0f, 6.0f);
+		renderScene.Camera.AspectRatio = aspect;
+		renderScene.Camera.VerticalFov = FieldOfView * 0.017453292519943295f;
+		renderScene.Camera.NearClip = NearClip;
+		renderScene.Camera.FarClip = FarClip;
+
+		// The table the answers resolve through has to name the three cubes: an id is its
+		// index in it (section 6.12.1).
+		REQUIRE_MESSAGE(renderScene.PickIdToEntity.size() >= 4u, "the scene built no pick table");
 		for (size_t index = 0; index < cubes.size(); ++index)
 		{
-			const std::optional<UUID> picked =
-				PickAt(picker, renderer, renderScene, static_cast<uint32_t>(pixels[index].x), static_cast<uint32_t>(pixels[index].y));
-			// An answer is always an answer: the null UUID would mean the pixel was empty
-			// space, and no pick ran out of frames.
-			REQUIRE_MESSAGE(picked.has_value(), "the pick of a cube's pixel did not answer");
-			CHECK_MESSAGE(*picked == cubes[index], "the pixel of a cube picked another entity");
+			const bool named = std::find(renderScene.PickIdToEntity.begin(), renderScene.PickIdToEntity.end(), cubes[index]) !=
+				renderScene.PickIdToEntity.end();
+			CHECK_MESSAGE(named, "a cube is not in the frame's pick table");
 		}
+
+		const glm::mat4 viewProjection = renderScene.Camera.Projection * renderScene.Camera.View;
+		const std::array<glm::ivec2, 3> pixels = [&]
+		{
+			std::array<glm::ivec2, 3> result;
+			for (size_t index = 0; index < CubePositions.size(); ++index)
+			{
+				result[index] = PixelOf(viewProjection, CubePositions[index]);
+			}
+			return result;
+		}();
+
+		// One frame, so the frame textures exist: the entity ID target is made by the first
+		// Render. Section 6.12.2's readback is a hook of its own, registered after the pass it
+		// copies out of.
+		RenderFrame(gpu.GetGraphicsDevice(), renderer, renderScene);
+		REQUIRE_MESSAGE(renderer.GetEntityId() != nullptr, "the renderer made no entity ID target");
+		EntityPicker& picker =
+			*static_cast<EntityPicker*>(renderer.AddPassHook(Basalt::PassHookPoint::AfterPrepass, std::make_unique<EntityPicker>()));
+
+		SUBCASE("every cube is picked at its own pixel")
+		{
+			for (size_t index = 0; index < cubes.size(); ++index)
+			{
+				const std::optional<UUID> picked = PickAt(gpu.GetGraphicsDevice(), picker, renderer, renderScene,
+					static_cast<uint32_t>(pixels[index].x), static_cast<uint32_t>(pixels[index].y));
+				// An answer is always an answer: the null UUID would mean the pixel was empty
+				// space, and no pick ran out of frames.
+				REQUIRE_MESSAGE(picked.has_value(), "the pick of a cube's pixel did not answer");
+				CHECK_MESSAGE(*picked == cubes[index], "the pixel of a cube picked another entity");
+			}
+		}
+
+		SUBCASE("a background pixel picks nothing")
+		{
+			// The top-left corner: no cube reaches it, and the scene has no sky.
+			const std::optional<UUID> picked = PickAt(gpu.GetGraphicsDevice(), picker, renderer, renderScene, 1, 1);
+			REQUIRE_MESSAGE(picked.has_value(), "the pick of a background pixel did not answer");
+			// Section 6.12.2: empty space is the null UUID, and the caller clears the
+			// selection on it.
+			CHECK_FALSE(picked->IsValid());
+		}
+
+		SUBCASE("the answer arrives two frames after the click")
+		{
+			const glm::ivec2 pixel = pixels[1];
+			CHECK(picker.RequestPick(renderer, static_cast<uint32_t>(pixel.x), static_cast<uint32_t>(pixel.y)));
+			// Section 6.12.2: a second click while one is in flight is dropped.
+			CHECK_FALSE(picker.RequestPick(renderer, static_cast<uint32_t>(pixel.x), static_cast<uint32_t>(pixel.y)));
+
+			// The frame that records the copy is the one the click landed on, and the readback
+			// costs one more frame on top of it: section 6.12.2 asks for at least two.
+			RenderFrame(gpu.GetGraphicsDevice(), renderer, renderScene);
+			CHECK_FALSE(picker.PollResult().has_value());
+			RenderFrame(gpu.GetGraphicsDevice(), renderer, renderScene);
+			const std::optional<UUID> picked = picker.PollResult();
+			REQUIRE_MESSAGE(picked.has_value(), "the pick never answered");
+			CHECK(*picked == cubes[1]);
+			// The answer comes exactly once: the pick is no longer in flight.
+			CHECK_FALSE(picker.IsPending());
+		}
+
+		SUBCASE("the synchronous path answers within the call")
+		{
+			// Section 6.12.2's `viewport.pick`: the caller renders nothing and gets an answer
+			// out of the call, so the picker renders the frame itself.
+			const glm::ivec2 pixel = pixels[2];
+			const UUID picked = picker.PickImmediate(renderer, renderScene, static_cast<uint32_t>(pixel.x), static_cast<uint32_t>(pixel.y));
+			CHECK_MESSAGE(picked == cubes[2], "the synchronous pick of a cube's pixel returned another entity");
+			CHECK_FALSE(picker.IsPending());
+
+			const UUID background = picker.PickImmediate(renderer, renderScene, 1, 1);
+			// Section 6.12.2: UUID 0 is empty space.
+			CHECK_FALSE(background.IsValid());
+		}
+
+		assets->Shutdown();
+		Basalt::Renderer::Shutdown();
 	}
-
-	SUBCASE("a background pixel picks nothing")
-	{
-		// The top-left corner: no cube reaches it, and the scene has no sky.
-		const std::optional<UUID> picked = PickAt(picker, renderer, renderScene, 1, 1);
-		REQUIRE_MESSAGE(picked.has_value(), "the pick of a background pixel did not answer");
-		// Section 6.12.2: empty space is the null UUID, and the caller clears the
-		// selection on it.
-		CHECK_FALSE(picked->IsValid());
-	}
-
-	SUBCASE("the answer arrives two frames after the click")
-	{
-		const glm::ivec2 pixel = pixels[1];
-		CHECK(picker.RequestPick(renderer, static_cast<uint32_t>(pixel.x), static_cast<uint32_t>(pixel.y)));
-		// Section 6.12.2: a second click while one is in flight is dropped.
-		CHECK_FALSE(picker.RequestPick(renderer, static_cast<uint32_t>(pixel.x), static_cast<uint32_t>(pixel.y)));
-
-		// The frame that records the copy is the one the click landed on, and the readback
-		// costs one more frame on top of it: section 6.12.2 asks for at least two.
-		renderer.Render(renderScene);
-		CHECK_FALSE(picker.PollResult().has_value());
-		renderer.Render(renderScene);
-		const std::optional<UUID> picked = picker.PollResult();
-		REQUIRE_MESSAGE(picked.has_value(), "the pick never answered");
-		CHECK(*picked == cubes[1]);
-		// The answer comes exactly once: the pick is no longer in flight.
-		CHECK_FALSE(picker.IsPending());
-	}
-
-	SUBCASE("the synchronous path answers within the call")
-	{
-		// Section 6.12.2's `viewport.pick`: the caller renders nothing and gets an answer
-		// out of the call, so the picker renders the frame itself.
-		const glm::ivec2 pixel = pixels[2];
-		const UUID picked = picker.PickImmediate(renderer, renderScene, static_cast<uint32_t>(pixel.x), static_cast<uint32_t>(pixel.y));
-		CHECK_MESSAGE(picked == cubes[2], "the synchronous pick of a cube's pixel returned another entity");
-		CHECK_FALSE(picker.IsPending());
-
-		const UUID background = picker.PickImmediate(renderer, renderScene, 1, 1);
-		// Section 6.12.2: UUID 0 is empty space.
-		CHECK_FALSE(background.IsValid());
-	}
-
-	assets->Shutdown();
-	Basalt::Renderer::Shutdown();
-}
