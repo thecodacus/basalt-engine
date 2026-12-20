@@ -26,7 +26,6 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -76,7 +75,15 @@ namespace Basalt::Scripting
 		// is declared to return int, so every binding that returns something other
 		// than a count has to say what would come back. Every message of section
 		// 9.5.3 goes through this instead.
-		[[noreturn]] void Raise(lua_State* state, const char* format, ...)
+		// Raises one of section 9.5.3's errors. Deliberately NOT marked
+		// [[noreturn]], and deliberately nothing after the luaL_error: MSVC's
+		// headers tell it luaL_error never returns, so a statement after that call
+		// is unreachable code and /W4 /WX turns C4702 into a build failure, while
+		// clang's do not, so a [[noreturn]] helper with no terminating statement is
+		// -Winvalid-noreturn there. Neither compiler is wrong about the other's
+		// headers, so the helper raises and returns, and every caller supplies the
+		// value control would have reached with.
+		void Raise(lua_State* state, const char* format, ...)
 		{
 			char buffer[1024];
 			va_list arguments;
@@ -84,9 +91,6 @@ namespace Basalt::Scripting
 			std::vsnprintf(buffer, sizeof(buffer), format, arguments);
 			va_end(arguments);
 			luaL_error(state, "%s", buffer);
-			// luaL_error is declared to return int and is not marked noreturn, so
-			// the compiler cannot know the longjmp above never comes back.
-			std::abort();
 		}
 
 		// ---- forward declarations ----
@@ -268,13 +272,17 @@ namespace Basalt::Scripting
 		Entity ResolveEntity(lua_State* state, int index)
 		{
 			ScriptEntity* const entity = EntityAt(state, index);
-			const std::string label = entity != nullptr ? LabelOf(*entity) : std::string("<none>");
 			if (entity == nullptr || entity->Context == nullptr)
 			{
 				// Section 9.5.3's message, word for word: the name comes from the
 				// cache in the userdata, because a destroyed entity has no component
-				// left to ask.
-				Raise(state, "Entity '%s' has been destroyed", label.c_str());
+				// left to ask. The cache is the only thing that still names an entity
+				// the scene has let go of.
+				Raise(state, "Entity '%s' has been destroyed", (entity != nullptr ? LabelOf(*entity) : std::string("<none>")).c_str());
+				// Raise does not come back, but it is not declared to, so the path
+				// it would take returns an entity that is not there rather than
+				// carrying on with a null cache.
+				return Entity{};
 			}
 
 			// The UUID is the identity. A recycled EnTT handle names a different
@@ -283,10 +291,8 @@ namespace Basalt::Scripting
 			const Entity live = entity->Context->FindEntityByUUID(entity->ID);
 			if (!live.IsValid() || live.GetHandle() != entity->Handle)
 			{
-				// Section 9.5.3's message, word for word: the name comes from the
-				// cache in the userdata, because a destroyed entity has no component
-				// left to ask.
-				Raise(state, "Entity '%s' has been destroyed", label.c_str());
+				Raise(state, "Entity '%s' has been destroyed", LabelOf(*entity).c_str());
+				return Entity{};
 			}
 			return live;
 		}
@@ -306,6 +312,7 @@ namespace Basalt::Scripting
 			if (!live.IsValid() || live.GetHandle() != proxy.Owner.Handle)
 			{
 				Raise(state, "Entity '%s' has been destroyed", label.c_str());
+				return Entity{};
 			}
 			return live;
 		}
@@ -319,11 +326,13 @@ namespace Basalt::Scripting
 			if (proxy.Descriptor == nullptr || proxy.Descriptor->TryGet == nullptr)
 			{
 				Raise(state, "%.*s was removed from entity '%s'", static_cast<int>(name.size()), name.data(), label.c_str());
+				return nullptr;
 			}
 			void* const storage = proxy.Descriptor->TryGet(entity);
 			if (storage == nullptr)
 			{
 				Raise(state, "%.*s was removed from entity '%s'", static_cast<int>(name.size()), name.data(), label.c_str());
+				return nullptr;
 			}
 			return storage;
 		}
@@ -337,6 +346,7 @@ namespace Basalt::Scripting
 			{
 				Raise(state, "%.*s: unknown component '%.*s'", static_cast<int>(what.size()), what.data(), static_cast<int>(name.size()),
 					name.data());
+				return nullptr;
 			}
 			return descriptor;
 		}
@@ -589,6 +599,7 @@ namespace Basalt::Scripting
 			{
 				Raise(state, "GetComponent: entity '%s' has no %.*s", entity.GetName().c_str(), static_cast<int>(descriptor->Name.size()),
 					descriptor->Name.c_str());
+				return 0;
 			}
 			return 1;
 		}
@@ -601,6 +612,7 @@ namespace Basalt::Scripting
 			{
 				Raise(state, "AddComponent: %.*s cannot be added by name", static_cast<int>(descriptor->Name.size()),
 					descriptor->Name.c_str());
+				return 0;
 			}
 			if (descriptor->Has != nullptr && descriptor->Has(entity))
 			{
@@ -609,6 +621,7 @@ namespace Basalt::Scripting
 				// rather than a no-op (05 section 5.1.1).
 				Raise(state, "AddComponent: entity '%s' already has %.*s", entity.GetName().c_str(),
 					static_cast<int>(descriptor->Name.size()), descriptor->Name.c_str());
+				return 0;
 			}
 			descriptor->Add(entity);
 
@@ -628,6 +641,7 @@ namespace Basalt::Scripting
 						lua_pop(state, 1);
 						Raise(state, "AddComponent: %.*s has no field '%.*s'", static_cast<int>(descriptor->Name.size()),
 							descriptor->Name.c_str(), static_cast<int>(key.size()), key.data());
+						return 0;
 					}
 					const ComponentProxy fresh = ProxyOf(entity, *descriptor);
 					if (!WriteField(state, fresh, *field, -1))
@@ -650,11 +664,13 @@ namespace Basalt::Scripting
 			{
 				Raise(
 					state, "RemoveComponent: %.*s cannot be removed", static_cast<int>(descriptor->Name.size()), descriptor->Name.c_str());
+				return 0;
 			}
 			if (descriptor->Has != nullptr && !descriptor->Has(entity))
 			{
 				Raise(state, "RemoveComponent: entity '%s' has no %.*s", entity.GetName().c_str(),
 					static_cast<int>(descriptor->Name.size()), descriptor->Name.c_str());
+				return 0;
 			}
 			descriptor->Remove(entity);
 			return 0;
@@ -680,6 +696,7 @@ namespace Basalt::Scripting
 			if (argument == nullptr && !lua_isnil(state, 2))
 			{
 				Raise(state, "SetParent: expected an Entity or nil, got %s", lua_typename(state, lua_type(state, 2)));
+				return 0;
 			}
 
 			// A nil argument is a legal detach, so the parent may be invalid;
@@ -860,6 +877,9 @@ namespace Basalt::Scripting
 			// A component is never assignable through the entity: `e.Transform = 5`
 			// would replace a component, and 05 section 5.1.1 has no such operation.
 			Raise(state, "Entity.%.*s is read-only", static_cast<int>(key.size()), key.data());
+			// Raise never comes back, but the compiler is entitled to assume it
+			// might, so the path it would take says so.
+			return 0;
 		}
 
 		int ProxyToString(lua_State* state)
@@ -920,6 +940,7 @@ namespace Basalt::Scripting
 			// frames later somewhere else.
 			Raise(state, "%.*s has no field or method '%.*s'", static_cast<int>(proxy->Descriptor->Name.size()),
 				proxy->Descriptor->Name.c_str(), static_cast<int>(key.size()), key.data());
+			return 0;
 		}
 
 		int ProxyNewIndex(lua_State* state)
@@ -944,12 +965,14 @@ namespace Basalt::Scripting
 			{
 				Raise(state, "%.*s has no field or method '%.*s'", static_cast<int>(proxy->Descriptor->Name.size()),
 					proxy->Descriptor->Name.c_str(), static_cast<int>(key.size()), key.data());
+				return 0;
 			}
 			if ((found->Flags & FieldFlags::ReadOnly) != FieldFlags::None ||
 				(found->Flags & FieldFlags::ScriptWritable) == FieldFlags::None)
 			{
 				Raise(state, "%.*s.%.*s is read-only", static_cast<int>(proxy->Descriptor->Name.size()), proxy->Descriptor->Name.c_str(),
 					static_cast<int>(found->Name.size()), found->Name.c_str());
+				return 0;
 			}
 			if (!WriteField(state, *proxy, *found, 3)) return 0;
 			HitFieldAccess(*proxy->Descriptor, *found, ScriptApiKind::PropertyWrite);

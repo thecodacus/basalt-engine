@@ -13,11 +13,14 @@ target_link_libraries(BasaltRuntime PRIVATE Basalt)
 # The Dist linker map, 02-RepoAndBuild.md section 2.2.6 and 01 section 1.5:
 # Tools/check_dist_symbols.py reads the map rather than the binary, because the
 # shipped binary is stripped and no longer carries the names. Each linker spells
-# it differently, and MSVC's options reach link.exe through cl.exe's /link.
+# it differently. MSVC's own generator hands link options straight to link.exe,
+# so they are written the way link.exe wants them and not the way cl.exe would
+# forward them: a leading /link here is passed through verbatim and answerable
+# only by LNK4044.
 if(CMAKE_BUILD_TYPE STREQUAL "Dist")
 	set(BS_DIST_MAP "${CMAKE_BINARY_DIR}/bin/BasaltRuntime.map")
 	if(MSVC)
-		target_link_options(BasaltRuntime PRIVATE "SHELL:/link /MAP:\"${BS_DIST_MAP}\"")
+		target_link_options(BasaltRuntime PRIVATE "SHELL:/MAP:\"${BS_DIST_MAP}\"")
 	elseif(APPLE)
 		target_link_options(BasaltRuntime PRIVATE "-Wl,-map,${BS_DIST_MAP}")
 	else()
