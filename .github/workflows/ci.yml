@@ -59,13 +59,44 @@ jobs:
           path: build/_deps
           key: deps-linux-gcc-${{ hashFiles('cmake/Dependencies.cmake') }}
 
+      - name: Restore the compiler cache
+        # Keyed on the commit so a rebuild of the same commit is instant, with the
+        # prefix as restore key so any earlier commit can seed it. The cache is a
+        # compiler cache only: nothing here is an input to the tests.
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-linux-gcc-${{ github.sha }}
+          restore-keys: |
+            ccache-linux-gcc-
+
+      - name: Set up ccache
+        # Installed here rather than baked into the CI image: the image tag pins the
+        # golden images (13-Testing section 13.8.1), and Tools/ci/** is what rebuilds
+        # it, so adding a package there would change the golden baseline.
+        #
+        # Everything is set through the environment rather than ccache's own CLI, so
+        # the step works the same whatever ccache version the runner happens to have.
+        run: |
+          set -euo pipefail
+          command -v ccache || (apt-get update -qq && apt-get install -y -qq --no-install-recommends ccache)
+          {
+            echo "CCACHE_DIR=$PWD/.ccache"
+            echo "CCACHE_BASEDIR=$PWD"
+            echo "CCACHE_NOHASHDIR=1"
+            echo "CCACHE_MAXSIZE=600M"
+            echo "CCACHE_COMPRESS=1"
+            echo "CCACHE_COMPRESSLEVEL=1"
+            echo "BS_CXX_LAUNCHER=$(command -v ccache)"
+          } >> "$GITHUB_ENV"
+
       - name: Configure and build
         run: |
-          cmake --preset ci-linux-gcc
+          cmake --preset ci-linux-gcc -DCMAKE_CXX_COMPILER_LAUNCHER="$BS_CXX_LAUNCHER" -DCMAKE_C_COMPILER_LAUNCHER="$BS_CXX_LAUNCHER"
           cmake --build --preset ci-linux-gcc
 
       - name: CTest Unit
-        run: ctest --test-dir build/ci-linux-gcc -L Unit --output-on-failure
+        run: ctest --test-dir build/ci-linux-gcc -L Unit -j 4 --output-on-failure
 
       - name: Vulkan environment
         # Printed before the Gpu tests so a device problem names itself: the
@@ -82,7 +113,7 @@ jobs:
         run: ctest --test-dir build/ci-linux-gcc -L Gpu --output-on-failure
 
       - name: CTest Editor
-        run: ctest --test-dir build/ci-linux-gcc -L Editor -E "the rpc coverage gate" --output-on-failure
+        run: ctest --test-dir build/ci-linux-gcc -L Editor -E "the rpc coverage gate" -j 4 --output-on-failure
 
       # The gate is one process over the whole Rpc suite, which makes it by far the
       # longest test here. It runs on its own so the results above it survive it, and
@@ -157,16 +188,47 @@ jobs:
           path: build/_deps
           key: deps-linux-clang-${{ hashFiles('cmake/Dependencies.cmake') }}
 
+      - name: Restore the compiler cache
+        # Keyed on the commit so a rebuild of the same commit is instant, with the
+        # prefix as restore key so any earlier commit can seed it. The cache is a
+        # compiler cache only: nothing here is an input to the tests.
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-linux-clang-asan-${{ github.sha }}
+          restore-keys: |
+            ccache-linux-clang-asan-
+
+      - name: Set up ccache
+        # Installed here rather than baked into the CI image: the image tag pins the
+        # golden images (13-Testing section 13.8.1), and Tools/ci/** is what rebuilds
+        # it, so adding a package there would change the golden baseline.
+        #
+        # Everything is set through the environment rather than ccache's own CLI, so
+        # the step works the same whatever ccache version the runner happens to have.
+        run: |
+          set -euo pipefail
+          command -v ccache || (apt-get update -qq && apt-get install -y -qq --no-install-recommends ccache)
+          {
+            echo "CCACHE_DIR=$PWD/.ccache"
+            echo "CCACHE_BASEDIR=$PWD"
+            echo "CCACHE_NOHASHDIR=1"
+            echo "CCACHE_MAXSIZE=600M"
+            echo "CCACHE_COMPRESS=1"
+            echo "CCACHE_COMPRESSLEVEL=1"
+            echo "BS_CXX_LAUNCHER=$(command -v ccache)"
+          } >> "$GITHUB_ENV"
+
       - name: Configure and build
         run: |
-          cmake --preset ci-linux-clang
+          cmake --preset ci-linux-clang -DCMAKE_CXX_COMPILER_LAUNCHER="$BS_CXX_LAUNCHER" -DCMAKE_C_COMPILER_LAUNCHER="$BS_CXX_LAUNCHER"
           cmake --build --preset ci-linux-clang
 
       - name: CTest Unit
-        run: ctest --test-dir build/ci-linux-clang -L Unit --output-on-failure
+        run: ctest --test-dir build/ci-linux-clang -L Unit -j 4 --output-on-failure
 
       - name: CTest Editor
-        run: ctest --test-dir build/ci-linux-clang -L Editor -E "the rpc coverage gate" --output-on-failure
+        run: ctest --test-dir build/ci-linux-clang -L Editor -E "the rpc coverage gate" -j 4 --output-on-failure
 
       # See the same step in linux-gcc: under AddressSanitizer this suite is many
       # times slower than anywhere else, and it should not take the job's other
@@ -276,13 +338,56 @@ jobs:
           path: build/_deps
           key: deps-windows-${{ hashFiles('cmake/Dependencies.cmake') }}
 
+      - name: Restore the compiler cache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-windows-${{ github.sha }}
+          restore-keys: |
+            ccache-windows-
+
+      - name: Set up ccache
+        # cl.exe through ccache is the whole build here; the launcher is passed as
+        # an absolute path because the developer command prompt step is what puts
+        # the toolchain on PATH, and a launcher name that resolves in one step does
+        # not have to resolve in the next.
+        shell: pwsh
+        run: |
+          # A cache that cannot be had is not worth failing a build over, so every
+          # problem here ends in a notice and a build without the launcher.
+          try {
+            if (-not (Get-Command ccache -ErrorAction SilentlyContinue)) {
+              choco install ccache --no-progress -y
+            }
+            $ccache = (Get-Command ccache -ErrorAction SilentlyContinue).Source
+            if (-not $ccache) { throw 'ccache is still not on PATH' }
+            $lines = @(
+              "CCACHE_DIR=$(Join-Path $env:GITHUB_WORKSPACE '.ccache')",
+              "CCACHE_BASEDIR=$env:GITHUB_WORKSPACE",
+              'CCACHE_NOHASHDIR=1',
+              'CCACHE_MAXSIZE=600M',
+              'CCACHE_COMPRESS=1',
+              "BS_CXX_LAUNCHER=$ccache"
+            )
+            # Not Out-File -Encoding utf8: PowerShell 5.1 writes a byte order mark
+            # that would end up in front of the first variable name.
+            Add-Content -Path $env:GITHUB_ENV -Value $lines
+          } catch {
+            Write-Host "ccache is not available ($($_.Exception.Message)); building without it."
+          }
+
       - name: Configure and build
         # tee, so the errors are in a file the next step can annotate; a step's
         # own output is only reachable through a log download that needs admin
         # rights, which makes a red build here unreadable from the API.
         shell: pwsh
         run: |
-          cmake --preset ci-windows 2>&1 | Tee-Object -FilePath build-configure.log
+          $launcher = @()
+          if ($env:BS_CXX_LAUNCHER) {
+            $launcher = @("-DCMAKE_CXX_COMPILER_LAUNCHER=$env:BS_CXX_LAUNCHER",
+                          "-DCMAKE_C_COMPILER_LAUNCHER=$env:BS_CXX_LAUNCHER")
+          }
+          cmake --preset ci-windows @launcher 2>&1 | Tee-Object -FilePath build-configure.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build --preset ci-windows 2>&1 | Tee-Object -FilePath build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -292,7 +397,7 @@ jobs:
         run: python Tools/ci/show_build_errors.py .
 
       - name: CTest Unit
-        run: ctest --test-dir build/ci-windows -L Unit --output-on-failure
+        run: ctest --test-dir build/ci-windows -L Unit -j 4 --output-on-failure
 
       - name: Dist symbol check
         shell: pwsh
@@ -352,10 +457,32 @@ jobs:
           path: build/_deps
           key: deps-macos-${{ hashFiles('cmake/Dependencies.cmake') }}
 
+      - name: Restore the compiler cache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-macos-${{ github.sha }}
+          restore-keys: |
+            ccache-macos-
+
+      - name: Set up ccache
+        run: |
+          set -euo pipefail
+          command -v ccache || brew install ccache
+          {
+            echo "CCACHE_DIR=$PWD/.ccache"
+            echo "CCACHE_BASEDIR=$PWD"
+            echo "CCACHE_NOHASHDIR=1"
+            echo "CCACHE_MAXSIZE=600M"
+            echo "CCACHE_COMPRESS=1"
+            echo "BS_CXX_LAUNCHER=$(command -v ccache)"
+          } >> "$GITHUB_ENV"
+
       - name: Configure and build
         run: |
           set -o pipefail
-          cmake --preset ci-macos 2>&1 | tee build-configure.log
+          cmake --preset ci-macos -DCMAKE_CXX_COMPILER_LAUNCHER="$BS_CXX_LAUNCHER" \
+            -DCMAKE_C_COMPILER_LAUNCHER="$BS_CXX_LAUNCHER" 2>&1 | tee build-configure.log
           cmake --build --preset ci-macos 2>&1 | tee build.log
 
       - name: Show the build errors
@@ -363,7 +490,7 @@ jobs:
         run: python3 Tools/ci/show_build_errors.py .
 
       - name: CTest Unit
-        run: ctest --test-dir build/ci-macos -L Unit --output-on-failure
+        run: ctest --test-dir build/ci-macos -L Unit -j 4 --output-on-failure
 
       - name: CTest Gpu (non-golden)
         run: |

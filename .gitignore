@@ -30,3 +30,6 @@ __pycache__/
 # Core dumps
 core
 core.*
+
+# The CI compiler cache (13-Testing section 13.8.2).
+.ccache/
