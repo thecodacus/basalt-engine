@@ -769,7 +769,6 @@ namespace Basalt
 		nvrhi::BufferHandle m_ExposureConstants;
 		nvrhi::ComputePipelineHandle m_ExposureHistogramPipeline;
 		nvrhi::ComputePipelineHandle m_ExposureAdaptPipeline;
-		ExposureConstants m_ExposureConstantData{};
 		// Section 6.10.3: the exposure snaps to its target on the first frame, on a
 		// scene reset and after a resize. Set here, cleared by the dispatch that
 		// consumes it.
@@ -801,6 +800,14 @@ namespace Basalt
 		glm::mat4 m_ClusterAabbProjection{};
 		bool m_NoDeviceWarned = false;
 		bool m_ClusterAabbsDirty = true;
+		// Section 6.10.3's constants, last on purpose. ExposureConstants is
+		// alignas(16) so the buffer the pass writes is laid out for the GPU, and an
+		// alignas(16) member anywhere in a class gives the whole class extended
+		// alignment: MSVC then adds tail padding to reach a multiple of 16 and
+		// reports it as C4324, an error under /WX. A member whose own size is a
+		// multiple of the alignment leaves nothing to pad, so the block goes last
+		// and the class ends on its boundary. Do not reorder this one.
+		ExposureConstants m_ExposureConstantData{};
 
 		template<typename T>
 		uint16_t AssignFrameId(const T* asset, std::unordered_map<const void*, uint16_t>& ids, uint32_t& nextId);
@@ -817,4 +824,13 @@ namespace Basalt
 		// genuinely exceeds the id space cannot flood the log.
 		void WarnOverflowIfDue();
 	};
+
+	// Holds the invariant the comment on m_ExposureConstantData describes: the
+	// class ends on its alignment boundary, so no compiler has to add tail padding
+	// for the alignas(16) constant blocks it contains. MSVC reports that padding as
+	// C4324 and /WX makes it a build error, so a member added after the constant
+	// block fails here, with this message, rather than three platforms later.
+	static_assert(sizeof(SceneRenderer) % alignof(SceneRenderer) == 0,
+		"SceneRenderer must end on its alignment boundary; keep the alignas(16) "
+		"constant block as the last member, or add padding after it");
 }
