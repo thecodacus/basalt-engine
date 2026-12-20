@@ -14,6 +14,7 @@
 #include "ScriptInput.h"
 #include "ScriptLog.h"
 #include "ScriptMath.h"
+#include "ScriptStorage.h"
 #include "ScriptTime.h"
 #include "ScriptVM.h"
 #include "ScriptValueTypes.h"
@@ -214,6 +215,9 @@ namespace Basalt::Scripting
 		// every class table inherits from, so the table is kept for `LoadClass`.
 		m_Impl->ScriptBase = ScriptCoroutines::Bind(state, this, &GetApiRegistry());
 		BindScriptEntity(state, this, &GetApiRegistry());
+		// Section 9.3.2 step 9 loads the store as the session starts. A session with
+		// no storage path gets no `Storage` at all (ScriptStorage.h).
+		BindScriptStorage(state, &GetApiRegistry(), settings.StoragePath);
 
 		// The sandbox runs after the libraries are open and before anything else
 		// touches a global: from here on `_G` raises on a name it does not know.
@@ -225,6 +229,10 @@ namespace Basalt::Scripting
 
 	void ScriptEngine::EndSession()
 	{
+		// Section 9.6.15: the end of a session saves the store, and it does so while
+		// the VM is still alive, so a script that saved from a shutdown callback and
+		// one that did not both end up on disk.
+		SaveScriptStorage(m_Impl->State());
 		m_Impl->Ordered.clear();
 		m_Impl->Instances.clear();
 		m_Impl->Classes.clear();

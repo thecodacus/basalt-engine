@@ -1085,6 +1085,22 @@ Values are booleans, numbers, strings, or tables nested at most 8 levels deep. T
 | `Storage.Delete(key)` | `boolean` | true if the key existed |
 | `Storage.Save()` | `boolean` | writes atomically; false + `Error` log on I/O failure. Also called automatically at session end and on `Application.Quit()`. |
 
+Implementation notes (M11.6):
+
+1. The store is the session's in-memory copy of the file, loaded when the session starts (§9.3.2 step 9)
+   and written when it ends. `Get` hands out a fresh table each call, which is what "a deep copy" buys a
+   script: nothing changes the store except `Set`.
+2. The 1 MB limit is measured on the compact serialization of the store **with the new value in place**, and a
+   `Set` that would pass it raises without changing the store. A script that fills the store therefore never
+   sees a half-written value.
+3. An integer stays an integer. A store that turned `7` into `7.0` would come back a different-looking number,
+   and `tostring` on it would say so.
+4. A table that is neither a 1..n array nor a set of string keys is refused rather than quietly narrowed: a hole
+   in the array is a hole in the file, and a table with both kinds of key is neither kind.
+5. **A session with no storage path has no `Storage` global at all.** Reading it then raises as an undeclared
+   name, which says what happened; a module that discarded its writes, or that logged an `Error` on every
+   session end, would hide it instead.
+
 ### 9.6.16 UI (immediate-mode screen overlay)
 
 Calls are valid in any callback and are drawn at the end of the frame in which they were made, on top of `TextComponent`s, in call order ([06-Renderer.md §6.13](06-Renderer.md)). Coordinates and sizes are logical pixels from the top-left of the game view.
