@@ -552,12 +552,21 @@ namespace Basalt
 		{
 			m_Impl->Device->waitForIdle();
 			m_Impl->Device->runGarbageCollection();
+			// 06 section 6.1.7, in order. Every NVRHI handle goes first: NVRHI keeps
+			// the device alive through the references its handles hold, and a handle
+			// released after the VkDevice is gone is a use-after-free. That includes
+			// the swapchain's textures and framebuffers, which used to die with Impl
+			// -- after the VkSwapchain they wrap.
+			m_Impl->UploadCommandList = nullptr;
+			m_Impl->UploadCommandListOpen = false;
+			m_Impl->FrameFence.fill(nvrhi::EventQueryHandle{});
+			m_Impl->BackbufferTexture = nullptr;
+			m_Impl->BackbufferFramebuffer = nullptr;
+
 			// The windowed swapchain is torn down before the VkDevice and instance
 			// die: release the NVRHI image handles, destroy the swapchain (and its
 			// images), the per-image present semaphores and the surface (06 section
-			// 6.2.6). The headless backbuffer and the NVRHI device are released with
-			// m_Impl; the VkDevice, messenger and VkInstance follow in reverse
-			// declaration order (06 section 6.1.7).
+			// 6.2.6).
 			if (!m_Impl->Headless)
 			{
 				m_Impl->ReleaseSwapchainResources();
@@ -567,6 +576,27 @@ namespace Basalt
 				m_Impl->AcquireSemaphores.clear();
 				if (m_Impl->Surface) m_Impl->Instance.destroySurfaceKHR(m_Impl->Surface, nullptr);
 			}
+
+			// Then the NVRHI device, the VkDevice, the messenger and the VkInstance.
+			// None of them can be left to the members' reverse declaration order: a
+			// vk::Device and a vk::Instance are handle wrappers whose destructors do
+			// nothing, and NVRHI does not destroy the VkDevice either, so without these
+			// calls the driver keeps the device -- and everything it allocates for it,
+			// down to the threads of its own worker pool -- alive for the whole
+			// process. A game that makes one device and keeps it never notices; anything
+			// that makes many leaks one per device, and the test suites open an editor
+			// per case.
+			m_Impl->Device = nullptr;
+			m_Impl->DeviceVk = nullptr;
+			m_Impl->VkDevice.destroy(nullptr, VULKAN_HPP_DEFAULT_DISPATCHER);
+			m_Impl->VkDevice = vk::Device{};
+			// The messenger outlives the device: the validation layer reports what
+			// destroying it did, and a callback into a dead messenger is a crash.
+			if (m_Impl->Messenger)
+				m_Impl->Instance.destroyDebugUtilsMessengerEXT(m_Impl->Messenger, nullptr, VULKAN_HPP_DEFAULT_DISPATCHER);
+			m_Impl->Messenger = vk::DebugUtilsMessengerEXT{};
+			m_Impl->Instance.destroy(nullptr, VULKAN_HPP_DEFAULT_DISPATCHER);
+			m_Impl->Instance = vk::Instance{};
 		}
 	}
 

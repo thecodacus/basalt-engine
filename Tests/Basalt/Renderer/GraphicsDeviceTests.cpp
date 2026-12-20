@@ -11,7 +11,30 @@
 #include <GLFW/glfw3.h>
 #include <doctest.h>
 
+#include <cstdlib>
+#include <fstream>
+#include <string>
 #include <utility>
+
+namespace
+{
+	// What the driver keeps for a device. Mesa's software rasteriser starts one
+	// worker thread per core for every Vulkan device it is handed and stops them
+	// when the device is destroyed, so a device that is never destroyed keeps its
+	// threads -- and everything the driver allocated for it -- for the whole
+	// process. Counting threads is how a leak of that kind shows up from inside a
+	// test: nothing else in the engine can see the driver's own allocations.
+	int LiveThreadCount()
+	{
+#if defined(__linux__)
+		std::ifstream status("/proc/self/status");
+		std::string line;
+		while (std::getline(status, line))
+			if (line.compare(0, 8, "Threads:") == 0) return std::atoi(line.c_str() + 8);
+#endif
+		return 0;
+	}
+} // namespace
 
 TEST_SUITE("Gpu")
 {
@@ -57,6 +80,50 @@ TEST_SUITE("Gpu")
 		CHECK(device->GetFrameIndex() == 10);
 
 		device->WaitIdle();
+	}
+
+	// 06-Renderer.md section 6.1.7: destroying a device destroys the VkDevice and
+	// the VkInstance with it. The driver's own per-device state goes the same way.
+	TEST_CASE("Renderer: destroying a device releases the driver's per-device state")
+	{
+		Basalt::Testing::TestEnvironment env;
+
+		Basalt::WindowSpecification windowSpec;
+		windowSpec.Title = "GraphicsDeviceLifetimeTest";
+		windowSpec.Width = 320;
+		windowSpec.Height = 240;
+		Basalt::Result<Basalt::Scope<Basalt::Window>> windowResult = Basalt::Window::Create(windowSpec, true);
+		REQUIRE(windowResult.IsOk());
+		Basalt::Scope<Basalt::Window> window = std::move(windowResult).GetValue();
+
+		Basalt::GraphicsDeviceSpecification deviceSpec;
+		deviceSpec.EnableValidation = true;
+
+		constexpr int deviceCount = 6;
+#if defined(__linux__)
+		const int threadsBefore = LiveThreadCount();
+		REQUIRE(threadsBefore > 0);
+#endif
+
+		for (int index = 0; index < deviceCount; ++index)
+		{
+			Basalt::Result<Basalt::Scope<Basalt::GraphicsDevice>> deviceResult = Basalt::GraphicsDevice::Create(*window, deviceSpec);
+			REQUIRE_MESSAGE(deviceResult.IsOk(), "a device created after the previous one was destroyed");
+			Basalt::Scope<Basalt::GraphicsDevice> device = std::move(deviceResult).GetValue();
+			REQUIRE(device->BeginFrame());
+			device->EndFrame();
+			device->Present();
+			device->WaitIdle();
+			device.reset();
+		}
+
+#if defined(__linux__)
+		const int threadsAfter = LiveThreadCount();
+		// One thread per device is the allowance: a driver may keep a thread alive
+		// until its own bookkeeping finishes. A device that leaks keeps one per
+		// core, which on any machine with more than one core is far past this.
+		CHECK_MESSAGE(threadsAfter <= threadsBefore + deviceCount, "the driver still holds threads for devices that were destroyed");
+#endif
 	}
 
 	// The windowed path: a surface and swapchain are created and frames acquire,

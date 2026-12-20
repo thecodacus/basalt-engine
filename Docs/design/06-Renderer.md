@@ -142,7 +142,8 @@ Shutdown is the exact reverse:
 2. destroy all `SceneRenderer`s;
 3. `Renderer::Shutdown()`, which releases caches and built-ins;
 4. the asset manager releases its GPU assets (this happens inside `Application::~Application`, before the next step);
-5. `~GraphicsDevice()`: `WaitIdle()`, `runGarbageCollection()`, then swapchain → NVRHI device → `VkDevice` → surface → debug messenger → `VkInstance`.
+5. `~GraphicsDevice()`: `WaitIdle()`, `runGarbageCollection()`, then the NVRHI handles the device owns (upload command list, frame fences, backbuffer, swapchain textures and framebuffers) → swapchain → NVRHI device → `VkDevice` → surface → debug messenger → `VkInstance`.
+   The last four are explicit `vkDestroy*` calls, not member destruction: `vk::Device` and `vk::Instance` are handle wrappers whose destructors do nothing and NVRHI does not destroy the `VkDevice` it was given either. Left to the members, the driver keeps the device — and everything it allocates for it, down to the threads of its own worker pool, one per core — alive for the life of the process. A game that makes one device never notices; anything that makes many leaks one per device, which is how the test suites, which open an editor per case, ran out of memory. `Renderer: destroying a device releases the driver's per-device state` (13 §13.3) is the test.
 
 Creating or destroying a `SceneRenderer` mid-run is allowed on the main thread between frames.
 

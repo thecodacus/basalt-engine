@@ -407,6 +407,7 @@ The following tests are added by this chapter:
 | Test name | Given | When | Then |
 |---|---|---|---|
 | `Renderer: headless device creation` | — | a headless device is created with validation, and 10 empty frames run | no validation error is logged |
+| `Renderer: destroying a device releases the driver's per-device state` | — | six headless devices are created and destroyed one after another, each running one frame | every device after a destroyed one is created successfully, and the process has not gained more than one thread per device: a driver that keeps the device keeps its own worker threads (06 §6.1.7) |
 | `Renderer: frustum planes follow reversed-Z` [Unit] | a camera at the origin looking down −Z | boxes at 1, 10, 200 units in front and 10 behind are tested against the frustum | the two in front are inside, the one past the far plane and the one behind are outside; every plane normal is unit length (§6.4.5) |
 | `Renderer: aabb transform grows with the matrix` [Unit] | a box at (1, 0, 0) with half-extent 0.5 | it is transformed by a translation, by a translate-then-scale of 4, and by a quarter turn | the translation moves the centre only; the scale grows the half-extent to 2; the turn moves the centre and leaves the extent, which never shrinks (§6.4.5) |
 | `Renderer: extraction clamps the camera fields` [Unit] | a camera with a 500° field of view, a 0 near clip and a 0 far clip | it is extracted | the field of view is clamped to [1°, 179°], the near clip to 0.001 and the far clip to at least `NearClip + 0.01` (§6.4.4 step 1) |
