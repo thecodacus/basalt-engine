@@ -622,12 +622,34 @@ namespace Basalt
 			float Distance = 0.0f;
 		};
 
+		// The CPU copies of the constant blocks, all of them together and first.
+		// ExposureConstants, ShadowConstants and GTAOConstants are alignas(16), so a
+		// compiler that puts one of them anywhere after a member that does not end on
+		// a 16-byte boundary has to insert padding to place it, and MSVC reports that
+		// padding as C4324, which /WX turns into a build error. Their sizes -- 32,
+		// 48, 2016 and 96 bytes, every one asserted in ShaderInterop.h -- are all
+		// multiples of 16, so a run that starts at offset 0 leaves every one of them
+		// 16-aligned on every ABI and no padding is ever inserted. Everything after
+		// the run shifts by a multiple of 16 and keeps the alignment it had.
 		// Section 6.10.4's constants for the post chain, written once per frame.
 		PostPassConstants m_PostConstantData{};
+		// Section 6.10.3's constants for the exposure pass, written once per frame.
+		ExposureConstants m_ExposureConstantData{};
+		ShadowConstants m_ShadowConstantData{};
+		// Section 6.10.2's constants for the ambient-occlusion pass.
+		GTAOConstants m_AoConstantData{};
 		// The volatile view-constant buffer's storage, one entry per frame in
 		// flight so that two frames never write the same one (section 6.4.7).
 		std::array<ViewConstants, GraphicsDevice::FramesInFlight> m_ViewConstantData{};
-		ShadowConstants m_ShadowConstantData{};
+
+		// What the run above needs to stay padding-free: every block it holds has to
+		// be a whole number of 16-byte units, so that the next one still starts on a
+		// boundary however the blocks before it are sized. ShaderInterop.h asserts the
+		// sizes; this asserts the property the run depends on.
+		static_assert(sizeof(PostPassConstants) % 16 == 0, "the constant run needs 16-byte-sized blocks");
+		static_assert(sizeof(ExposureConstants) % 16 == 0, "the constant run needs 16-byte-sized blocks");
+		static_assert(sizeof(ShadowConstants) % 16 == 0, "the constant run needs 16-byte-sized blocks");
+		static_assert(sizeof(GTAOConstants) % 16 == 0, "the constant run needs 16-byte-sized blocks");
 		// Section 6.8.3's fit, kept for the shadow pass and for the tests: the four
 		// matrices it produced and the sphere each cascade was fitted around.
 		CascadeFitOutput m_CascadeFit{};
@@ -707,7 +729,6 @@ namespace Basalt
 		// One buffer rather than one per frame in flight, because it is written on
 		// the frame's command list exactly like ShadowConstants.
 		nvrhi::BufferHandle m_AoConstants;
-		GTAOConstants m_AoConstantData{};
 		// Section 6.6.4: the cluster-overflow warning is rate-limited to once per
 		// five seconds, and the over-capacity warning to once per second. The
 		// instance-overflow warning has its own clock further down.
@@ -802,14 +823,6 @@ namespace Basalt
 		bool m_ExposureResetPending = true;
 		// Set once when the device cannot create timer queries, and then never again.
 		bool m_TimerQueriesSupported = true;
-		// Section 6.10.3's constants, last on purpose. ExposureConstants is
-		// alignas(16) so the buffer the pass writes is laid out for the GPU, and an
-		// alignas(16) member anywhere in a class gives the whole class extended
-		// alignment: MSVC then adds tail padding to reach a multiple of 16 and
-		// reports it as C4324, an error under /WX. A member whose own size is a
-		// multiple of the alignment leaves nothing to pad, so the block goes last
-		// and the class ends on its boundary. Do not reorder this one.
-		ExposureConstants m_ExposureConstantData{};
 
 		template<typename T>
 		uint16_t AssignFrameId(const T* asset, std::unordered_map<const void*, uint16_t>& ids, uint32_t& nextId);
@@ -826,13 +839,4 @@ namespace Basalt
 		// genuinely exceeds the id space cannot flood the log.
 		void WarnOverflowIfDue();
 	};
-
-	// Holds the invariant the comment on m_ExposureConstantData describes: the
-	// class ends on its alignment boundary, so no compiler has to add tail padding
-	// for the alignas(16) constant blocks it contains. MSVC reports that padding as
-	// C4324 and /WX makes it a build error, so a member added after the constant
-	// block fails here, with this message, rather than three platforms later.
-	static_assert(sizeof(SceneRenderer) % alignof(SceneRenderer) == 0,
-		"SceneRenderer must end on its alignment boundary; keep the alignas(16) "
-		"constant block as the last member, or add padding after it");
 }
