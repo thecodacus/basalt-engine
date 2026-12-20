@@ -318,24 +318,44 @@ jobs:
         # pattern narrow enough to be honest can name a leak it cannot name.
         # Preloading the driver removes the cause rather than the report: a
         # preloaded library is never unloaded, so that memory stays reachable and
-        # there is no leak to report. The path is read from the ICD manifest so
-        # the step follows the driver the loader will actually pick.
+        # there is no leak to report.
+        #
+        # The manifest names the driver three ways depending on which Mesa wrote
+        # it -- an absolute path, a path relative to the manifest, or a bare
+        # soname the loader finds on the linker's own search path -- and all
+        # three are handled here. What was found is printed either way: the first
+        # version of this step recognised only the absolute form, warned and moved
+        # on, and produced a run that looked exactly like the failure it was
+        # meant to fix.
         run: |
           set -eu
-          # `lvp_icd*` and not `lvp_icd.*`: the runner's manifest is
-          # /usr/share/vulkan/icd.d/lvp_icd.json while a local SDK install names
-          # it lvp_icd.x86_64.json, and a glob that matched only one of the two
-          # would skip the preload in silence.
+          ls -l /usr/share/vulkan/icd.d/ /etc/vulkan/icd.d/ 2>/dev/null || true
           for manifest in /usr/share/vulkan/icd.d/lvp_icd*.json /etc/vulkan/icd.d/lvp_icd*.json; do
             [ -f "$manifest" ] || continue
-            driver=$(grep -o '"library_path"[^,]*' "$manifest" | head -1 | cut -d'"' -f4)
-            if [ -n "$driver" ] && [ -f "$driver" ]; then
-              echo "Preloading $driver so LeakSanitizer can name the driver's frames"
-              echo "LD_PRELOAD=$driver" >> "$GITHUB_ENV"
-              exit 0
-            fi
+            library=$(grep -o '"library_path"[[:space:]]*:[[:space:]]*"[^"]*"' "$manifest" | head -1 | sed 's/.*"\([^"\]*\)"$/\1/')
+            echo "manifest $manifest names '$library'"
+            candidates=$library
+            case $library in
+              /*) ;;
+              */*) candidates="$(dirname "$manifest")/$library" ;;
+              *)
+                cached=$(ldconfig -p 2>/dev/null | sed -n "s/.*=> \(.*$library\)\$/\1/p" | head -1)
+                candidates=$cached
+                for dir in /usr/lib/x86_64-linux-gnu /usr/lib64 /usr/lib /lib/x86_64-linux-gnu /lib; do
+                  candidates="$candidates $dir/$library"
+                done
+                ;;
+            esac
+            for candidate in $candidates; do
+              if [ -f "$candidate" ]; then
+                echo "Preloading $candidate so LeakSanitizer can name the driver's frames"
+                echo "LD_PRELOAD=$candidate" >> "$GITHUB_ENV"
+                exit 0
+              fi
+            done
+            echo "none of those exist; trying the next manifest"
           done
-          echo "::warning::no lavapipe ICD manifest found; third-party Vulkan leaks may be unnameable"
+          echo "::warning::no lavapipe driver found; third-party Vulkan leaks may be unnameable"
 
       - name: CTest Unit
         run: ctest --test-dir build/ci-linux-clang -L Unit -j 4 --output-on-failure
