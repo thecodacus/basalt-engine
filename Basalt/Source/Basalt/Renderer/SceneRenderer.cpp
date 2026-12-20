@@ -835,7 +835,7 @@ namespace Basalt
 		const glm::mat4 view = scene.Camera.View;
 		const glm::mat4 projection = scene.Camera.Projection;
 
-		ViewConstants& constants = m_ViewConstantData[slot];
+		ViewConstants& constants = (*m_ViewConstantData)[slot];
 		constants = ViewConstants{};
 		constants.View = view;
 		constants.Projection = projection;
@@ -872,7 +872,7 @@ namespace Basalt
 		// the spot allocation both ran before this point, so the counts are this
 		// frame's -- and a frame with no sun but a shadowing spot light still has
 		// something to sample.
-		if (m_CascadeFit.CascadeCount > 0 || m_ShadowConstantData.SpotShadowCount > 0 || m_ShadowConstantData.PointShadowCount > 0)
+		if (m_CascadeFit.CascadeCount > 0 || m_ShadowConstantData->SpotShadowCount > 0 || m_ShadowConstantData->PointShadowCount > 0)
 		{
 			flags |= ViewFlag::Shadows;
 		}
@@ -955,12 +955,12 @@ namespace Basalt
 		const uint32_t slot = m_Device->GetFrameInFlightIndex();
 		if (slot < m_ViewConstants.size() && m_ViewConstants[slot] != nullptr)
 		{
-			commandList->writeBuffer(m_ViewConstants[slot].Get(), &m_ViewConstantData[slot], sizeof(ViewConstants));
+			commandList->writeBuffer(m_ViewConstants[slot].Get(), &(*m_ViewConstantData)[slot], sizeof(ViewConstants));
 		}
 		if (m_ShadowConstants != nullptr)
 		{
 			// NOTE (M5.4): the shadow passes write the real values here.
-			commandList->writeBuffer(m_ShadowConstants.Get(), &m_ShadowConstantData, sizeof(ShadowConstants));
+			commandList->writeBuffer(m_ShadowConstants.Get(), m_ShadowConstantData.get(), sizeof(ShadowConstants));
 		}
 	}
 
@@ -1153,7 +1153,7 @@ namespace Basalt
 		const float falloffRange = 0.615f * radius;
 		const float falloffFrom = radius * (1.0f - 0.615f);
 
-		GTAOConstants& constants = m_AoConstantData;
+		GTAOConstants& constants = *m_AoConstantData;
 		constants = GTAOConstants{};
 		constants.AOResSize = glm::vec2(static_cast<float>(aoWidth), static_cast<float>(aoHeight));
 		constants.InvAOResSize = glm::vec2(1.0f) / constants.AOResSize;
@@ -1590,8 +1590,8 @@ namespace Basalt
 		{
 			m_CascadeFit = {};
 			m_ShadowLightDirection = glm::vec3{ 0.0f, 0.0f, 1.0f };
-			m_ShadowConstantData.CascadeCount = 0;
-			m_ShadowConstantData.ShadowDistance = 0.0f;
+			m_ShadowConstantData->CascadeCount = 0;
+			m_ShadowConstantData->ShadowDistance = 0.0f;
 			return;
 		}
 
@@ -1619,7 +1619,7 @@ namespace Basalt
 		m_CascadeFit = fit;
 		m_ShadowLightDirection = glm::normalize(light->DirectionToLight);
 
-		ShadowConstants& constants = m_ShadowConstantData;
+		ShadowConstants& constants = *m_ShadowConstantData;
 		// The counter is an int because that is what glm's element access takes; a
 		// uint32_t index would narrow on every CascadeSplits and friends use.
 		for (int index = 0; index < static_cast<int>(MaxCascadeCount); ++index)
@@ -1647,7 +1647,7 @@ namespace Basalt
 		// sun never fits a cascade, and a blocker count left at zero would run the
 		// blocker search zero times and report every fragment as lit.
 		const ShadowPreset preset = GetShadowPreset(m_Resources.GetQuality());
-		ShadowConstants& constants = m_ShadowConstantData;
+		ShadowConstants& constants = *m_ShadowConstantData;
 		constants.BlockerSampleCount = preset.BlockerSampleCount;
 		constants.FilterSampleCount = preset.FilterSampleCount;
 		constants.MaxPenumbraTexels = static_cast<float>(preset.MaxPenumbraTexels);
@@ -1658,7 +1658,7 @@ namespace Basalt
 	{
 		m_SpotShadowLayout = {};
 		m_SpotShadowIndexByLight.assign(scene.SpotLights.size(), NoShadowIndex);
-		ShadowConstants& constants = m_ShadowConstantData;
+		ShadowConstants& constants = *m_ShadowConstantData;
 		constants.SpotShadowCount = 0;
 
 		const uint32_t atlasResolution = m_Resources.GetSpotAtlasResolution();
@@ -1797,7 +1797,7 @@ namespace Basalt
 	{
 		m_PointShadowLayout = {};
 		m_PointShadowIndexByLight.assign(scene.PointLights.size(), NoShadowIndex);
-		ShadowConstants& constants = m_ShadowConstantData;
+		ShadowConstants& constants = *m_ShadowConstantData;
 		constants.PointShadowCount = 0;
 
 		const uint32_t faceResolution = m_Resources.GetPointResolution();
@@ -2181,7 +2181,7 @@ namespace Basalt
 
 			// Section 6.4.7: b3 is written before every shadow view.
 			ShadowViewConstants view{};
-			view.ViewProjection = m_ShadowConstantData.SpotShadows[allocation.RequestIndex].ViewProjection;
+			view.ViewProjection = m_ShadowConstantData->SpotShadows[allocation.RequestIndex].ViewProjection;
 			commandList->writeBuffer(m_ShadowViewConstants.Get(), &view, sizeof(view));
 
 			draws += DrawShadowCasters(commandList, framebuffer, viewport, false);
@@ -2937,18 +2937,18 @@ namespace Basalt
 		// Section 6.10.4's step 2 settings. A post pass binds nothing of set 0, so
 		// they travel in a constant buffer of set 1, written here on the frame's
 		// command list.
-		m_PostConstantData.Tonemap.BloomEnabled = scene.PostProcess.Bloom ? 1u : 0u;
-		m_PostConstantData.Tonemap.BloomIntensity = scene.PostProcess.BloomIntensity;
-		m_PostConstantData.Tonemap.Vignette = scene.PostProcess.Vignette;
+		m_PostConstantData->Tonemap.BloomEnabled = scene.PostProcess.Bloom ? 1u : 0u;
+		m_PostConstantData->Tonemap.BloomIntensity = scene.PostProcess.BloomIntensity;
+		m_PostConstantData->Tonemap.Vignette = scene.PostProcess.Vignette;
 		// Section 6.17: the three views that are not pictures of the frame bypass
 		// steps 2 to 5 with this number, which is the same one ViewConstants carries.
-		m_PostConstantData.Tonemap.DebugView = static_cast<uint32_t>(scene.DebugView);
-		m_PostConstantData.Fxaa.InputTexelSize = { 1.0f / static_cast<float>(GetInternalWidth()),
+		m_PostConstantData->Tonemap.DebugView = static_cast<uint32_t>(scene.DebugView);
+		m_PostConstantData->Fxaa.InputTexelSize = { 1.0f / static_cast<float>(GetInternalWidth()),
 			1.0f / static_cast<float>(GetInternalHeight()) };
-		m_PostConstantData.Fxaa.Unused = { 0.0f, 0.0f };
+		m_PostConstantData->Fxaa.Unused = { 0.0f, 0.0f };
 		if (m_PostConstants != nullptr)
 		{
-			commandList->writeBuffer(m_PostConstants.Get(), &m_PostConstantData, sizeof(PostPassConstants));
+			commandList->writeBuffer(m_PostConstants.Get(), m_PostConstantData.get(), sizeof(PostPassConstants));
 		}
 
 		nvrhi::IFramebuffer* framebuffer = GetTonemapFramebuffer();
@@ -3652,22 +3652,22 @@ namespace Basalt
 		// that frame's samples alone.
 		commandList->clearBufferUInt(m_ExposureHistogram.Get(), 0);
 
-		m_ExposureConstantData.MinLog2Luminance = MinLog2LuminanceFloor;
-		m_ExposureConstantData.Log2LuminanceRange = LuminanceRangeLog2;
-		m_ExposureConstantData.LowPercentile = PercentileLow;
-		m_ExposureConstantData.HighPercentile = PercentileHigh;
-		m_ExposureConstantData.DeltaTime = scene.DeltaTime;
-		m_ExposureConstantData.AdaptationSpeed = scene.PostProcess.AdaptationSpeed;
-		m_ExposureConstantData.ExposureCompensation = scene.PostProcess.ExposureCompensation;
-		m_ExposureConstantData.Mode = static_cast<uint32_t>(scene.PostProcess.Exposure);
-		m_ExposureConstantData.ManualExposure = scene.PostProcess.ManualExposure;
+		m_ExposureConstantData->MinLog2Luminance = MinLog2LuminanceFloor;
+		m_ExposureConstantData->Log2LuminanceRange = LuminanceRangeLog2;
+		m_ExposureConstantData->LowPercentile = PercentileLow;
+		m_ExposureConstantData->HighPercentile = PercentileHigh;
+		m_ExposureConstantData->DeltaTime = scene.DeltaTime;
+		m_ExposureConstantData->AdaptationSpeed = scene.PostProcess.AdaptationSpeed;
+		m_ExposureConstantData->ExposureCompensation = scene.PostProcess.ExposureCompensation;
+		m_ExposureConstantData->Mode = static_cast<uint32_t>(scene.PostProcess.Exposure);
+		m_ExposureConstantData->ManualExposure = scene.PostProcess.ManualExposure;
 		// The histogram's grid is half the source's, so that is how many samples it
 		// takes. Informational, as section 6.10.3 says: the adaptation reads the
 		// histogram's total, not this.
-		m_ExposureConstantData.SampleCount = ((source->getDesc().width + 1u) / 2u) * ((source->getDesc().height + 1u) / 2u);
-		m_ExposureConstantData.Reset = (m_ExposureResetPending || scene.ResetTemporalState) ? 1u : 0u;
-		m_ExposureConstantData.Padding = 0.0f;
-		commandList->writeBuffer(m_ExposureConstants.Get(), &m_ExposureConstantData, sizeof(ExposureConstants));
+		m_ExposureConstantData->SampleCount = ((source->getDesc().width + 1u) / 2u) * ((source->getDesc().height + 1u) / 2u);
+		m_ExposureConstantData->Reset = (m_ExposureResetPending || scene.ResetTemporalState) ? 1u : 0u;
+		m_ExposureConstantData->Padding = 0.0f;
+		commandList->writeBuffer(m_ExposureConstants.Get(), m_ExposureConstantData.get(), sizeof(ExposureConstants));
 
 		{
 			nvrhi::BindingSetDesc description;
@@ -3791,7 +3791,7 @@ namespace Basalt
 		// 500 m) for a perspective camera and linear for an orthographic one.
 		const float near = scene.Camera.NearClip;
 		const float far = std::min(scene.Camera.FarClip, ClusterFarClipMetres);
-		ViewConstants& constants = m_ViewConstantData[m_Device->GetFrameInFlightIndex()];
+		ViewConstants& constants = (*m_ViewConstantData)[m_Device->GetFrameInFlightIndex()];
 		constants.ClusterCountX = ClusterCountX;
 		constants.ClusterCountY = ClusterCountY;
 		constants.ClusterCountZ = ClusterCountZ;

@@ -622,34 +622,28 @@ namespace Basalt
 			float Distance = 0.0f;
 		};
 
-		// The CPU copies of the constant blocks, all of them together and first.
-		// ExposureConstants, ShadowConstants and GTAOConstants are alignas(16), so a
-		// compiler that puts one of them anywhere after a member that does not end on
-		// a 16-byte boundary has to insert padding to place it, and MSVC reports that
-		// padding as C4324, which /WX turns into a build error. Their sizes -- 32,
-		// 48, 2016 and 96 bytes, every one asserted in ShaderInterop.h -- are all
-		// multiples of 16, so a run that starts at offset 0 leaves every one of them
-		// 16-aligned on every ABI and no padding is ever inserted. Everything after
-		// the run shifts by a multiple of 16 and keeps the alignment it had.
+		// The CPU copies of the GPU constant blocks, each in its own allocation.
+		//
+		// ExposureConstants, ShadowConstants, GTAOConstants and ViewConstants are
+		// alignas(16), because that is how the GPU lays a constant buffer out. Inline
+		// they would give this class extended alignment, and a class with extended
+		// alignment is padded to a multiple of it wherever a member needs placing: MSVC
+		// reports that padding as C4324 and /WX makes it a build error. Arranging the
+		// members does not fix it -- the sizes of the members between them differ
+		// between ABIs, so which ones need padding differs too. Allocated, each block
+		// is placed by an over-aligned operator new instead, and this class holds
+		// nothing over-aligned: no padding for a specifier to introduce anywhere.
 		// Section 6.10.4's constants for the post chain, written once per frame.
-		PostPassConstants m_PostConstantData{};
+		std::unique_ptr<PostPassConstants> m_PostConstantData = std::make_unique<PostPassConstants>();
 		// Section 6.10.3's constants for the exposure pass, written once per frame.
-		ExposureConstants m_ExposureConstantData{};
-		ShadowConstants m_ShadowConstantData{};
+		std::unique_ptr<ExposureConstants> m_ExposureConstantData = std::make_unique<ExposureConstants>();
+		std::unique_ptr<ShadowConstants> m_ShadowConstantData = std::make_unique<ShadowConstants>();
 		// Section 6.10.2's constants for the ambient-occlusion pass.
-		GTAOConstants m_AoConstantData{};
+		std::unique_ptr<GTAOConstants> m_AoConstantData = std::make_unique<GTAOConstants>();
 		// The volatile view-constant buffer's storage, one entry per frame in
 		// flight so that two frames never write the same one (section 6.4.7).
-		std::array<ViewConstants, GraphicsDevice::FramesInFlight> m_ViewConstantData{};
-
-		// What the run above needs to stay padding-free: every block it holds has to
-		// be a whole number of 16-byte units, so that the next one still starts on a
-		// boundary however the blocks before it are sized. ShaderInterop.h asserts the
-		// sizes; this asserts the property the run depends on.
-		static_assert(sizeof(PostPassConstants) % 16 == 0, "the constant run needs 16-byte-sized blocks");
-		static_assert(sizeof(ExposureConstants) % 16 == 0, "the constant run needs 16-byte-sized blocks");
-		static_assert(sizeof(ShadowConstants) % 16 == 0, "the constant run needs 16-byte-sized blocks");
-		static_assert(sizeof(GTAOConstants) % 16 == 0, "the constant run needs 16-byte-sized blocks");
+		using ViewConstantStorage = std::array<ViewConstants, GraphicsDevice::FramesInFlight>;
+		std::unique_ptr<ViewConstantStorage> m_ViewConstantData = std::make_unique<ViewConstantStorage>();
 		// Section 6.8.3's fit, kept for the shadow pass and for the tests: the four
 		// matrices it produced and the sphere each cascade was fitted around.
 		CascadeFitOutput m_CascadeFit{};
