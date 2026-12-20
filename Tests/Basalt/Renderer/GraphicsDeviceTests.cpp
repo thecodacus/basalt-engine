@@ -24,16 +24,16 @@ namespace
 	// threads -- and everything the driver allocated for it -- for the whole
 	// process. Counting threads is how a leak of that kind shows up from inside a
 	// test: nothing else in the engine can see the driver's own allocations.
+#if defined(__linux__)
 	int LiveThreadCount()
 	{
-#if defined(__linux__)
 		std::ifstream status("/proc/self/status");
 		std::string line;
 		while (std::getline(status, line))
 			if (line.compare(0, 8, "Threads:") == 0) return std::atoi(line.c_str() + 8);
-#endif
 		return 0;
 	}
+#endif
 } // namespace
 
 TEST_SUITE("Gpu")
