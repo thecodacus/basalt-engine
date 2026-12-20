@@ -90,6 +90,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Scripting/ScriptScratch.cpp
 	Source/Basalt/Scripting/ScriptStorage.cpp
 	Source/Basalt/Scripting/ScriptTest.cpp
+	Source/Basalt/Scripting/ScriptTestRunner.cpp
 	Source/Basalt/Scripting/ScriptVM.cpp
 	Source/Basalt/Scripting/ScriptValueTypes.cpp
 	Source/Basalt/Serialization/JsonMigrations.cpp
