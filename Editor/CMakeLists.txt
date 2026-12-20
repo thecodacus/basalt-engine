@@ -115,6 +115,12 @@ target_link_libraries(BasaltEditorLib PRIVATE
 	mikktspace
 	stb)
 
+if(WIN32)
+	# BCryptGenRandom, which the RPC server calls for its token. It lives in its own
+	# import library and nothing else pulls it in transitively.
+	target_link_libraries(BasaltEditorLib PRIVATE bcrypt)
+endif()
+
 # BasaltEditor executable, docs/design/02-RepoAndBuild.md section 2.2.6.
 add_executable(BasaltEditor
 	Source/EditorApp.cpp)

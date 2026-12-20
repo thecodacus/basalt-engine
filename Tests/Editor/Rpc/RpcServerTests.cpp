@@ -470,7 +470,9 @@ TEST_CASE("Rpc: the connection info says who to talk to")
 	specification.Registry = &client.GetRegistry();
 	specification.InfoFile = infoPath;
 	specification.InstanceDirectory.clear();
-	specification.ProjectPath = (directory / "Project.bsproj");
+	// The specification takes the path as UTF-8 text, which is also what the
+	// instance file and the log write.
+	specification.ProjectPath = FileSystem::ToUtf8(directory / "Project.bsproj");
 	REQUIRE(server.Start(specification).IsOk());
 
 	// The copy the client reads.

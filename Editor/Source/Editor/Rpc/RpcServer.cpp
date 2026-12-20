@@ -22,6 +22,9 @@
 
 #ifdef _WIN32
 #include <windows.h>
+// BCryptGenRandom, the token source of section 11.2.3. It is a Windows.h-free
+// header on purpose: the token is needed before anything else in the file.
+#include <bcrypt.h>
 #else
 #include <fcntl.h>
 #include <netinet/in.h>

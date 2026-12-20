@@ -341,10 +341,22 @@ namespace Basalt::Editor
 					[](auto& heldValue) -> int32_t
 					{
 						using Held = std::remove_cvref_t<decltype(heldValue)>;
-						if constexpr (std::is_same_v<Held, int32_t>) return heldValue;
-						if constexpr (std::is_same_v<Held, uint32_t>) return static_cast<int32_t>(heldValue);
-						if constexpr (std::is_arithmetic_v<Held>) return static_cast<int32_t>(heldValue);
-						return 0;
+						// One chain of alternatives, not three independent tests: for the
+						// types that take the first branch, the ones after it are unreachable
+						// code, which Microsoft reports and this build treats as an error.
+						if constexpr (std::is_same_v<Held, int32_t>)
+						{
+							return heldValue;
+						}
+						else if constexpr (std::is_arithmetic_v<Held>)
+						{
+							// uint32_t, bool and the floating-point fields all land here.
+							return static_cast<int32_t>(heldValue);
+						}
+						else
+						{
+							return 0;
+						}
 					},
 					value);
 				const int min = field.Meta.Min.has_value() ? static_cast<int>(*field.Meta.Min) : INT_MIN;
