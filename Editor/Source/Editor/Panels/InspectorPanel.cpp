@@ -471,8 +471,18 @@ namespace Basalt::Editor
 					[](auto& held) -> glm::quat
 					{
 						using Held = std::remove_cvref_t<decltype(held)>;
-						if constexpr (std::is_same_v<Held, glm::quat>) return held;
-						return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+						// A chain, as the visitors above are. As two independent statements
+						// the fallback is unreachable for a field that already holds a
+						// quaternion, and Microsoft reports that inside the glm constructor
+						// the unreachable line calls.
+						if constexpr (std::is_same_v<Held, glm::quat>)
+						{
+							return held;
+						}
+						else
+						{
+							return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+						}
 					},
 					value);
 
