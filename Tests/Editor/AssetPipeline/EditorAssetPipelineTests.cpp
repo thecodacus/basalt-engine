@@ -428,6 +428,84 @@ namespace Basalt::Testing
 			CHECK_MESSAGE(assets.GetAsset<Material>(handle) != nullptr, "the imported material is null");
 		}
 
+		// Section 4.4 step 7 reports a failed import, and a delete that lands while
+		// the import is on a worker makes that import fail with "file not found".
+		// The entry already says Missing by then, which is the truth about it, so
+		// there is no failure to report -- the same reasoning that keeps
+		// ImportAsyncInternal from starting an import of a Missing entry at all.
+		// `Rpc: asset.delete succeeds` walks into this window by luck; here the
+		// window is held shut from the outside.
+		TEST_CASE("Asset: a delete during an import is not an import failure")
+		{
+			GpuTestContext gpu;
+			REQUIRE_MESSAGE(gpu.GetDevice() != nullptr, "no GPU");
+
+			const std::filesystem::path executableDirectory = std::filesystem::path(BS_TEST_EXECUTABLE).parent_path();
+			Basalt::VirtualFileSystem fileSystem;
+			const Basalt::Result<void> mounted = fileSystem.MountDirectory("engine", executableDirectory, false);
+			if (mounted.IsError()) FAIL(mounted.GetError().Message);
+			Basalt::ShaderLibrary shaders(gpu.GetGraphicsDevice().GetDevice(), &fileSystem);
+
+			const Basalt::Result<Basalt::Ref<Basalt::Editor::Project>> project =
+				Basalt::Editor::Project::New(gpu.GetTempDirectory() / "DeletedWhileImporting", "DeletedWhileImporting");
+			if (project.IsError()) FAIL(project.GetError().Message);
+			REQUIRE(project.IsOk());
+
+			// One worker and a task that waits on the gate below, exactly as in the
+			// move case above: the import queued behind the gate is still in flight
+			// when the asset is deleted. Destroyed last, after the pool shut down.
+			Basalt::ThreadPool pool(1);
+			DrivenAssetManager assets;
+			const Basalt::Result<void> initialised = assets.Initialize(*project.GetValue(), pool, &gpu.GetGraphicsDevice(), &shaders);
+			if (initialised.IsError()) FAIL(initialised.GetError().Message);
+			REQUIRE(initialised.IsOk());
+
+			Json::Document material = Json::Document::object();
+			material["Format"] = "Material";
+			material["Version"] = 1;
+			const std::filesystem::path source = assets.GetAssetsDirectory() / "Materials" / FileSystem::FromUtf8("I.mat");
+			const Result<void> wrote = Json::WriteFile(source, material);
+			REQUIRE_MESSAGE(wrote.IsOk(), "the material could not be written");
+			assets.Refresh();
+			const AssetHandle handle = assets.FindAssetByPath("Materials/I.mat");
+			REQUIRE_MESSAGE(handle.IsValid(), "the scan did not register the material");
+
+			std::promise<void> gate;
+			std::future<void> blocker = pool.Submit([&gate] { gate.get_future().wait(); });
+
+			// Starts the import. It queues behind the gate, so nothing of it runs
+			// until the gate opens, and the entry sits in Importing.
+			assets.UpdateImports();
+
+			// The delete: the source and its .meta leave together, which is what
+			// TrashSource does, and the scan that follows marks the entry Missing.
+			const Result<void> removedSource = FileSystem::Remove(source);
+			REQUIRE_MESSAGE(removedSource.IsOk(), "the source could not be deleted");
+			const Result<void> removedMeta = FileSystem::Remove(MetaPathFor(source));
+			REQUIRE_MESSAGE(removedMeta.IsOk(), "the meta could not be deleted");
+			assets.Refresh();
+
+			const AssetMetadata* beforePump = assets.GetMetadata(handle);
+			REQUIRE_MESSAGE(beforePump != nullptr, "the deleted asset is no longer registered");
+			CHECK_MESSAGE(beforePump->State == AssetState::Missing, "the scan did not mark the deleted asset Missing");
+
+			// The gate opens: the queued import runs against a path that is gone and
+			// fails. A barrier on the single worker means the import has run by the
+			// time the next pump looks at it.
+			gate.set_value();
+			blocker.wait();
+			pool.Submit([] {}).wait();
+
+			// The pump is where a failed import is reported. It must not report this
+			// one: TestEnvironment fails the case on an Error log it did not declare,
+			// which is what the step-6 branch writes.
+			assets.UpdateImports();
+
+			const AssetMetadata* metadata = assets.GetMetadata(handle);
+			REQUIRE_MESSAGE(metadata != nullptr, "the deleted asset is no longer registered");
+			CHECK_MESSAGE(metadata->State == AssetState::Missing, "a failed import of a deleted source overwrote Missing");
+		}
+
 		TEST_CASE("Asset: orphaned meta is reported")
 		{
 			HeadlessEditorFixture fixture;

@@ -983,7 +983,7 @@ All steps run on the main thread unless marked.
    - **PhysicsSystem:** recreates bodies whose `MeshCollider` uses a reloaded mesh.
    - **AudioEngine:** stops and re-initialises sounds using a reloaded clip.
    - **Inspector/Content Browser:** refresh.
-7. A failed re-import keeps the old contents and logs Error `"Import failed for '<path>': <message>"`. The asset is marked `Failed` but **still serves the old object** until the next successful import.
+7. A failed re-import keeps the old contents and logs Error `"Import failed for '<path>': <message>"`. The asset is marked `Failed` but **still serves the old object** until the next successful import. Two failures are not reported as failures, because in both the registry already holds the truth and reporting would overwrite it: an import that was on a worker when its asset **moved** is handed back to step 6 to be redone from the new path (step 2), and an import that was on a worker when its asset was **deleted** is dropped silently — step 8 has marked the entry `Missing`, and `ImportAsyncInternal` refuses to start an import of a `Missing` entry for that same reason. A source that is gone is not an asset that failed.
 8. **Removed** source with no matching add → `State = Missing`. The `.meta` is left on disk (the user may be mid-move). The cached object is unloaded, and later `GetAsset` calls return the error asset. `asset.refresh` reports it in `Removed`.
 
 ## 4.8 Errors and fallbacks

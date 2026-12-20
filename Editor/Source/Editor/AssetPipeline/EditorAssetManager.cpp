@@ -293,6 +293,19 @@ namespace Basalt::Editor
 					swept = true;
 					continue;
 				}
+				// The same window as a move, and the same reason not to report it,
+				// but nothing is waiting to be rescued: the scan that followed the
+				// delete marked the entry Missing, and ImportAsyncInternal refuses to
+				// start an import of a Missing entry because a source that is gone is
+				// not an asset that failed. The entry already says the truth, so
+				// overwriting it with Failed -- and logging an error for a delete the
+				// caller asked for and got -- would say otherwise.
+				if (movedTo != nullptr && movedTo->State == AssetState::Missing)
+				{
+					slot->Finished = true;
+					swept = true;
+					continue;
+				}
 				// Step 6: the entry is Failed and the previous object, if any,
 				// stays in use.
 				const std::string message = result.GetError().Message;
