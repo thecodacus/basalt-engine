@@ -43,6 +43,7 @@ add_executable(BasaltTests
 	Basalt/Renderer/TonemapTests.cpp
 	Basalt/Scene/RuntimeUpdateTests.cpp
 	Basalt/Scene/SceneTests.cpp
+	Basalt/Scripting/ScriptEngineTests.cpp
 	Basalt/Scripting/ScriptScratchTests.cpp
 	Basalt/Serialization/BinaryStreamTests.cpp
 	Basalt/Serialization/JsonMigrationsTests.cpp

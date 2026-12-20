@@ -253,7 +253,9 @@ Private state (§9.3–§9.5 refer to these names):
 | `m_Instances` | `std::unordered_map<entt::entity, Scope<ScriptInstance>>` | — |
 | `m_Ordered` | `std::vector<ScriptInstance*>` | non-owning; creation order; every iteration uses it |
 | `m_ActiveScene` | `Scene*` | non-owning |
-| `m_Deadline`, `m_DeadlineActive` | `std::chrono::steady_clock::time_point`, bool | watchdog (§9.3.3) |
+| — | — | the watchdog deadline is not a member of the engine. A Lua hook is handed the `lua_State` and nothing else, and
+5.4.9 has no `lua_userdatum` to carry a pointer through, so the deadline of the call in flight lives with the
+`ScriptCallScope` that set it (`Scripting/ScriptVM.h`), which is also what the one-off importer of §4.4.8 uses. |
 | `m_ErrorCount` | uint32 | — |
 
 **Ownership:**
