@@ -141,6 +141,17 @@ namespace Basalt
 		// Validates the whole patch first and applies nothing when anything
 		// is invalid (03 section 3.10.3 rules); numeric values outside
 		// [Min, Max] are clamped and reported.
+		// One field's JSON value in both directions (03 section 3.10.3 rule 2 and
+		// 3.11.3). Public so that the editor's inspector, the JSON-RPC layer and
+		// the Lua proxies all go through one conversion: a rule added to one
+		// without the others is a divergence, and 09 section 9.5.5 says a script
+		// writes a component field exactly the way the inspector does.
+		//
+		// `problem` receives "<Field>: <what>" on failure.
+		[[nodiscard]] static Result<FieldValue> DecodeField(
+			const FieldDescriptor& field, const nlohmann::ordered_json& value, std::string& problem);
+		[[nodiscard]] static nlohmann::ordered_json EncodeField(const FieldDescriptor& field, const FieldValue& value);
+
 		static Result<PatchResult> ApplyPatch(
 			const ComponentDescriptor& descriptor, void* component, const nlohmann::ordered_json& patch, PatchSource source);
 

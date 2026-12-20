@@ -600,6 +600,15 @@ Two userdata types carry entity references. Both are plain value types private t
   Every read and write records a coverage hit for the `(Component, Field, PropertyRead|PropertyWrite)` entry.
 - **Shorthand:** `entity.<ComponentName>` resolves to `entity:GetComponent("<ComponentName>")` for every component except `ID`, `Name` and `Tag`. Those names are plain string properties of `Entity` (`e.Name`); the components remain reachable through `GetComponent("Name")`.
 
+**Implementation notes (M11.5).** `ScriptEntity/ScriptEntity.cpp` implements the section, with four things written down here so the code and this chapter do not diverge:
+
+1. *Validation resolves by UUID, never by handle.* `ResolveEntity` looks the entity up through `Scene::FindEntityByUUID` and requires both `Entity::IsValid()` — which is what folds in `PendingDestroyTag` — and a matching `GetHandle()`. An `entt::entity` is recycled, so a script holding a destroyed entity's userdata must not be able to see a stranger's components; the handle check is what stops that. The `Scene*` in the cache is the scene the userdata was made in.
+2. *`ComponentProxy` holds no pointer.* It holds the owner `ScriptEntity` and the `const ComponentDescriptor*`, and re-runs `Descriptor->TryGet(entity)` on every field access. A `Descriptor->SetField` step 4 names does not exist; the shared path is `ComponentRegistry::ApplyPatch(descriptor, storage, {Field: value}, PatchSource::Script)` followed by `Descriptor->OnChanged`, which is exactly what the inspector and the JSON-RPC `component.set` handler run, and which is why clamping, validation and the `OnChanged` hooks are one implementation rather than three (§9.5.5).
+3. *A field is installed only if it is visible **and** its type has a Lua form.* One predicate, `HasScriptForm`, is asked by the describe pass, `__index` and `__newindex`, so a type with no Lua spelling yet (an asset reference, an entity reference, a list of UUIDs, a `BVec3`, a `Custom` field) is not installed even where the flags say it is readable, and reads and writes raise the step 3 message rather than tripping an assert. The `ScriptReadable`/`ScriptWritable` flags are being filled in component by component as each module's Lua surface lands (§9.5.5); `Transform` and `BoxCollider` are the first.
+4. *The coverage entries are generated.* `DescribeScriptEntity` describes one `(Component, Field, PropertyRead)` and `(Component, Field, PropertyWrite)` pair per script-visible field, with the signature `<Component>.<Field>: <Type>`, the field's tooltip as the description and the access this section documents as the example, so a described field and an installed field are the same list. `__index` and `__newindex` each record one hit.
+
+`self.Entity` is set on every instance table when the instance is built, so a class method reaches its entity without a parameter. `GetScript(name)` and `SendMessage` are deferred: the engine has `ScriptEngine::GetInstance` but no call-by-name path yet, and both belong with the module that adds one.
+
 ### 9.5.4 Error convention: raise vs. return nil
 
 **Raise a Lua error** for programmer mistakes. Message format: `"<Module>.<Function>: <reason>"` or `"<Type>:<Method>: <reason>"`. Cases:
@@ -646,6 +655,10 @@ Two userdata types carry entity references. Both are plain value types private t
 | `EntityRef` | `Entity\|nil` | `Entity` or `nil` | destroyed entity |
 | `UUIDList` | `{Entity}` (read-only array) | — (read-only) | write |
 | `Custom` | per-component binding (`Mesh.Materials` → `{Asset\|nil}`; `Script.Properties` is not exposed, use the instance) | per binding | per binding |
+
+**Implementation notes (M11.5).** Both directions go through `ComponentRegistry::DecodeField` / `ComponentRegistry::EncodeField`, promoted from private helpers of `ComponentRegistry.cpp` to public statics for this purpose: the inspector, the JSON-RPC layer and the Lua proxy now share one conversion, so a range, a clamp, an enum name and a validation rule are one implementation. A conversion failure raises the message `DecodeField` builds, which already names the field.
+
+The `BVec3`, `AssetHandle`, `EntityRef`, `UUIDList` and `Custom` rows are not reachable yet: a field whose type is one of them is not installed by the proxy (§9.5.3 note 3), whichever flags it carries. They arrive with the module that owns each — `BVec3` with the physics bodies, `AssetHandle` with `Mesh`/`MaterialInstance`/`Camera`, `EntityRef` and `UUIDList` with the relationship and prefab APIs.
 
 ### 9.5.6 Coverage and documentation
 

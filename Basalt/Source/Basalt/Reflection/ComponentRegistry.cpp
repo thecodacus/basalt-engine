@@ -19,7 +19,7 @@ namespace Basalt
 		// Decodes one JSON value into the FieldValue of the field (03
 		// section 3.10.3 rule 2); `problem` receives "<Field>: <what>" on
 		// failure. Enum values become int32_t indices into Meta.EnumNames.
-		Result<FieldValue> DecodeField(const FieldDescriptor& field, const nlohmann::ordered_json& value, std::string& problem)
+		Result<FieldValue> DecodeFieldValue(const FieldDescriptor& field, const nlohmann::ordered_json& value, std::string& problem)
 		{
 			const std::string context = field.Name;
 			auto fail = [&](const std::string& what) -> Result<FieldValue>
@@ -128,7 +128,7 @@ namespace Basalt
 		}
 
 		// The JSON encoding of one field value (03 section 3.11.3).
-		Json::Document EncodeField(const FieldDescriptor& field, const FieldValue& value)
+		Json::Document EncodeFieldValue(const FieldDescriptor& field, const FieldValue& value)
 		{
 			// Enum fields travel as their enumerator name (03 section 3.11.3);
 			// the value slot holds the int32_t index.
@@ -311,14 +311,14 @@ namespace Basalt
 							{
 								const std::string name(field.Meta.EnumNames[index]);
 								std::string problem;
-								const Result<FieldValue> decoded = DecodeField(field, nlohmann::ordered_json(name), problem);
+								const Result<FieldValue> decoded = DecodeFieldValue(field, nlohmann::ordered_json(name), problem);
 								const bool decodedOk = static_cast<bool>(decoded);
 								BS_CORE_ASSERT(decodedOk, "enum field '{}' name '{}' does not decode", where, name);
 								if (!decodedOk) continue;
 								const FieldValue& value = decoded.GetValue();
 								const bool indexOk = std::get<int32_t>(value) == static_cast<int32_t>(index);
 								BS_CORE_ASSERT(indexOk, "enum field '{}' name '{}' does not decode to its index", where, name);
-								const Json::Document encoded = EncodeField(field, value);
+								const Json::Document encoded = EncodeFieldValue(field, value);
 								const bool roundTripOk = encoded.is_string() && encoded.get<std::string>() == name;
 								BS_CORE_ASSERT(roundTripOk, "enum field '{}' index {} does not encode to its name", where, index);
 							}
@@ -410,7 +410,7 @@ namespace Basalt
 				continue;
 			}
 			if (omitDefaults && field.IsDefault(component)) continue;
-			object[field.Name] = EncodeField(field, field.Get(component));
+			object[field.Name] = EncodeFieldValue(field, field.Get(component));
 		}
 		return object;
 	}
@@ -451,7 +451,7 @@ namespace Basalt
 				continue;
 			}
 			std::string problem;
-			Result<FieldValue> decodedValue = DecodeField(*field, value, problem);
+			Result<FieldValue> decodedValue = DecodeFieldValue(*field, value, problem);
 			if (!decodedValue)
 			{
 				problems.push_back(descriptor.Name + "." + problem);
@@ -612,4 +612,16 @@ namespace Basalt
 		}
 		return object;
 	}
+
+	Result<FieldValue> ComponentRegistry::DecodeField(
+		const FieldDescriptor& field, const nlohmann::ordered_json& value, std::string& problem)
+	{
+		return DecodeFieldValue(field, value, problem);
+	}
+
+	Json::Document ComponentRegistry::EncodeField(const FieldDescriptor& field, const FieldValue& value)
+	{
+		return EncodeFieldValue(field, value);
+	}
+
 }

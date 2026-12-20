@@ -14,6 +14,7 @@
 
 #include "ScriptValueTypes.h"
 
+#include "Basalt/Core/Assert.h"
 #include "ScriptApiBinding.h"
 
 #include <lauxlib.h>
@@ -1361,7 +1362,17 @@ namespace Basalt::Scripting
 					constant.Example);
 			}
 		}
+
 	} // namespace
+
+	// The public entry point of PushComponents: a caller that has a name and
+	// some floats rather than a type description.
+	void PushScriptValue(lua_State* state, std::string_view name, std::span<const float> components)
+	{
+		const ValueTypeInfo* const info = FindType(name);
+		BS_CORE_ASSERT(info != nullptr, "PushScriptValue: no value type named '{}'", name);
+		PushComponents(state, *info, components);
+	}
 
 	void DescribeScriptValueTypes(ScriptApiRegistry& registry)
 	{

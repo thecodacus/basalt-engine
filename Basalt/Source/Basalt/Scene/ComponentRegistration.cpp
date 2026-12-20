@@ -93,11 +93,18 @@ namespace Basalt
 	// EulerAngles is a computed Lua/RPC property (section 5.3.1), not a field. The
 	// Rotation fix-ups (normalisation, zero-length identity) and the Scale magnitude
 	// fix-up are OnChanged hooks, deferred with the NOTE at the bottom of this file.
+	//
+	// The three fields are the only ones carrying ScriptReadable and ScriptWritable
+	// so far: 09 section 9.5.3 step 2 exposes a field to a script only when it says
+	// so, so a field of a component whose flags are not filled in yet is not
+	// installed and reads as "no field or method" rather than as a silent nil.
+	// They are filled in as each module's Lua surface lands (09 section 9.5.5).
 	BS_REFLECT_COMPONENT(TransformComponent, "Transform", ComponentFlags::Required,
-		BS_FIELD(Translation, FieldFlags::Default, Reflection::Range{ -1000000.0, 1000000.0 }, Reflection::Units{ "m" },
-			Reflection::Step{ 0.1 }),
-		BS_FIELD(Rotation, FieldFlags::Default),
-		BS_FIELD(Scale, FieldFlags::Default, Reflection::Range{ -10000.0, 10000.0 }, Reflection::Step{ 0.01 }));
+		BS_FIELD(Translation, FieldFlags::Default | FieldFlags::ScriptReadable | FieldFlags::ScriptWritable,
+			Reflection::Range{ -1000000.0, 1000000.0 }, Reflection::Units{ "m" }, Reflection::Step{ 0.1 }),
+		BS_FIELD(Rotation, FieldFlags::Default | FieldFlags::ScriptReadable | FieldFlags::ScriptWritable),
+		BS_FIELD(Scale, FieldFlags::Default | FieldFlags::ScriptReadable | FieldFlags::ScriptWritable,
+			Reflection::Range{ -10000.0, 10000.0 }, Reflection::Step{ 0.01 }));
 
 	// Parent is serialized and read-only; Children is read-only and not serialized
 	// (rebuilt from the file order on load).
@@ -217,14 +224,18 @@ namespace Basalt
 		BS_FIELD(InitialAngularVelocity, FieldFlags::Default, Reflection::Range{ -36000.0, 36000.0 }, Reflection::Units{ "degrees/s" },
 			Reflection::Step{ 1.0 }));
 
+	// Half of Transform above: a script that builds a physics body by hand sets
+	// these five, so they carry the two script flags (09 section 9.5.3 step 2).
 	BS_REFLECT_COMPONENT(BoxColliderComponent, "BoxCollider", ComponentFlags::None,
-		BS_FIELD(HalfExtents, FieldFlags::Default, Reflection::Range{ 0.001, 10000.0 }, Reflection::Units{ "m" }, Reflection::Step{ 0.01 }),
-		BS_FIELD(Offset, FieldFlags::Default, Reflection::Range{ -10000.0, 10000.0 }, Reflection::Units{ "m (local)" },
+		BS_FIELD(HalfExtents, FieldFlags::Default | FieldFlags::ScriptReadable | FieldFlags::ScriptWritable,
+			Reflection::Range{ 0.001, 10000.0 }, Reflection::Units{ "m" }, Reflection::Step{ 0.01 }),
+		BS_FIELD(Offset, FieldFlags::Default | FieldFlags::ScriptReadable | FieldFlags::ScriptWritable,
+			Reflection::Range{ -10000.0, 10000.0 }, Reflection::Units{ "m (local)" }, Reflection::Step{ 0.01 }),
+		BS_FIELD(Friction, FieldFlags::Default | FieldFlags::ScriptReadable | FieldFlags::ScriptWritable, Reflection::Range{ 0.0, 10.0 },
 			Reflection::Step{ 0.01 }),
-		BS_FIELD(Friction, FieldFlags::Default, Reflection::Range{ 0.0, 10.0 }, Reflection::Step{ 0.01 }),
-		BS_FIELD(Restitution, FieldFlags::Default, Reflection::Range{ 0.0, 1.0 }),
-		BS_FIELD(
-			Density, FieldFlags::Default, Reflection::Range{ 0.001, 100000.0 }, Reflection::Units{ "kg/m³" }, Reflection::Step{ 10.0 }));
+		BS_FIELD(Restitution, FieldFlags::Default | FieldFlags::ScriptReadable | FieldFlags::ScriptWritable, Reflection::Range{ 0.0, 1.0 }),
+		BS_FIELD(Density, FieldFlags::Default | FieldFlags::ScriptReadable | FieldFlags::ScriptWritable,
+			Reflection::Range{ 0.001, 100000.0 }, Reflection::Units{ "kg/m³" }, Reflection::Step{ 10.0 }));
 
 	BS_REFLECT_COMPONENT(SphereColliderComponent, "SphereCollider", ComponentFlags::None,
 		BS_FIELD(Radius, FieldFlags::Default, Reflection::Range{ 0.001, 10000.0 }, Reflection::Units{ "m" }, Reflection::Step{ 0.01 }),

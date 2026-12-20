@@ -7,7 +7,9 @@
 #include "Basalt/Asset/ScriptAsset.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Scene.h"
+#include "ScriptEntity.h"
 #include "ScriptVM.h"
 #include "ScriptValueTypes.h"
 
@@ -194,6 +196,7 @@ namespace Basalt::Scripting
 		// overwritten by its real entry, but a class table that builds a Vec3 at
 		// load time (09-Scripting.md section 9.2.2) needs `Vec3` to exist first.
 		BindScriptValueTypes(state, &GetApiRegistry());
+		BindScriptEntity(state, this, &GetApiRegistry());
 
 		// The sandbox runs after the libraries are open and before anything else
 		// touches a global: from here on `_G` raises on a name it does not know.
@@ -504,6 +507,16 @@ namespace Basalt::Scripting
 		lua_setfield(state, -2, "__index");         // the metatable, pointing at the class
 		lua_setmetatable(state, selfIndex);         // self, with that metatable
 		const sol::table self = sol::object{ state, selfIndex }.as<sol::table>();
+
+		// 09-Scripting.md section 9.5.3: `self.Entity` is the proxy of the entity
+		// the instance belongs to, set once here so every method of the class can
+		// reach the entity without a parameter. It is a raw set: an instance table
+		// inherits the class through __index, and assigning through that would run
+		// the class's __newindex if it had one.
+		lua_pushvalue(state, selfIndex);
+		lua_pushliteral(state, "Entity");
+		PushEntity(state, entity.GetScene(), entity.GetHandle(), entity.GetUUID(), entity.GetName());
+		lua_rawset(state, -3);
 
 		// Section 9.2.3: the override if it is valid, else the default. An override
 		// of the wrong type is worked around rather than refused, because the scene
@@ -818,6 +831,12 @@ namespace Basalt::Scripting
 		// registry rather than describing every module into it a second time,
 		// which Register would reject.
 		if (g_ApiRegistry != nullptr) return;
+		// Section 9.5.3 step 5 describes a component field from reflection, so the
+		// component registry has to hold the engine components before anything is
+		// described into the API registry. Application::Initialize already does this
+		// first; calling it here is what makes the order a guarantee rather than an
+		// accident of a test that builds a ScriptEngine without an Application.
+		ComponentRegistry::Initialize();
 		g_ApiRegistry = std::make_unique<ScriptApiRegistry>();
 		DescribeAllModules(*g_ApiRegistry);
 	}

@@ -81,6 +81,12 @@ namespace Basalt::Scripting
 	// does not run a game, and coverage is a property of a session.
 	void BindScriptValueTypes(lua_State* state, const ScriptApiRegistry* registry);
 
+	// Puts a value of the named type on the stack. `components` is in declaration
+	// order and may be shorter than the type, in which case the rest keeps the
+	// type's default. An unknown name is a programmer error and asserts, because
+	// it means a binding and the table of types disagree.
+	void PushScriptValue(lua_State* state, std::string_view name, std::span<const float> components);
+
 	// True when `index` holds one of the value types; `components` then receives
 	// its components in declaration order and `name` the Lua name of the type.
 	// Anything else, including nil, gives false and leaves both untouched.

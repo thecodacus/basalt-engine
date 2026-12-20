@@ -4,6 +4,7 @@
 #include "Basalt/Scripting/ScriptApiRegistry.h"
 
 #include "Basalt/Core/Assert.h"
+#include "Basalt/Scripting/ScriptEntity.h"
 #include "Basalt/Scripting/ScriptValueTypes.h"
 
 #include <algorithm>
@@ -218,5 +219,6 @@ namespace Basalt::Scripting
 		// and the coroutine methods. The list fills up as M11.5 to M11.8 land, and
 		// each entry is one Describe<Module>(registry) call in that order.
 		DescribeScriptValueTypes(registry);
+		DescribeScriptEntity(registry);
 	}
 } // namespace Basalt::Scripting
