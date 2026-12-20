@@ -45,6 +45,7 @@ add_executable(BasaltTests
 	Basalt/Scene/SceneTests.cpp
 	Basalt/Scripting/ScriptApiRegistryTests.cpp
 	Basalt/Scripting/ScriptEngineTests.cpp
+	Basalt/Scripting/ScriptMathTests.cpp
 	Basalt/Scripting/ScriptPropertiesTests.cpp
 	Basalt/Scripting/ScriptLifecycleTests.cpp
 	Basalt/Scripting/ScriptScratchTests.cpp

@@ -17,6 +17,7 @@
 #include "Basalt/Scripting/ScriptApiRegistry.h"
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 struct lua_State;
@@ -36,7 +37,20 @@ namespace Basalt::Scripting
 	// so they are installed directly by `ScriptSetMetamethod`, uncounted.
 	void ScriptPushFunction(lua_State* state, ScriptFunction function, std::uint32_t id, const ScriptApiRegistry& registry);
 
-	// Installs `function` as the field `name` of the table at `tableIndex`,
+	// Raises one of section 9.5.4's errors -- the C-API spelling of the
+	// `ScriptRaise` the section names, and the reason the bindings in this folder
+	// are written against the C API rather than sol2.
+	//
+	// Deliberately NOT marked [[noreturn]], and deliberately nothing after the
+	// luaL_error in its definition: MSVC's headers tell it luaL_error never returns,
+	// so a statement after that call is unreachable code and /W4 /WX turns C4702
+	// into a build failure, while clang's do not, so a [[noreturn]] helper with no
+	// terminating statement is -Winvalid-noreturn there. Neither compiler is wrong
+	// about the other's headers, so the helper raises and returns, and every caller
+	// supplies the value control would have reached with.
+	void ScriptRaise(lua_State* state, const char* format, ...);
+
+	// Installs `function` as the field `name` of the table at `tableIndex",
 	// counted against `id`. Asserts that the entry was described.
 	void ScriptSetFunction(lua_State* state, int tableIndex, std::string_view name, ScriptFunction function, std::uint32_t id,
 		const ScriptApiRegistry& registry);
@@ -44,6 +58,10 @@ namespace Basalt::Scripting
 	// Installs `function` as a metamethod of the metatable whose registry index
 	// is at `metatableIndex`. Uncounted, as above.
 	void ScriptSetMetamethod(lua_State* state, int metatableIndex, std::string_view metamethod, ScriptFunction function);
+
+	// The name Lua gives the value at `index`, as section 9.5.4's messages spell an
+	// argument it did not expect: "number", "string", "table", "nil".
+	[[nodiscard]] std::string ScriptTypeName(lua_State* state, int index);
 
 	// BS_SCRIPT_FUNCTION(registry, table, Module, Name, callable)
 	// BS_SCRIPT_METHOD(registry, usertype, Module, Name, callable)

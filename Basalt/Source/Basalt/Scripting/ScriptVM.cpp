@@ -4,6 +4,7 @@
 #include "ScriptVM.h"
 
 #include "Basalt/Core/Log.h"
+#include "ScriptLog.h"
 
 #include <lauxlib.h>
 #include <lua.h>
@@ -43,7 +44,9 @@ namespace Basalt::Scripting
 		}
 
 		// A script's `print` is its console, so the line goes to the log with the
-		// level the session asked for rather than to a console of its own.
+		// level the session asked for rather than to a console of its own. It is
+		// also section 9.6.5's `Log.Info` of the tab-joined values, which is why it
+		// is attributed the way that one is rather than as an engine message.
 		int ScriptPrint(lua_State* state)
 		{
 			const int arguments = lua_gettop(state);
@@ -51,28 +54,19 @@ namespace Basalt::Scripting
 			for (int argument = 1; argument <= arguments; ++argument)
 			{
 				if (argument > 1) text += "\t";
+				// luaL_tolstring, not lua_tolstring: the second answers NULL for nil
+				// and for a table, and a script printing either of those would build a
+				// string view of nothing. This is `tostring`, which is what section
+				// 9.6.5 says print joins.
 				std::size_t length = 0;
-				const char* value = lua_tolstring(state, argument, &length);
-				text += value != nullptr ? std::string_view(value, length) : std::string_view(lua_tostring(state, argument));
+				const char* value = luaL_tolstring(state, argument, &length);
+				if (value != nullptr)
+				{
+					text.append(value, length);
+					lua_pop(state, 1);
+				}
 			}
-			switch (static_cast<LogLevel>(lua_tointeger(state, lua_upvalueindex(1))))
-			{
-				case LogLevel::Trace:
-					BS_CORE_TRACE_TAG("Script", "{}", text);
-					break;
-				case LogLevel::Warn:
-					BS_CORE_WARN_TAG("Script", "{}", text);
-					break;
-				case LogLevel::Error:
-					BS_CORE_ERROR_TAG("Script", "{}", text);
-					break;
-				case LogLevel::Critical:
-					BS_CORE_CRITICAL_TAG("Script", "{}", text);
-					break;
-				case LogLevel::Info:
-					BS_CORE_INFO_TAG("Script", "{}", text);
-					break;
-			}
+			WriteScriptLog(static_cast<LogLevel>(lua_tointeger(state, lua_upvalueindex(1))), state, std::move(text));
 			return 0;
 		}
 

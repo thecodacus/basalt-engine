@@ -737,6 +737,11 @@ These are the only globals besides the sandboxed standard library: `Vec2`, `Vec3
 | `Math.Approximately(a, b, [epsilon = 1e-5])` | `boolean` | `abs(a − b) ≤ epsilon` |
 | `Math.Deg2Rad`, `Math.Rad2Deg` | `number` | constants π/180 and 180/π |
 
+*Implementation status (M11.6).* Implemented. Two points the table leaves open:
+
+- "`number`" keeps the type of its inputs. A function whose arguments all arrived as Lua integers answers with an integer, so `Math.Clamp(5, 0, 10)` is `5` and not `5.0`; one real argument anywhere makes the answer a real. `Math.Sign` and `Math.Round` are always integers, as the table says.
+- `Math.InverseLerp` and `Math.Approximately` answer a fraction and a boolean, so they keep their own type whatever the endpoints were.
+
 ### 9.6.4 Random
 
 One **xoshiro256\*\*** generator per session. In deterministic mode it is seeded with `Settings.Test.Seed` ([§9.9](#99-scripting-project-settings)), otherwise from `std::random_device`. `math.random`/`math.randomseed` use the same generator, with standard Lua semantics.
@@ -749,12 +754,16 @@ One **xoshiro256\*\*** generator per session. In deterministic mode it is seeded
 | `Random.InsideUnitSphere()` | `Vec3` | uniform in the unit ball |
 | `Random.Choice(array)` | any | uniform element of a non-empty array table; raises if empty |
 
+*Implementation status (M11.6).* Implemented, with xoshiro256\*\* and splitmix64 seeding. The generator is one object for the process rather than one per `ScriptEngine`, because a session's bindings are installed into a single Lua state at a time; `BeginSession` reseeds, so two sessions in sequence do not share a stream and a deterministic seed gives the same draws on every machine. `Random.Value` is `next() / 2^64`, which tiles [0, 1) exactly; `Random.Range` with two integers adds the low end to `next() % span`, so both endpoints are reachable. `InsideUnitSphere` is spherical with a `cbrt` radius, so it needs no rejection loop and cannot spin. `math.random` and `math.randomseed` are re-pointed at the same generator with standard Lua semantics, and are **not** API entries: §9.6.1 does not list `math` as a module, and the reference would otherwise have to document a module the sandbox does not name.
+
 ### 9.6.5 Log
 
 | API | Details |
 |---|---|
 | `Log.Trace(fmt, ...)`, `Log.Info`, `Log.Warn`, `Log.Error` | With no extra arguments, `tostring(fmt)` is logged as-is (no `%` processing); otherwise `string.format(fmt, ...)`, and a format error raises. Logged to the `Script` logger with the caller's `file:line`. `Log.Error` counts as an error in tests. |
 | `print(...)` | `Log.Info` of the tab-joined `tostring` values |
+
+*Implementation status (M11.6).* Implemented. `print` and `Log.Info` are one function: both build the message and hand it to the same writer, so they share the chunk-and-line attribution and differ only in the level, which is the caller's decision rather than the writer's. A value that is not a string goes through `tostring`, `luaL_tolstring` rather than `lua_tolstring`, so `print(nil)` prints `nil` and a table prints its address the way Lua does. The caller's position comes from `lua_getstack(state, 1, …)` plus `lua_getinfo(state, "Sl", …)` — the `l` is what fills `currentline`. A format error raises before anything is written, so a failed `Log` call never leaves a half-formatted line in the log.
 
 ### 9.6.6 Entity
 

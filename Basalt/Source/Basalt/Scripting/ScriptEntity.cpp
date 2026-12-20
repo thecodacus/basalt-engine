@@ -27,7 +27,6 @@
 #include <sol/sol.hpp>
 
 #include <array>
-#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -121,28 +120,6 @@ namespace Basalt::Scripting
 					return ScriptApiKind::PropertyWrite;
 			}
 			return ScriptApiKind::Method;
-		}
-
-		// luaL_error does not return -- it longjmps to the last lua_pcall -- but it
-		// is declared to return int, so every binding that returns something other
-		// than a count has to say what would come back. Every message of section
-		// 9.5.3 goes through this instead.
-		// Raises one of section 9.5.3's errors. Deliberately NOT marked
-		// [[noreturn]], and deliberately nothing after the luaL_error: MSVC's
-		// headers tell it luaL_error never returns, so a statement after that call
-		// is unreachable code and /W4 /WX turns C4702 into a build failure, while
-		// clang's do not, so a [[noreturn]] helper with no terminating statement is
-		// -Winvalid-noreturn there. Neither compiler is wrong about the other's
-		// headers, so the helper raises and returns, and every caller supplies the
-		// value control would have reached with.
-		void Raise(lua_State* state, const char* format, ...)
-		{
-			char buffer[1024];
-			va_list arguments;
-			va_start(arguments, format);
-			std::vsnprintf(buffer, sizeof(buffer), format, arguments);
-			va_end(arguments);
-			luaL_error(state, "%s", buffer);
 		}
 
 		// ---- forward declarations ----
@@ -443,7 +420,8 @@ namespace Basalt::Scripting
 				// cache in the userdata, because a destroyed entity has no component
 				// left to ask. The cache is the only thing that still names an entity
 				// the scene has let go of.
-				Raise(state, "Entity '%s' has been destroyed", (entity != nullptr ? LabelOf(*entity) : std::string("<none>")).c_str());
+				ScriptRaise(
+					state, "Entity '%s' has been destroyed", (entity != nullptr ? LabelOf(*entity) : std::string("<none>")).c_str());
 				// Raise does not come back, but it is not declared to, so the path
 				// it would take returns an entity that is not there rather than
 				// carrying on with a null cache.
@@ -456,7 +434,7 @@ namespace Basalt::Scripting
 			const Entity live = entity->Context->FindEntityByUUID(entity->ID);
 			if (!live.IsValid() || live.GetHandle() != entity->Handle)
 			{
-				Raise(state, "Entity '%s' has been destroyed", LabelOf(*entity).c_str());
+				ScriptRaise(state, "Entity '%s' has been destroyed", LabelOf(*entity).c_str());
 				return Entity{};
 			}
 			return live;
@@ -476,7 +454,7 @@ namespace Basalt::Scripting
 			const Entity live = proxy.Owner.Context != nullptr ? proxy.Owner.Context->FindEntityByUUID(proxy.Owner.ID) : Entity{};
 			if (!live.IsValid() || live.GetHandle() != proxy.Owner.Handle)
 			{
-				Raise(state, "Entity '%s' has been destroyed", label.c_str());
+				ScriptRaise(state, "Entity '%s' has been destroyed", label.c_str());
 				return Entity{};
 			}
 			return live;
@@ -490,13 +468,13 @@ namespace Basalt::Scripting
 			const std::string label = LabelOf(proxy.Owner);
 			if (proxy.Descriptor == nullptr || proxy.Descriptor->TryGet == nullptr)
 			{
-				Raise(state, "%.*s was removed from entity '%s'", static_cast<int>(name.size()), name.data(), label.c_str());
+				ScriptRaise(state, "%.*s was removed from entity '%s'", static_cast<int>(name.size()), name.data(), label.c_str());
 				return nullptr;
 			}
 			void* const storage = proxy.Descriptor->TryGet(entity);
 			if (storage == nullptr)
 			{
-				Raise(state, "%.*s was removed from entity '%s'", static_cast<int>(name.size()), name.data(), label.c_str());
+				ScriptRaise(state, "%.*s was removed from entity '%s'", static_cast<int>(name.size()), name.data(), label.c_str());
 				return nullptr;
 			}
 			return storage;
@@ -509,8 +487,8 @@ namespace Basalt::Scripting
 			const ComponentDescriptor* const descriptor = ComponentRegistry::FindByName(name);
 			if (descriptor == nullptr)
 			{
-				Raise(state, "%.*s: unknown component '%.*s'", static_cast<int>(what.size()), what.data(), static_cast<int>(name.size()),
-					name.data());
+				ScriptRaise(state, "%.*s: unknown component '%.*s'", static_cast<int>(what.size()), what.data(),
+					static_cast<int>(name.size()), name.data());
 				return nullptr;
 			}
 			return descriptor;
@@ -668,7 +646,7 @@ namespace Basalt::Scripting
 			// is what 09 section 9.5.5's error column gives.
 			if (const Result<FieldValue> decoded = ComponentRegistry::DecodeField(field, jsonValue, problem); !decoded)
 			{
-				Raise(state, "%s", problem.c_str());
+				ScriptRaise(state, "%s", problem.c_str());
 				return false;
 			}
 
@@ -680,8 +658,8 @@ namespace Basalt::Scripting
 			const Result<PatchResult> applied = ComponentRegistry::ApplyPatch(*proxy.Descriptor, storage, patch, PatchSource::Script);
 			if (!applied)
 			{
-				Raise(state, "%.*s.%.*s: %s", static_cast<int>(component.size()), component.data(), static_cast<int>(field.Name.size()),
-					field.Name.c_str(), applied.GetError().Message.c_str());
+				ScriptRaise(state, "%.*s.%.*s: %s", static_cast<int>(component.size()), component.data(),
+					static_cast<int>(field.Name.size()), field.Name.c_str(), applied.GetError().Message.c_str());
 				return false;
 			}
 
@@ -762,8 +740,8 @@ namespace Basalt::Scripting
 			const ComponentDescriptor* const descriptor = RequireDescriptor(state, "GetComponent");
 			if (!PushProxyIfExists(state, entity, *descriptor))
 			{
-				Raise(state, "GetComponent: entity '%s' has no %.*s", entity.GetName().c_str(), static_cast<int>(descriptor->Name.size()),
-					descriptor->Name.c_str());
+				ScriptRaise(state, "GetComponent: entity '%s' has no %.*s", entity.GetName().c_str(),
+					static_cast<int>(descriptor->Name.size()), descriptor->Name.c_str());
 				return 0;
 			}
 			return 1;
@@ -775,7 +753,7 @@ namespace Basalt::Scripting
 			const ComponentDescriptor* const descriptor = RequireDescriptor(state, "AddComponent");
 			if (descriptor->Add == nullptr)
 			{
-				Raise(state, "AddComponent: %.*s cannot be added by name", static_cast<int>(descriptor->Name.size()),
+				ScriptRaise(state, "AddComponent: %.*s cannot be added by name", static_cast<int>(descriptor->Name.size()),
 					descriptor->Name.c_str());
 				return 0;
 			}
@@ -784,7 +762,7 @@ namespace Basalt::Scripting
 				// Adding a second time would reset the fields of the component a
 				// script may already hold a proxy to, so it is a programming error
 				// rather than a no-op (05 section 5.1.1).
-				Raise(state, "AddComponent: entity '%s' already has %.*s", entity.GetName().c_str(),
+				ScriptRaise(state, "AddComponent: entity '%s' already has %.*s", entity.GetName().c_str(),
 					static_cast<int>(descriptor->Name.size()), descriptor->Name.c_str());
 				return 0;
 			}
@@ -804,7 +782,7 @@ namespace Basalt::Scripting
 					if (field == nullptr)
 					{
 						lua_pop(state, 1);
-						Raise(state, "AddComponent: %.*s has no field '%.*s'", static_cast<int>(descriptor->Name.size()),
+						ScriptRaise(state, "AddComponent: %.*s has no field '%.*s'", static_cast<int>(descriptor->Name.size()),
 							descriptor->Name.c_str(), static_cast<int>(key.size()), key.data());
 						return 0;
 					}
@@ -827,13 +805,13 @@ namespace Basalt::Scripting
 			const ComponentDescriptor* const descriptor = RequireDescriptor(state, "RemoveComponent");
 			if (descriptor->Remove == nullptr)
 			{
-				Raise(
+				ScriptRaise(
 					state, "RemoveComponent: %.*s cannot be removed", static_cast<int>(descriptor->Name.size()), descriptor->Name.c_str());
 				return 0;
 			}
 			if (descriptor->Has != nullptr && !descriptor->Has(entity))
 			{
-				Raise(state, "RemoveComponent: entity '%s' has no %.*s", entity.GetName().c_str(),
+				ScriptRaise(state, "RemoveComponent: entity '%s' has no %.*s", entity.GetName().c_str(),
 					static_cast<int>(descriptor->Name.size()), descriptor->Name.c_str());
 				return 0;
 			}
@@ -860,7 +838,7 @@ namespace Basalt::Scripting
 			const ScriptEntity* const argument = EntityAt(state, 2);
 			if (argument == nullptr && !lua_isnil(state, 2))
 			{
-				Raise(state, "SetParent: expected an Entity or nil, got %s", lua_typename(state, lua_type(state, 2)));
+				ScriptRaise(state, "SetParent: expected an Entity or nil, got %s", lua_typename(state, lua_type(state, 2)));
 				return 0;
 			}
 
@@ -868,7 +846,7 @@ namespace Basalt::Scripting
 			// SetParent is what says whether an entity is a valid parent at all.
 			const Entity parent = argument == nullptr ? Entity{} : argument->Context->FindEntityByUUID(argument->ID);
 			const Result<void> result = entity.GetScene()->SetParent(entity, parent);
-			if (result.IsError()) Raise(state, "SetParent: %s", result.GetError().Message.c_str());
+			if (result.IsError()) ScriptRaise(state, "SetParent: %s", result.GetError().Message.c_str());
 			return 0;
 		}
 
@@ -1028,7 +1006,7 @@ namespace Basalt::Scripting
 			std::vector<float> components;
 			if (!ReadScriptValue(state, index, name, components) || name != "Vec3" || components.size() != 3)
 			{
-				Raise(state, "Transform:%.*s: expects a Vec3, got %s", static_cast<int>(method.size()), method.data(),
+				ScriptRaise(state, "Transform:%.*s: expects a Vec3, got %s", static_cast<int>(method.size()), method.data(),
 					lua_typename(state, lua_type(state, index)));
 				return false;
 			}
@@ -1042,7 +1020,7 @@ namespace Basalt::Scripting
 			std::vector<float> components;
 			if (!ReadScriptValue(state, index, name, components) || name != "Quat" || components.size() != 4)
 			{
-				Raise(state, "Transform:%.*s: expects a Quat, got %s", static_cast<int>(method.size()), method.data(),
+				ScriptRaise(state, "Transform:%.*s: expects a Quat, got %s", static_cast<int>(method.size()), method.data(),
 					lua_typename(state, lua_type(state, index)));
 				return false;
 			}
@@ -1058,7 +1036,7 @@ namespace Basalt::Scripting
 			const std::string_view space = luaL_checkstring(state, index);
 			if (space == "Local") return TransformSpace::Local;
 			if (space == "World") return TransformSpace::World;
-			Raise(state, "Transform:%.*s: expects 'Local' or 'World', got '%.*s'", static_cast<int>(method.size()), method.data(),
+			ScriptRaise(state, "Transform:%.*s: expects 'Local' or 'World', got '%.*s'", static_cast<int>(method.size()), method.data(),
 				static_cast<int>(space.size()), space.data());
 			return TransformSpace::Local;
 		}
@@ -1222,7 +1200,7 @@ namespace Basalt::Scripting
 			const glm::vec3 cross = glm::cross(up, zAxis);
 			if (glm::length(cross) <= DirectionEpsilon)
 			{
-				Raise(state, "Transform:LookAt: the up axis is parallel to the direction to the target");
+				ScriptRaise(state, "Transform:LookAt: the up axis is parallel to the direction to the target");
 				return 0;
 			}
 			const glm::vec3 xAxis = glm::normalize(cross);
@@ -1442,7 +1420,7 @@ namespace Basalt::Scripting
 			}
 			// A component is never assignable through the entity: `e.Transform = 5`
 			// would replace a component, and 05 section 5.1.1 has no such operation.
-			Raise(state, "Entity.%.*s is read-only", static_cast<int>(key.size()), key.data());
+			ScriptRaise(state, "Entity.%.*s is read-only", static_cast<int>(key.size()), key.data());
 			// Raise never comes back, but the compiler is entitled to assume it
 			// might, so the path it would take says so.
 			return 0;
@@ -1517,7 +1495,7 @@ namespace Basalt::Scripting
 			// Section 9.5.3 step 3: an unknown key raises, naming the component. A
 			// typo in a field name reading as nil is a bug that surfaces three
 			// frames later somewhere else.
-			Raise(state, "%.*s has no field or method '%.*s'", static_cast<int>(proxy->Descriptor->Name.size()),
+			ScriptRaise(state, "%.*s has no field or method '%.*s'", static_cast<int>(proxy->Descriptor->Name.size()),
 				proxy->Descriptor->Name.c_str(), static_cast<int>(key.size()), key.data());
 			return 0;
 		}
@@ -1551,15 +1529,15 @@ namespace Basalt::Scripting
 			}
 			if (found == nullptr)
 			{
-				Raise(state, "%.*s has no field or method '%.*s'", static_cast<int>(proxy->Descriptor->Name.size()),
+				ScriptRaise(state, "%.*s has no field or method '%.*s'", static_cast<int>(proxy->Descriptor->Name.size()),
 					proxy->Descriptor->Name.c_str(), static_cast<int>(key.size()), key.data());
 				return 0;
 			}
 			if ((found->Flags & FieldFlags::ReadOnly) != FieldFlags::None ||
 				(found->Flags & FieldFlags::ScriptWritable) == FieldFlags::None)
 			{
-				Raise(state, "%.*s.%.*s is read-only", static_cast<int>(proxy->Descriptor->Name.size()), proxy->Descriptor->Name.c_str(),
-					static_cast<int>(found->Name.size()), found->Name.c_str());
+				ScriptRaise(state, "%.*s.%.*s is read-only", static_cast<int>(proxy->Descriptor->Name.size()),
+					proxy->Descriptor->Name.c_str(), static_cast<int>(found->Name.size()), found->Name.c_str());
 				return 0;
 			}
 			if (!WriteField(state, *proxy, *found, 3)) return 0;

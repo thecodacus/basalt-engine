@@ -4,9 +4,15 @@
 
 #include "Basalt/Core/Assert.h"
 
+#include <lauxlib.h>
 #include <lua.h>
 
+#include <cstdarg>
 #include <cstdint>
+#include <cstdio>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Basalt::Scripting
 {
@@ -42,6 +48,24 @@ namespace Basalt::Scripting
 		lua_pushinteger(state, static_cast<std::int64_t>(id));
 		lua_pushlightuserdata(state, const_cast<ScriptApiRegistry*>(&registry));
 		lua_pushcclosure(state, &CountedCall, 3);
+	}
+
+	void ScriptRaise(lua_State* state, const char* format, ...)
+	{
+		// Formatted here rather than handed to luaL_error, so that a message
+		// carrying a '%' of its own -- a file name, a format string a script passed
+		// through -- is not read as a second one.
+		char buffer[1024];
+		va_list arguments;
+		va_start(arguments, format);
+		std::vsnprintf(buffer, sizeof(buffer), format, arguments);
+		va_end(arguments);
+		luaL_error(state, "%s", buffer);
+	}
+
+	std::string ScriptTypeName(lua_State* state, int index)
+	{
+		return lua_typename(state, lua_type(state, index));
 	}
 
 	void ScriptSetFunction(lua_State* state, int tableIndex, std::string_view name, ScriptFunction function, std::uint32_t id,

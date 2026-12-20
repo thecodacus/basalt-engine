@@ -10,6 +10,8 @@
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Scene.h"
 #include "ScriptEntity.h"
+#include "ScriptLog.h"
+#include "ScriptMath.h"
 #include "ScriptVM.h"
 #include "ScriptValueTypes.h"
 
@@ -196,6 +198,9 @@ namespace Basalt::Scripting
 		// overwritten by its real entry, but a class table that builds a Vec3 at
 		// load time (09-Scripting.md section 9.2.2) needs `Vec3` to exist first.
 		BindScriptValueTypes(state, &GetApiRegistry());
+		BindScriptMath(state, &GetApiRegistry());
+		BindScriptRandom(state, &GetApiRegistry(), settings.Deterministic, settings.Seed);
+		BindScriptLog(state, &GetApiRegistry());
 		BindScriptEntity(state, this, &GetApiRegistry());
 
 		// The sandbox runs after the libraries are open and before anything else
