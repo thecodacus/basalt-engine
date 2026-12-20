@@ -157,7 +157,12 @@ namespace Basalt::Editor
 			BS_CORE_ERROR_TAG("Rpc", "BCryptGenRandom failed; the RPC server has no token");
 			return {};
 		}
-#elif defined(__unix__) || defined(__APPLE__)
+#elif defined(__APPLE__)
+		// Apple's own CSPRNG. `getentropy` is the Unix answer and Apple's SDK does
+		// not declare it here -- the macOS build reported no such member -- while
+		// arc4random_buf needs nothing beyond <stdlib.h> and cannot fail.
+		::arc4random_buf(bytes, sizeof(bytes));
+#elif defined(__unix__)
 		if (::getentropy(bytes, sizeof(bytes)) != 0)
 		{
 			BS_CORE_ERROR_TAG("Rpc", "getentropy failed; the RPC server has no token");

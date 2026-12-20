@@ -410,7 +410,9 @@ namespace Basaltctl
 	{
 		if (m_Impl == nullptr) return;
 		std::string reason;
-		KillProcess(static_cast<std::int32_t>(m_Impl->Pid), reason);
+		// The same answer as the other half: a child that cannot be signalled is
+		// gone from `basaltctl`'s side whatever the call returns.
+		[[maybe_unused]] const bool killed = KillProcess(static_cast<std::int32_t>(m_Impl->Pid), reason);
 		if (m_Impl->Process != nullptr)
 		{
 			::CloseHandle(m_Impl->Process);
