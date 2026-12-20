@@ -27,6 +27,8 @@
 #include <string_view>
 #include <vector>
 
+struct lua_State;
+
 namespace Basalt::Scripting
 {
 	// How a session is configured, 09-Scripting.md section 9.3.1.
@@ -128,6 +130,16 @@ namespace Basalt::Scripting
 
 		// nullptr for an entity with no instance.
 		[[nodiscard]] ScriptInstance* GetInstance(const Entity& entity) const;
+		// The instance of the entity with this UUID, or nullptr. 09-Scripting.md
+		// section 9.6.14's coroutine handles name their instance by UUID rather than
+		// by pointer, which is section 9.5.3's rule for every script-visible
+		// reference, so resolving one goes through the ID.
+		[[nodiscard]] ScriptInstance* GetInstanceByEntityID(const UUID& id) const;
+		// The instance whose table is the value at `index`, or nullptr. The methods
+		// of section 9.6.14 are called on an instance and are given nothing but that
+		// table, so the engine matches it against the `m_Self` of the instances it
+		// owns rather than trusting a pointer a script could keep.
+		[[nodiscard]] ScriptInstance* FindInstanceBySelf(lua_State* state, int index) const;
 		// Instances in creation order, which is the order every iteration of
 		// section 9.3.4 uses.
 		[[nodiscard]] std::span<ScriptInstance*> GetInstances() const;
@@ -142,7 +154,16 @@ namespace Basalt::Scripting
 		// fixed step.
 		[[nodiscard]] TimeState* GetTimeState();
 
+		// The session's VM, or nullptr between sessions. 09-Scripting.md section
+		// 9.6.14's pump resumes Lua threads, which is the one operation that needs
+		// the state itself rather than a value sol2 can carry; everything else in
+		// the engine reaches Lua through a table the engine built.
+		[[nodiscard]] lua_State* GetState();
+
 	private:
+		// Section 9.6.14's pump and its three methods read the records, the scene's
+		// pause state and the error rules, and none of those belong to the bindings.
+		friend class ScriptCoroutines;
 		// When a callback runs on an instance section 9.3.4 would otherwise have
 		// stopped calling: `OnDisable` and `OnDestroy` are still attempted on a
 		// faulted instance while it is destroyed.

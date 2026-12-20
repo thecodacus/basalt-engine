@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 namespace Basalt::Scripting
 {
@@ -78,6 +79,40 @@ namespace Basalt::Scripting
 		ScriptPropertySchema Properties;
 	};
 
+	// What a managed coroutine of section 9.6.14 is waiting for. `None` is what a
+	// record holds while its coroutine is running and between a wait and the yield
+	// that follows it, which is how a `coroutine.yield` of its own is recognised.
+	enum class CoroutineWaitKind : uint8_t
+	{
+		None,
+		Seconds,
+		Frames,
+		Until,
+		FixedUpdate,
+	};
+
+	// One managed coroutine (section 9.3.1). The thread and the function running on
+	// it are Lua values, which is why this type lives in the header that owns
+	// `ScriptInstance` and why nothing else in the engine's headers names one.
+	struct CoroutineRecord
+	{
+		// Unique within its instance, from 1.
+		std::uint32_t ID = 0;
+		// Owns the thread, so the registry keeps it alive between resumes. The function
+		// it runs stays at index 1 of that thread's own stack: `lua_resume` calls what
+		// sits at the bottom, and a reference of its own would name a value the resume
+		// has already consumed.
+		sol::thread Thread;
+		CoroutineWaitKind Wait = CoroutineWaitKind::None;
+		// For `Seconds`: the scaled `TimeSinceStart` at which it resumes.
+		double WakeTime = 0.0;
+		// For `Frames`: the `FrameCount` at which it resumes.
+		std::uint64_t WakeFrame = 0;
+		// For `Until`: the predicate the pump calls each frame.
+		sol::protected_function Predicate;
+		bool Finished = false;
+	};
+
 	// One entity's script (section 9.3.1). Created and owned only by `ScriptEngine`;
 	// every accessor is read-only.
 	class ScriptInstance
@@ -103,6 +138,10 @@ namespace Basalt::Scripting
 
 	private:
 		friend class ScriptEngine;
+		// Section 9.6.14's methods and pump reach the records and the table they
+		// resume from; the engine hands them the instance rather than the instance
+		// handing them anything.
+		friend class ScriptCoroutines;
 
 		UUID m_EntityID = UUID::Invalid();
 		UUID m_Script = UUID::Invalid();
@@ -114,7 +153,11 @@ namespace Basalt::Scripting
 		bool m_Enabled = false;
 		bool m_Faulted = false;
 		bool m_Destroyed = false;
-		// NOTE (M11.6): m_Coroutines and m_NextCoroutineID of section 9.3.1 arrive
-		// with the coroutine API.
+		// Section 9.3.1: the managed coroutines, in start order, and the ids they are
+		// handed out from. A coroutine the script started during this frame's resume
+		// is not resumed by that same frame: the pump works from the ids it took
+		// before it resumed anything.
+		std::vector<CoroutineRecord> m_Coroutines;
+		std::uint32_t m_NextCoroutineID = 1;
 	};
 } // namespace Basalt::Scripting

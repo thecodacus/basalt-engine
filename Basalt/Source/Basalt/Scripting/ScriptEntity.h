@@ -59,12 +59,6 @@ namespace Basalt::Scripting
 	// binding that takes either one checks the type it was promised.
 	const void* ProxyTypeOf(lua_State* state, int index, const char* metatableName);
 
-	// Resolves the `Entity` at `index`, raising with section 9.5.3's message when
-	// it no longer names a live entity. `what` names the API in the message, so a
-	// script sees "Transform:GetWorldPosition: 'Player#9f3c...' has been
-	// destroyed" rather than a bare complaint.
-	Entity ResolveEntity(lua_State* state, int index, std::string_view what);
-
 	// Installs the two proxy metatables, the `Entity` methods and the component
 	// shorthand. `registry` may be null, which binds without counting -- the
 	// scratch state used to parse a schema has no session to count against.

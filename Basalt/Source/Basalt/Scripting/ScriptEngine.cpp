@@ -9,6 +9,7 @@
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Scene.h"
+#include "ScriptCoroutine.h"
 #include "ScriptEntity.h"
 #include "ScriptInput.h"
 #include "ScriptLog.h"
@@ -158,6 +159,10 @@ namespace Basalt::Scripting
 		// `Ordered` is what every iteration of section 9.3.4 walks; the two maps
 		// are for lookup.
 		std::unordered_map<AssetHandle, std::unique_ptr<ScriptClass>> Classes;
+		// Section 9.6.14's `ScriptBase`, which `LoadClass` hangs off every class
+		// table. Held by value so the registry reference keeps the table alive for
+		// the life of the session.
+		sol::table ScriptBase;
 		std::unordered_map<UUID, std::unique_ptr<ScriptInstance>> Instances;
 		std::vector<ScriptInstance*> Ordered;
 		// Non-owning: the scene outlives the session's instances, not the other
@@ -205,6 +210,9 @@ namespace Basalt::Scripting
 		BindScriptLog(state, &GetApiRegistry());
 		BindScriptTime(state, &GetApiRegistry(), this);
 		BindScriptInput(state, &GetApiRegistry());
+		// Section 9.6.14: the four waits are globals and `ScriptBase` is the table
+		// every class table inherits from, so the table is kept for `LoadClass`.
+		m_Impl->ScriptBase = ScriptCoroutines::Bind(state, this, &GetApiRegistry());
 		BindScriptEntity(state, this, &GetApiRegistry());
 
 		// The sandbox runs after the libraries are open and before anything else
@@ -221,6 +229,8 @@ namespace Basalt::Scripting
 		m_Impl->Instances.clear();
 		m_Impl->Classes.clear();
 		m_Impl->ActiveScene = nullptr;
+		// A reference into the VM cannot outlive the VM: the table goes first.
+		m_Impl->ScriptBase = sol::table{};
 		m_Impl->Lua.reset();
 		m_Impl->Memory = ScriptMemoryState{};
 		m_Impl->Active = false;
@@ -484,6 +494,12 @@ namespace Basalt::Scripting
 		const bool pausedUpdate = lua_type(state, -1) == LUA_TBOOLEAN && lua_toboolean(state, -1) != 0;
 		lua_pop(state, 1);
 
+		// Section 9.6.14: the class table inherits `ScriptBase`, which is where
+		// `self:StartCoroutine` and its siblings come from. It is the class table that
+		// carries it and not the instance's, because section 9.4 patches the class
+		// table in place and an instance table is rebuilt for every entity.
+		ScriptCoroutines::MakeClassTable(state, tableIndex);
+
 		// The class table is what the chunk returned; it is referenced off the
 		// stack before the stack is cleaned up.
 		sol::table table = sol::object{ state, tableIndex }.as<sol::table>();
@@ -653,9 +669,12 @@ namespace Basalt::Scripting
 
 		if (instance != nullptr)
 		{
-			// Step 4: the instance is faulted and the game keeps running.
+			// Step 4: the instance is faulted and the game keeps running. Section
+			// 9.6.14 discards its coroutines with it: a coroutine is part of the
+			// instance that started it, and one that outlived the error would keep
+			// running against an instance nothing calls any more.
 			instance->m_Faulted = true;
-			// NOTE (M11.6): its coroutines are discarded here too.
+			ScriptCoroutines::Discard(*instance);
 		}
 		// NOTE (M11.9): step 3's `ScriptError` event needs the RPC surface.
 	}
@@ -707,6 +726,11 @@ namespace Basalt::Scripting
 
 	void ScriptEngine::RunTeardown(ScriptInstance& instance)
 	{
+		// Section 9.3.6 step 1: the coroutines go first. A coroutine the script
+		// started is not allowed to touch an instance that is being destroyed, so
+		// its thread ends before `OnDisable` runs rather than after it.
+		ScriptCoroutines::Discard(instance);
+
 		// Section 9.3.6: OnDisable if enabled, then OnDestroy. Both are attempted
 		// even on a faulted instance, and an error in either is logged and carried
 		// past rather than stopping the destruction.
@@ -776,6 +800,9 @@ namespace Basalt::Scripting
 	void ScriptEngine::FixedUpdate(const float fixedDeltaTime)
 	{
 		RunUpdates(ScriptCallback::OnFixedUpdate, fixedDeltaTime);
+		// Section 9.6.14: a `WaitForFixedUpdate` resumes right after the fixed step's
+		// `OnFixedUpdate` calls, and not after the frames.
+		ScriptCoroutines::ResumeFixedUpdate(*this, std::chrono::milliseconds{ m_Impl->Settings.TimeBudgetMs });
 	}
 
 	void ScriptEngine::Update(const float deltaTime)
@@ -789,9 +816,15 @@ namespace Basalt::Scripting
 				if (instance == nullptr || instance->m_Class == nullptr || !instance->m_Class->PausedUpdate) continue;
 				Call(*instance, ScriptCallback::OnUpdate, CallbackPolicy::Normal, deltaTime);
 			}
-			return;
 		}
-		RunUpdates(ScriptCallback::OnUpdate, deltaTime);
+		else
+		{
+			RunUpdates(ScriptCallback::OnUpdate, deltaTime);
+		}
+		// Section 9.6.14: the resume point of the `Seconds`, `Frames` and `Until`
+		// waits, after every `OnUpdate` of the frame -- and a paused scene reaches it
+		// too, where only the classes that set `PausedUpdate` run at all.
+		ScriptCoroutines::ResumeFrame(*this, std::chrono::milliseconds{ m_Impl->Settings.TimeBudgetMs });
 	}
 
 	void ScriptEngine::LateUpdate(const float deltaTime)
@@ -830,8 +863,35 @@ namespace Basalt::Scripting
 
 	ScriptInstance* ScriptEngine::GetInstance(const Entity& entity) const
 	{
-		const auto found = m_Impl->Instances.find(entity.GetUUID());
+		return GetInstanceByEntityID(entity.GetUUID());
+	}
+
+	ScriptInstance* ScriptEngine::GetInstanceByEntityID(const UUID& id) const
+	{
+		const auto found = m_Impl->Instances.find(id);
 		return found == m_Impl->Instances.end() ? nullptr : found->second.get();
+	}
+
+	ScriptInstance* ScriptEngine::FindInstanceBySelf(lua_State* state, const int index) const
+	{
+		// The table is the identity: `rawequal` against each instance's own `m_Self`,
+		// which is exact and holds no reference a script could outlive. An instance is
+		// not a cheap thing to look up, so the search is only for the methods that
+		// have to find one, and those a script calls once in a while.
+		for (ScriptInstance* instance : m_Impl->Ordered)
+		{
+			if (instance == nullptr || !instance->m_Self.valid()) continue;
+			sol::stack::push(state, instance->m_Self);
+			const bool same = lua_rawequal(state, index, -1) != 0;
+			lua_pop(state, 1);
+			if (same) return instance;
+		}
+		return nullptr;
+	}
+
+	lua_State* ScriptEngine::GetState()
+	{
+		return m_Impl->State();
 	}
 
 	std::span<ScriptInstance*> ScriptEngine::GetInstances() const

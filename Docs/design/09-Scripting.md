@@ -1055,6 +1055,16 @@ function Board:OnCreate()
 end
 ```
 
+**Implementation notes (M11.6).** `ScriptCoroutine/ScriptCoroutine.cpp` implements the section, with five things written down here so the code and this chapter do not diverge:
+
+1. *The wait is the yield.* A C function that returns from inside a coroutine does not suspend it, so each `Wait*` validates its argument, pushes a light-userdata marker of its own followed by what it waits for, and calls `lua_yieldk`. The pump reads what came back after `lua_resume` and classifies it, which is why there is no thread-to-record map to keep in step: the yield itself carries the kind. A `coroutine.yield` of a script's own classifies as none of the four, and that is the misuse rule above.
+2. *Where a wait may run is asked of the running thread, not of the module.* `lua_isyieldable` is the question the wait actually has: the call a script's callback is in is not suspendable, because the engine reaches it with a plain call which Lua marks non-yieldable, while a coroutine `StartCoroutine` resumed is. **Known limit:** a coroutine the *script* created and resumed inside one of its own frames is yieldable there too, so a `Wait` in it yields into that script's resumer instead of raising. Telling those two apart needs a registry of threads the engine started, which is more state than the rule is worth.
+3. *A coroutine that raises carries no traceback.* When `lua_resume` gives up on a thread it discards that thread's frames and then clamps the thread's `ci->top` to the message it pushes, so nothing can be walked and nothing can be pushed: `luaL_traceback` on such a thread trips Lua's own stack-overflow check. §9.3.7 step 2's log line therefore carries the coroutine's message and no traceback, where a callback's error carries both.
+4. *The handle is a userdata named `Basalt.Coroutine`, and its metatable is its own `__index`.* It names the entity and the ID, which is what makes stopping another instance's coroutine as well defined as stopping one's own. `IsRunning` is installed through the described-callable path like every other entry of the section, so asking a handle covers it.
+5. *The pump iterates by ID.* A predicate that raises faults its instance and discards every record, and a resumed coroutine may start or stop one, so the due records are collected first and looked up again before each resume. The engine's own `ReportScriptError` is what discards a faulted instance's coroutines (§9.3.7 step 4), and `Scene`'s destroy stage and `OnSceneStop` reach the same discard through `RunTeardown`.
+
+Frames are driven through `Scene::OnUpdateRuntime` in the tests rather than straight at the engine, so a wait is measured against the clock, the fixed-step accumulator and the destroy stage a real game uses.
+
 ### 9.6.15 Storage (persistent per-user data)
 
 Values are booleans, numbers, strings, or tables nested at most 8 levels deep. Table keys must be strings, or form a 1..n array. The whole store is at most 1 MB serialized. It is backed by JSON at `user://Storage.json` in games and `<Project>/.basalt/Storage.json` in the editor.

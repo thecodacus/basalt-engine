@@ -4,6 +4,7 @@
 #include "Basalt/Scripting/ScriptApiRegistry.h"
 
 #include "Basalt/Core/Assert.h"
+#include "Basalt/Scripting/ScriptCoroutine.h"
 #include "Basalt/Scripting/ScriptEntity.h"
 #include "Basalt/Scripting/ScriptInput.h"
 #include "Basalt/Scripting/ScriptLog.h"
@@ -229,5 +230,6 @@ namespace Basalt::Scripting
 		DescribeScriptTime(registry);
 		DescribeScriptInput(registry);
 		DescribeScriptEntity(registry);
+		DescribeScriptCoroutines(registry);
 	}
 } // namespace Basalt::Scripting
