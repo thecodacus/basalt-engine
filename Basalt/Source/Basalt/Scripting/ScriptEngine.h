@@ -12,6 +12,7 @@
 #pragma once
 
 #include "Basalt/Core/Result.h"
+#include "Basalt/Scripting/ScriptApiRegistry.h"
 #include "Basalt/Serialization/JsonUtils.h"
 
 #include <cstddef>
@@ -58,6 +59,14 @@ namespace Basalt::Scripting
 
 		ScriptEngine(const ScriptEngine&) = delete;
 		ScriptEngine& operator=(const ScriptEngine&) = delete;
+
+		// The process-wide API registry, 09-Scripting.md section 9.5.1. Built once
+		// at application start with no VM, so the reference and the stubs can be
+		// generated without a session, and released at shutdown.
+		static void InitializeGlobal();
+		static void ShutdownGlobal();
+		// Asserts that InitializeGlobal ran.
+		[[nodiscard]] static ScriptApiRegistry& GetApiRegistry();
 
 		// Creates the VM, applies the sandbox and installs the watchdog. Fails
 		// only when the state itself cannot be allocated.

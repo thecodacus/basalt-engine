@@ -484,6 +484,13 @@ Every API element is registered through the `ScriptApiRegistry`, which records d
 
 `ScriptContext` holds the active `Scene*`, `PhysicsSystem*`, `AudioEngine*`, the `Input` state, the `OverlayRenderer` draw lists and the session settings. It is refreshed by the `ScriptEngine` on `OnSceneStart` and `OnSceneStop`.
 
+**Implementation notes (§9.5.1, milestone M11.2).**
+
+- `Hit` is a **const** member and the entry list is `mutable`. `Bind<Module>` is handed a `const ScriptApiRegistry&` and still has to count through it, and a call count is an observation of the registry rather than part of its logical state.
+- `ScriptApiRegistry` is **not itself a singleton**: it is default-constructible, and `ScriptEngine` owns the one process-wide instance behind `GetApiRegistry`. A test therefore builds its own registry instead of registering throwaway entries into the process-wide one, where every later test in the binary would inherit them. `InitializeGlobal` is idempotent, so re-initialising after `ShutdownGlobal` keeps the first registry rather than describing every module into it twice.
+- The list of `Describe<Module>` calls is one function, `DescribeAllModules(ScriptApiRegistry&)`, so adding a module is a one-line change in one place and the order §9.3.2 step 5 gives is visible at a glance.
+- `Instrument` is declared in `ScriptApiRegistry.h` and needs no Lua. The `BS_SCRIPT_*` macros land with M11.5, the first module with a usertype to install onto. One question is settled there rather than here: how `BS_SCRIPT_PROPERTY(registry, usertype, Module, Name, memberPointer)` decides between registering a `PropertyWrite` entry and registering only `PropertyRead`. Component fields do not use this macro at all — §9.5.3 installs those generically from reflection, one `(Component, Field, PropertyRead|PropertyWrite)` pair per reflected field.
+
 ### 9.5.2 Value types
 
 - `Vec2`, `Vec3`, `Vec4` (with `Color` an alias of `Vec4`) and `Quat` are sol2 usertypes **over the glm types by value**.
