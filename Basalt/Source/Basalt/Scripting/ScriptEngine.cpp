@@ -9,6 +9,7 @@
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Scene.h"
+#include "ScriptAssets.h"
 #include "ScriptCoroutine.h"
 #include "ScriptEntity.h"
 #include "ScriptInput.h"
@@ -215,6 +216,9 @@ namespace Basalt::Scripting
 		// every class table inherits from, so the table is kept for `LoadClass`.
 		m_Impl->ScriptBase = ScriptCoroutines::Bind(state, this, &GetApiRegistry());
 		BindScriptEntity(state, this, &GetApiRegistry());
+		// Section 9.6.9's `Assets` and the `Asset` value: the manager comes from the
+		// scene, which is not here yet, so every call asks the engine.
+		BindScriptAssets(state, &GetApiRegistry(), this);
 		// Section 9.3.2 step 9 loads the store as the session starts. A session with
 		// no storage path gets no `Storage` at all (ScriptStorage.h).
 		BindScriptStorage(state, &GetApiRegistry(), settings.StoragePath);
@@ -852,6 +856,11 @@ namespace Basalt::Scripting
 	TimeState* ScriptEngine::GetTimeState()
 	{
 		return m_Impl->ActiveScene == nullptr ? nullptr : &m_Impl->ActiveScene->GetTime();
+	}
+
+	Scene* ScriptEngine::GetActiveScene() const
+	{
+		return m_Impl->ActiveScene;
 	}
 
 	bool ScriptEngine::IsScenePaused() const

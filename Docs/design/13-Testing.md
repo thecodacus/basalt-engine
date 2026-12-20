@@ -537,6 +537,7 @@ The following tests are added by this chapter:
 | `Scripting: coroutines` | coroutines using `Wait`, `WaitFrames`, `WaitUntil` and `WaitForFixedUpdate` | frames run; the entity is made inactive; the entity is destroyed | each resumes at the documented point; all pause while inactive; all stop on destroy |
 | `Scripting: error convention` | a sample of each raise and return-`nil` case of [09-Scripting.md §9.5.4](09-Scripting.md) | each is called | each raises or returns `nil` as documented |
 | `Scripting: storage` | the `Storage` module | values round-trip; data beyond 1 MB is saved; a corrupt file is loaded | round trips are exact; the limit is enforced; the corrupt file is renamed and the store starts empty |
+| `Scripting: assets` | the `Assets` module over a registry with three entries | a path, a handle, a missing path and a missing handle; the three fields; two values naming one asset; a bad argument; the same missing path twice | a path and a handle find the same asset; the fields answer what the registry holds and a write to one is refused; equality is by handle; both bad arguments raise with the documented message; the second ask for a missing path is silent |
 | `Scripting: eval` | `lua.eval` in Play and Edit contexts | expressions and statements are evaluated, returning every value kind; a write is attempted in Edit | results convert to JSON as documented; the Edit-context write raises |
 | `Scripting: API coverage gate` | an artificially unregistered call | the coverage gate runs | the call is reported as uncovered |
 

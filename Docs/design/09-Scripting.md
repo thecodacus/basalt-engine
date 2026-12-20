@@ -946,6 +946,20 @@ All `RigidBody` methods raise `"RigidBody:<Method>: '<name>' has no physics body
 | `asset.Path` | `string` | assets-relative or `engine://` path |
 | `asset == other` | `boolean` | by handle |
 
+Implementation notes (M11.6):
+
+1. An `Asset` value names an asset; it does not carry one. It holds the handle, and `Type` and `Path` are read
+   from the registry of the scene's asset manager on every access, so a hot reload of the source behind a handle
+   shows up in what the script reads rather than in a snapshot taken when the value was pushed.
+2. `Assets.Get` on a path the registry does not know warns once per path, which is the module's own doing: the
+   manager reports once per **handle**, and a path with no handle has nothing to report against. A handle the
+   registry knows but cannot load is the manager's case and serves the type's error asset.
+3. `Assets.GetByID` raises for anything that is not 16 hex digits, and answers nil for one the registry does not
+   know. The two are different mistakes: the first is a malformed argument and the second is an asset that is
+   not there.
+4. A session that has not started its scene has no manager, so both lookups raise rather than answer nil: "no
+   asset" and "nowhere to look" are different things to a script.
+
 ### 9.6.10 Physics
 
 `layerMask` defaults to all layers (`0xFFFF`). All functions raise `"Physics.<Function>: physics is not running"` outside a play session. A hit is a table `{ Entity = Entity, Point = Vec3, Normal = Vec3, Distance = number }`.

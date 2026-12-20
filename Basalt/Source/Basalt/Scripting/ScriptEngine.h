@@ -163,6 +163,13 @@ namespace Basalt::Scripting
 		// fixed step.
 		[[nodiscard]] TimeState* GetTimeState();
 
+		// The scene being driven, or nullptr before `OnSceneStart` and after
+		// `OnSceneStop`. 09-Scripting.md sections 9.6.8 and 9.6.9 act on it -- creating
+		// an entity, pausing the scene, looking an asset up -- and neither module keeps
+		// a copy, because a session outlives the scene it ran in and the scene is the
+		// one that owns both the entity list and the asset manager.
+		[[nodiscard]] Scene* GetActiveScene() const;
+
 		// The session's VM, or nullptr between sessions. 09-Scripting.md section
 		// 9.6.14's pump resumes Lua threads, which is the one operation that needs
 		// the state itself rather than a value sol2 can carry; everything else in

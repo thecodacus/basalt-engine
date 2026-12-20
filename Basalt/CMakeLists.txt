@@ -73,6 +73,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Scene/SceneSerializer.cpp
 	Source/Basalt/Scene/TransformSystem.cpp
 	Source/Basalt/Scripting/ScriptApiBinding.cpp
+	Source/Basalt/Scripting/ScriptAssets.cpp
 	Source/Basalt/Scripting/ScriptApiRegistry.cpp
 	Source/Basalt/Scripting/ScriptClass.cpp
 	Source/Basalt/Scripting/ScriptCoroutine.cpp
