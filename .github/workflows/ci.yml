@@ -322,7 +322,11 @@ jobs:
         # the step follows the driver the loader will actually pick.
         run: |
           set -eu
-          for manifest in /usr/share/vulkan/icd.d/lvp_icd.*.json /etc/vulkan/icd.d/lvp_icd.*.json; do
+          # `lvp_icd*` and not `lvp_icd.*`: the runner's manifest is
+          # /usr/share/vulkan/icd.d/lvp_icd.json while a local SDK install names
+          # it lvp_icd.x86_64.json, and a glob that matched only one of the two
+          # would skip the preload in silence.
+          for manifest in /usr/share/vulkan/icd.d/lvp_icd*.json /etc/vulkan/icd.d/lvp_icd*.json; do
             [ -f "$manifest" ] || continue
             driver=$(grep -o '"library_path"[^,]*' "$manifest" | head -1 | cut -d'"' -f4)
             if [ -n "$driver" ] && [ -f "$driver" ]; then
