@@ -50,6 +50,7 @@ It is written so that an engineer or agent can build the engine from it without 
 | Audio | miniaudio `ma_engine` with a VFS hook; sources, listener, groups, one-shot pool; null backend for tests | [08](Docs/design/08-Audio.md) |
 | Scripting | **Lua 5.4 + sol2**; one class-table script per entity; sandbox + watchdog; coroutines; hot reload preserving state; complete API with a coverage gate | [09](Docs/design/09-Scripting.md) |
 | Editor | ImGui docking + ImGuizmo; every mutation is an undoable `EditorCommand`; play mode on a scene copy | [10](Docs/design/10-Editor.md) |
+| Editor UI/UX | **Design tokens** for colour, type, spacing, shape and motion, applied instead of literal values; **Lucide** icon font; one pattern per concept; every action answers and nothing fails silently; this chapter takes precedence over 10-Editor.md for appearance, layout, wording and feel | [20](Docs/design/20-EditorUX.md) |
 | **Agent control** | **JSON-RPC 2.0 over localhost HTTP (token auth)** served by the editor (headless capable), with three front-ends: the **`basaltctl` CLI**, **`basaltctl mcp`** (MCP stdio server), and **batch files**. 110 commands covering project, scene, entity, component, asset, prefab, script, play, input injection, screenshots, logs, tests and export. | [11](Docs/design/11-AgentControl.md) |
 | Export | Validate → collect → cook → deterministic pak → platform layout (`.app` with MoltenVK on macOS) → headless smoke test | [12](Docs/design/12-Export.md) |
 | Testing | **doctest**; 5 test layers; FeatureTest project; **coverage gates** for script API, components, RPC commands and goldens; lavapipe GPU tests in CI | [13](Docs/design/13-Testing.md) |
@@ -76,6 +77,7 @@ It is written so that an engineer or agent can build the engine from it without 
 17. [Open questions and risks](Docs/design/17-OpenQuestions.md): every open question with a recommended default
 18. [Glossary](Docs/design/18-Glossary.md): every engine term used in the spec, alphabetical, with links to where it is defined
 19. [Decisions and rationale](Docs/design/19-DecisionsAndRationale.md): every significant decision, with the alternatives considered, the reasons, the consequences and where it is specified
+20. [Editor UI and UX](Docs/design/20-EditorUX.md): how `BasaltEditor` looks, feels and behaves — design tokens, iconography, layout, interaction states, common patterns, feedback and messaging, viewport chrome, per-panel refinements, accessibility and scaling, the UI test strategy, and every change this chapter makes to 10-Editor.md
 
 ## Decisions needed from the owner
 
