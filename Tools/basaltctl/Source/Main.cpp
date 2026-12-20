@@ -245,6 +245,10 @@ int main(int argc, char** argv)
 		std::cerr << parsed.Error << "\n";
 		return static_cast<int>(Basaltctl::ExitCode::Usage);
 	}
+	// The deadline is this process's, not only the ones that start an editor. Left
+	// here it would reach StartRequest and the MCP session and nothing else, so
+	// `--timeout` would do nothing for the commands a shell reaches for most.
+	client.SetTimeoutMs(parsed.TimeoutMs);
 	(void)parsed.NeedsRegistry;
 
 	// A command with no editor is a usage problem only for `version`; everything
@@ -279,6 +283,7 @@ int main(int argc, char** argv)
 			std::cerr << parsed.Error << "\n";
 			return static_cast<int>(Basaltctl::ExitCode::Usage);
 		}
+		client.SetTimeoutMs(parsed.TimeoutMs);
 	}
 
 	switch (parsed.SubcommandKind)
