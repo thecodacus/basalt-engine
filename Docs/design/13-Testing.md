@@ -1168,7 +1168,8 @@ Each build job also caches the **compiler cache**, `.ccache` in the workspace, u
 - **Everything is set through the environment** — `CCACHE_DIR`, `CCACHE_BASEDIR`, `CCACHE_NOHASHDIR`, `CCACHE_MAXSIZE`, `CCACHE_COMPRESS` — and not through ccache's command line, whose option set moves between versions. `base_dir` plus `nohash_dir` are what make an object valid across runner images whose checkout path differs.
 - **The launcher is an absolute path**, resolved in the setup step and handed to CMake as `CMAKE_CXX_COMPILER_LAUNCHER` and `CMAKE_C_COMPILER_LAUNCHER`. On Windows the toolchain only exists inside the developer-environment step, and a name that resolves in one step does not have to resolve in the next.
 - **ccache is installed by the job, not baked into the CI image**: `apt-get` on the container jobs, `brew` on macOS, Chocolatey on Windows. A package added under `Tools/ci/**` rebuilds the image and republishes its tag, which would move the golden baseline (§13.8.1) without a regeneration.
-- **A job that cannot get ccache builds without it** rather than failing: the cache is a speed-up and never a dependency.
+- **A job that cannot get ccache builds without it** rather than failing: the cache is a speed-up and never a dependency. The launcher therefore reaches CMake as one variable holding both flags (`BS_LAUNCHER_ARGS`), expanded unquoted, so an absent cache expands to nothing at all.
+- **No step here uses `set -o pipefail`.** A container job's steps run under the image's `/bin/sh`, which on Ubuntu is dash, and dash rejects the option before running anything.
 
 **Parallelism.** CTest runs the `Unit` and `Editor` labels with `-j 4`. The `Gpu` label stays serial: its tests each create a Vulkan device and compare golden images, and two of them at a time on lavapipe measure the driver rather than the engine.
 

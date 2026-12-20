@@ -77,22 +77,35 @@ jobs:
         #
         # Everything is set through the environment rather than ccache's own CLI, so
         # the step works the same whatever ccache version the runner happens to have.
+        # Not `set -o pipefail`: a container job's steps run under the image's
+        # /bin/sh, which on Ubuntu is dash, and dash has no pipefail. A cache that
+        # cannot be had is not worth failing a build over either, so the last resort
+        # here is a notice and a build without the launcher.
         run: |
-          set -euo pipefail
-          command -v ccache || (apt-get update -qq && apt-get install -y -qq --no-install-recommends ccache)
-          {
-            echo "CCACHE_DIR=$PWD/.ccache"
-            echo "CCACHE_BASEDIR=$PWD"
-            echo "CCACHE_NOHASHDIR=1"
-            echo "CCACHE_MAXSIZE=600M"
-            echo "CCACHE_COMPRESS=1"
-            echo "CCACHE_COMPRESSLEVEL=1"
-            echo "BS_CXX_LAUNCHER=$(command -v ccache)"
-          } >> "$GITHUB_ENV"
+          set -eu
+          if ! command -v ccache; then
+            apt-get update -qq && apt-get install -y -qq --no-install-recommends ccache || true
+          fi
+          if command -v ccache; then
+            {
+              echo "CCACHE_DIR=$PWD/.ccache"
+              echo "CCACHE_BASEDIR=$PWD"
+              echo "CCACHE_NOHASHDIR=1"
+              echo "CCACHE_MAXSIZE=600M"
+              echo "CCACHE_COMPRESS=1"
+              echo "CCACHE_COMPRESSLEVEL=1"
+              echo "BS_LAUNCHER_ARGS=-DCMAKE_CXX_COMPILER_LAUNCHER=$(command -v ccache) -DCMAKE_C_COMPILER_LAUNCHER=$(command -v ccache)"
+            } >> "$GITHUB_ENV"
+          else
+            echo "No ccache; building without a compiler cache."
+            echo "BS_LAUNCHER_ARGS=" >> "$GITHUB_ENV"
+          fi
 
       - name: Configure and build
         run: |
-          cmake --preset ci-linux-gcc -DCMAKE_CXX_COMPILER_LAUNCHER="$BS_CXX_LAUNCHER" -DCMAKE_C_COMPILER_LAUNCHER="$BS_CXX_LAUNCHER"
+          # Unquoted on purpose: the two launcher flags arrive as one word from
+          # $GITHUB_ENV, and an empty one has to expand to nothing at all.
+          cmake --preset ci-linux-gcc $BS_LAUNCHER_ARGS
           cmake --build --preset ci-linux-gcc
 
       - name: CTest Unit
@@ -206,22 +219,35 @@ jobs:
         #
         # Everything is set through the environment rather than ccache's own CLI, so
         # the step works the same whatever ccache version the runner happens to have.
+        # Not `set -o pipefail`: a container job's steps run under the image's
+        # /bin/sh, which on Ubuntu is dash, and dash has no pipefail. A cache that
+        # cannot be had is not worth failing a build over either, so the last resort
+        # here is a notice and a build without the launcher.
         run: |
-          set -euo pipefail
-          command -v ccache || (apt-get update -qq && apt-get install -y -qq --no-install-recommends ccache)
-          {
-            echo "CCACHE_DIR=$PWD/.ccache"
-            echo "CCACHE_BASEDIR=$PWD"
-            echo "CCACHE_NOHASHDIR=1"
-            echo "CCACHE_MAXSIZE=600M"
-            echo "CCACHE_COMPRESS=1"
-            echo "CCACHE_COMPRESSLEVEL=1"
-            echo "BS_CXX_LAUNCHER=$(command -v ccache)"
-          } >> "$GITHUB_ENV"
+          set -eu
+          if ! command -v ccache; then
+            apt-get update -qq && apt-get install -y -qq --no-install-recommends ccache || true
+          fi
+          if command -v ccache; then
+            {
+              echo "CCACHE_DIR=$PWD/.ccache"
+              echo "CCACHE_BASEDIR=$PWD"
+              echo "CCACHE_NOHASHDIR=1"
+              echo "CCACHE_MAXSIZE=600M"
+              echo "CCACHE_COMPRESS=1"
+              echo "CCACHE_COMPRESSLEVEL=1"
+              echo "BS_LAUNCHER_ARGS=-DCMAKE_CXX_COMPILER_LAUNCHER=$(command -v ccache) -DCMAKE_C_COMPILER_LAUNCHER=$(command -v ccache)"
+            } >> "$GITHUB_ENV"
+          else
+            echo "No ccache; building without a compiler cache."
+            echo "BS_LAUNCHER_ARGS=" >> "$GITHUB_ENV"
+          fi
 
       - name: Configure and build
         run: |
-          cmake --preset ci-linux-clang -DCMAKE_CXX_COMPILER_LAUNCHER="$BS_CXX_LAUNCHER" -DCMAKE_C_COMPILER_LAUNCHER="$BS_CXX_LAUNCHER"
+          # Unquoted on purpose: the two launcher flags arrive as one word from
+          # $GITHUB_ENV, and an empty one has to expand to nothing at all.
+          cmake --preset ci-linux-clang $BS_LAUNCHER_ARGS
           cmake --build --preset ci-linux-clang
 
       - name: CTest Unit
@@ -467,22 +493,30 @@ jobs:
 
       - name: Set up ccache
         run: |
-          set -euo pipefail
-          command -v ccache || brew install ccache
-          {
-            echo "CCACHE_DIR=$PWD/.ccache"
-            echo "CCACHE_BASEDIR=$PWD"
-            echo "CCACHE_NOHASHDIR=1"
-            echo "CCACHE_MAXSIZE=600M"
-            echo "CCACHE_COMPRESS=1"
-            echo "BS_CXX_LAUNCHER=$(command -v ccache)"
-          } >> "$GITHUB_ENV"
+          set -eu
+          if ! command -v ccache; then
+            brew install ccache || true
+          fi
+          if command -v ccache; then
+            {
+              echo "CCACHE_DIR=$PWD/.ccache"
+              echo "CCACHE_BASEDIR=$PWD"
+              echo "CCACHE_NOHASHDIR=1"
+              echo "CCACHE_MAXSIZE=600M"
+              echo "CCACHE_COMPRESS=1"
+              echo "BS_LAUNCHER_ARGS=-DCMAKE_CXX_COMPILER_LAUNCHER=$(command -v ccache) -DCMAKE_C_COMPILER_LAUNCHER=$(command -v ccache)"
+            } >> "$GITHUB_ENV"
+          else
+            echo "No ccache; building without a compiler cache."
+            echo "BS_LAUNCHER_ARGS=" >> "$GITHUB_ENV"
+          fi
 
       - name: Configure and build
         run: |
           set -o pipefail
-          cmake --preset ci-macos -DCMAKE_CXX_COMPILER_LAUNCHER="$BS_CXX_LAUNCHER" \
-            -DCMAKE_C_COMPILER_LAUNCHER="$BS_CXX_LAUNCHER" 2>&1 | tee build-configure.log
+          # Unquoted on purpose, as on Linux: one word from $GITHUB_ENV that has to
+          # expand to nothing at all when there is no launcher.
+          cmake --preset ci-macos $BS_LAUNCHER_ARGS 2>&1 | tee build-configure.log
           cmake --build --preset ci-macos 2>&1 | tee build.log
 
       - name: Show the build errors
