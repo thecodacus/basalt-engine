@@ -1,0 +1,106 @@
+// The play session: docs/design/09-Scripting.md section 9.3.1's owner of a
+// running game, and the object docs/design/18-Glossary.md calls the
+// RuntimeSession.
+//
+// It owns one running Scene and the one ScriptEngine that owns that scene's
+// scripts, for the whole session. The editor owns a session while it plays and
+// while it runs script tests; BasaltRuntime owns one for the game. The VM outlives
+// a scene load, so a `Scene.Load` swaps the scene under the session rather than
+// replacing the session (§5.8.1).
+//
+// Everything here is main-thread only, like everything in Scene/ and Scripting/.
+
+#pragma once
+
+#include "Basalt/Core/Base.h"
+#include "Basalt/Core/Result.h"
+#include "Basalt/Core/Time.h"
+#include "Basalt/Core/UUID.h"
+#include "Basalt/Scene/RuntimeContext.h"
+#include "Basalt/Scene/Scene.h"
+#include "Basalt/Scripting/ScriptSessionSettings.h"
+
+#include <memory>
+
+namespace Basalt::Scripting
+{
+	class ScriptEngine;
+}
+
+namespace Basalt
+{
+	// What a session hands its scene and its VM: section 5.1.2's RuntimeContext, plus
+	// the settings its own session is created with.
+	struct RuntimeSessionOptions
+	{
+		AssetManagerBase* Assets = nullptr;
+		AudioEngine* Audio = nullptr;
+		const ProjectSettings* Settings = nullptr;
+		// Section 9.3.1's `ScriptSessionSettings`. A play-in-editor session sets
+		// `EditorSession`; a script test run sets `TestMode` and the file's
+		// `Deterministic` and seed (§9.8.2 step 1).
+		Scripting::ScriptSessionSettings Scripts;
+	};
+
+	class RuntimeSession
+	{
+	public:
+		explicit RuntimeSession(RuntimeSessionOptions options = {});
+		// Stops the running scene and ends the session, so a session that is dropped
+		// mid-run still tears its scripts down.
+		~RuntimeSession();
+
+		RuntimeSession(const RuntimeSession&) = delete;
+		RuntimeSession& operator=(const RuntimeSession&) = delete;
+		RuntimeSession(RuntimeSession&&) = delete;
+		RuntimeSession& operator=(RuntimeSession&&) = delete;
+
+		// Begins the session's VM and starts `scene` with the options' context
+		// (§5.7.4), which is where the scene's script instances and their `OnCreate`
+		// come from. Fails with InvalidState when the session already runs a scene.
+		//
+		// A scene that reports a failure of its own does not end the session: the error
+		// is returned and the scene that partly started keeps running, because a play
+		// session is expected to be watchable even when one body could not be created
+		// (10-Editor.md section 10.5.2 step 7). `Stop` still tears it down.
+		[[nodiscard]] Result<void> Start(Ref<Scene> scene);
+
+		// §5.7.5 and §9.3.6 in that order: the scene stops with its scripts alive, then
+		// the VM goes. A session with nothing running ignores the call.
+		void Stop();
+
+		// True while the session runs a scene, which is the same as while its VM is
+		// up: the two have the same lifetime.
+		[[nodiscard]] bool IsRunning() const { return m_Scene != nullptr; }
+
+		// One frame, §5.8.1: the scene's runtime update, then a `Scene.Load` request the
+		// frame recorded, performed with the same session so the VM survives it. Does
+		// nothing when no scene is running.
+		void Update(Timestep ts);
+
+		[[nodiscard]] Scene* GetScene() const { return m_Scene.get(); }
+		// The session's own reference, for a caller that checks nothing else holds the
+		// running scene.
+		[[nodiscard]] const Ref<Scene>& GetSceneRef() const { return m_Scene; }
+
+		// The session's VM. Only valid for as long as the session object: the engine is
+		// created on the first `Start` and never moved, so the reference outlives a
+		// `Stop` and can be used to see that the session ended.
+		[[nodiscard]] Scripting::ScriptEngine& GetScripts();
+
+	private:
+		// The context of §5.1.2, refilled from the options for every scene start.
+		[[nodiscard]] RuntimeContext MakeContext();
+
+		// §5.8.1's scene loads: stop the old scene, load the new one from its asset and
+		// start it with the same engine. A request that cannot be served is logged once
+		// and dropped.
+		void PerformPendingSceneLoad();
+
+		RuntimeSessionOptions m_Options;
+		Ref<Scene> m_Scene;
+		// Heap-allocated so that this header does not need the engine, and so that the
+		// address a scene's RuntimeContext holds stays the same for the whole session.
+		std::unique_ptr<Scripting::ScriptEngine> m_Engine;
+	};
+} // namespace Basalt

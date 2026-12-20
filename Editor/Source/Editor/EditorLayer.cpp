@@ -1270,27 +1270,38 @@ namespace Basalt::Editor
 
 		context.SetPlayOptions(options);
 
-		// Step 4: the play scene is a copy, so the edit scene is untouched no matter
-		// what the game does. UUIDs are preserved, which is what lets the selection
-		// survive the copy (section 10.1.2).
-		context.SetRuntimeScene(Scene::Copy(context.GetEditSceneRef()));
-		Scene* playScene = context.GetRuntimeScene().get();
-
-		// Steps 5 and 6: deterministic time, and the dependencies loaded up front.
-		// Scene::OnRuntimeStart does both: its preload step is the NOTE (M4) of
-		// 05-ECS-Scene.md section 5.7.4 until the runtime asset manager exists, and
-		// the PRNG seed of section 5.8.2 comes with the script engine.
-		RuntimeContext runtimeContext;
-		runtimeContext.Assets = context.GetAssetManager();
-		runtimeContext.Deterministic = options.Deterministic;
-
-		// Step 7: the scene starts. A failure inside it is logged by the stages that
-		// can fail; play starts either way, because a game that faults one body is
-		// still a game worth looking at.
-		if (Result<void> started = playScene->OnRuntimeStart(runtimeContext); !started.IsOk())
+		// Steps 4 to 6, and 09-Scripting.md section 9.3.1's ownership: the session
+		// owns the running scene and the one VM that owns its scripts. The play scene
+		// is a copy, so the edit scene is untouched no matter what the game does, and
+		// UUIDs are preserved, which is what lets the selection survive the copy
+		// (section 10.1.2).
+		RuntimeSessionOptions sessionOptions;
+		sessionOptions.Assets = context.GetAssetManager();
+		sessionOptions.Scripts.EditorSession = true;
+		sessionOptions.Scripts.Deterministic = options.Deterministic;
+		// Section 5.8.2 rule 3: the PRNG of a deterministic session is seeded from the
+		// project, not from the clock. NOTE (M11.9): the typed `Settings` of section
+		// 9.9 arrive with their own milestone, so the one value the session needs is
+		// read straight out of the project file.
+		sessionOptions.Scripts.Seed =
+			context.GetActiveProject() != nullptr ? ReadSettingsInteger(context.GetActiveProject()->GetFile(), { "Test", "Seed" }) : 1;
+		// Section 9.3.1: an editor session stores its scripts' `Storage` in the
+		// project's `.basalt`, next to the editor state.
+		if (const Project* project = context.GetActiveProject(); project != nullptr)
 		{
+			sessionOptions.Scripts.StoragePath = project->GetDirectory() / ".basalt" / "Storage.json";
+			sessionOptions.Scripts.Vfs = context.GetFileSystem();
+		}
+
+		auto session = std::make_unique<RuntimeSession>(std::move(sessionOptions));
+		if (Result<void> started = session->Start(Scene::Copy(context.GetEditSceneRef())); !started.IsOk())
+		{
+			// Step 7: the scene's start reported a failure of its own. Play starts
+			// either way, because a game that faults one body is still a game worth
+			// looking at; the session keeps the scene that did start.
 			BS_CORE_WARN_TAG("Editor", "play started with errors: {}", started.GetError().Message);
 		}
+		context.SetPlaySession(std::move(session));
 
 		// Steps 8 and 9: the state, and a selection that needs no work because it
 		// holds UUIDs the copy preserved.
@@ -1306,19 +1317,18 @@ namespace Basalt::Editor
 		EditorContext& context = *m_Context;
 		if (!context.IsPlaying()) return MakeError(ErrorCode::InvalidState, "not playing");
 
-		Scene* playScene = context.GetRuntimeScene().get();
-		if (playScene != nullptr)
+		if (RuntimeSession* session = context.GetSession(); session != nullptr)
 		{
 			// Step 2: OnDestroy for everything the session created, then the physics,
 			// audio and script teardown, each of which is empty until its subsystem
-			// exists.
-			playScene->OnRuntimeStop();
-		}
+			// exists. The session stops the scene and ends its VM together.
+			session->Stop();
 
-		// Step 3: the copy goes. A second reference would mean something outside the
-		// editor is holding a play scene past the session that made it.
-		BS_CORE_ASSERT(context.GetRuntimeScene().use_count() == 1, "StopPlay: the runtime scene is shared");
-		context.SetRuntimeScene(nullptr);
+			// Step 3: the copy goes. A second reference would mean something outside the
+			// editor is holding a play scene past the session that made it.
+			BS_CORE_ASSERT(session->GetSceneRef() == nullptr, "StopPlay: the runtime scene survived the session");
+		}
+		context.SetPlaySession(nullptr);
 
 		// Steps 4 to 6.
 		// NOTE (M10): the pending frame-spanning play requests and the input cursor
@@ -1397,12 +1407,12 @@ namespace Basalt::Editor
 			}
 			case PlayState::Playing:
 			{
-				Scene* playScene = context.GetRuntimeScene().get();
-				if (playScene == nullptr) break;
+				RuntimeSession* session = context.GetSession();
+				if (session == nullptr || !session->IsRunning()) break;
 				// A deterministic session advances by the fixed delta, so N frames
 				// always simulate N fixed steps; otherwise by the frame's own time and
 				// the scene's accumulator decides.
-				playScene->OnUpdateRuntime(context.GetPlayOptions().Deterministic ? Timestep(DefaultFixedDeltaTime) : ts);
+				session->Update(context.GetPlayOptions().Deterministic ? Timestep(DefaultFixedDeltaTime) : ts);
 				break;
 			}
 			case PlayState::Paused:
@@ -1410,8 +1420,8 @@ namespace Basalt::Editor
 				// One queued frame per editor frame, always at the fixed delta:
 				// stepping is how a deterministic run is inspected.
 				if (context.GetPendingStepFrames() == 0) break;
-				Scene* playScene = context.GetRuntimeScene().get();
-				if (playScene != nullptr) playScene->OnUpdateRuntime(Timestep(DefaultFixedDeltaTime));
+				RuntimeSession* session = context.GetSession();
+				if (session != nullptr && session->IsRunning()) session->Update(Timestep(DefaultFixedDeltaTime));
 				context.SetPendingStepFrames(context.GetPendingStepFrames() - 1);
 				break;
 			}

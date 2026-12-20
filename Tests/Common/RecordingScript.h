@@ -23,7 +23,10 @@ namespace Basalt::Testing
 {
 	// `RegisterAsset` is protected, so a test that needs a registered asset does
 	// what every real loader does and subclasses the manager.
-	class RecordingScriptAssets final : public RuntimeAssetManager
+	// Not sealed: a test that needs a second kind of registered asset -- the play
+	// session test serves scene assets as well -- subclasses it rather than repeating
+	// the script source.
+	class RecordingScriptAssets : public RuntimeAssetManager
 	{
 	public:
 		using RuntimeAssetManager::RuntimeAssetManager;

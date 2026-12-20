@@ -319,6 +319,7 @@ Each row is one doctest test case. The suite is in brackets after the name. Colu
 | `Scene: runtime update order` [Unit] | a test script that records every callback | the scene runs 2 frames with 2 fixed steps each | the recorded sequence equals the order in [05-ECS-Scene.md §5.8](05-ECS-Scene.md) exactly |
 | `Scene: entities created during update start next frame` [Unit] | a script that creates an entity in `OnUpdate` of frame 1 | frames 1 and 2 run | the new entity's `OnCreate` runs immediately; its first `OnUpdate` runs in frame 2 — **deferred to M11.6**, which is where the Lua entity-creation API lands; until then `Scripting: lifecycle order` proves the same rule for an entity created from C++ inside `OnUpdate` |
 | `Scene: inactive entities receive no updates` [Unit] | a parent with scripted children | the parent is made inactive, frames run, then it is re-activated | the children get no callbacks while inactive; re-activation calls `OnEnable` |
+| `Scene: a play session owns its scripts` [Unit] | a session over a copy of a scene whose entity carries a script | it is started, run for one frame, stopped, started over a second scene, then asked to load a third through `Scene.Load` | the scene starts with no scene and twice with a scene are refused; the scene's instances live in the session's own engine; one frame produces §5.8's callbacks; a stop releases the scene and ends the VM; the second start gets a fresh VM in the same engine; and a load runs the new scene in a session of its own (§9.3.1) |
 
 **Prefab** (`Tests/Basalt/Scene/`)
 

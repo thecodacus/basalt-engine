@@ -13,6 +13,22 @@
 
 namespace Basalt::Editor
 {
+	std::uint64_t ReadSettingsInteger(const ProjectFile& file, std::initializer_list<std::string_view> keys)
+	{
+		// `find` rather than `operator[]`: a missing key asserts in a debug build, and
+		// every setting is optional.
+		const Json::Document* node = &file.Settings;
+		for (const std::string_view key : keys)
+		{
+			if (!node->is_object()) return 0;
+			const auto found = node->find(std::string{ key });
+			if (found == node->end()) return 0;
+			node = &found.value();
+		}
+		if (!node->is_number_integer()) return 0;
+		return static_cast<std::uint64_t>(node->get<long long>());
+	}
+
 	bool IsValidProjectName(std::string_view name)
 	{
 		// ^[A-Za-z][A-Za-z0-9 _-]{0,63}$

@@ -10,7 +10,9 @@
 #include "Basalt/Core/Result.h"
 #include "Basalt/Serialization/JsonUtils.h"
 
+#include <cstdint>
 #include <filesystem>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -99,4 +101,11 @@ namespace Basalt::Editor
 
 	// True when `name` matches `^[A-Za-z][A-Za-z0-9 _-]{0,63}$` (section 10.2.2).
 	[[nodiscard]] bool IsValidProjectName(std::string_view name);
+
+	// One integer of the project's `Settings` object, by section path:
+	// `ReadSettingsInteger(project->GetFile(), { "Test", "Seed" })`. The `Settings`
+	// sections are kept verbatim until their own subsystem validates them (the NOTE of
+	// section 10.2.2), so a subsystem that needs a single value before its settings
+	// type exists reads it here. 0 when the path is absent or is not a number.
+	[[nodiscard]] std::uint64_t ReadSettingsInteger(const ProjectFile& file, std::initializer_list<std::string_view> keys);
 } // namespace Basalt::Editor

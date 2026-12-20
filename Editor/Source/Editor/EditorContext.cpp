@@ -104,12 +104,12 @@ namespace Basalt::Editor
 
 	Scene* EditorContext::GetActiveScene()
 	{
-		return IsPlaying() ? m_RuntimeScene.get() : m_EditScene.get();
+		return IsPlaying() ? GetRuntimeScene().get() : m_EditScene.get();
 	}
 
 	const Scene* EditorContext::GetActiveScene() const
 	{
-		return IsPlaying() ? m_RuntimeScene.get() : m_EditScene.get();
+		return IsPlaying() ? GetRuntimeScene().get() : m_EditScene.get();
 	}
 
 	Scene* EditorContext::GetScene(SceneContext context)
@@ -117,8 +117,9 @@ namespace Basalt::Editor
 		BS_CORE_ASSERT(context == SceneContext::Play || context == SceneContext::Edit, "EditorContext::GetScene needs a scene context");
 		if (context == SceneContext::Play)
 		{
-			BS_CORE_ASSERT(m_RuntimeScene != nullptr, "EditorContext::GetScene(Play) outside play mode");
-			return m_RuntimeScene.get();
+			const Ref<Scene> runtime = GetRuntimeScene();
+			BS_CORE_ASSERT(runtime != nullptr, "EditorContext::GetScene(Play) outside play mode");
+			return runtime.get();
 		}
 		return m_EditScene.get();
 	}
@@ -128,8 +129,9 @@ namespace Basalt::Editor
 		BS_CORE_ASSERT(context == SceneContext::Play || context == SceneContext::Edit, "EditorContext::GetScene needs a scene context");
 		if (context == SceneContext::Play)
 		{
-			BS_CORE_ASSERT(m_RuntimeScene != nullptr, "EditorContext::GetScene(Play) outside play mode");
-			return m_RuntimeScene.get();
+			const Ref<Scene> runtime = GetRuntimeScene();
+			BS_CORE_ASSERT(runtime != nullptr, "EditorContext::GetScene(Play) outside play mode");
+			return runtime.get();
 		}
 		return m_EditScene.get();
 	}

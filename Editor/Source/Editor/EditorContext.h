@@ -19,6 +19,7 @@
 #include "Basalt/Core/Result.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Platform/FileWatcher.h"
+#include "Basalt/Scene/RuntimeSession.h"
 #include "Commands/UndoStack.h"
 #include "EditorCamera.h"
 #include "EditorSettings.h"
@@ -137,12 +138,21 @@ namespace Basalt::Editor
 		// --- Play mode (sections 10.1.2 and 10.5) ---
 		//
 		// The context holds the state; EditorLayer owns the transitions, because they
-		// reach the scene's runtime and the panels. `RuntimeScene` is non-null only
-		// while the state is not Edit.
+		// reach the scene's runtime and the panels. The running scene itself is not
+		// the context's: 09-Scripting.md section 9.3.1 gives it to the play session,
+		// which owns it and the session's VM together, and section 10.5.2 step 4's copy
+		// is what that session is started with. `RuntimeScene` is non-null only while
+		// the state is not Edit.
 
-		// Section 10.5.2's transitions write these; EditorLayer's play operations are
+		// Section 10.5.2 step 4: the session the run belongs to, or null in Edit.
+		// EditorLayer's play operations are the only writers, as with the project and
+		// the edit scene; passing null ends the session, which stops its scene and its
+		// VM.
+		void SetPlaySession(std::unique_ptr<RuntimeSession> session) { m_Session = std::move(session); }
+		[[nodiscard]] RuntimeSession* GetSession() const { return m_Session.get(); }
+
+		// Section 10.5.2's transitions write this; EditorLayer's play operations are
 		// the only writers, as with the project and the edit scene.
-		void SetRuntimeScene(Ref<Scene> scene) { m_RuntimeScene = std::move(scene); }
 		void SetPlayState(PlayState state) { m_PlayState = state; }
 		void SetPlayOptions(const PlaySessionOptions& options) { m_PlayOptions = options; }
 
@@ -150,8 +160,9 @@ namespace Basalt::Editor
 		bool IsPlaying() const { return m_PlayState != PlayState::Edit; }
 		const PlaySessionOptions& GetPlayOptions() const { return m_PlayOptions; }
 
-		// Section 10.1.2's `RuntimeScene`: null in Edit.
-		const Ref<Scene>& GetRuntimeScene() const { return m_RuntimeScene; }
+		// Section 10.1.2's `RuntimeScene`: null in Edit. The session owns it, so this
+		// hands out a reference the caller does not keep.
+		[[nodiscard]] Ref<Scene> GetRuntimeScene() const { return m_Session != nullptr ? m_Session->GetSceneRef() : nullptr; }
 
 		// Section 10.1.2's `GetActiveScene`: the runtime scene while playing, the
 		// edit scene otherwise. This is the scene every view renders.
@@ -261,9 +272,9 @@ namespace Basalt::Editor
 		// Section 10.1.2: which file the edit scene is.
 		AssetHandle m_EditSceneHandle = AssetHandle(0);
 		std::filesystem::path m_EditScenePath;
-		// Section 10.5.2 step 4: the copy of the edit scene that plays, and the state
-		// and step counter of section 10.5.1.
-		Ref<Scene> m_RuntimeScene;
+		// Section 10.5.2 step 4's play session: the running scene and the VM that owns
+		// its scripts (09-Scripting.md section 9.3.1). Null in Edit.
+		std::unique_ptr<RuntimeSession> m_Session;
 		PlayState m_PlayState = PlayState::Edit;
 		PlaySessionOptions m_PlayOptions;
 		size_t m_PendingStepFrames = 0;

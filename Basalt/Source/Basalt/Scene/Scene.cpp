@@ -587,6 +587,14 @@ namespace Basalt
 		BS_CORE_ASSERT(source != nullptr, "Scene::Copy needs a source scene");
 		BS_CORE_ASSERT(source->GetState() == SceneState::Edit, "Scene::Copy needs the source scene in Edit");
 
+		// The component walk below reads the registry, and a scene copied while the
+		// registry is empty would lose every component without a word about it. The
+		// application initializes the registry at startup and a test that builds a
+		// scene by hand does so explicitly, but the call is idempotent and cheap, so
+		// asking here costs a pointer check and turns a silent divergence into a
+		// stated one.
+		ComponentRegistry::Initialize();
+
 		auto copy = std::make_shared<Scene>(source->GetName());
 		// Section 5.4.1 step 1: the settings come along, or the running scene would
 		// simulate under different values than the edit scene it was copied from.
