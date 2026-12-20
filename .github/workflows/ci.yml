@@ -150,9 +150,30 @@ jobs:
       # longest test here. It runs on its own so the results above it survive it, and
       # with a ctest timeout so a gate that stops answering is a failure with a name
       # rather than a job that never ends.
+      #
+      # The runner has also killed this step outright, four times, leaving nothing but
+      # exit code 137 and a shutdown notice. Until that is understood the step reports
+      # the container's own state every twenty seconds: what the last line before a
+      # kill says is what was running out. -V so the last test name in the log is the
+      # one that was running.
       - name: CTest RPC coverage gate
         timeout-minutes: 60
-        run: ctest --test-dir build/ci-linux-gcc -R "the rpc coverage gate" --output-on-failure --timeout 3000
+        run: |
+          set -eu
+          (
+            while :; do
+              sleep 20
+              printf '[gate-probe] mem-available=%s kB mem-free=%s workspace-free=%s shm-free=%s procs=%s\n' \
+                "$(awk '/^MemAvailable/{print $2}' /proc/meminfo)" \
+                "$(awk '/^MemFree/{print $2}' /proc/meminfo)" \
+                "$(df -Pk "$PWD" | awk 'NR==2{print $4}')" \
+                "$(df -Pk /dev/shm | awk 'NR==2{print $4}')" \
+                "$(ls -d /proc/[0-9]* 2>/dev/null | wc -l)"
+            done
+          ) &
+          probe=$!
+          trap 'kill "$probe" 2>/dev/null || true' EXIT INT TERM
+          ctest --test-dir build/ci-linux-gcc -R "the rpc coverage gate" -V --timeout 3000
 
       - name: FeatureTest with coverage
         if: hashFiles('Tests/Projects/FeatureTest/FeatureTest.bsproj') != ''
@@ -294,10 +315,25 @@ jobs:
 
       # See the same step in linux-gcc: under AddressSanitizer this suite is many
       # times slower than anywhere else, and it should not take the job's other
-      # results down with it.
+      # results down with it. The probe and -V are for the same reason there.
       - name: CTest RPC coverage gate
         timeout-minutes: 90
-        run: ctest --test-dir build/ci-linux-clang -R "the rpc coverage gate" --output-on-failure --timeout 4800
+        run: |
+          set -eu
+          (
+            while :; do
+              sleep 20
+              printf '[gate-probe] mem-available=%s kB mem-free=%s workspace-free=%s shm-free=%s procs=%s\n' \
+                "$(awk '/^MemAvailable/{print $2}' /proc/meminfo)" \
+                "$(awk '/^MemFree/{print $2}' /proc/meminfo)" \
+                "$(df -Pk "$PWD" | awk 'NR==2{print $4}')" \
+                "$(df -Pk /dev/shm | awk 'NR==2{print $4}')" \
+                "$(ls -d /proc/[0-9]* 2>/dev/null | wc -l)"
+            done
+          ) &
+          probe=$!
+          trap 'kill "$probe" 2>/dev/null || true' EXIT INT TERM
+          ctest --test-dir build/ci-linux-clang -R "the rpc coverage gate" -V --timeout 4800
 
       - name: Serialization fuzz corpus
         if: hashFiles('build/ci-linux-clang/bin/BasaltTests') != ''
