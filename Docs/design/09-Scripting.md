@@ -119,6 +119,23 @@ Unknown descriptor keys → asset warning `"<path>: property '<name>': unknown k
 
 **Schema errors** (bad `Type`, bad `Default`, `Min > Max`, empty `Values`, reserved name) make the **whole script asset errored**: entities using it get no instance, and the console shows `"<path>: property '<name>': <reason>"`. Override values with the wrong type are ignored (default used) with `Warn` `"'<entity>': script property '<name>' has invalid value; using default"`.
 
+**NOTE (implementation, M11.3):** the grammar of §9.2.2 is `Basalt/Scripting/ScriptProperties.h`, in the
+engine and not in the importer. Two reasons: §9.2.3 converts values when an instance is created, which
+is runtime work; and 13-Testing.md §13.3.2 places `Scripting: property schema` in `BasaltTests`, which
+links the engine and not the editor. `ScriptImporter` keeps the asset-pipeline half of 04 §4.4.8 and
+calls `ParseScriptSchema` for the rest. Two further points the section leaves open:
+
+- **Assigning an override is checked, not healed.** `AssignScriptProperty` refuses a name the script
+  does not declare or a value that is not a value of its type, with `ValidationFailed`, and changes
+  nothing — so `ScriptComponent::Properties` holds only overrides the schema accepts, and every reader
+  after it may treat an entry as a value of the declared type. This is what `component.set` needs
+  (11 §11.4) and what `Scripting: property values are typed` asserts. `ResolveScriptProperties`, which
+  is what an instance is created from, is the lenient half: a bad override falls back to the default
+  with the `Warn` above.
+- **A reference is checked for its shape here, and resolved by whoever creates the instance.** Whether
+  the UUID names an entity in the scene or an asset of the type needs a `Scene` and an asset manager,
+  which §9.3.5 owns.
+
 ### 9.2.3 Data structures
 
 `ScriptAsset`, `ScriptPropertyType`, `ScriptPropertyDesc` and `ScriptError` are defined in [04-AssetSystem.md §4.2.2](04-AssetSystem.md). The type names in §9.2.2 are exactly the `ScriptPropertyType` enumerator names:

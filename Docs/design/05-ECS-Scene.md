@@ -445,7 +445,7 @@ The entity origin is at the character's **feet**: the capsule extends from y = 0
 | Field | Type | Default | Validation | Widget |
 |---|---|---|---|---|
 | Script | AssetHandle (Script) | 0 (no instance) | | AssetSlot(Script) |
-| Properties | object `name → value` | `{}` | On load and on script reload, each entry is checked against the script's schema (04 §4.4.8). Unknown names are kept until the scene is saved, then dropped with Info. Type mismatches → the property default is used, Error. Numbers are clamped to Min/Max. Values equal to the schema default are removed on save. | one widget per schema property, by type |
+| Properties | object `name → value` | `{}` | On load and on script reload, each entry is checked against the script's schema (04 §4.4.8). Unknown names are kept until the scene is saved, then dropped with Info. Type mismatches → the property default is used, `Warn` (09 §9.2.2 owns script properties and gives the message; a scene file already on disk is worked around, not refused). Numbers are clamped to Min/Max. Values equal to the schema default are removed on save. | one widget per schema property, by type |
 
 - Property value JSON: Entity → UUID hex string; asset types → handle hex string (or a path in RPC input); Vec/Color/Quat → arrays; Enum → string.
 - JSON: `"Script": { "Script": "abcdef0123456789", "Properties": { "DropInterval": 0.5, "BlockPrefab": "0f1e2d3c4b5a6978" } }`
