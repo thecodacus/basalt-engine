@@ -338,7 +338,9 @@ namespace Basaltctl
 		}
 		::SetHandleInformation(logFile, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
 
-		STARTUPINFO startup{};
+		// STARTUPINFOW by name for the same reason: without UNICODE the macro names
+		// the ANSI structure, and CreateProcessW does not take it.
+		STARTUPINFOW startup{};
 		startup.cb = sizeof(startup);
 		startup.hStdOutput = logFile;
 		startup.hStdError = logFile;

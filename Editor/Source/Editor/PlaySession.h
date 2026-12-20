@@ -9,6 +9,7 @@
 #include "Basalt/Core/Base.h"
 
 #include <cstdint>
+#include <string_view>
 
 namespace Basalt::Editor
 {
