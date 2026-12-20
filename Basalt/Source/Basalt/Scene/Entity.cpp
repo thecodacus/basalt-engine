@@ -77,8 +77,6 @@ namespace Basalt
 	void Entity::SetActive(bool active)
 	{
 		BS_CORE_ASSERT(IsValid(), "SetActive on an invalid entity");
-		// NOTE (M3.8): fire the runtime activation flow of section 5.7.3
-		// once the runtime update skeleton exists.
 		if (active)
 		{
 			if (m_Scene->m_Registry.all_of<InactiveTag>(m_Handle))
@@ -90,6 +88,13 @@ namespace Basalt
 		{
 			m_Scene->m_Registry.emplace_or_replace<InactiveTag>(m_Handle);
 		}
+
+		// Section 5.7.3's runtime activation flow, and 09-Scripting.md section
+		// 9.3.6: the effective state of this entity and of every descendant that
+		// changed with it, in pre-order. Each instance is told the state it now
+		// has and answers only when that state differs from its own, so an entity
+		// under an ancestor that was already inactive gets nothing.
+		m_Scene->NotifyActiveChanged(*this);
 	}
 
 	Entity Entity::GetParent()

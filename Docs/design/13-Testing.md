@@ -316,7 +316,7 @@ Each row is one doctest test case. The suite is in brackets after the name. Colu
 | `Scene: duplicate remaps internal entity refs` [Unit] | a subtree where a script `Entity` property points to a child inside it and another points outside | the subtree is duplicated | the inside reference points to the duplicate's matching child; the outside reference is unchanged |
 | `Scene: find by uuid name and tag` [Unit] | entities with known UUIDs, names and tags | each lookup is used | each finds the right entity; tag lookup returns entities in creation order |
 | `Scene: runtime update order` [Unit] | a test script that records every callback | the scene runs 2 frames with 2 fixed steps each | the recorded sequence equals the order in [05-ECS-Scene.md §5.8](05-ECS-Scene.md) exactly |
-| `Scene: entities created during update start next frame` [Unit] | a script that creates an entity in `OnUpdate` of frame 1 | frames 1 and 2 run | the new entity's `OnCreate` runs immediately; its first `OnUpdate` runs in frame 2 |
+| `Scene: entities created during update start next frame` [Unit] | a script that creates an entity in `OnUpdate` of frame 1 | frames 1 and 2 run | the new entity's `OnCreate` runs immediately; its first `OnUpdate` runs in frame 2 — **deferred to M11.6**, which is where the Lua entity-creation API lands; until then `Scripting: lifecycle order` proves the same rule for an entity created from C++ inside `OnUpdate` |
 | `Scene: inactive entities receive no updates` [Unit] | a parent with scripted children | the parent is made inactive, frames run, then it is re-activated | the children get no callbacks while inactive; re-activation calls `OnEnable` |
 
 **Prefab** (`Tests/Basalt/Scene/`)

@@ -525,6 +525,10 @@ namespace Basalt::Scripting
 		instance->m_EntityID = entity.GetUUID();
 		instance->m_Script = scriptClass.Script;
 		instance->m_Self = self;
+		instance->m_Class = &scriptClass;
+		// Section 5.8.2: the creation index is the only order for observable
+		// iteration, and section 9.3.6's teardown walks it in reverse.
+		if (const IDComponent* const id = entity.TryGetComponent<IDComponent>()) instance->m_CreationIndex = id->CreationIndex;
 
 		ScriptInstance* const created = instance.get();
 		m_Impl->Instances.emplace(instance->m_EntityID, std::move(instance));
@@ -532,21 +536,168 @@ namespace Basalt::Scripting
 		return created;
 	}
 
+	bool ScriptEngine::Call(
+		ScriptInstance& instance, const ScriptCallback callback, const CallbackPolicy policy, const std::optional<float> argument)
+	{
+		if (!m_Impl->Active || instance.m_Destroyed) return false;
+
+		// Section 9.3.4: a faulted instance is called no more, except that OnDisable
+		// and OnDestroy are still attempted on it while it is destroyed.
+		const bool teardown = callback == ScriptCallback::OnDisable || callback == ScriptCallback::OnDestroy;
+		if (instance.m_Faulted && !(policy == CallbackPolicy::Destruction && teardown)) return false;
+		// The three per-frame callbacks belong to an enabled instance. OnCreate runs
+		// before the enabled flag is known and OnDisable and OnDestroy after it is
+		// cleared, so neither of those is gated on it.
+		if (!instance.m_Enabled &&
+			(callback == ScriptCallback::OnUpdate || callback == ScriptCallback::OnFixedUpdate || callback == ScriptCallback::OnLateUpdate))
+		{
+			return false;
+		}
+
+		const ScriptClass* const scriptClass = instance.m_Class;
+		if (scriptClass == nullptr || !scriptClass->Callbacks.test(static_cast<std::size_t>(callback))) return false;
+
+		// The function goes on the stack next to its arguments, which is what
+		// `lua_pcall` counts (section 9.3.4's "the callback is looked up on the
+		// class table"). The instance's __index is the class table, so the lookup
+		// through `self` finds a method the class inherits as well as one it
+		// declares itself.
+		lua_State* const state = m_Impl->State();
+		const int base = lua_gettop(state);
+		sol::stack::push(state, instance.m_Self);
+		lua_getfield(state, -1, ScriptCallbackNames[static_cast<std::size_t>(callback)].data());
+		if (!lua_isfunction(state, -1))
+		{
+			// The class says it declares the callback and the table says otherwise,
+			// which a reload can leave behind. Nothing is called and nothing is
+			// reported: there is no script error to report.
+			lua_settop(state, base);
+			return false;
+		}
+		// The callback has to sit below its arguments: `lua_pcall` calls the value at
+		// -(nargs + 1). The instance went on first because that is what the lookup
+		// goes through, so it moves up one.
+		lua_insert(state, base + 1);
+		const int argc = lua_gettop(state) - base - 1;
+
+		// Section 9.3.7: every C++ -> Lua call is protected, and an error carries a
+		// traceback. The budget of the call in flight belongs to the
+		// ScriptCallScope that set it (section 9.3.3).
+		const ScriptCallScope callScope(std::chrono::milliseconds{ m_Impl->Settings.TimeBudgetMs });
+		if (lua_pcall(state, argc, 0, 0) != LUA_OK)
+		{
+			const std::string_view message = lua_tostring(state, -1) != nullptr ? lua_tostring(state, -1) : "an error with no message";
+			std::string text(message);
+			luaL_traceback(state, state, nullptr, 0);
+			if (lua_isstring(state, -1))
+			{
+				text += '\n';
+				text += lua_tostring(state, -1);
+			}
+			// A protected call has already popped the function and the arguments, so
+			// the error message is the only thing this frame added.
+			lua_settop(state, base);
+			ReportScriptError(&instance, text);
+			return true;
+		}
+		// The successful call popped itself, so the stack is where it started.
+		BS_CORE_ASSERT(lua_gettop(state) == base, "a script call left the stack behind");
+		return true;
+	}
+
+	void ScriptEngine::ReportScriptError(ScriptInstance* instance, std::string_view message)
+	{
+		++m_Impl->ErrorCount;
+
+		// Step 2: one Error tagged Script. The message already begins with the
+		// "<file>:<line>: <message>" Lua gives and ends with the traceback, which is
+		// what the section asks the log to carry; the structured File and Line fields
+		// belong to step 3's event and arrive with the RPC surface.
+		BS_CORE_ERROR_TAG("Script", "{}", message);
+
+		if (instance != nullptr)
+		{
+			// Step 4: the instance is faulted and the game keeps running.
+			instance->m_Faulted = true;
+			// NOTE (M11.6): its coroutines are discarded here too.
+		}
+		// NOTE (M11.9): step 3's `ScriptError` event needs the RPC surface.
+	}
+
 	void ScriptEngine::OnSceneStart(Scene& scene)
 	{
 		m_Impl->ActiveScene = &scene;
-		CreateInstances(scene.GetEntitiesInCreationOrder());
+		// Section 9.3.5: the instances are created first and only then called, so
+		// that `OnCreate` of any instance can reach every other one.
+		std::vector<ScriptInstance*> created;
+		CreateInstancesInto(scene.GetEntitiesInCreationOrder(), created);
+		for (ScriptInstance* instance : created)
+		{
+			// Section 9.3.5 step 3 then step 4, after every instance exists.
+			RunCreationCallbacks(*instance);
+		}
 	}
 
 	void ScriptEngine::OnSceneStop()
 	{
+		// Section 9.3.6: reverse creation order, so a child leaves before its
+		// parent and a script that queries another's state during teardown still
+		// finds it.
+		for (auto it = m_Impl->Ordered.rbegin(); it != m_Impl->Ordered.rend(); ++it)
+		{
+			RunTeardown(**it);
+		}
 		m_Impl->Ordered.clear();
 		m_Impl->Instances.clear();
 		m_Impl->Classes.clear();
 		m_Impl->ActiveScene = nullptr;
 	}
 
+	void ScriptEngine::RunCreationCallbacks(ScriptInstance& instance)
+	{
+		// Section 9.3.5 step 3, then step 4. The enabled flag follows the entity
+		// before `OnEnable` runs, so a script that reads itself in its own callback
+		// sees the state it is being told about.
+		instance.m_Created = true;
+		Call(instance, ScriptCallback::OnCreate, CallbackPolicy::Normal, std::nullopt);
+
+		const bool active = m_Impl->ActiveScene != nullptr ? m_Impl->ActiveScene->FindEntityByUUID(instance.m_EntityID).IsActive() : false;
+		instance.m_Enabled = active;
+		if (active)
+		{
+			Call(instance, ScriptCallback::OnEnable, CallbackPolicy::Normal, std::nullopt);
+		}
+	}
+
+	void ScriptEngine::RunTeardown(ScriptInstance& instance)
+	{
+		// Section 9.3.6: OnDisable if enabled, then OnDestroy. Both are attempted
+		// even on a faulted instance, and an error in either is logged and carried
+		// past rather than stopping the destruction.
+		const bool wasEnabled = instance.m_Enabled;
+		instance.m_Enabled = false;
+		if (wasEnabled)
+		{
+			Call(instance, ScriptCallback::OnDisable, CallbackPolicy::Destruction, std::nullopt);
+		}
+		Call(instance, ScriptCallback::OnDestroy, CallbackPolicy::Destruction, std::nullopt);
+		instance.m_Destroyed = true;
+	}
+
 	void ScriptEngine::CreateInstances(std::span<const Entity> entities)
+	{
+		if (!m_Impl->Active) return;
+		// Section 9.3.5's runtime creation: steps 2 to 4 for this list only, before
+		// the creating call returns.
+		std::vector<ScriptInstance*> created;
+		CreateInstancesInto(entities, created);
+		for (ScriptInstance* instance : created)
+		{
+			RunCreationCallbacks(*instance);
+		}
+	}
+
+	void ScriptEngine::CreateInstancesInto(std::span<const Entity> entities, std::vector<ScriptInstance*>& created)
 	{
 		if (!m_Impl->Active) return;
 		for (const Entity& entity : entities)
@@ -562,7 +713,7 @@ namespace Basalt::Scripting
 				BS_CORE_ERROR("'{}': script '{}' failed to load; entity has no behaviour", entity.GetName(), component->Script.ToString());
 				continue;
 			}
-			CreateInstance(entity, *scriptClass);
+			if (ScriptInstance* const instance = CreateInstance(entity, *scriptClass)) created.push_back(instance);
 		}
 	}
 
@@ -571,8 +722,69 @@ namespace Basalt::Scripting
 		const auto found = m_Impl->Instances.find(entity.GetUUID());
 		if (found == m_Impl->Instances.end()) return;
 		ScriptInstance* const instance = found->second.get();
+		RunTeardown(*instance);
 		m_Impl->Ordered.erase(std::remove(m_Impl->Ordered.begin(), m_Impl->Ordered.end(), instance), m_Impl->Ordered.end());
 		m_Impl->Instances.erase(found);
+	}
+
+	void ScriptEngine::OnEntityActiveChanged(const Entity& entity, const bool active)
+	{
+		ScriptInstance* const instance = GetInstance(entity);
+		if (instance == nullptr || instance->m_Destroyed || instance->m_Faulted) return;
+		if (instance->m_Enabled == active) return;
+
+		instance->m_Enabled = active;
+		Call(*instance, active ? ScriptCallback::OnEnable : ScriptCallback::OnDisable, CallbackPolicy::Normal, std::nullopt);
+	}
+
+	void ScriptEngine::FixedUpdate(const float fixedDeltaTime)
+	{
+		RunUpdates(ScriptCallback::OnFixedUpdate, fixedDeltaTime);
+	}
+
+	void ScriptEngine::Update(const float deltaTime)
+	{
+		// Section 5.8.1 step 2: a paused scene runs `OnUpdate` only for the classes
+		// that set `PausedUpdate`, and never `OnLateUpdate`.
+		if (IsScenePaused())
+		{
+			for (ScriptInstance* instance : m_Impl->Ordered)
+			{
+				if (instance == nullptr || instance->m_Class == nullptr || !instance->m_Class->PausedUpdate) continue;
+				Call(*instance, ScriptCallback::OnUpdate, CallbackPolicy::Normal, deltaTime);
+			}
+			return;
+		}
+		RunUpdates(ScriptCallback::OnUpdate, deltaTime);
+	}
+
+	void ScriptEngine::LateUpdate(const float deltaTime)
+	{
+		if (IsScenePaused()) return;
+		RunUpdates(ScriptCallback::OnLateUpdate, deltaTime);
+	}
+
+	void ScriptEngine::RunUpdates(ScriptCallback callback, float deltaTime)
+	{
+		for (ScriptInstance* instance : m_Impl->Ordered)
+		{
+			Call(*instance, callback, CallbackPolicy::Normal, deltaTime);
+		}
+	}
+
+	bool ScriptEngine::IsScenePaused() const
+	{
+		return m_Impl->ActiveScene != nullptr && m_Impl->ActiveScene->GetState() == SceneState::Paused;
+	}
+
+	std::vector<UUID> ScriptEngine::GetFaultedEntities() const
+	{
+		std::vector<UUID> faulted;
+		for (const ScriptInstance* instance : m_Impl->Ordered)
+		{
+			if (instance != nullptr && instance->m_Faulted) faulted.push_back(instance->m_EntityID);
+		}
+		return faulted;
 	}
 
 	ScriptInstance* ScriptEngine::GetInstance(const Entity& entity) const

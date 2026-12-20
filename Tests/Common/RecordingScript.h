@@ -1,0 +1,114 @@
+// A script class that records every lifecycle callback, for the tests that assert
+// the order of docs/design/09-Scripting.md section 9.3.4 and the stage order of
+// docs/design/05-ECS-Scene.md section 5.8.
+//
+// Header-only: two suites use it and neither wants a translation unit of its own.
+
+#pragma once
+
+#include "Basalt/Asset/RuntimeAssetManager.h"
+#include "Basalt/Asset/ScriptAsset.h"
+#include "Basalt/Scripting/ScriptClass.h"
+#include "Basalt/Scripting/ScriptEngine.h"
+#include "Basalt/Scripting/ScriptProperties.h"
+
+#include <sol/sol.hpp>
+
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace Basalt::Testing
+{
+	// `RegisterAsset` is protected, so a test that needs a registered asset does
+	// what every real loader does and subclasses the manager.
+	class RecordingScriptAssets final : public RuntimeAssetManager
+	{
+	public:
+		using RuntimeAssetManager::RuntimeAssetManager;
+
+		void Add(const Ref<ScriptAsset>& script, AssetMetadata metadata) { RegisterAsset(script, std::move(metadata)); }
+	};
+
+	// One class with every callback of section 9.3.4 recording into its own `Log`
+	// table, so two classes running side by side never mix. Every record names the
+	// entity that produced it, through the `Name` property of section 9.2.2, which
+	// makes an interleaving of two instances readable in the expectation.
+	//
+	// The recording lives on the class table rather than in a global because a
+	// class chunk runs with the sandbox's strict globals: a global assignment in
+	// it raises. `updateBody` is spliced into OnUpdate, so one shape of file
+	// expresses both a healthy and a raising script.
+	inline AssetHandle AddRecordingScript(
+		RecordingScriptAssets& assets, const AssetHandle handle, const std::string& path, const std::string& updateBody = std::string{})
+	{
+		const std::string source = std::string{ "local Class = {}\n"
+												"Class.Log = {}\n"
+												"local function Trace()\n"
+												"\treturn Class.Log\n"
+												"end\n" } +
+			"Class.Properties = { Name = { Type = \"String\", Default = \"?\" } }\n"
+			"local function Record(self, name)\n"
+			"\tlocal trace = Trace()\n"
+			"\ttrace[#trace + 1] = self.Name .. \".\" .. name\n"
+			"end\n"
+			"function Class:OnCreate() Record(self, \"OnCreate\") end\n"
+			"function Class:OnEnable() Record(self, \"OnEnable\") end\n"
+			"function Class:OnDisable() Record(self, \"OnDisable\") end\n"
+			"function Class:OnFixedUpdate(dt) Record(self, \"OnFixedUpdate\") end\n"
+			"function Class:OnUpdate(dt)\n"
+			"\tRecord(self, \"OnUpdate\")\n" +
+			updateBody +
+			"\nend\n"
+			"function Class:OnLateUpdate(dt) Record(self, \"OnLateUpdate\") end\n"
+			"function Class:OnDestroy() Record(self, \"OnDestroy\") end\n"
+			"return Class\n";
+
+		// The importer is what parses a schema in a real project, so a test goes
+		// through the same entry point rather than hand-writing descriptors.
+		const ScriptSchemaResult parsed = ParseScriptSchema(source, "@" + path);
+
+		auto asset = CreateRef<ScriptAsset>();
+		asset->SetData(source, "@" + path, parsed.Properties, parsed.Errors);
+
+		AssetMetadata metadata;
+		metadata.Handle = handle;
+		metadata.Type = AssetType::Script;
+		metadata.Path = path;
+		assets.Add(asset, std::move(metadata));
+		return handle;
+	}
+
+	// The recording of one class, read out with the C API rather than through
+	// sol2's proxies, whose conversion of a table index to an object is ambiguous
+	// for some compilers. The table is held by reference, so it can be read after
+	// the instances that wrote to it are gone.
+	inline std::vector<std::string> ReadScriptLog(const sol::table& log)
+	{
+		std::vector<std::string> order;
+		if (!log.valid()) return order;
+
+		lua_State* const state = log.lua_state();
+		const int base = lua_gettop(state);
+		sol::stack::push(state, log);
+		const lua_Integer count = lua_rawlen(state, -1);
+		for (lua_Integer index = 1; index <= count; ++index)
+		{
+			lua_rawgeti(state, -1, index);
+			order.emplace_back(lua_tostring(state, -1) != nullptr ? lua_tostring(state, -1) : "");
+			lua_pop(state, 1);
+		}
+		lua_settop(state, base);
+		BS_CORE_ASSERT(lua_gettop(state) == base, "reading a recording left the stack behind");
+		return order;
+	}
+
+	// The recording table of a live instance. `self` finds it through the class
+	// table its metatable points at (section 9.3.5 step 2).
+	inline sol::table ScriptLogOf(const Scripting::ScriptEngine& engine, const Entity& entity)
+	{
+		Scripting::ScriptInstance* const instance = engine.GetInstance(entity);
+		if (instance == nullptr) return sol::table{};
+		return instance->GetSelf()["Log"].get<sol::table>();
+	}
+} // namespace Basalt::Testing

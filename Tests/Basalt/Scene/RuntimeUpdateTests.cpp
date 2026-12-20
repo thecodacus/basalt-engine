@@ -11,16 +11,61 @@
 
 #include "Basalt/Renderer/RenderScene.h"
 #include "Basalt/Scene/Components.h"
+#include "Basalt/Scene/RuntimeContext.h"
 #include "Basalt/Scene/Scene.h"
+#include "Basalt/Scripting/ScriptClass.h"
+#include "Basalt/Scripting/ScriptEngine.h"
+#include "Common/RecordingScript.h"
 #include "Common/TestEnvironment.h"
 
 #include <doctest.h>
+#include <sol/sol.hpp>
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
 {
+	// An entity paired with the name its script records under.
+	using BaselineScripted = std::pair<Basalt::Entity, const char*>;
+
+	std::vector<std::string> Appended(std::vector<std::string> entries, const std::vector<std::string>& more)
+	{
+		entries.insert(entries.end(), more.begin(), more.end());
+		return entries;
+	}
+
+	// Creation runs every callback of one instance before it moves to the next
+	// (09-Scripting.md section 9.3.4).
+	std::vector<std::string> PerEntity(const std::vector<const char*>& names, std::initializer_list<const char*> callbacks)
+	{
+		std::vector<std::string> entries;
+		for (const char* name : names)
+		{
+			for (const char* callback : callbacks)
+			{
+				entries.emplace_back(std::string(name) + "." + callback);
+			}
+		}
+		return entries;
+	}
+
+	// An update runs one callback for every instance before the next callback
+	// (05-ECS-Scene.md section 5.8.1), so the recording is grouped by callback.
+	std::vector<std::string> PerCallback(const std::vector<const char*>& names, std::initializer_list<const char*> callbacks)
+	{
+		std::vector<std::string> entries;
+		for (const char* callback : callbacks)
+		{
+			for (const char* name : names)
+			{
+				entries.emplace_back(std::string(name) + "." + callback);
+			}
+		}
+		return entries;
+	}
+
 	// The stage names in the order section 5.8.1 fixes, as the trace reports
 	// them: one entry per stage, in order, with the entities of a stage after
 	// its own entry.
@@ -174,20 +219,122 @@ TEST_SUITE("Unit")
 		CHECK(doctest::Approx(scene.GetTime().UnscaledDeltaTime).epsilon(1e-6) == 0.1f);
 	}
 
+	TEST_CASE("Scene: runtime update order")
+	{
+		Basalt::Testing::TestEnvironment env;
+
+		Basalt::Testing::RecordingScriptAssets scriptAssets;
+		Basalt::Scripting::ScriptEngine scripts;
+		const Basalt::AssetHandle script = Basalt::Testing::AddRecordingScript(scriptAssets, Basalt::AssetHandle(0x41), "Order.lua");
+
+		Basalt::Scene scene("UpdateOrder");
+		Basalt::Entity only = scene.CreateEntity("Only");
+		Basalt::ScriptComponent& component = only.AddComponent<Basalt::ScriptComponent>();
+		component.Script = script;
+		component.Properties["Name"] = "Only";
+
+		Basalt::RuntimeContext context;
+		// Not deterministic: a deterministic scene derives its delta from the fixed
+		// rate, which would make every frame exactly one fixed step and this case
+		// unable to ask for two.
+		context.Deterministic = false;
+		context.Assets = &scriptAssets;
+		context.Scripts = &scripts;
+		REQUIRE_MESSAGE(scripts.BeginSession({}).IsOk(), "the session starts");
+		REQUIRE_MESSAGE(scene.OnRuntimeStart(context).IsOk(), "the scene starts");
+
+		const float fixedDt = scene.GetTime().FixedDeltaTime;
+		// A frame twice as long as a step, so every frame takes exactly two of
+		// them and the recording shows where the fixed steps sit.
+		const Basalt::Timestep step{ fixedDt * 2.0f };
+
+		for (int frame = 0; frame < 2; ++frame)
+		{
+			// Section 5.8.1: the fixed-step loop runs two steps -- OnFixedUpdate
+			// twice -- and then Update and LateUpdate once each, in that order.
+			scene.OnUpdateRuntime(step);
+		}
+
+		const auto Recording = [&scripts, &only] { return Basalt::Testing::ReadScriptLog(Basalt::Testing::ScriptLogOf(scripts, only)); };
+		// Section 9.3.4: the callbacks of the whole scene run before any frame.
+		const std::vector<std::string> expected = Appended(PerEntity({ "Only" }, { "OnCreate", "OnEnable" }),
+			PerCallback({ "Only" },
+				{ "OnFixedUpdate", "OnFixedUpdate", "OnUpdate", "OnLateUpdate", "OnFixedUpdate", "OnFixedUpdate", "OnUpdate",
+					"OnLateUpdate" }));
+		CHECK_MESSAGE(Recording() == expected, "two frames of two fixed steps each run in the order section 5.8.1 fixes");
+
+		scene.OnRuntimeStop();
+	}
+
 	TEST_CASE("Scene: inactive entities receive no updates")
 	{
 		Basalt::Testing::TestEnvironment env;
+
+		// The scene starts with a script engine attached, so this case can assert
+		// the callbacks of 09-Scripting.md section 9.3.6 on the same entities the
+		// stage trace asserts about. Both outlive the scene, which holds a pointer
+		// to the engine in its runtime context.
+		Basalt::Testing::RecordingScriptAssets scriptAssets;
+		Basalt::Scripting::ScriptEngine scripts;
 
 		Basalt::Scene scene("TestScene");
 		Basalt::Entity parent = scene.CreateEntity("Parent");
 		Basalt::Entity childA = scene.CreateEntity("ChildA", parent);
 		Basalt::Entity childB = scene.CreateEntity("ChildB", parent);
-		Start(scene, /*deterministic=*/true);
+
+		const Basalt::AssetHandle script = Basalt::Testing::AddRecordingScript(scriptAssets, Basalt::AssetHandle(0x31), "Inactive.lua");
+		for (BaselineScripted scripted : {
+				 std::pair<Basalt::Entity, const char*>{ parent, "Parent" },
+                   { childA, "ChildA" },
+                   { childB, "ChildB" }
+        })
+		{
+			Basalt::ScriptComponent& component = scripted.first.AddComponent<Basalt::ScriptComponent>();
+			component.Script = script;
+			component.Properties["Name"] = scripted.second;
+		}
+
+		Basalt::RuntimeContext context;
+		context.Deterministic = true;
+		context.Assets = &scriptAssets;
+		context.Scripts = &scripts;
+		REQUIRE_MESSAGE(scripts.BeginSession({}).IsOk(), "the session starts");
+		REQUIRE_MESSAGE(scene.OnRuntimeStart(context).IsOk(), "the scene starts");
 		scene.SetRuntimeStageTracing(true);
 
-		CHECK(parent.IsActive());
-		CHECK(childB.IsActive());
+		// The scripted form of the same rule: the children of an inactive parent
+		// get no callbacks, and re-activation calls OnEnable on all of them
+		// (09-Scripting.md section 9.3.6).
+		RunFrame(scene, 1.0f / 60.0f);
+		// The recording is read into a vector at every step rather than held as a
+		// sol::table: a held reference is unreffed from the VM it came from, and a
+		// table that outlives the session that owns it is a use-after-free.
+		const auto Recording = [&scripts, &parent]
+		{ return Basalt::Testing::ReadScriptLog(Basalt::Testing::ScriptLogOf(scripts, parent)); };
+		const std::vector<const char*> names{ "Parent", "ChildA", "ChildB" };
+		const std::vector<std::string> enabled =
+			Appended(PerEntity(names, { "OnCreate", "OnEnable" }), PerCallback(names, { "OnFixedUpdate", "OnUpdate", "OnLateUpdate" }));
+		CHECK_MESSAGE(Recording() == enabled, "the scripted subtree was created, enabled and updated");
 
+		parent.SetActive(false);
+		const std::vector<std::string> disabled = Appended(enabled, PerEntity(names, { "OnDisable" }));
+		CHECK_MESSAGE(Recording() == disabled, "deactivating the parent disables the subtree, in pre-order");
+
+		// Two frames with the parent inactive: nothing at all is recorded.
+		for (int frame = 0; frame < 2; ++frame)
+		{
+			RunFrame(scene, 1.0f / 60.0f);
+		}
+		CHECK_MESSAGE(Recording() == disabled, "a deactivated subtree gets no updates");
+
+		parent.SetActive(true);
+		RunFrame(scene, 1.0f / 60.0f);
+		const std::vector<std::string> reactivated = Appended(
+			Appended(disabled, PerEntity(names, { "OnEnable" })), PerCallback(names, { "OnFixedUpdate", "OnUpdate", "OnLateUpdate" }));
+		CHECK_MESSAGE(Recording() == reactivated, "re-activation enables the subtree again");
+
+		// The stage trace of the same rule: an inactive entity is out of every
+		// stage, and re-activation puts it and its subtree back.
 		RunFrame(scene, 1.0f / 60.0f);
 
 		// While active, every stage visits all three, in creation order
@@ -215,14 +362,15 @@ TEST_SUITE("Unit")
 		parent.SetActive(true);
 		RunFrame(scene, 1.0f / 60.0f);
 
-		const std::vector<Basalt::Entity> reactivated = StageEntities(scene, Basalt::Scene::RuntimeStage::Update);
-		CHECK(reactivated.size() == 3u);
-		CHECK(reactivated[0] == parent);
-		CHECK(reactivated[2] == childB);
+		const std::vector<Basalt::Entity> reactivatedEntities = StageEntities(scene, Basalt::Scene::RuntimeStage::Update);
+		CHECK(reactivatedEntities.size() == 3u);
+		CHECK(reactivatedEntities[0] == parent);
+		CHECK(reactivatedEntities[2] == childB);
 
-		// NOTE (M11): the scripted form of this test also checks that
-		// re-activation calls OnEnable on the children; ScriptEngine does not exist
-		// yet, so the stage trace is the observable stand-in.
+		// The scene stops before the session does, so the instances are torn down
+		// while the engine that owns them is still alive.
+		scene.OnRuntimeStop();
+		scripts.EndSession();
 	}
 
 	TEST_CASE("Scene: pause freezes time and step resumes it")

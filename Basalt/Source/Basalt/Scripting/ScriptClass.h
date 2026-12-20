@@ -87,19 +87,34 @@ namespace Basalt::Scripting
 
 		[[nodiscard]] UUID GetEntityID() const { return m_EntityID; }
 		[[nodiscard]] UUID GetScript() const { return m_Script; }
+		// The entity's creation index, which is 09-Scripting.md section 5.8.2's only
+		// order for observable iteration and so the order of section 9.3.6's reverse
+		// teardown.
+		[[nodiscard]] std::uint64_t GetCreationIndex() const { return m_CreationIndex; }
 		// The instance table, whose `__index` is the class table (section 9.3.5 step 2).
 		// Sol2's reference, so it is only ever read while its session is active.
 		[[nodiscard]] const sol::table& GetSelf() const { return m_Self; }
+		// Section 9.3.1: OnCreate has run, or is running.
+		[[nodiscard]] bool IsCreated() const { return m_Created; }
 		[[nodiscard]] bool IsFaulted() const { return m_Faulted; }
 		[[nodiscard]] bool IsEnabled() const { return m_Enabled; }
+		// Section 9.3.1: OnDestroy has run.
+		[[nodiscard]] bool IsDestroyed() const { return m_Destroyed; }
 
 	private:
 		friend class ScriptEngine;
 
 		UUID m_EntityID = UUID::Invalid();
 		UUID m_Script = UUID::Invalid();
+		std::uint64_t m_CreationIndex = 0;
+		// Non-owning: the class belongs to the engine that loaded it (section 9.3.1).
+		const ScriptClass* m_Class = nullptr;
 		sol::table m_Self;
-		bool m_Faulted = false;
+		bool m_Created = false;
 		bool m_Enabled = false;
+		bool m_Faulted = false;
+		bool m_Destroyed = false;
+		// NOTE (M11.6): m_Coroutines and m_NextCoroutineID of section 9.3.1 arrive
+		// with the coroutine API.
 	};
 } // namespace Basalt::Scripting

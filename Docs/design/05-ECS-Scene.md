@@ -1018,15 +1018,18 @@ Stop order: **scripts → audio sources → physics**, the reverse of start.
       3. `Scripts->DispatchContactEvents(Physics->ConsumeContactEvents())`, in the order of 07 §7.4.4;
       4. `accumulator −= fixedDt`.
 
+   > **NOTE (implementation, M11.4):** the flush in step 7 was previously only reachable from `OnRuntimeStop`, so a running scene never tore a destroyed entity's scripts down. `Destroy` is the stage that owns the flush, which keeps §5.7.2's rule that scripts, physics and audio still see the entity for the rest of the frame it was destroyed in. Inside a flush an entity already carries `PendingDestroyTag`, so `Entity::IsValid()` — and anything built by looking it up by UUID — reports false; teardown uses the component query and the raw handle.
+
 4. **Update:** `Scripts->Update(DeltaTime)` (`OnUpdate` for enabled instances, then coroutine resumes).
 5. **Late update:** `Scripts->LateUpdate(DeltaTime)`.
 6. **Transforms:** `TransformSystem::Update` on this scene.
 7. **Destroy:** `FlushDestroyQueue()`.
-8. **Audio:** `UpdateAudio()` (08 §8.4):
+8. **Runtime script creation:** `ReconcileInstances()` — every entity that carries a `ScriptComponent` and has no `ScriptInstance` yet gets one, in creation order (09 §9.3.5). Entities are only ever created from C++ or from RPC between frames, so the component arrives after the entity; reconciling here gives an entity created in a script the same observable rule as one created by a call that already had its component: `OnCreate` runs inside its creating frame and the first `OnUpdate` in the next frame's step 4.
+9. **Audio:** `UpdateAudio()` (08 §8.4):
    - set the listener from the first active `AudioListener` in creation order, else the active camera entity, else the origin facing −Z;
    - set the position and direction of every spatial source from `WorldTransform`;
    - release finished one-shots.
-9. **Overlay:** `CollectOverlay()`: gather `TextComponent`s in creation order. The Lua `UI.*` draws recorded during steps 2–5 are already in the overlay list (06 §6.13).
+10. **Overlay:** `CollectOverlay()`: gather `TextComponent`s in creation order. The Lua `UI.*` draws recorded during steps 2–5 are already in the overlay list (06 §6.13).
 
 **Scene loads:** a `Scene.Load` request (09 §9.6) only records the pending scene load. After `OnUpdateRuntime` returns, the play session (`RuntimeSession`, which owns the `ScriptEngine` and the running scene):
 1. checks `ConsumePendingSceneLoad()`. If it is set:
@@ -1038,6 +1041,8 @@ Stop order: **scripts → audio sources → physics**, the reverse of start.
 3. renders.
 
 The new scene's first `OnUpdate` happens in the next frame.
+
+> **NOTE (implementation, M11.4):** `Entity::SetActive` tells the script engine, not the other way round. `Scene::NotifyActiveChanged(Entity)` walks the entity and its whole subtree in **depth-first pre-order** and calls `ScriptEngine::OnEntityActiveChanged` for each, parent before children, which is the order `OnDisable` and `OnEnable` fire in (09 §9.3.6). Pre-order is a property worth writing down: pushing children in order and popping them in reverse silently emits the last child first.
 
 ### 5.8.2 Determinism rules
 

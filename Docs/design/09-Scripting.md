@@ -401,6 +401,32 @@ implemented (`ScriptClass.h`, `ScriptEngine::CreateInstances` / `OnSceneStart` /
   value is checked by `ScriptProperties.h` (see the M11.3 note at §9.2.3).
 - Steps 3, 4 and everything in §9.3.6 are the callback surface: M11.4.
 
+**NOTE (implementation, M11.4):** the callback surface exists. What follows is where it deviates or
+is still owed.
+
+- **Creation runs per entity, updates run per callback.** `OnCreate`/`OnEnable` of one entity both run
+  before the next entity's, so `e:GetScript()` on a neighbour already works during `OnCreate` — that is
+  step 3's whole point. The update callbacks run across all instances for one callback before the next
+  callback, in creation order, which is what makes them comparable frame to frame.
+- **A frame's creation is reconciled at the end of the frame**, not synchronously inside the creating
+  call ([05-ECS-Scene.md §5.8.1](05-ECS-Scene.md) step 8). "Synchronously before the creating call
+  returns" is unreachable from Lua because the `Script` component arrives after the entity it is added
+  to. The observable rule the spec asks for is unchanged: `OnCreate` runs in the creating frame and the
+  first `OnUpdate` in the next.
+- **A callback whose class does not declare it is not looked up.** `ScriptClass::Callbacks` is a mask
+  filled once when the class loads, so a frame with no scripts costs no Lua calls.
+- **`OnUpdate` and `OnLateUpdate` are gated on the component's `Enabled`, `OnFixedUpdate` too;**
+  `OnEnable`/`OnDisable`/`OnDestroy` are not, because toggling `Enabled` is not deactivation
+  (§9.3.6 owns the active-state callbacks).
+- **A faulted instance is skipped everywhere except teardown** (§9.3.7).
+- **`SetActive` reaches the engine through `Scene::NotifyActiveChanged`**, which walks the subtree in
+  depth-first pre-order and calls `ScriptEngine::OnEntityActiveChanged` per entity, parent before
+  children. Coroutine pausing is M11.6.
+- **A script error is one `Error` record carrying the Lua message and its traceback, and the instance
+  is faulted.** §9.3.7's structured `File`/`Line` fields are not parsed out yet: they belong to the
+  `script.error` event of M11.9, where they will be real fields on a real record rather than a parse of
+  a log line nobody reads.
+
 ### 9.3.6 Destruction and stop order
 
 - **Destroy-queue flush** ([05-ECS-Scene.md §5.7](05-ECS-Scene.md)), per entity, deepest first:
@@ -422,6 +448,11 @@ implemented (`ScriptClass.h`, `ScriptEngine::CreateInstances` / `OnSceneStart` /
   2. `Storage.Save()` (errors → `Error` log);
   3. `lua_close` (by destroying `m_Lua`; `__gc` metamethods run here);
   4. destroy `m_Memory`.
+
+> **NOTE (implementation, M11.4):** `EndSession` closes the VM but does not destroy the `sol::table`
+> handles a caller is still holding — unreffing one of those after `lua_close` is a use-after-free, not
+> a null. Callers that read a table out of a running session must copy the value or scope the handle
+> before the session ends; the engine itself clears its own handles first.
 
 ### 9.3.7 Error handling
 

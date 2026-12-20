@@ -21,8 +21,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace Basalt::Scripting
 {
@@ -89,12 +91,14 @@ namespace Basalt::Scripting
 
 		// 09-Scripting.md section 9.3.5's scene start: create an instance for every
 		// entity with a `ScriptComponent`, in creation order, each with its
-		// properties assigned (section 9.2.3's conversion). NOTE (M11.4): no
-		// callback runs yet -- section 9.3.4's `OnCreate` and `OnEnable` are the
-		// next task -- so an instance exists with its values and no behaviour.
+		// properties assigned (section 9.2.3's conversion). Once every instance
+		// exists, `OnCreate` runs on each in that order and then `OnEnable` on
+		// each enabled one -- so a script can reach another script's instance from
+		// its own `OnCreate`.
 		void OnSceneStart(Scene& scene);
-		// Drops every instance and class. NOTE (M11.4): section 9.3.6's stop order
-		// adds `OnDisable` and `OnDestroy` to this.
+		// Section 9.3.6's stop order: for every instance in reverse creation order,
+		// `OnDisable` if enabled and then `OnDestroy`, then the instances and the
+		// classes go.
 		void OnSceneStop();
 
 		// Runtime creation (section 9.3.5): the scene calls this with the new
@@ -103,16 +107,66 @@ namespace Basalt::Scripting
 		// error.
 		void CreateInstances(std::span<const Entity> entities);
 
-		// NOTE (M11.4): section 9.3.6's destroy-queue flush calls this per entity.
+		// Section 9.3.6: the destroy-queue flush and `RemoveComponent("Script")`
+		// call this per entity, deepest first. An error in `OnDisable` or
+		// `OnDestroy` is logged and the destruction carries on.
 		void DestroyInstance(const Entity& entity);
+
+		// Section 9.3.6: the effective active state of an entity became `active`.
+		// `OnDisable` on the way out, `OnEnable` on the way in, and the instance's
+		// enabled flag follows the state either way.
+		void OnEntityActiveChanged(const Entity& entity, bool active);
+
+		// Section 9.3.4's per-frame callbacks: `OnFixedUpdate` before physics,
+		// `OnUpdate` every frame and `OnLateUpdate` after every `OnUpdate`. Only
+		// enabled instances run them, and a paused scene runs `OnUpdate` for the
+		// classes that set `PausedUpdate` and nothing else.
+		void FixedUpdate(float fixedDeltaTime);
+		void Update(float deltaTime);
+		void LateUpdate(float deltaTime);
 
 		// nullptr for an entity with no instance.
 		[[nodiscard]] ScriptInstance* GetInstance(const Entity& entity) const;
 		// Instances in creation order, which is the order every iteration of
 		// section 9.3.4 uses.
 		[[nodiscard]] std::span<ScriptInstance*> GetInstances() const;
+		// Section 9.3.7: the instances an error has faulted, in creation order.
+		// Only a hot reload of their script or a play restart un-faults one.
+		[[nodiscard]] std::vector<UUID> GetFaultedEntities() const;
 
 	private:
+		// When a callback runs on an instance section 9.3.4 would otherwise have
+		// stopped calling: `OnDisable` and `OnDestroy` are still attempted on a
+		// faulted instance while it is destroyed.
+		enum class CallbackPolicy
+		{
+			Normal,
+			Destruction,
+		};
+
+		// One callback of section 9.3.4, with `self` and one optional number
+		// argument. Returns whether the class defines it and it ran to completion;
+		// an error is reported by section 9.3.7's rules and faults the instance.
+		bool Call(ScriptInstance& instance, ScriptCallback callback, CallbackPolicy policy, std::optional<float> argument);
+		// Section 9.3.7 steps 1 and 2 and 4: count, log with the file and the line,
+		// fault. Step 3's `ScriptError` event is the editor's and arrives with the
+		// RPC surface.
+		void ReportScriptError(ScriptInstance* instance, std::string_view message);
+		// Section 9.3.5 steps 3 and 4 for one instance, and section 9.3.6's per
+		// entity teardown.
+		void RunCreationCallbacks(ScriptInstance& instance);
+		void RunTeardown(ScriptInstance& instance);
+		// Section 9.3.5 step 2 for a list of entities: the instances created, in the
+		// order given. The caller runs the creation callbacks once it has the whole
+		// list, which is what makes step 3's "after all instances exist" true.
+		void CreateInstancesInto(std::span<const Entity> entities, std::vector<ScriptInstance*>& created);
+		// One of the three per-frame callbacks, on every instance in creation order.
+		void RunUpdates(ScriptCallback callback, float deltaTime);
+		// Section 5.8.1 step 2's paused scene, which the engine reads from the scene
+		// rather than being told: 09-Scripting.md section 9.3.1 gives it no setter,
+		// and the state is the scene's to own.
+		[[nodiscard]] bool IsScenePaused() const;
+
 		struct Impl;
 		std::unique_ptr<Impl> m_Impl;
 

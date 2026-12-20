@@ -329,6 +329,14 @@ namespace Basalt
 		// the root list), the UUID map and the registry, deepest entity first.
 		void RemoveSubtree(entt::entity root);
 
+	public:
+		// Section 5.7.3: the effective active state of `entity` or of something
+		// below it just changed. Tells every scripted entity in that subtree the
+		// state it now has, in pre-order. Public because Entity::SetActive is where
+		// the change happens, and Entity is a friend rather than a caller.
+		void NotifyActiveChanged(const Entity& entity);
+
+	private:
 		// Moves `duplicate` in its parent's Children, or in the root list, so
 		// that it sits directly after `after` (section 5.4.2 step 5). Does
 		// nothing when `after` is no longer a sibling.
@@ -367,11 +375,17 @@ namespace Basalt
 		// Section 5.8.1 step 3: one fixed step of the simulation.
 		void RunFixedStep(float fixedDt);
 
+		// Section 9.3.5's runtime creation: the entities that gained a
+		// ScriptComponent this frame and have no instance yet.
+		void ReconcileInstances();
+
 		// One of the stages that iterate the scene rather than a single entity.
 		// Each records its own name and then every entity it would touch: an
 		// entity in creation order whose effective activity is true, the order
 		// and the filter section 5.8.2 rule 1 and section 5.7.3 fix.
-		void RunEntityStage(RuntimeStage stage);
+		// One stage of section 5.8.1. `deltaTime` is the frame's delta, or the
+		// fixed step for FixedUpdate; the script stages pass it on.
+		void RunEntityStage(RuntimeStage stage, float deltaTime = 0.0f);
 
 		SceneState m_State = SceneState::Edit;
 		RuntimeContext m_RuntimeContext;

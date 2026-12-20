@@ -484,6 +484,29 @@ namespace Basalt
 		}
 	}
 
+	void Scene::NotifyActiveChanged(const Entity& entity)
+	{
+		if (m_RuntimeContext.Scripts == nullptr || !entity.IsValid()) return;
+		// Pre-order, so a parent is told before its children (section 5.8.2 rule 1).
+		// Not a const walk: an Entity's active state and its children are read
+		// through the scene's registry, which is not const. Children go on the
+		// stack reversed so they come off in order, which makes this a depth-first
+		// pre-order walk: a parent, then its first child's whole subtree, then its
+		// second child's.
+		std::vector<Entity> stack{ entity };
+		while (!stack.empty())
+		{
+			Entity current = stack.back();
+			stack.pop_back();
+			m_RuntimeContext.Scripts->OnEntityActiveChanged(current, current.IsActive());
+			const std::vector<Entity> children = current.GetChildren();
+			for (size_t index = children.size(); index-- > 0;)
+			{
+				stack.push_back(children[index]);
+			}
+		}
+	}
+
 	void Scene::RemoveSubtree(entt::entity root)
 	{
 		// Collect the subtree, then remove it deepest-first (post-order) so a
@@ -513,6 +536,17 @@ namespace Basalt
 		{
 			const entt::entity current = collected[i];
 			const UUID uuid = m_Registry.get<IDComponent>(current).ID;
+
+			// Section 5.7.2's per-entity order: the script teardown of this entity
+			// runs before its components go, deepest first, so an OnDestroy can
+			// still query what the entity holds.
+			// The handle is used directly rather than through FindEntityByUUID:
+			// the entity carries PendingDestroyTag by now, so the Entity that
+			// lookup builds would report itself invalid.
+			if (m_RuntimeContext.Scripts != nullptr && m_Registry.any_of<ScriptComponent>(current))
+			{
+				m_RuntimeContext.Scripts->DestroyInstance(Entity{ current, this });
+			}
 
 			// Detach from the parent's Children, or from the root list.
 			const UUID parentUuid = m_Registry.get<RelationshipComponent>(current).Parent;
@@ -874,9 +908,10 @@ namespace Basalt
 		// stages that do not depend on the passage of time.
 		if (m_State == SceneState::Paused && !m_Stepping)
 		{
-			RunEntityStage(RuntimeStage::PausedScripts);
+			RunEntityStage(RuntimeStage::PausedScripts, m_Time.DeltaTime);
 			RunEntityStage(RuntimeStage::Transforms);
 			RunEntityStage(RuntimeStage::Destroy);
+			ReconcileInstances();
 			RunEntityStage(RuntimeStage::Audio);
 			RunEntityStage(RuntimeStage::Overlay);
 			return;
@@ -903,12 +938,37 @@ namespace Basalt
 		}
 
 		// Steps 4 to 9.
-		RunEntityStage(RuntimeStage::Update);
-		RunEntityStage(RuntimeStage::LateUpdate);
+		RunEntityStage(RuntimeStage::Update, m_Time.DeltaTime);
+		RunEntityStage(RuntimeStage::LateUpdate, m_Time.DeltaTime);
 		RunEntityStage(RuntimeStage::Transforms);
 		RunEntityStage(RuntimeStage::Destroy);
+		// Section 9.3.5's runtime creation, which is what this is: every entity that
+		// gained a ScriptComponent during the frame now has its instance, and the
+		// instances created get their first OnUpdate in the next frame.
+		ReconcileInstances();
 		RunEntityStage(RuntimeStage::Audio);
 		RunEntityStage(RuntimeStage::Overlay);
+	}
+
+	void Scene::ReconcileInstances()
+	{
+		if (m_RuntimeContext.Scripts == nullptr) return;
+
+		// Entities with a ScriptComponent and no instance, in creation order. The
+		// engine answers nullptr for an entity whose script asset cannot be loaded,
+		// so an entity that stays uninstanceable is retried once per frame and
+		// reports once per frame, which is the retry the spec leaves open.
+		std::vector<Entity> pending;
+		for (Entity entity : GetEntitiesInCreationOrder())
+		{
+			if (!entity.IsValid() || entity.TryGetComponent<ScriptComponent>() == nullptr) continue;
+			if (m_RuntimeContext.Scripts->GetInstance(entity) != nullptr) continue;
+			pending.push_back(entity);
+		}
+		if (!pending.empty())
+		{
+			m_RuntimeContext.Scripts->CreateInstances(pending);
+		}
 	}
 
 	void Scene::OnUpdateEditor(Timestep ts)
@@ -1024,7 +1084,7 @@ namespace Basalt
 		// Section 5.8.1 step 3.4, in the spec's order: scripts first, so a
 		// script's change is in the step that reads it, then physics, then the
 		// contacts physics produced.
-		RunEntityStage(RuntimeStage::FixedUpdate);
+		RunEntityStage(RuntimeStage::FixedUpdate, fixedDt);
 		// NOTE (M12): Physics->FixedStep(fixedDt) -- changes, teleports,
 		// kinematics, characters, the step, the pull and the contacts.
 		RunEntityStage(RuntimeStage::PhysicsStep);
@@ -1035,19 +1095,48 @@ namespace Basalt
 		(void)fixedDt;
 	}
 
-	void Scene::RunEntityStage(RuntimeStage stage)
+	void Scene::RunEntityStage(RuntimeStage stage, float deltaTime)
 	{
 		RecordStage({ stage, {} });
 
-		// NOTE (M11-M13): each of these stages calls a subsystem -- the script
-		// engine for FixedUpdate, Update, LateUpdate and PausedScripts,
-		// PhysicsSystem for PhysicsStep and ContactEvents, AudioEngine for
-		// Audio, the overlay collector for Overlay. Until those exist the
-		// stage visits the entities it would have visited: every live entity in
-		// creation order (section 5.8.2 rule 1) whose effective activity is
-		// true, so an entity under an inactive ancestor is skipped too
-		// (section 5.7.3). Recording that walk is what makes the order and the
-		// inactive rule observable while the bodies are still empty.
+		// The four script stages call the session's script engine, which iterates
+		// its own instances in creation order rather than this scene's entities:
+		// an instance exists for exactly the entities that had a ScriptComponent
+		// when it was created. A scene with no session has no engine and runs
+		// nothing here.
+		if (m_RuntimeContext.Scripts != nullptr)
+		{
+			switch (stage)
+			{
+				case RuntimeStage::PausedScripts:
+				case RuntimeStage::Update:
+					m_RuntimeContext.Scripts->Update(deltaTime);
+					break;
+				case RuntimeStage::LateUpdate:
+					m_RuntimeContext.Scripts->LateUpdate(deltaTime);
+					break;
+				case RuntimeStage::FixedUpdate:
+					m_RuntimeContext.Scripts->FixedUpdate(deltaTime);
+					break;
+				case RuntimeStage::Destroy:
+					// Section 5.7.2's end-of-frame flush: the queue is emptied here,
+					// after scripts, physics and audio have seen the entity this
+					// frame, and every entity in it is torn down deepest first.
+					FlushDestroyQueue();
+					break;
+				default:
+					break;
+			}
+		}
+
+		// NOTE (M11-M13): the other stages call their subsystem -- PhysicsSystem
+		// for PhysicsStep and ContactEvents, AudioEngine for Audio, the overlay
+		// collector for Overlay. Until those exist the stage visits the entities
+		// it would have visited: every live entity in creation order (section
+		// 5.8.2 rule 1) whose effective activity is true, so an entity under an
+		// inactive ancestor is skipped too (section 5.7.3). Recording that walk is
+		// what makes the order and the inactive rule observable while the bodies
+		// are still empty.
 		if (!m_StageTracing)
 		{
 			return;
