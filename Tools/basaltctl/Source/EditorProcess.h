@@ -68,8 +68,14 @@ namespace Basaltctl
 		// says why in `outReason` when the process could not be created.
 		bool Spawn(const SpawnDescription& description, std::string& outReason);
 
+#if defined(_WIN32)
+		// The child's process id lives behind the Windows implementation's handle.
+		[[nodiscard]] std::int32_t GetPid() const;
+		[[nodiscard]] bool IsSpawned() const;
+#else
 		[[nodiscard]] std::int32_t GetPid() const { return m_Pid; }
 		[[nodiscard]] bool IsSpawned() const { return m_Pid > 0; }
+#endif
 
 		// True while the child is running. On a platform with process groups a dead
 		// child that nobody waited for would still answer a liveness check as a

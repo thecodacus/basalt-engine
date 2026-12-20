@@ -127,13 +127,21 @@ jobs:
     container: ghcr.io/${{ github.repository_owner }}/engine-ci:2026.12.5
     env:
       ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:strict_string_checks=1
-      # Leak suppressions go to LSAN_OPTIONS: ASan's own parser only knows its
-      # four interceptor and ODR types and refuses the file with a `leak:` line.
-      LSAN_OPTIONS: suppressions=${{ github.workspace }}/Tools/ci/asan-suppressions.txt
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
     steps:
       - name: Check out
         uses: actions/checkout@v4
+
+      - name: Point the leak suppressions at the checkout
+        # Leak suppressions go to LSAN_OPTIONS: ASan's own parser only knows its
+        # four interceptor and ODR types and refuses a file with a `leak:` line.
+        # The path cannot come from github.workspace: in a container job that is
+        # the runner's own directory, while the workspace is mounted at /__w, so
+        # the runtime could not read the file and died on the first leak it saw.
+        # A step's $PWD is the path the container sees.
+        run: |
+          ls -l Tools/ci/asan-suppressions.txt
+          echo "LSAN_OPTIONS=suppressions=$PWD/Tools/ci/asan-suppressions.txt" >> "$GITHUB_ENV"
 
       - name: Restore dependencies
         uses: actions/cache@v4

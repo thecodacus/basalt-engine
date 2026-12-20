@@ -96,7 +96,6 @@ namespace Basalt::Editor
 		char m_NewSceneName[128] = {};
 		// Section 10.3.11's folder picker, and where it leaves its answer.
 		FolderBrowser m_FolderBrowser;
-		std::filesystem::path m_FolderPicked;
 		// Which field the picker fills: the new project's directory or the file to open.
 		bool m_PickingForNewProject = true;
 		// The Combo's index into "Empty\0Default 3D".

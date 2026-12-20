@@ -76,11 +76,6 @@ namespace Basalt::Editor
 		std::vector<LogRecord> m_Records;
 		uint64_t m_AfterSequence = 0;
 
-		// Clear hides records up to a sequence rather than emptying the list: the
-		// ring buffer belongs to log.poll as well (section 10.3.6), and the records a
-		// filter hides come back when the filter changes.
-		uint64_t m_HiddenThrough = 0;
-
 		ConsoleFilter m_Filter;
 		std::vector<std::string> m_KnownTags;
 		std::vector<bool> m_ShowTag;

@@ -322,7 +322,7 @@ namespace Basaltctl
 
 		const std::wstring executable = ToWidePath(description.EditorPath);
 		const std::wstring commandLine = BuildCommandLine(arguments);
-		std::vector<char> mutableCommandLine(commandLine.begin(), commandLine.end());
+		std::vector<wchar_t> mutableCommandLine(commandLine.begin(), commandLine.end());
 		mutableCommandLine.push_back(L'\0');
 
 		// The editor's console output goes to the same file section 11.5.5 names.
@@ -345,7 +345,9 @@ namespace Basaltctl
 		startup.dwFlags = STARTF_USESTDHANDLES;
 		PROCESS_INFORMATION information{};
 
-		const BOOL started = ::CreateProcess(executable.c_str(), mutableCommandLine.data(), nullptr, nullptr, TRUE,
+		// CreateProcessW by name: with UNICODE undefined the macro picks the ANSI
+		// entry point, and both the path and the command line here are wide.
+		const BOOL started = ::CreateProcessW(executable.c_str(), mutableCommandLine.data(), nullptr, nullptr, TRUE,
 			DETACHED_PROCESS | CREATE_NO_WINDOW, nullptr, nullptr, &startup, &information);
 		::CloseHandle(logFile);
 		if (started == FALSE)
@@ -359,6 +361,16 @@ namespace Basaltctl
 		m_Impl->Pid = information.dwProcessId;
 		::CloseHandle(information.hThread);
 		return true;
+	}
+
+	std::int32_t EditorProcess::GetPid() const
+	{
+		return m_Impl != nullptr ? static_cast<std::int32_t>(m_Impl->Pid) : -1;
+	}
+
+	bool EditorProcess::IsSpawned() const
+	{
+		return m_Impl != nullptr && m_Impl->Pid != 0;
 	}
 
 	bool EditorProcess::IsAlive()

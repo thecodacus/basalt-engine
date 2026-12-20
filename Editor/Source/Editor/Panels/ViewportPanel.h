@@ -257,9 +257,6 @@ namespace Basalt::Editor
 		float m_ImageY = 0.0f;
 		float m_ImageWidth = 0.0f;
 		float m_ImageHeight = 0.0f;
-		// The active entity's world matrix on the frame a drag began. The delta from it
-		// is what the other selected entities would move by (section 10.3.1).
-		glm::mat4 m_DragStartWorld = glm::mat4{ 1.0f };
 
 		// Section 10.3.1's Debug View combo and Stats overlay toggle.
 		Basalt::DebugViewMode m_DebugView = Basalt::DebugViewMode::Lit;
