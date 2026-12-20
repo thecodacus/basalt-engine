@@ -132,21 +132,6 @@ namespace Basalt::Editor
 			return context.IsPlaying() && !context.GetPlayOptions().Simulate ? "Game" : "Editor";
 		}
 
-		// The scene's camera entity: the one section 6.4.4 step 1 picks, the first active
-		// one in creation order that is marked primary.
-		Basalt::Entity PrimaryCameraEntity(Scene& scene)
-		{
-			for (Basalt::Entity& entity : scene.GetEntitiesInCreationOrder())
-			{
-				if (entity.IsValid() && entity.IsActive() && entity.HasComponent<Basalt::CameraComponent>() &&
-					entity.GetComponent<Basalt::CameraComponent>().Primary)
-				{
-					return entity;
-				}
-			}
-			return {};
-		}
-
 		RpcHandlerResult GetCamera(EditorLayer& layer, const Json::Document& params)
 		{
 			(void)params;
@@ -397,7 +382,7 @@ namespace Basalt::Editor
 				else if (choice.Name == "Game")
 				{
 					Scene* scene = context.GetActiveScene();
-					if (scene != nullptr && !PrimaryCameraEntity(*scene).IsValid())
+					if (scene != nullptr && !scene->FindPrimaryCamera().IsValid())
 					{
 						choice.Failed = true;
 						choice.Error = MakeRpcError(RpcErrorCode::NotFound, "the scene has no primary camera");

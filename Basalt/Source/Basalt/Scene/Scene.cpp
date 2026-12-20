@@ -185,6 +185,19 @@ namespace Basalt
 		return entities;
 	}
 
+	Entity Scene::FindPrimaryCamera()
+	{
+		// Section 6.4.4 step 1: the entity marked primary that was created first,
+		// among the active ones. Creation order rather than hierarchy order, because
+		// that is the order the frame iterates in and so the one "first" means here.
+		for (Entity& entity : GetEntitiesInCreationOrder())
+		{
+			if (!entity.IsValid() || !entity.IsActive() || !entity.HasComponent<CameraComponent>()) continue;
+			if (entity.GetComponent<CameraComponent>().Primary) return entity;
+		}
+		return {};
+	}
+
 	uint32_t Scene::GetEntityCount() const
 	{
 		// The UUID map holds every created entity until its destroy flush

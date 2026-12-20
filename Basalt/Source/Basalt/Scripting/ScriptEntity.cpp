@@ -1563,6 +1563,19 @@ namespace Basalt::Scripting
 		luaL_setmetatable(state, ProxyMetatable);
 	}
 
+	Entity ReadEntity(lua_State* state, const int index, const std::string_view name)
+	{
+		ScriptEntity* const self = EntityAt(state, index);
+		if (self == nullptr)
+		{
+			ScriptRaise(state, "%.*s: expected an Entity", static_cast<int>(name.size()), name.data());
+			return {};
+		}
+		// Section 9.5.3: an `Entity` names the entity by UUID, so the live one is the
+		// scene's answer and never the handle the value carries.
+		return self->Context != nullptr ? self->Context->FindEntityByUUID(self->ID) : Entity{};
+	}
+
 	// ---- binding ----
 
 	void BindScriptEntity(lua_State* state, ScriptEngine* engine, const ScriptApiRegistry* registry)

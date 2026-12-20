@@ -935,6 +935,23 @@ All `RigidBody` methods raise `"RigidBody:<Method>: '<name>' has no physics body
 | `Scene.GetName()` | `string` | |
 | `Scene.SetPaused(paused)` / `Scene.IsPaused()` | — / `boolean` | pause = no fixed updates, physics, `OnUpdate` or `OnLateUpdate`, except classes with `PausedUpdate = true`; audio is paused ([08-Audio.md §8.6](08-Audio.md)); `Time.DeltaTime` is 0 while paused |
 
+Implementation notes (M11.6):
+
+1. `Scene.Instantiate` is M14 and is not bound: it clones a prefab, which is the part of the asset system that
+   arrives with it. The other eleven are bound.
+2. Every call asks the engine for the scene it is driving rather than keeping one. A session outlives the scene
+   it ran in, and a session that has not started its scene raises `Scene: there is no scene running` instead of
+   answering nil: "there is no scene" and "there is no such entity" are different mistakes.
+3. The two collection queries answer in **creation order** (5.8.2), not in the hierarchy order
+   `Scene::FindEntitiesByName` uses. Creation order is the order the frame iterates in, and it is the order a
+   script that spawned a hundred enemies expects back.
+4. `Scene.Load` refuses an asset that is not a scene at once, and its message quotes the path or the handle the
+   script passed. A request that cannot be honoured should not cost a frame to say so.
+5. `Scene.Destroy` answers `false` for an entity that is already gone rather than raising, which is
+   9.5.3's rule for a destroyed entity applied to a function that takes one.
+6. `Scene.GetPrimaryCamera` is the script's view of the rule of 06-Renderer.md §6.4.4 step 1, and the rule now
+   lives in `Scene::FindPrimaryCamera()`; the editor's two copies of it were replaced with that call.
+
 ### 9.6.9 Assets
 
 | API | Returns | Details |

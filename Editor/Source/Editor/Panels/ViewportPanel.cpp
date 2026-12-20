@@ -38,22 +38,6 @@ namespace Basalt::Editor
 {
 	namespace
 	{
-		// Section 10.3.1: the play view without Simulate renders through the scene's
-		// primary camera entity. The renderer clears to black and logs once when a scene
-		// has none, but only the panel can put the words on screen.
-		bool SceneHasPrimaryCamera(Scene& scene)
-		{
-			for (Entity& entity : scene.GetEntitiesInCreationOrder())
-			{
-				if (entity.IsValid() && entity.IsActive() && entity.HasComponent<CameraComponent>() &&
-					entity.GetComponent<CameraComponent>().Primary)
-				{
-					return true;
-				}
-			}
-			return false;
-		}
-
 		// The transport buttons report a refusal the same way the rest of the editor
 		// reports one: a warning under the Editor tag, because a click that cannot be
 		// honoured is not something the user can fix from the panel.
@@ -723,7 +707,7 @@ namespace Basalt::Editor
 		if (context.IsPlaying() && !context.GetPlayOptions().Simulate)
 		{
 			Scene* scene = context.GetRuntimeScene().get();
-			if (scene != nullptr && !SceneHasPrimaryCamera(*scene))
+			if (scene != nullptr && !scene->FindPrimaryCamera().IsValid())
 			{
 				ImDrawList& list = *ImGui::GetWindowDrawList();
 				const ImVec2 centre{ itemMin.x + m_ImageWidth * 0.5f, itemMin.y + m_ImageHeight * 0.5f };

@@ -55,9 +55,12 @@ namespace Basalt::Scripting
 	// Puts a component on the stack as its proxy.
 	void PushComponentProxy(lua_State* state, const ComponentProxy& proxy);
 
-	// The type of the value at `index`, or null. Both proxies answer to it, so a
-	// binding that takes either one checks the type it was promised.
-	const void* ProxyTypeOf(lua_State* state, int index, const char* metatableName);
+	// The entity behind the `Entity` value at `index`, and nil if there is none.
+	// Section 9.5.3's Entity is a userdata, so a value of any other type is the
+	// wrong type: `name` names the function in the message that is raised. The
+	// entity itself is NOT checked here -- a destroyed entity is a legal argument
+	// (section 9.5.3's rule) and each caller says what "gone" means for it.
+	[[nodiscard]] Entity ReadEntity(lua_State* state, int index, std::string_view name);
 
 	// Installs the two proxy metatables, the `Entity` methods and the component
 	// shorthand. `registry` may be null, which binds without counting -- the

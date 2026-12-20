@@ -142,6 +142,12 @@ namespace Basalt
 		// this one is stable across component additions.
 		std::vector<Entity> GetEntitiesInCreationOrder();
 
+		// Section 6.4.4 step 1's choice: the first active entity in creation order
+		// carrying a `CameraComponent` marked `Primary`, invalid if there is none.
+		// Three things ask this question -- the extraction, the editor's viewport and
+		// section 9.6.8's `Scene.GetPrimaryCamera` -- so the rule lives here.
+		Entity FindPrimaryCamera();
+
 		uint32_t GetEntityCount() const;
 
 		const std::string& GetName() const;

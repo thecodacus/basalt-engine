@@ -15,6 +15,7 @@
 #include "ScriptInput.h"
 #include "ScriptLog.h"
 #include "ScriptMath.h"
+#include "ScriptScene.h"
 #include "ScriptStorage.h"
 #include "ScriptTime.h"
 #include "ScriptVM.h"
@@ -219,6 +220,7 @@ namespace Basalt::Scripting
 		// Section 9.6.9's `Assets` and the `Asset` value: the manager comes from the
 		// scene, which is not here yet, so every call asks the engine.
 		BindScriptAssets(state, &GetApiRegistry(), this);
+		BindScriptScene(state, &GetApiRegistry(), this);
 		// Section 9.3.2 step 9 loads the store as the session starts. A session with
 		// no storage path gets no `Storage` at all (ScriptStorage.h).
 		BindScriptStorage(state, &GetApiRegistry(), settings.StoragePath);
