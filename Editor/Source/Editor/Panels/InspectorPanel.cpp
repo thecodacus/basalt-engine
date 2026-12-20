@@ -17,6 +17,7 @@
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/EulerAngles.h"
 #include "Basalt/Scene/Scene.h"
+#include "Basalt/Scripting/ScriptProperties.h"
 #include "Basalt/Serialization/JsonUtils.h"
 
 #include <imgui.h>
@@ -39,6 +40,183 @@ namespace Basalt::Editor
 {
 	namespace
 	{
+		// How many components a type's JSON array holds. Section 9.2.2 gives the
+		// array lengths; the enumerators are not counts.
+		std::size_t PropertyComponentCount(Basalt::ScriptPropertyType type)
+		{
+			switch (type)
+			{
+				case Basalt::ScriptPropertyType::Vec2:
+					return 2;
+				case Basalt::ScriptPropertyType::Vec3:
+					return 3;
+				case Basalt::ScriptPropertyType::Vec4:
+				case Basalt::ScriptPropertyType::Color:
+				case Basalt::ScriptPropertyType::Quat:
+					// A colour and a quaternion are four components like a Vec4.
+					return 4;
+				default:
+					return 0;
+			}
+		}
+
+		// A property's JSON array as floats, zero-filled when it is short. The schema
+		// rejects a short array, so this only meets a value the schema has not seen
+		// yet -- and a widget still has to draw something.
+		std::vector<float> ReadComponents(const Basalt::ScriptPropertyDesc& property, const Basalt::Json::Document& value)
+		{
+			std::vector<float> components(PropertyComponentCount(property.Type), 0.0f);
+			if (!value.is_array()) return components;
+			std::size_t index = 0;
+			for (const auto& component : value)
+			{
+				if (index == components.size()) break;
+				components[index] = static_cast<float>(component.get<double>());
+				++index;
+			}
+			return components;
+		}
+
+		// An Enum's values as the comma-separated list ImGui::Combo wants.
+		std::string JoinNames(const std::vector<std::string>& names)
+		{
+			std::string joined;
+			for (const std::string& name : names)
+			{
+				if (!joined.empty()) joined += ", ";
+				joined += name;
+			}
+			return joined;
+		}
+
+		// The override a component holds for one property, or nullptr when it holds
+		// none. `Properties` is a map, so a missing key is looked up, never indexed:
+		// nlohmann's const operator[] asserts on a key that is not there.
+		const Basalt::Json::Document* FindOverride(const std::map<std::string, Basalt::Json::Document>& properties, std::string_view name)
+		{
+			const auto found = properties.find(std::string(name));
+			return found == properties.end() ? nullptr : &found->second;
+		}
+
+		// One script property's value as a JSON document: null when the widget did not
+		// change it. Section 5.2.6's last column gives a widget per type; a reference
+		// property shows the handle it holds, because resolving it to an Entity or an
+		// asset is 09-Scripting.md section 9.3.5's object model and not this panel's.
+		Basalt::Json::Document DrawScriptPropertyWidget(
+			const std::string& name, const Basalt::ScriptPropertyDesc& property, const Basalt::Json::Document& value)
+		{
+			const float labelWidth = std::max(ImGui::CalcTextSize(name.c_str()).x + 8.0f, ImGui::GetContentRegionAvail().x * 0.4f);
+			ImGui::SetNextItemWidth(labelWidth);
+
+			switch (property.Type)
+			{
+				case Basalt::ScriptPropertyType::Bool:
+				{
+					bool held = value.get<bool>();
+					if (ImGui::Checkbox(name.c_str(), &held) && held != value.get<bool>())
+					{
+						return Basalt::Json::Document(held);
+					}
+					return {};
+				}
+				case Basalt::ScriptPropertyType::Int:
+				{
+					int32_t held = static_cast<int32_t>(value.get<int64_t>());
+					if (ImGui::DragInt(name.c_str(), &held, 0.1f,
+							property.Min.has_value() ? static_cast<int>(property.Min.value()) : INT32_MIN,
+							property.Max.has_value() ? static_cast<int>(property.Max.value()) : INT32_MAX) &&
+						held != static_cast<int32_t>(value.get<int64_t>()))
+					{
+						return Basalt::Json::Document(held);
+					}
+					return {};
+				}
+				case Basalt::ScriptPropertyType::Float:
+				{
+					float held = static_cast<float>(value.get<double>());
+					const float low = property.Min.has_value() ? static_cast<float>(property.Min.value()) : -FLT_MAX;
+					const float high = property.Max.has_value() ? static_cast<float>(property.Max.value()) : FLT_MAX;
+					// Section 5.2.6 clamps to Min/Max, so the widget is clamped with it.
+					if (ImGui::DragFloat(name.c_str(), &held, 0.01f, low, high) && held != static_cast<float>(value.get<double>()))
+					{
+						return Basalt::Json::Document(held);
+					}
+					return {};
+				}
+				case Basalt::ScriptPropertyType::String:
+				{
+					std::string held = value.get<std::string>();
+					if (ImGui::InputText(name.c_str(), &held) && held != value.get<std::string>())
+					{
+						return Basalt::Json::Document(held);
+					}
+					return {};
+				}
+				case Basalt::ScriptPropertyType::Enum:
+				{
+					const std::string held = value.get<std::string>();
+					int current = 0;
+					for (std::size_t index = 0; index < property.EnumValues.size(); ++index)
+					{
+						if (property.EnumValues[index] == held) current = static_cast<int>(index);
+					}
+					int chosen = current;
+					const std::string choices = JoinNames(property.EnumValues);
+					if (ImGui::Combo(name.c_str(), &chosen, choices.c_str()))
+					{
+						if (chosen >= 0 && chosen < static_cast<int>(property.EnumValues.size()) && chosen != current)
+						{
+							return Basalt::Json::Document(property.EnumValues[static_cast<std::size_t>(chosen)]);
+						}
+					}
+					return {};
+				}
+				case Basalt::ScriptPropertyType::Entity:
+				case Basalt::ScriptPropertyType::Mesh:
+				case Basalt::ScriptPropertyType::Texture:
+				case Basalt::ScriptPropertyType::Material:
+				case Basalt::ScriptPropertyType::AudioClip:
+				case Basalt::ScriptPropertyType::Font:
+				case Basalt::ScriptPropertyType::EnvironmentMap:
+				case Basalt::ScriptPropertyType::Prefab:
+				case Basalt::ScriptPropertyType::Scene:
+				{
+					ImGui::TextDisabled("%s", value.is_null() ? "none" : value.get<std::string>().c_str());
+					return {};
+				}
+				case Basalt::ScriptPropertyType::Vec2:
+				case Basalt::ScriptPropertyType::Vec3:
+				case Basalt::ScriptPropertyType::Vec4:
+				case Basalt::ScriptPropertyType::Color:
+				case Basalt::ScriptPropertyType::Quat:
+				{
+					// The components of the array, one DragFloat each, the way a
+					// reflected vector field is drawn.
+					const std::vector<float> before = ReadComponents(property, value);
+					std::vector<float> held = before;
+					bool changed = false;
+					ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+					for (std::size_t index = 0; index < held.size(); ++index)
+					{
+						ImGui::PushID(static_cast<int>(index));
+						const bool edited = ImGui::DragFloat("##c", &held[index], 0.01f);
+						ImGui::PopID();
+						if (index != 0) ImGui::SameLine();
+						if (edited && held[index] != before[index]) changed = true;
+					}
+					if (changed)
+					{
+						Basalt::Json::Document array = Basalt::Json::Document::array();
+						for (const float number : held)
+							array.push_back(number);
+						return array;
+					}
+					return {};
+				}
+			}
+			return {};
+		}
+
 		// Section 10.3.4's axis colours.
 		const ImVec4 AxisX = ImVec4(0.839f, 0.271f, 0.271f, 1.0f); // #D64545
 		const ImVec4 AxisY = ImVec4(0.298f, 0.690f, 0.333f, 1.0f); // #4CAF50
@@ -318,6 +496,33 @@ namespace Basalt::Editor
 		if (readOnly) ImGui::BeginDisabled();
 
 		ImGui::PushID(field.Name.c_str());
+
+		// A Custom field holds no FieldValue: the component registers a serializer and
+		// a deserializer for its JSON instead, and FieldDescriptor asserts on Get for
+		// this type (FieldDescriptor.cpp). So it is drawn from the JSON, and section
+		// 5.2.6 gives the Script component's Properties field one widget per declared
+		// property rather than that JSON. Every other Custom field is read-only text,
+		// which is what the Console and the RPC surface show too.
+		// NOTE (M9.3): the other Custom fields draw the widget their component
+		// registers; the reflection table has no widget hook yet.
+		if (field.Type == FieldType::Custom)
+		{
+			if (descriptor.Name == "Script" && field.Name == "Properties" && targets.size() == 1)
+			{
+				DrawScriptProperties(context, scene, entity, descriptor, component, targets);
+			}
+			else
+			{
+				const Basalt::Json::Document serialized = ComponentRegistry::Serialize(descriptor, component, true);
+				const auto entry = serialized.find(field.Name);
+				ImGui::TextWrapped(
+					"%s", (entry != serialized.end() ? entry->dump().c_str() : Basalt::Json::Document::object().dump().c_str()));
+			}
+			ImGui::PopID();
+			if (readOnly) ImGui::EndDisabled();
+			return;
+		}
+
 		const Basalt::FieldValue value = field.Get(component);
 		const float labelWidth = std::max(ImGui::CalcTextSize(label.c_str()).x + 8.0f, ImGui::GetContentRegionAvail().x * 0.4f);
 		ImGui::SetNextItemWidth(labelWidth);
@@ -579,17 +784,8 @@ namespace Basalt::Editor
 			case FieldType::UUIDList:
 			case FieldType::AssetRefList:
 			case FieldType::Custom:
-			{
-				// Read-only in this milestone: the field is drawn as the text the
-				// serializer produces, which is what the Console and the RPC surface
-				// show too.
-				// NOTE (M9.3): a Custom field draws the widget its component
-				// registers; the reflection table has no widget hook yet.
-				const Basalt::Json::Document serialized = ComponentRegistry::Serialize(descriptor, component, true);
-				const auto it = serialized.find(field.Name);
-				ImGui::TextWrapped("%s", (it != serialized.end() ? it->dump().c_str() : Basalt::Json::Document::object().dump().c_str()));
+				// Drawn above, before the value is read: it never reaches here.
 				break;
-			}
 		}
 
 		ImGui::PopID();
@@ -727,6 +923,84 @@ namespace Basalt::Editor
 			ImGui::EndPopup();
 		}
 		ImGui::PopID();
+	}
+
+	void InspectorPanel::DrawScriptProperties(EditorContext& context, Scene& scene, Entity& /*entity*/,
+		const ComponentDescriptor& descriptor, void* component, const std::vector<Entity>& targets)
+	{
+		auto* const script = static_cast<Basalt::ScriptComponent*>(component);
+
+		// A missing or errored script asset serves an error asset and logs one warning
+		// (04-AssetSystem.md section 4.3), so there is no schema to draw. The raw JSON
+		// is the honest fallback: the entity still has the values it has.
+		const Basalt::ScriptAsset* asset = nullptr;
+		if (EditorAssetManager* const assets = context.GetAssetManager())
+		{
+			asset = assets->GetAsset<Basalt::ScriptAsset>(script->Script).get();
+		}
+		if (asset == nullptr || !asset->GetErrors().empty())
+		{
+			ImGui::TextDisabled("Script '%s' has no usable schema", script->Script.ToString().c_str());
+			return;
+		}
+
+		const Basalt::ScriptPropertySchema schema{ asset->GetProperties() };
+		if (schema.GetProperties().empty())
+		{
+			ImGui::TextDisabled("This script declares no properties");
+			return;
+		}
+
+		// What each widget shows is the resolved value (09-Scripting.md section
+		// 9.2.3): the override where there is one of the right type, the schema
+		// default otherwise, clamped. Resolving is what an instance is created from,
+		// so the inspector shows the number the script will see.
+		const std::map<std::string, Basalt::Json::Document> shown = Basalt::ResolveScriptProperties(schema, script->Properties);
+
+		ImGui::PushID("Properties");
+		for (const auto& [name, value] : shown)
+		{
+			ImGui::PushID(name.c_str());
+			const Basalt::Json::Document* const override = FindOverride(script->Properties, name);
+			const bool overridden = override != nullptr;
+
+			const Basalt::Json::Document updated = DrawScriptPropertyWidget(name, *schema.Find(name), overridden ? *override : value);
+			if (!updated.is_null())
+			{
+				WriteScriptProperty(context, scene, targets, descriptor, *script, schema, name, updated);
+			}
+
+			// Section 10.3.4: an overridden value can be reset, which removes the
+			// override and leaves the schema default.
+			const std::string resetLabel = "Reset##" + name;
+			if (overridden && ImGui::SmallButton(resetLabel.c_str()))
+			{
+				WriteScriptProperty(context, scene, targets, descriptor, *script, schema, name, Basalt::Json::Document());
+			}
+			ImGui::PopID();
+		}
+		ImGui::PopID();
+	}
+
+	void InspectorPanel::WriteScriptProperty(EditorContext& context, Scene& scene, const std::vector<Entity>& targets,
+		const ComponentDescriptor& descriptor, const Basalt::ScriptComponent& script, const Basalt::ScriptPropertySchema& schema,
+		std::string_view name, const Basalt::Json::Document& value)
+	{
+		// The schema is the gate: AssignScriptProperty refuses a name the script does
+		// not declare and a value that is not a value of its type, and stores nothing
+		// when it refuses (09-Scripting.md section 9.2.2).
+		std::map<std::string, Basalt::Json::Document> properties = script.Properties;
+		const Basalt::Result<void> assigned = Basalt::AssignScriptProperty(properties, schema, name, value);
+		if (assigned.IsError())
+		{
+			BS_CORE_WARN_TAG("Editor", "Setting '{}.{}' failed: {}", descriptor.Name, name, assigned.GetError().Message);
+			return;
+		}
+
+		Basalt::Json::Document map = Basalt::Json::Document::object();
+		for (const auto& [key, held] : properties)
+			map[key] = held;
+		EditField(context, scene, targets, descriptor, "Properties", map, false);
 	}
 
 	void InspectorPanel::EditField(EditorContext& context, Scene& /*scene*/, const std::vector<Entity>& targets,

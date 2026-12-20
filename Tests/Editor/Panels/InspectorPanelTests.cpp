@@ -15,6 +15,7 @@
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/Scene.h"
+#include "Basalt/Scripting/ScriptProperties.h"
 #include "Common/TestEnvironment.h"
 #include "Editor/Commands/UndoStack.h"
 #include "Editor/EditorContext.h"
@@ -26,6 +27,7 @@
 #include <imgui_internal.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -60,6 +62,37 @@ namespace
 	{
 		auto* errors = static_cast<std::vector<std::string>*>(userData);
 		errors->emplace_back(message);
+	}
+
+	// The schema of 09-Scripting.md section 9.2.2's example: one property of every
+	// kind the inspector draws a widget for.
+	Basalt::ScriptPropertySchema SpinnerSchema()
+	{
+		return Basalt::ScriptPropertySchema{
+			std::vector<Basalt::ScriptPropertyDesc>{
+													Basalt::ScriptPropertyDesc{ .Name = "Count",
+					.Type = Basalt::ScriptPropertyType::Int,
+					.Default = 3,
+					.Min = std::nullopt,
+					.Max = std::nullopt,
+					.EnumValues = {},
+					.Tooltip = {} },
+													Basalt::ScriptPropertyDesc{ .Name = "Speed",
+					.Type = Basalt::ScriptPropertyType::Float,
+					.Default = 1.0,
+					.Min = 0.0,
+					.Max = 10.0,
+					.EnumValues = {},
+					.Tooltip = {} },
+													Basalt::ScriptPropertyDesc{ .Name = "Difficulty",
+					.Type = Basalt::ScriptPropertyType::Enum,
+					.Default = "Normal",
+					.Min = std::nullopt,
+					.Max = std::nullopt,
+					.EnumValues = { "Easy", "Normal", "Hard" },
+					.Tooltip = {} },
+													}
+		};
 	}
 
 	struct InspectorFixture
@@ -127,11 +160,67 @@ namespace
 
 TEST_SUITE("Editor")
 {
+	TEST_CASE_FIXTURE(InspectorFixture, "Editor: inspector script properties are schema-checked and undoable")
+	{
+		SUBCASE("an override is written, undone and reset")
+		{
+			Basalt::Entity cube = GetScene().FindEntityByName("Cube");
+			Basalt::ScriptComponent& script = cube.GetOrAddComponent<Basalt::ScriptComponent>();
+			const Basalt::ComponentDescriptor* descriptor = FindDescriptor("Script");
+			REQUIRE_MESSAGE(descriptor != nullptr, "Script is registered");
+			const Basalt::ScriptPropertySchema schema = SpinnerSchema();
+
+			InspectorPanel inspector;
+			inspector.WriteScriptProperty(Context, GetScene(), { cube }, *descriptor, script, schema, "Count", Basalt::Json::Document(7));
+
+			const auto stored = script.Properties.find("Count");
+			REQUIRE_MESSAGE(stored != script.Properties.end(), "the override was written");
+			CHECK(stored->second == 7);
+			CHECK(GetUndo().CanUndo());
+
+			const Result<uint64_t> undone = GetUndo().Undo(Context);
+			REQUIRE(undone.IsOk());
+			CHECK(script.Properties.find("Count") == script.Properties.end());
+
+			const Result<uint64_t> redone = GetUndo().Redo(Context);
+			REQUIRE(redone.IsOk());
+			CHECK(script.Properties.at("Count") == 7);
+
+			// Section 10.3.4's reset: a null removes the override.
+			inspector.WriteScriptProperty(Context, GetScene(), { cube }, *descriptor, script, schema, "Count", Basalt::Json::Document());
+			CHECK(script.Properties.find("Count") == script.Properties.end());
+		}
+
+		SUBCASE("a value the schema refuses is not written")
+		{
+			Basalt::Entity cube = GetScene().FindEntityByName("Cube");
+			Basalt::ScriptComponent& script = cube.GetOrAddComponent<Basalt::ScriptComponent>();
+			const Basalt::ComponentDescriptor* descriptor = FindDescriptor("Script");
+			REQUIRE_MESSAGE(descriptor != nullptr, "Script is registered");
+			const Basalt::ScriptPropertySchema schema = SpinnerSchema();
+
+			InspectorPanel inspector;
+			inspector.WriteScriptProperty(
+				Context, GetScene(), { cube }, *descriptor, script, schema, "Speed", Basalt::Json::Document("fast"));
+			inspector.WriteScriptProperty(
+				Context, GetScene(), { cube }, *descriptor, script, schema, "Difficulty", Basalt::Json::Document("Impossible"));
+			inspector.WriteScriptProperty(Context, GetScene(), { cube }, *descriptor, script, schema, "Nope", Basalt::Json::Document(1));
+
+			CHECK_MESSAGE(script.Properties.empty(), "nothing the schema refuses may be stored");
+			CHECK_FALSE(GetUndo().CanUndo());
+		}
+	}
+
 	TEST_CASE_FIXTURE(InspectorFixture, "Editor: inspector draws and edits are undoable")
 	{
 		SUBCASE("both panels draw a frame without an ImGui error")
 		{
-			Context.GetSelection().Select(GetScene().FindEntityByName("Cube").GetUUID());
+			Entity cube = GetScene().FindEntityByName("Cube");
+			// A Script component with a property override, so the section 5.2.6
+			// property path is drawn too. With no project open there is no schema to
+			// draw, which is the fallback that must not blank the panel.
+			cube.GetOrAddComponent<Basalt::ScriptComponent>().Properties["Speed"] = 2.5;
+			Context.GetSelection().Select(cube.GetUUID());
 			const std::vector<std::string> errors = DrawOneFrame(Context);
 			const std::string first = errors.empty() ? std::string{} : errors.front();
 			CHECK_MESSAGE(errors.empty(), "the panels reported an ImGui error: " << first);

@@ -8,13 +8,16 @@
 
 #pragma once
 
+#include "Basalt/Asset/ScriptAsset.h"
 #include "Basalt/Core/UUID.h"
 #include "Basalt/Reflection/FieldDescriptor.h"
+#include "Basalt/Scripting/ScriptProperties.h"
 #include "Basalt/Serialization/JsonUtils.h"
 #include "EditorPanel.h"
 
 #include <glm/glm.hpp>
 
+#include <map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -27,6 +30,7 @@ namespace Basalt
 	class Entity;
 	class Scene;
 	struct ComponentDescriptor;
+	struct ScriptComponent;
 } // namespace Basalt
 
 namespace Basalt::Editor
@@ -43,6 +47,15 @@ namespace Basalt::Editor
 		// do the tests, which is how an inspector edit is covered without a window.
 		void EditField(EditorContext& context, Scene& scene, const std::vector<Entity>& targets, const ComponentDescriptor& descriptor,
 			std::string_view fieldName, const Basalt::Json::Document& value, bool continuous);
+
+		// One property's new value on the undo stack, checked against the schema first:
+		// a null removes the override again (section 11.4's rule, which section 5.2.6
+		// shares). Nothing is written for a value the script's property is not. Public
+		// for the same reason as EditField: this is how the editor's half of the
+		// script property schema is covered without a window.
+		void WriteScriptProperty(EditorContext& context, Scene& scene, const std::vector<Entity>& targets,
+			const ComponentDescriptor& descriptor, const Basalt::ScriptComponent& script, const Basalt::ScriptPropertySchema& schema,
+			std::string_view name, const Basalt::Json::Document& value);
 
 	private:
 		// The header row: the active checkbox, the name, the tag and the UUID.
@@ -63,6 +76,11 @@ namespace Basalt::Editor
 		// The "Add Component" popup: every registered component the entity does not
 		// have, searchable, with the conflicting ones disabled.
 		void DrawAddComponentButton(EditorContext& context, Scene& scene, Entity& entity);
+
+		// Section 5.2.6's script property editor: one widget per property the script
+		// declares, instead of the JSON the Custom field's serializer produces.
+		void DrawScriptProperties(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor,
+			void* component, const std::vector<Entity>& targets);
 
 		// The pickers of the AssetHandle and EntityRef widgets.
 		void DrawAssetPicker(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor,
