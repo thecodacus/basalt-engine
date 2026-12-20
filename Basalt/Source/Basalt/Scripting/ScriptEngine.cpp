@@ -12,6 +12,7 @@
 #include "ScriptEntity.h"
 #include "ScriptLog.h"
 #include "ScriptMath.h"
+#include "ScriptTime.h"
 #include "ScriptVM.h"
 #include "ScriptValueTypes.h"
 
@@ -201,6 +202,7 @@ namespace Basalt::Scripting
 		BindScriptMath(state, &GetApiRegistry());
 		BindScriptRandom(state, &GetApiRegistry(), settings.Deterministic, settings.Seed);
 		BindScriptLog(state, &GetApiRegistry());
+		BindScriptTime(state, &GetApiRegistry(), this);
 		BindScriptEntity(state, this, &GetApiRegistry());
 
 		// The sandbox runs after the libraries are open and before anything else
@@ -802,6 +804,11 @@ namespace Basalt::Scripting
 		{
 			Call(*instance, callback, CallbackPolicy::Normal, deltaTime);
 		}
+	}
+
+	TimeState* ScriptEngine::GetTimeState()
+	{
+		return m_Impl->ActiveScene == nullptr ? nullptr : &m_Impl->ActiveScene->GetTime();
 	}
 
 	bool ScriptEngine::IsScenePaused() const

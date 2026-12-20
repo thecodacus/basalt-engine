@@ -7,6 +7,7 @@
 #include "Basalt/Scripting/ScriptEntity.h"
 #include "Basalt/Scripting/ScriptLog.h"
 #include "Basalt/Scripting/ScriptMath.h"
+#include "Basalt/Scripting/ScriptTime.h"
 #include "Basalt/Scripting/ScriptValueTypes.h"
 
 #include <algorithm>
@@ -224,6 +225,7 @@ namespace Basalt::Scripting
 		DescribeScriptMath(registry);
 		DescribeScriptRandom(registry);
 		DescribeScriptLog(registry);
+		DescribeScriptTime(registry);
 		DescribeScriptEntity(registry);
 	}
 } // namespace Basalt::Scripting

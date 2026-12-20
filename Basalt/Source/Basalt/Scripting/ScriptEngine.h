@@ -12,6 +12,7 @@
 #pragma once
 
 #include "Basalt/Core/Result.h"
+#include "Basalt/Core/Time.h"
 #include "Basalt/Scene/Entity.h"
 #include "Basalt/Scripting/ScriptApiRegistry.h"
 #include "Basalt/Scripting/ScriptClass.h"
@@ -133,6 +134,13 @@ namespace Basalt::Scripting
 		// Section 9.3.7: the instances an error has faulted, in creation order.
 		// Only a hot reload of their script or a play restart un-faults one.
 		[[nodiscard]] std::vector<UUID> GetFaultedEntities() const;
+
+		// The clock of the scene being driven, or nullptr before `OnSceneStart` and
+		// after `OnSceneStop`. The `Time` module of 09-Scripting.md section 9.6.13
+		// reads it rather than keeping a copy, so that a callback running between two
+		// updates sees this frame's delta and a `TimeScale` it writes reaches the
+		// fixed step.
+		[[nodiscard]] TimeState* GetTimeState();
 
 	private:
 		// When a callback runs on an instance section 9.3.4 would otherwise have

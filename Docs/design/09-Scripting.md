@@ -1003,6 +1003,10 @@ Passing an axis to a button function, or a button to an axis function, raises.
 | `Time.FrameCount` | `integer` | frames since the scene started (first frame = 1) |
 | `Time.TimeScale` | `number` | read/write, [0, 100], default 1 |
 
+*Implementation status (M11.6).* Implemented. `Time` keeps no clock: every field is a read of the `TimeState` of the scene the session is driving, so a callback that runs between two updates sees this frame's delta and a `TimeScale` a script writes reaches the fixed step. Before the scene starts and after it stops every field reads zero, which is what a scene that has not run reads anyway, and a write raises rather than going nowhere.
+
+A read-only field **raises** on a write rather than being ignored, and a field the section does not list raises too; a *read* of an unknown field is `nil`, the way a value type answers a constant it does not have (§9.6.2). Counting follows §9.5.3: the read is counted by the lookup and the write by the assignment, so `TimeScale` has one entry of each kind.
+
 ### 9.6.14 Coroutines
 
 Coroutine methods live on every script instance (via `ScriptBase`). Wait functions are globals that may only be called inside a coroutine the engine is running.
