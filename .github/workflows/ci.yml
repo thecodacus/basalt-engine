@@ -63,7 +63,13 @@ jobs:
         # Keyed on the commit so a rebuild of the same commit is instant, with the
         # prefix as restore key so any earlier commit can seed it. The cache is a
         # compiler cache only: nothing here is an input to the tests.
-        uses: actions/cache@v4
+        #
+        # restore and save as two steps, not actions/cache: the composite action's
+        # post step saves only when the whole job succeeded, so a red build -- which
+        # is the run whose objects the next one wants most -- would save nothing and
+        # the cache would never fill. The save step after the build runs whatever
+        # the build did.
+        uses: actions/cache/restore@v4
         with:
           path: .ccache
           key: ccache-linux-gcc-${{ github.sha }}
@@ -83,6 +89,9 @@ jobs:
         # here is a notice and a build without the launcher.
         run: |
           set -eu
+          # Created here rather than left to ccache: the save step names this path
+          # whatever happened above it, and a path that does not exist is an error.
+          mkdir -p "$PWD/.ccache"
           if ! command -v ccache; then
             apt-get update -qq && apt-get install -y -qq --no-install-recommends ccache || true
           fi
@@ -107,6 +116,15 @@ jobs:
           # $GITHUB_ENV, and an empty one has to expand to nothing at all.
           cmake --preset ci-linux-gcc $BS_LAUNCHER_ARGS
           cmake --build --preset ci-linux-gcc
+
+      - name: Save the compiler cache
+        # Whatever the build did: the objects a failing build compiled are still the
+        # next run's starting point, and a red job is the one that needs the cache.
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-linux-gcc-${{ github.sha }}
 
       - name: CTest Unit
         run: ctest --test-dir build/ci-linux-gcc -L Unit -j 4 --output-on-failure
@@ -205,7 +223,13 @@ jobs:
         # Keyed on the commit so a rebuild of the same commit is instant, with the
         # prefix as restore key so any earlier commit can seed it. The cache is a
         # compiler cache only: nothing here is an input to the tests.
-        uses: actions/cache@v4
+        #
+        # restore and save as two steps, not actions/cache: the composite action's
+        # post step saves only when the whole job succeeded, so a red build -- which
+        # is the run whose objects the next one wants most -- would save nothing and
+        # the cache would never fill. The save step after the build runs whatever
+        # the build did.
+        uses: actions/cache/restore@v4
         with:
           path: .ccache
           key: ccache-linux-clang-asan-${{ github.sha }}
@@ -225,6 +249,9 @@ jobs:
         # here is a notice and a build without the launcher.
         run: |
           set -eu
+          # Created here rather than left to ccache: the save step names this path
+          # whatever happened above it, and a path that does not exist is an error.
+          mkdir -p "$PWD/.ccache"
           if ! command -v ccache; then
             apt-get update -qq && apt-get install -y -qq --no-install-recommends ccache || true
           fi
@@ -249,6 +276,15 @@ jobs:
           # $GITHUB_ENV, and an empty one has to expand to nothing at all.
           cmake --preset ci-linux-clang $BS_LAUNCHER_ARGS
           cmake --build --preset ci-linux-clang
+
+      - name: Save the compiler cache
+        # Whatever the build did: the objects a failing build compiled are still the
+        # next run's starting point, and a red job is the one that needs the cache.
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-linux-clang-asan-${{ github.sha }}
 
       - name: CTest Unit
         run: ctest --test-dir build/ci-linux-clang -L Unit -j 4 --output-on-failure
@@ -365,7 +401,14 @@ jobs:
           key: deps-windows-${{ hashFiles('cmake/Dependencies.cmake') }}
 
       - name: Restore the compiler cache
-        uses: actions/cache@v4
+        # compiler cache only: nothing here is an input to the tests.
+        #
+        # restore and save as two steps, not actions/cache: the composite action's
+        # post step saves only when the whole job succeeded, so a red build -- which
+        # is the run whose objects the next one wants most -- would save nothing and
+        # the cache would never fill. The save step after the build runs whatever
+        # the build did.
+        uses: actions/cache/restore@v4
         with:
           path: .ccache
           key: ccache-windows-${{ github.sha }}
@@ -382,6 +425,7 @@ jobs:
           # A cache that cannot be had is not worth failing a build over, so every
           # problem here ends in a notice and a build without the launcher.
           try {
+            New-Item -ItemType Directory -Force -Path (Join-Path $env:GITHUB_WORKSPACE '.ccache') | Out-Null
             if (-not (Get-Command ccache -ErrorAction SilentlyContinue)) {
               choco install ccache --no-progress -y
             }
@@ -417,6 +461,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build --preset ci-windows 2>&1 | Tee-Object -FilePath build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save the compiler cache
+        # Whatever the build did: the objects a failing build compiled are still the
+        # next run's starting point, and a red job is the one that needs the cache.
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-windows-${{ github.sha }}
 
       - name: Show the build errors
         if: failure()
@@ -484,7 +537,14 @@ jobs:
           key: deps-macos-${{ hashFiles('cmake/Dependencies.cmake') }}
 
       - name: Restore the compiler cache
-        uses: actions/cache@v4
+        # compiler cache only: nothing here is an input to the tests.
+        #
+        # restore and save as two steps, not actions/cache: the composite action's
+        # post step saves only when the whole job succeeded, so a red build -- which
+        # is the run whose objects the next one wants most -- would save nothing and
+        # the cache would never fill. The save step after the build runs whatever
+        # the build did.
+        uses: actions/cache/restore@v4
         with:
           path: .ccache
           key: ccache-macos-${{ github.sha }}
@@ -494,6 +554,7 @@ jobs:
       - name: Set up ccache
         run: |
           set -eu
+          mkdir -p "$PWD/.ccache"
           if ! command -v ccache; then
             brew install ccache || true
           fi
@@ -518,6 +579,15 @@ jobs:
           # expand to nothing at all when there is no launcher.
           cmake --preset ci-macos $BS_LAUNCHER_ARGS 2>&1 | tee build-configure.log
           cmake --build --preset ci-macos 2>&1 | tee build.log
+
+      - name: Save the compiler cache
+        # Whatever the build did: the objects a failing build compiled are still the
+        # next run's starting point, and a red job is the one that needs the cache.
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-macos-${{ github.sha }}
 
       - name: Show the build errors
         if: failure()
