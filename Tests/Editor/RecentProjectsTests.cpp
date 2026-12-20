@@ -28,12 +28,24 @@ using Basalt::Testing::TestEnvironment;
 
 namespace
 {
-	// Points $XDG_CONFIG_HOME at a directory for the duration of a test case, so
-	// the list under test is the one in the scratch directory.
+	// Points the environment at a directory for the duration of a test case, so the
+	// list under test is the one in the scratch directory. Every non-Windows
+	// GetUserConfigDirectory reads $XDG_CONFIG_HOME first; Windows reads %APPDATA%,
+	// which is the same idea under another name.
 	class ScopedConfigHome
 	{
 	public:
-#if defined(BS_PLATFORM_LINUX)
+#if defined(BS_PLATFORM_WINDOWS)
+		explicit ScopedConfigHome(const std::filesystem::path& directory)
+		{
+			char* previous = nullptr;
+			if (::_dupenv_s(&previous, nullptr, "APPDATA") == 0 && previous != nullptr) m_Previous = previous;
+			::_free(previous);
+			::_putenv_s("APPDATA", FileSystem::ToUtf8(directory).c_str());
+		}
+
+		~ScopedConfigHome() { ::_putenv_s("APPDATA", m_Previous.c_str()); }
+#else
 		explicit ScopedConfigHome(const std::filesystem::path& directory)
 		{
 			if (const char* previous = std::getenv("XDG_CONFIG_HOME")) m_Previous = previous;

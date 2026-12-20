@@ -75,8 +75,12 @@ namespace
 	[[nodiscard]] std::string StubMode()
 	{
 #if defined(_WIN32)
-		char buffer[64]{};
-		return ::_dupenv_s(&buffer, nullptr, "BS_STUB_EDITOR_MODE") != 0 || buffer == nullptr ? std::string{} : std::string(buffer);
+		// _dupenv_s allocates the buffer it fills; it does not take one.
+		char* value = nullptr;
+		const std::string mode =
+			::_dupenv_s(&value, nullptr, "BS_STUB_EDITOR_MODE") == 0 && value != nullptr ? std::string(value) : std::string{};
+		::_free(value);
+		return mode;
 #else
 		const char* mode = ::getenv("BS_STUB_EDITOR_MODE");
 		return mode == nullptr ? std::string{} : std::string(mode);
