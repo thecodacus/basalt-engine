@@ -495,7 +495,10 @@ jobs:
           }
           cmake --preset ci-windows @launcher 2>&1 | Tee-Object -FilePath build-configure.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build --preset ci-windows 2>&1 | Tee-Object -FilePath build.log
+          # -k 0, keep going after the first error. A Windows run costs fifty minutes
+          # and the build stops at the first file that fails, so without it a red job
+          # here is repaired one compile error per run.
+          cmake --build --preset ci-windows -- -k 0 2>&1 | Tee-Object -FilePath build.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Save the compiler cache
