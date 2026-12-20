@@ -80,10 +80,12 @@ namespace Basalt::Scripting
 		BS_CORE_ASSERT(!entry.Example.empty(), "{}.{} has no example", entry.Module, entry.Name);
 
 		auto key = std::make_tuple(entry.Module, entry.Name, entry.Kind);
-		const auto existing = m_Index.find(key);
-		// Computed outside the condition: a call inside an assert disappears in a
-		// release build, and this one has to happen either way.
-		const bool alreadyDescribed = existing != m_Index.end();
+		// Computed outside the condition and read unconditionally: a build without
+		// asserts drops the assert below, and a variable only that assert would use is
+		// then an unused one. The lookup itself is not optional either -- it is the
+		// check, and it is cheap next to the push_back that follows.
+		const bool alreadyDescribed = m_Index.find(key) != m_Index.end();
+		(void)alreadyDescribed;
 		BS_CORE_ASSERT(!alreadyDescribed, "{} {} {} is described twice", entry.Module, entry.Name, ToString(entry.Kind));
 
 		entry.ID = static_cast<std::uint32_t>(m_Entries.size());
