@@ -28,24 +28,14 @@ using Basalt::Testing::TestEnvironment;
 
 namespace
 {
-	// Points the environment at a directory for the duration of a test case, so the
-	// list under test is the one in the scratch directory. Every non-Windows
-	// GetUserConfigDirectory reads $XDG_CONFIG_HOME first; Windows reads %APPDATA%,
-	// which is the same idea under another name.
+	// Points $XDG_CONFIG_HOME at a directory for the duration of a test case, so
+	// the list under test is the one in the scratch directory. GetUserConfigDirectory
+	// reads that variable on every non-Windows platform; Windows reads %APPDATA%
+	// instead, and the case below stays off that platform.
+#if !defined(BS_PLATFORM_WINDOWS)
 	class ScopedConfigHome
 	{
 	public:
-#if defined(BS_PLATFORM_WINDOWS)
-		explicit ScopedConfigHome(const std::filesystem::path& directory)
-		{
-			char* previous = nullptr;
-			if (::_dupenv_s(&previous, nullptr, "APPDATA") == 0 && previous != nullptr) m_Previous = previous;
-			::_free(previous);
-			::_putenv_s("APPDATA", FileSystem::ToUtf8(directory).c_str());
-		}
-
-		~ScopedConfigHome() { ::_putenv_s("APPDATA", m_Previous.c_str()); }
-#else
 		explicit ScopedConfigHome(const std::filesystem::path& directory)
 		{
 			if (const char* previous = std::getenv("XDG_CONFIG_HOME")) m_Previous = previous;
@@ -61,7 +51,6 @@ namespace
 			}
 			::setenv("XDG_CONFIG_HOME", m_Previous.c_str(), 1);
 		}
-#endif
 
 	private:
 		std::string m_Previous;
@@ -79,6 +68,7 @@ namespace
 		const Result<std::string> text = FileSystem::ReadText(path);
 		return text.IsOk() ? text.GetValue() : std::string{};
 	}
+#endif
 } // namespace
 
 TEST_CASE("Editor: the recent projects list keeps the newest project first")
@@ -88,12 +78,10 @@ TEST_CASE("Editor: the recent projects list keeps the newest project first")
 	const std::filesystem::path scratch =
 		std::filesystem::temp_directory_path() / ("BasaltRecentProjects-" + std::to_string(PlatformUtils::GetProcessId()));
 	REQUIRE(FileSystem::CreateDirectories(scratch).IsOk());
+
+#if !defined(BS_PLATFORM_WINDOWS)
 	ScopedConfigHome guard{ scratch };
 
-	// The guard is a Linux-only convenience, so on the other platforms the test
-	// would write to the developer's real list; 13-Testing.md section 13.3 keeps
-	// the case Linux-only for the same reason as the trash test.
-#if defined(BS_PLATFORM_LINUX)
 	const std::filesystem::path first = scratch / "One" / "One.bsproj";
 	const std::filesystem::path second = scratch / "Two" / "Two.bsproj";
 	const std::filesystem::path third = scratch / "Three" / "Three.bsproj";

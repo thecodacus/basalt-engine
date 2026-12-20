@@ -79,7 +79,7 @@ namespace
 		char* value = nullptr;
 		const std::string mode =
 			::_dupenv_s(&value, nullptr, "BS_STUB_EDITOR_MODE") == 0 && value != nullptr ? std::string(value) : std::string{};
-		::_free(value);
+		std::free(value);
 		return mode;
 #else
 		const char* mode = ::getenv("BS_STUB_EDITOR_MODE");
