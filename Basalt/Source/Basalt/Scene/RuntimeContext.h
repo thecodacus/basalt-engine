@@ -17,14 +17,19 @@ namespace Basalt
 	// pointer stays null until those milestones fill it in.
 	class AssetManagerBase;
 	class AudioEngine;
-	class ScriptEngine;
 	struct ProjectSettings;
+
+	// ScriptEngine lives in Basalt::Scripting like the rest of section 9.3.
+	namespace Scripting
+	{
+		class ScriptEngine;
+	}
 
 	struct RuntimeContext
 	{
 		AssetManagerBase* Assets = nullptr;
 		AudioEngine* Audio = nullptr;
-		ScriptEngine* Scripts = nullptr;
+		Scripting::ScriptEngine* Scripts = nullptr;
 		const ProjectSettings* Settings = nullptr;
 
 		// Section 5.8.2: in deterministic mode every frame's DeltaTime is the

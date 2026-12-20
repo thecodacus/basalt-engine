@@ -74,12 +74,12 @@ namespace Basalt
 		// repeated name a schema error, and `ParseScriptSchema` reports it.
 		explicit ScriptPropertySchema(std::vector<ScriptPropertyDesc> properties);
 
-		// A copy rebuilds the index, which names elements of its own vector. A move
-		// would leave it naming the moved-from one.
+		// A copy and a move alike rebuild the index, which names elements of this
+		// object's own vector rather than another's.
 		ScriptPropertySchema(const ScriptPropertySchema& other);
 		ScriptPropertySchema& operator=(const ScriptPropertySchema& other);
-		ScriptPropertySchema(ScriptPropertySchema&&) = delete;
-		ScriptPropertySchema& operator=(ScriptPropertySchema&&) = delete;
+		ScriptPropertySchema(ScriptPropertySchema&& other) noexcept;
+		ScriptPropertySchema& operator=(ScriptPropertySchema&& other) noexcept;
 
 		[[nodiscard]] const std::vector<ScriptPropertyDesc>& GetProperties() const { return m_Properties; }
 

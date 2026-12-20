@@ -3,9 +3,15 @@
 
 #include "Basalt/Scripting/ScriptProperties.h"
 
+#include "Basalt/Asset/RuntimeAssetManager.h"
+#include "Basalt/Asset/ScriptAsset.h"
 #include "Basalt/Scene/Components.h"
+#include "Basalt/Scene/RuntimeContext.h"
+#include "Basalt/Scene/Scene.h"
+#include "Basalt/Scripting/ScriptEngine.h"
 
 #include <doctest.h>
+#include <sol/sol.hpp>
 
 #include <cstddef>
 #include <initializer_list>
@@ -40,6 +46,11 @@ namespace
 		Target = { Type = "Entity" },
 		Tint = { Type = "Color", Default = Color(1, 0.5, 0, 1) },
 	}
+
+	function Spinner:GetSpeed()
+		return self.Count
+	end
+
 	return Spinner
 	)lua";
 
@@ -51,6 +62,19 @@ namespace
 			array.push_back(component);
 		return array;
 	}
+
+	// RegisterAsset is protected (04-AssetSystem.md section 4.3): a test that needs
+	// an asset in the manager hands one in the way every loader does.
+	class TestAssets final : public Basalt::RuntimeAssetManager
+	{
+	public:
+		using Basalt::RuntimeAssetManager::RuntimeAssetManager;
+
+		void Add(const Basalt::Ref<Basalt::ScriptAsset>& script, Basalt::AssetMetadata metadata)
+		{
+			RegisterAsset(script, std::move(metadata));
+		}
+	};
 
 	Basalt::ScriptPropertySchema Parse(const char* source)
 	{
@@ -162,6 +186,73 @@ TEST_SUITE("Unit")
 			Basalt::ParseScriptSchema("return { Properties = { Speed = { Type = \"Float\", Unit = \"m/s\" } } }\n", "@warn.lua");
 		CHECK(unknownKey.Errors.empty());
 		CHECK(unknownKey.Warnings.size() == 1);
+
+		// "Imported and instantiated", which is what this row's When column says:
+		// the scene creates an instance and its `self` holds the converted values of
+		// section 9.2.3, the override where there is a valid one and the default
+		// where there is not.
+		SUBCASE("a scene creates an instance")
+		{
+			const Basalt::AssetHandle handle(0x5);
+			auto script = Basalt::CreateRef<Basalt::ScriptAsset>();
+			script->SetData(EveryTypeSource, "@spinner.lua", parsed.Properties, {});
+
+			Basalt::AssetMetadata metadata;
+			metadata.Handle = handle;
+			metadata.Type = Basalt::AssetType::Script;
+			metadata.Path = "Scripts/Spinner.lua";
+			TestAssets assets;
+			assets.Add(script, metadata);
+
+			Basalt::Scene scene("Scripting");
+			Basalt::Entity first = scene.CreateEntity("First");
+			Basalt::ScriptComponent& component = first.AddComponent<Basalt::ScriptComponent>();
+			component.Script = handle;
+			component.Properties["Count"] = 8;  // a valid override
+			component.Properties["Label"] = 7;  // the wrong type: the default wins
+			component.Properties["Fov"] = 45.0; // clamped is inside, so it stands
+
+			Basalt::Scripting::ScriptEngine engine;
+			REQUIRE_MESSAGE(engine.BeginSession({}).IsOk(), "the session starts");
+
+			Basalt::RuntimeContext context;
+			context.Assets = &assets;
+			context.Scripts = &engine;
+			REQUIRE_MESSAGE(scene.OnRuntimeStart(context).IsOk(), "the scene starts");
+
+			const Basalt::Scripting::ScriptInstance* instance = engine.GetInstance(first);
+			REQUIRE_MESSAGE(instance != nullptr, "the entity got an instance");
+			CHECK(instance->GetEntityID() == first.GetUUID());
+			CHECK(instance->GetScript() == handle);
+
+			// A table index hands back a proxy, and a proxy hands its value back
+			// with get<>.
+			const sol::table& self = instance->GetSelf();
+			CHECK(self["Count"].get<int>() == 8);
+			CHECK(self["Label"].get<std::string>() == "Hello");
+			CHECK(self["Fov"].get<double>() == doctest::Approx(45.0));
+			CHECK(self["Enabled"].get<bool>() == true);
+			CHECK(self["Difficulty"].get<std::string>() == "Hard");
+			// A vector, a colour and a quaternion are the userdata of their type,
+			// built by the script API's own constructor (section 9.2.3).
+			CHECK(self["Axis"].get_type() == sol::type::userdata);
+			// The instance's __index is the class table (section 9.3.5 step 2), so a
+			// method the class defines is reachable through `self`.
+			CHECK(self["GetSpeed"].get_type() == sol::type::function);
+			CHECK_FALSE(self["Target"].valid());
+
+			// A second entity with no override gets the defaults, and an entity
+			// whose script is missing gets no instance and one error.
+			Basalt::Entity second = scene.CreateEntity("Second");
+			second.AddComponent<Basalt::ScriptComponent>();
+			const std::vector<Basalt::Entity> created{ second };
+			engine.CreateInstances(created);
+			CHECK(engine.GetInstance(second) == nullptr);
+
+			engine.EndSession();
+			scene.OnRuntimeStop();
+			CHECK(engine.GetInstance(first) == nullptr);
+		}
 	}
 
 	TEST_CASE("Scripting: property values are typed")

@@ -3,16 +3,23 @@
 
 #include "ScriptEngine.h"
 
+#include "Basalt/Asset/AssetManagerBase.h"
+#include "Basalt/Asset/ScriptAsset.h"
+#include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/Scene/Scene.h"
 #include "ScriptVM.h"
+#include "ScriptValueTypes.h"
 
 #include <lauxlib.h>
 #include <lua.h>
 #include <sol/sol.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace Basalt::Scripting
@@ -140,6 +147,16 @@ namespace Basalt::Scripting
 		std::uint32_t ErrorCount = 0;
 		bool Active = false;
 
+		// 09-Scripting.md section 9.3.1: the class cache and the instances.
+		// `Ordered` is what every iteration of section 9.3.4 walks; the two maps
+		// are for lookup.
+		std::unordered_map<AssetHandle, std::unique_ptr<ScriptClass>> Classes;
+		std::unordered_map<UUID, std::unique_ptr<ScriptInstance>> Instances;
+		std::vector<ScriptInstance*> Ordered;
+		// Non-owning: the scene outlives the session's instances, not the other
+		// way round, and section 9.3.5 resolves an Entity property against it.
+		Scene* ActiveScene = nullptr;
+
 		[[nodiscard]] lua_State* State() const { return Lua != nullptr ? Lua->lua_state() : nullptr; }
 	};
 
@@ -167,6 +184,12 @@ namespace Basalt::Scripting
 		m_Impl->Lua->open_libraries(sol::lib::base, sol::lib::coroutine, sol::lib::string, sol::lib::table, sol::lib::math, sol::lib::utf8,
 			sol::lib::os, sol::lib::package, sol::lib::debug);
 
+		// The value types go in before the sandbox, which is the order the scratch
+		// state uses too: once `_G` is strict a global can still be read and
+		// overwritten by its real entry, but a class table that builds a Vec3 at
+		// load time (09-Scripting.md section 9.2.2) needs `Vec3` to exist first.
+		BindScriptValueTypes(state);
+
 		// The sandbox runs after the libraries are open and before anything else
 		// touches a global: from here on `_G` raises on a name it does not know.
 		ApplyScriptSandbox(state, ScriptSandboxSettings{ LogLevel::Info, true });
@@ -177,6 +200,10 @@ namespace Basalt::Scripting
 
 	void ScriptEngine::EndSession()
 	{
+		m_Impl->Ordered.clear();
+		m_Impl->Instances.clear();
+		m_Impl->Classes.clear();
+		m_Impl->ActiveScene = nullptr;
 		m_Impl->Lua.reset();
 		m_Impl->Memory = ScriptMemoryState{};
 		m_Impl->Active = false;
@@ -258,6 +285,307 @@ namespace Basalt::Scripting
 		ScriptCheckSoftLimit(state, m_Impl->Memory);
 		return value;
 	}
+	// Whether a global can be called. The value types are registered as a table
+	// with a `__call` metamethod rather than as a function, so that the global also
+	// holds the type's constants (`Quat.Identity`, 09-Scripting.md section 9.5.2)
+	// -- which makes `lua_isfunction` false for all of them.
+	bool IsCallableGlobal(lua_State* state, std::string_view name)
+	{
+		lua_getglobal(state, std::string(name).c_str());
+		const int type = lua_type(state, -1);
+		bool callable = type == LUA_TFUNCTION;
+		if (type == LUA_TTABLE && lua_getmetatable(state, -1) != 0)
+		{
+			lua_getfield(state, -1, "__call");
+			callable = !lua_isnil(state, -1);
+			lua_pop(state, 1);
+		}
+		lua_pop(state, 1);
+		return callable;
+	}
+
+	// One property's value in Lua, which is the JSON -> Lua half of
+	// 09-Scripting.md section 9.2.3.
+	//
+	// A vector, a colour and a quaternion go through the script API's own
+	// constructors, so `self.Axis` is the same kind of userdata a class table
+	// builds at load time and not a second representation of it. The constructors
+	// are engine functions that only copy components, so the call cannot run for
+	// long and needs no watchdog deadline of its own.
+	//
+	// A reference property is left unset: turning a handle into an asset and a UUID
+	// into an entity is section 9.5.3's business, and it lands with the proxies.
+	// Returns false when the value could not be written, which the caller reports
+	// and moves past.
+	std::string AssignPropertyValue(
+		lua_State* state, int selfIndex, ScriptPropertyType type, const std::string& name, const Json::Document& value)
+	{
+		// Section 9.2.3: a vector, a colour and a quaternion arrive as the array of
+		// their components and are built by the global of their type.
+		const std::string_view constructor = [&type]
+		{
+			switch (type)
+			{
+				case ScriptPropertyType::Vec2:
+					return std::string_view("Vec2");
+				case ScriptPropertyType::Vec3:
+					return std::string_view("Vec3");
+				case ScriptPropertyType::Vec4:
+					return std::string_view("Vec4");
+				case ScriptPropertyType::Color:
+					return std::string_view("Color");
+				case ScriptPropertyType::Quat:
+					return std::string_view("Quat");
+				default:
+					return std::string_view();
+			}
+		}();
+
+		if (!constructor.empty() && value.is_array())
+		{
+			if (!IsCallableGlobal(state, constructor))
+			{
+				return std::string("'") + std::string(constructor) + "' is not available";
+			}
+			lua_getglobal(state, std::string(constructor).c_str());
+			for (const Json::Document& component : value)
+			{
+				if (!component.is_number())
+				{
+					// The schema rejected this value already; a class table that
+					// changed a Default under us is the only way to get here.
+					lua_pop(state, 1);
+					return "a component is not a number";
+				}
+				lua_pushnumber(state, component.get<double>());
+			}
+			if (lua_pcall(state, static_cast<int>(value.size()), 1, 0) != LUA_OK)
+			{
+				const std::string reason = lua_tostring(state, -1) != nullptr ? lua_tostring(state, -1) : "the constructor failed";
+				lua_pop(state, 1);
+				return reason;
+			}
+			lua_setfield(state, selfIndex, name.c_str());
+			return {};
+		}
+
+		if (value.is_boolean())
+		{
+			lua_pushboolean(state, value.get<bool>() ? 1 : 0);
+		}
+		else if (value.is_number_integer())
+		{
+			// An Int stays an integer, so a script that divides it gets an integer
+			// division the way section 9.2.3's table asks for.
+			lua_pushinteger(state, value.get<std::int64_t>());
+		}
+		else if (value.is_number())
+		{
+			lua_pushnumber(state, value.get<double>());
+		}
+		else if (value.is_string())
+		{
+			const std::string text = value.get<std::string>();
+			lua_pushstring(state, text.c_str());
+		}
+		else
+		{
+			// A reference property, whose handle becomes an Entity or an asset with
+			// the proxies of section 9.5.3.
+			return {};
+		}
+		lua_setfield(state, selfIndex, name.c_str());
+		return {};
+	}
+
+	ScriptClass* ScriptEngine::LoadClass(AssetHandle handle)
+	{
+		if (!m_Impl->Active) return nullptr;
+		const auto cached = m_Impl->Classes.find(handle);
+		if (cached != m_Impl->Classes.end()) return cached->second.get();
+
+		// Section 9.3.5 step 2 reads the asset through the scene's runtime context:
+		// the scene borrows the asset manager, and so does the session.
+		AssetManagerBase* assets = m_Impl->ActiveScene != nullptr ? m_Impl->ActiveScene->GetRuntimeContext().Assets : nullptr;
+		if (assets == nullptr)
+		{
+			BS_CORE_ERROR("a script class was requested with no scene to read its asset from");
+			return nullptr;
+		}
+		const Ref<ScriptAsset> script = assets->GetAsset<ScriptAsset>(handle);
+		// A missing or errored asset means no instance. The message names the
+		// entity, which only the caller knows.
+		if (script == nullptr || !script->GetErrors().empty()) return nullptr;
+
+		lua_State* const state = m_Impl->State();
+		const std::string& chunkName = script->GetChunkName();
+		const std::string& source = script->GetSource();
+		if (luaL_loadbufferx(state, source.data(), source.size(), chunkName.c_str(), "t") != LUA_OK)
+		{
+			const ScriptError failed = ParseLuaError(chunkName, lua_tostring(state, -1));
+			lua_pop(state, 1);
+			++m_Impl->ErrorCount;
+			BS_CORE_ERROR("{}", failed.Message);
+			return nullptr;
+		}
+
+		// Section 9.2.1: top-level code runs once per VM, when the class is first
+		// loaded, and this is the only place that happens for a session.
+		const int status = lua_pcall(state, 0, 1, 0);
+		if (status != LUA_OK)
+		{
+			const ScriptError failed = ParseLuaError(chunkName, lua_tostring(state, -1));
+			lua_pop(state, 1);
+			++m_Impl->ErrorCount;
+			BS_CORE_ERROR("{}", failed.Message);
+			return nullptr;
+		}
+		if (!lua_istable(state, -1))
+		{
+			// The wording of section 9.2.1.
+			BS_CORE_ERROR("{}: script must return its class table", chunkName);
+			++m_Impl->ErrorCount;
+			lua_pop(state, 1);
+			return nullptr;
+		}
+
+		// Section 9.3.4: a callback the class defines is a function value under its
+		// name. A class that defines none still gets an instance and runs nothing.
+		// Section 9.2.3: PausedUpdate is read from the class table at load time and
+		// is not part of the asset. Both are read here with the C API rather than
+		// through sol2's table proxy, whose conversion to an object is ambiguous for
+		// some compilers.
+		const int tableIndex = lua_absindex(state, lua_gettop(state));
+		std::bitset<std::size_t(ScriptCallback::Count)> callbacks;
+		for (std::size_t index = 0; index < ScriptCallbackNames.size(); ++index)
+		{
+			lua_getfield(state, tableIndex, std::string(ScriptCallbackNames[index]).c_str());
+			callbacks.set(index, lua_isfunction(state, -1) != 0);
+			lua_pop(state, 1);
+		}
+		lua_getfield(state, tableIndex, "PausedUpdate");
+		const bool pausedUpdate = lua_type(state, -1) == LUA_TBOOLEAN && lua_toboolean(state, -1) != 0;
+		lua_pop(state, 1);
+
+		// The class table is what the chunk returned; it is referenced off the
+		// stack before the stack is cleaned up.
+		sol::table table = sol::object{ state, tableIndex }.as<sol::table>();
+		lua_pop(state, 1);
+
+		auto scriptClass = std::make_unique<ScriptClass>(std::move(table), handle);
+		scriptClass->Properties = ScriptPropertySchema{ script->GetProperties() };
+		scriptClass->Callbacks = callbacks;
+		scriptClass->PausedUpdate = pausedUpdate;
+
+		ScriptClass* const loaded = scriptClass.get();
+		m_Impl->Classes.emplace(handle, std::move(scriptClass));
+		return loaded;
+	}
+
+	ScriptInstance* ScriptEngine::CreateInstance(Entity entity, const ScriptClass& scriptClass)
+	{
+		const ScriptComponent* const component = entity.TryGetComponent<ScriptComponent>();
+		if (component == nullptr) return nullptr;
+
+		// 09-Scripting.md section 9.3.5 step 2: self = setmetatable({}, { __index =
+		// classTable }). The metatable is built with the C API rather than through
+		// the `setmetatable` global: a script can clear that global, and an instance
+		// must not depend on what the script left behind.
+		lua_State* const state = m_Impl->State();
+		lua_newtable(state); // self
+		const int selfIndex = lua_absindex(state, lua_gettop(state));
+		lua_newtable(state);                        // the metatable
+		sol::stack::push(state, scriptClass.Table); // the class table
+		lua_setfield(state, -2, "__index");         // the metatable, pointing at the class
+		lua_setmetatable(state, selfIndex);         // self, with that metatable
+		const sol::table self = sol::object{ state, selfIndex }.as<sol::table>();
+
+		// Section 9.2.3: the override if it is valid, else the default. An override
+		// of the wrong type is worked around rather than refused, because the scene
+		// file is already on disk; the message names the entity, which is the
+		// caller's to know.
+		const std::string entityName = entity.GetName();
+		const std::map<std::string, Json::Document> resolved = ResolveScriptProperties(scriptClass.Properties, component->Properties,
+			[&entityName](const std::string& message) { BS_CORE_WARN("'{}': {}", entityName, message); });
+
+		for (const auto& [name, value] : resolved)
+		{
+			const ScriptPropertyDesc* const property = scriptClass.Properties.Find(name);
+			const std::string failure = property != nullptr ? AssignPropertyValue(state, selfIndex, property->Type, name, value)
+															: std::string("the schema has no such property");
+			if (!failure.empty())
+			{
+				// Reached only by a value the schema let through and Lua refused.
+				BS_CORE_WARN("'{}': script property '{}' was not assigned: {}", entityName, name, failure);
+			}
+		}
+		lua_pop(state, 1);
+
+		auto instance = std::make_unique<ScriptInstance>();
+		instance->m_EntityID = entity.GetUUID();
+		instance->m_Script = scriptClass.Script;
+		instance->m_Self = self;
+
+		ScriptInstance* const created = instance.get();
+		m_Impl->Instances.emplace(instance->m_EntityID, std::move(instance));
+		m_Impl->Ordered.push_back(created);
+		return created;
+	}
+
+	void ScriptEngine::OnSceneStart(Scene& scene)
+	{
+		m_Impl->ActiveScene = &scene;
+		CreateInstances(scene.GetEntitiesInCreationOrder());
+	}
+
+	void ScriptEngine::OnSceneStop()
+	{
+		m_Impl->Ordered.clear();
+		m_Impl->Instances.clear();
+		m_Impl->Classes.clear();
+		m_Impl->ActiveScene = nullptr;
+	}
+
+	void ScriptEngine::CreateInstances(std::span<const Entity> entities)
+	{
+		if (!m_Impl->Active) return;
+		for (const Entity& entity : entities)
+		{
+			const ScriptComponent* const component = entity.TryGetComponent<ScriptComponent>();
+			if (component == nullptr) continue;
+
+			ScriptClass* const scriptClass = LoadClass(component->Script);
+			if (scriptClass == nullptr)
+			{
+				// Section 9.3.5 step 2: one error per entity, and the entity keeps
+				// running without a behaviour.
+				BS_CORE_ERROR("'{}': script '{}' failed to load; entity has no behaviour", entity.GetName(), component->Script.ToString());
+				continue;
+			}
+			CreateInstance(entity, *scriptClass);
+		}
+	}
+
+	void ScriptEngine::DestroyInstance(const Entity& entity)
+	{
+		const auto found = m_Impl->Instances.find(entity.GetUUID());
+		if (found == m_Impl->Instances.end()) return;
+		ScriptInstance* const instance = found->second.get();
+		m_Impl->Ordered.erase(std::remove(m_Impl->Ordered.begin(), m_Impl->Ordered.end(), instance), m_Impl->Ordered.end());
+		m_Impl->Instances.erase(found);
+	}
+
+	ScriptInstance* ScriptEngine::GetInstance(const Entity& entity) const
+	{
+		const auto found = m_Impl->Instances.find(entity.GetUUID());
+		return found == m_Impl->Instances.end() ? nullptr : found->second.get();
+	}
+
+	std::span<ScriptInstance*> ScriptEngine::GetInstances() const
+	{
+		return m_Impl->Ordered;
+	}
+
 	void ScriptEngine::InitializeGlobal()
 	{
 		// Idempotent: an application that initialises twice keeps the first

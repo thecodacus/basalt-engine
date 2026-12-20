@@ -487,11 +487,26 @@ namespace Basalt
 		Reindex();
 	}
 
+	ScriptPropertySchema::ScriptPropertySchema(ScriptPropertySchema&& other) noexcept : m_Properties(std::move(other.m_Properties))
+	{
+		Reindex();
+	}
+
 	ScriptPropertySchema& ScriptPropertySchema::operator=(const ScriptPropertySchema& other)
 	{
 		if (this != &other)
 		{
 			m_Properties = other.m_Properties;
+			Reindex();
+		}
+		return *this;
+	}
+
+	ScriptPropertySchema& ScriptPropertySchema::operator=(ScriptPropertySchema&& other) noexcept
+	{
+		if (this != &other)
+		{
+			m_Properties = std::move(other.m_Properties);
 			Reindex();
 		}
 		return *this;

@@ -387,6 +387,20 @@ Faulted, destroyed or disabled instances receive no callbacks, except that `OnDi
 
 **Runtime creation** (`Scene.CreateEntity` + `AddComponent("Script")`, `Scene.Instantiate`, RPC entity creation during play): the `Scene` calls `CreateInstances(list)` with the new script entities in pre-order. The same steps 2–4 run for that list only, **synchronously** before the creating call returns. Instances created during a frame get their first `OnUpdate` in the **next** frame. Instances created during `OnFixedUpdate` get `OnFixedUpdate` from the next fixed step.
 
+**NOTE (implementation, M11.3):** steps 1 and 2 of the creation order and step 2 of the stop order are
+implemented (`ScriptClass.h`, `ScriptEngine::CreateInstances` / `OnSceneStart` / `OnSceneStop`). What is
+**not** implemented yet, and where it lands:
+
+- The class cache is `ScriptEngine::m_Classes`, keyed by asset handle. A class whose asset fails to
+  load yields no instance and the one `Error` of step 2, once per entity.
+- `self` is a Lua table with `{ __index = classTable }`, exactly as step 2 says. §9.3.5 also names a
+  `ScriptBase` in the class table's own metatable; that base is the script API object model of §9.5.3
+  and arrives with M11.5, so the class table is cached as the importer produced it.
+- `self.Entity` and the property references of §9.3.5 are part of that same object model. A property
+  whose type is a reference is left unset for now, and one `Warn` says so; the shape of a reference
+  value is checked by `ScriptProperties.h` (see the M11.3 note at §9.2.3).
+- Steps 3, 4 and everything in §9.3.6 are the callback surface: M11.4.
+
 ### 9.3.6 Destruction and stop order
 
 - **Destroy-queue flush** ([05-ECS-Scene.md §5.7](05-ECS-Scene.md)), per entity, deepest first:

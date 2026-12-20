@@ -10,6 +10,7 @@
 #include "Basalt/Scene/NameRules.h"
 #include "Basalt/Scene/SceneSerializer.h"
 #include "Basalt/Scene/TransformSystem.h"
+#include "Basalt/Scripting/ScriptEngine.h"
 
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtx/matrix_decompose.hpp>
@@ -806,7 +807,10 @@ namespace Basalt
 
 		// Step 6: script instances for every Script in creation order, then
 		// OnCreate for all of them and OnEnable for the active ones.
-		// NOTE (M11): ScriptEngine does not exist yet.
+		// NOTE (M11.4): the instances exist with their properties assigned
+		// (09-Scripting.md section 9.2.3); section 9.3.4's callbacks are the next
+		// task, so only the first half of this step runs.
+		if (context.Scripts != nullptr) context.Scripts->OnSceneStart(*this);
 
 		// Step 7: the world matrices are current before the first frame.
 		TransformSystem::Update(*this);
@@ -822,7 +826,9 @@ namespace Basalt
 
 		// The stop order is the start order reversed, so a callback still runs
 		// while everything it can query is alive.
-		// NOTE (M11): Scripts->OnSceneStop, in reverse creation order.
+		// NOTE (M11.4): Scripts->OnSceneStop, in reverse creation order, once there
+		// is an order to reverse; for now every instance is dropped.
+		if (m_RuntimeContext.Scripts != nullptr) m_RuntimeContext.Scripts->OnSceneStop();
 		// NOTE (M13): every audio source instance is stopped and destroyed.
 		// NOTE (M12): PhysicsSystem::Shutdown, then the system is destroyed.
 
@@ -1056,7 +1062,9 @@ namespace Basalt
 	}
 	Result<void> CheckSceneSettings(const SceneSettings& settings)
 	{
-		for (uint32_t axis = 0; axis < 3; ++axis)
+		// `int`, because glm indexes a vector with an int and a uint32_t here would
+		// narrow on every use.
+		for (int axis = 0; axis < 3; ++axis)
 		{
 			const float value = settings.Gravity[axis];
 			if (value < -1000.0f || value > 1000.0f)
