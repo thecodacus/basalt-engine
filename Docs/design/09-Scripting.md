@@ -874,6 +874,8 @@ All `RigidBody` methods raise `"RigidBody:<Method>: '<name>' has no physics body
 
 **Prefab** (read-only): `p.Prefab` → `Asset`, `p.SourceEntity` → `string`, `p.Overrides` → `{string}`.
 
+**Implementation status (M11.5).** The reflected fields of every component are installed generically from reflection (§9.5.3). The **methods** in the tables above are not: they arrive per component, each from the module that owns it, because most of them need a subsystem that does not exist yet. `RigidBody` and `CharacterController` need the physics system, `AudioSource` the audio source handle, `Mesh` and `MaterialInstance` the material runtime, `Camera` the projection of a live view. Until then a method name is simply a key the component does not have, and `__index` raises the §9.5.3 step 3 message rather than returning nil — which is the documented behaviour for a key a component does not have, so nothing here is silently missing.
+
 ### 9.6.8 Scene
 
 | API | Returns | Details |
