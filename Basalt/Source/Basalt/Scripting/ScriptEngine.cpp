@@ -146,6 +146,82 @@ namespace Basalt::Scripting
 			// M11.5 exist; until then only the three placeholders above are.
 			return FileSystem::FromUtf8(Describe(state, index));
 		}
+
+		// Section 9.3.4's callbacks and section 9.2.3's `PausedUpdate`, read from a
+		// class table with the C API rather than through sol2's table proxy, whose
+		// conversion to an object is ambiguous for some compilers. Read at load and
+		// again after every reload, because a reload can add or drop a callback.
+		void ReadClassFlags(
+			lua_State* state, int tableIndex, std::bitset<std::size_t(ScriptCallback::Count)>& callbacks, bool& pausedUpdate)
+		{
+			callbacks.reset();
+			for (std::size_t index = 0; index < ScriptCallbackNames.size(); ++index)
+			{
+				lua_getfield(state, tableIndex, std::string(ScriptCallbackNames[index]).c_str());
+				callbacks.set(index, lua_isfunction(state, -1) != 0);
+				lua_pop(state, 1);
+			}
+			lua_getfield(state, tableIndex, "PausedUpdate");
+			pausedUpdate = lua_type(state, -1) == LUA_TBOOLEAN && lua_toboolean(state, -1) != 0;
+			lua_pop(state, 1);
+		}
+
+		// Section 9.4 step 2's key rules, applied to a table that keeps its identity:
+		// every key `fresh` has is copied over, and every key it does not have is
+		// removed. The metatable of `old` is not a key, so it stays -- which is what
+		// keeps the class table inheriting `ScriptBase` through a reload.
+		//
+		// Two passes, because the first has to know which keys are missing before the
+		// second starts writing. Both walk string keys: a class table is keyed by the
+		// names of its methods and properties, and `lua_tolstring` on anything else
+		// would rewrite that key on the way to reading it.
+		void PatchTableInPlace(lua_State* state, int oldIndex, int freshIndex)
+		{
+			std::vector<std::string> missing;
+			// A nil key is what tells `lua_next` to start from the beginning. Anything
+			// else is looked up as a key of the table, and a value that is not one of the
+			// table's own keys makes `lua_next` raise -- outside a protected call, where
+			// a raise is a dead process rather than an error.
+			lua_pushnil(state);
+			while (lua_next(state, oldIndex) != 0)
+			{
+				// The stack carries the key under the value, and the key is what the next
+				// step of the walk continues from.
+				if (lua_type(state, -2) == LUA_TSTRING)
+				{
+					std::size_t length = 0;
+					const char* const key = lua_tolstring(state, -2, &length);
+					lua_getfield(state, freshIndex, key);
+					if (lua_isnil(state, -1)) missing.emplace_back(key, length);
+					lua_pop(state, 1);
+				}
+				lua_pop(state, 1);
+			}
+			// A `lua_next` that found nothing has already taken the key it held, so the
+			// walk leaves the stack where it found it and both tables stay where the
+			// caller put them.
+
+			// The keys come off after the walk rather than during it: taking a key out of
+			// a table `lua_next` is walking is not something the manual allows.
+			for (const std::string& key : missing)
+			{
+				lua_pushnil(state);
+				lua_setfield(state, oldIndex, key.c_str());
+			}
+
+			lua_pushnil(state);
+			while (lua_next(state, freshIndex) != 0)
+			{
+				if (lua_type(state, -2) == LUA_TSTRING)
+				{
+					std::size_t length = 0;
+					const char* const key = lua_tolstring(state, -2, &length);
+					lua_pushvalue(state, -1); // the new value, for `lua_setfield` to take
+					lua_setfield(state, oldIndex, key);
+				}
+				lua_pop(state, 1);
+			}
+		}
 	} // namespace
 
 	struct ScriptEngine::Impl
@@ -493,20 +569,11 @@ namespace Basalt::Scripting
 		// Section 9.3.4: a callback the class defines is a function value under its
 		// name. A class that defines none still gets an instance and runs nothing.
 		// Section 9.2.3: PausedUpdate is read from the class table at load time and
-		// is not part of the asset. Both are read here with the C API rather than
-		// through sol2's table proxy, whose conversion to an object is ambiguous for
-		// some compilers.
+		// is not part of the asset.
 		const int tableIndex = lua_absindex(state, lua_gettop(state));
 		std::bitset<std::size_t(ScriptCallback::Count)> callbacks;
-		for (std::size_t index = 0; index < ScriptCallbackNames.size(); ++index)
-		{
-			lua_getfield(state, tableIndex, std::string(ScriptCallbackNames[index]).c_str());
-			callbacks.set(index, lua_isfunction(state, -1) != 0);
-			lua_pop(state, 1);
-		}
-		lua_getfield(state, tableIndex, "PausedUpdate");
-		const bool pausedUpdate = lua_type(state, -1) == LUA_TBOOLEAN && lua_toboolean(state, -1) != 0;
-		lua_pop(state, 1);
+		bool pausedUpdate = false;
+		ReadClassFlags(state, tableIndex, callbacks, pausedUpdate);
 
 		// Section 9.6.14: the class table inherits `ScriptBase`, which is where
 		// `self:StartCoroutine` and its siblings come from. It is the class table that
@@ -527,6 +594,226 @@ namespace Basalt::Scripting
 		ScriptClass* const loaded = scriptClass.get();
 		m_Impl->Classes.emplace(handle, std::move(scriptClass));
 		return loaded;
+	}
+
+	Result<void> ScriptEngine::ReloadClass(const AssetHandle handle, const std::string_view source, const std::string_view chunkName,
+		const std::vector<ScriptPropertyDesc>& properties)
+	{
+		if (!m_Impl->Active) return MakeError(ErrorCode::InvalidState, "there is no script session");
+
+		const auto cached = m_Impl->Classes.find(handle);
+		if (cached == m_Impl->Classes.end())
+		{
+			// Step 3 patches a class the session has loaded. One it has not loaded has
+			// nothing to patch, and loading it here would run its top-level code from a
+			// call that was never about creating an instance.
+			return MakeError(ErrorCode::NotFound, "the session has not loaded a class for that script");
+		}
+		ScriptClass& target = *cached->second;
+
+		lua_State* const state = m_Impl->State();
+		if (state == nullptr) return MakeError(ErrorCode::InvalidState, "there is no script session");
+		const std::string name(chunkName);
+		const int base = lua_gettop(state);
+
+		// Step 3.1: the new chunk runs in a call scope of its own, so a script that
+		// loops at load time runs out of budget like any other call.
+		const ScriptCallScope callScope(std::chrono::milliseconds{ m_Impl->Settings.TimeBudgetMs });
+		if (luaL_loadbufferx(state, source.data(), source.size(), name.c_str(), "t") != LUA_OK)
+		{
+			const ScriptError failed = ParseLuaError(name, lua_tostring(state, -1));
+			lua_pop(state, 1);
+			++m_Impl->ErrorCount;
+			BS_CORE_ERROR_TAG("Script", "{}", failed.Message);
+			return MakeError(ErrorCode::ParseError, "{}", failed.Message);
+		}
+
+		const int status = lua_pcall(state, 0, 1, 0);
+		if (status != LUA_OK)
+		{
+			const ScriptError failed = ParseLuaError(name, lua_tostring(state, -1));
+			lua_pop(state, 1);
+			++m_Impl->ErrorCount;
+			BS_CORE_ERROR_TAG("Script", "{}", failed.Message);
+			return MakeError(ErrorCode::ValidationFailed, "{}", failed.Message);
+		}
+		if (!lua_istable(state, -1))
+		{
+			const std::string message = name + ": script must return its class table";
+			lua_pop(state, 1);
+			++m_Impl->ErrorCount;
+			BS_CORE_ERROR_TAG("Script", "{}", message);
+			return MakeError(ErrorCode::TypeMismatch, "{}", message);
+		}
+		const int freshIndex = lua_absindex(state, lua_gettop(state));
+
+		// Step 3.2: the class table is patched in place, so every instance's `__index`
+		// keeps pointing at the table its fields were written to. Step 3.3 reads the
+		// flags off the patched table, before it comes off the stack.
+		sol::stack::push(state, target.Table);
+		const int oldIndex = lua_absindex(state, lua_gettop(state));
+		PatchTableInPlace(state, oldIndex, freshIndex);
+		ReadClassFlags(state, oldIndex, target.Callbacks, target.PausedUpdate);
+		lua_pop(state, 2);
+
+		// The new schema, which is what the instances' missing properties come from.
+		target.Properties = ScriptPropertySchema{ properties };
+
+		// Step 3.4: every instance of this script, in creation order.
+		for (ScriptInstance* const instance : m_Impl->Ordered)
+		{
+			if (instance->m_Script != handle || instance->m_Destroyed) continue;
+			AssignReloadedProperties(*instance);
+
+			// Section 9.3.1: a reload un-faults the instances of its script. Their
+			// coroutines do not come back -- section 9.6.14 discarded them when the
+			// instance faulted -- and the section says so rather than pretending.
+			instance->m_Faulted = false;
+
+			if (target.Callbacks.test(static_cast<std::size_t>(ScriptCallback::OnReload)))
+			{
+				Call(*instance, ScriptCallback::OnReload, CallbackPolicy::Normal, {});
+			}
+		}
+		// Read before the assert rather than inside it, for the reason `Call` gives.
+		[[maybe_unused]] const int after = lua_gettop(state);
+		BS_CORE_ASSERT(after == base, "reloading a class left the stack behind");
+		return {};
+	}
+
+	void ScriptEngine::AssignReloadedProperties(ScriptInstance& instance)
+	{
+		lua_State* const state = m_Impl->State();
+		if (state == nullptr || instance.m_Class == nullptr) return;
+		const ScriptPropertySchema& schema = instance.m_Class->Properties;
+		if (schema.GetProperties().empty()) return;
+
+		// The overrides are the component's, which is where the inspector writes them;
+		// an entity whose component is gone gets the defaults alone.
+		std::map<std::string, Json::Document> overrides;
+		std::string entityName;
+		if (const Scene* const scene = m_Impl->ActiveScene)
+		{
+			const Entity entity = scene->FindEntityByUUID(instance.m_EntityID);
+			entityName = entity.GetName();
+			if (const ScriptComponent* const component = entity.TryGetComponent<ScriptComponent>(); component != nullptr)
+			{
+				overrides = component->Properties;
+			}
+		}
+
+		const std::map<std::string, Json::Document> resolved = ResolveScriptProperties(
+			schema, overrides, [&entityName](const std::string& message) { BS_CORE_WARN("'{}': {}", entityName, message); });
+
+		sol::stack::push(state, instance.m_Self);
+		const int selfIndex = lua_absindex(state, lua_gettop(state));
+		for (const auto& [name, value] : resolved)
+		{
+			// Section 9.4: a property the instance already has keeps what the instance
+			// wrote. That is the point of patching in place.
+			lua_pushstring(state, name.c_str());
+			lua_rawget(state, selfIndex);
+			const bool absent = lua_isnil(state, -1);
+			lua_pop(state, 1);
+			if (!absent) continue;
+
+			const ScriptPropertyDesc* const property = schema.Find(name);
+			if (property == nullptr) continue;
+			const std::string failure = AssignPropertyValue(state, selfIndex, property->Type, name, value);
+			if (!failure.empty()) BS_CORE_WARN("'{}': {}", entityName, failure);
+		}
+		lua_pop(state, 1);
+	}
+
+	Result<void> ScriptEngine::ReloadModule(const std::string_view name)
+	{
+		if (!m_Impl->Active) return MakeError(ErrorCode::InvalidState, "there is no script session");
+		lua_State* const state = m_Impl->State();
+		if (state == nullptr) return MakeError(ErrorCode::InvalidState, "there is no script session");
+		const std::string key(name);
+		const int base = lua_gettop(state);
+
+		// `package.loaded[name]`, which is where the module's table lives.
+		lua_getglobal(state, "package");
+		if (!lua_istable(state, -1))
+		{
+			lua_pop(state, 1);
+			return MakeError(ErrorCode::InvalidState, "the session has no module table to reload from");
+		}
+		lua_getfield(state, -1, "loaded");
+		if (!lua_istable(state, -1))
+		{
+			lua_pop(state, 2);
+			return MakeError(ErrorCode::InvalidState, "the session has no module table to reload from");
+		}
+		const int loadedIndex = lua_absindex(state, lua_gettop(state));
+		lua_pushstring(state, key.c_str());
+		lua_gettable(state, loadedIndex);
+
+		if (!lua_istable(state, -1))
+		{
+			// Section 9.4's second case: a module that is not a table has no identity
+			// to keep, so it goes and the next `require` reads the file again.
+			lua_pop(state, 1);
+			lua_pushnil(state);
+			lua_setfield(state, loadedIndex, key.c_str());
+			lua_pop(state, 2);
+			return {};
+		}
+
+		// The old table, held by reference while the file is read again. A script that
+		// captured it as a local keeps seeing it, because the table is patched rather
+		// than replaced.
+		sol::table previous = sol::object{ state, -1 }.as<sol::table>();
+		lua_pop(state, 1);
+		lua_pushnil(state);
+		lua_setfield(state, loadedIndex, key.c_str());
+
+		lua_getglobal(state, "require");
+		if (!lua_isfunction(state, -1))
+		{
+			lua_pop(state, 1);
+			sol::stack::push(state, previous);
+			lua_setfield(state, loadedIndex, key.c_str());
+			lua_pop(state, 2);
+			return MakeError(ErrorCode::InvalidState, "the session has no require to reload the module with");
+		}
+		lua_pushstring(state, key.c_str());
+		const int status = lua_pcall(state, 1, 1, 0);
+
+		std::string failure;
+		if (status != LUA_OK)
+		{
+			failure = lua_isstring(state, -1) ? std::string{ lua_tostring(state, -1) } : "the module failed to load";
+		}
+		else if (!lua_istable(state, -1))
+		{
+			failure = key + ": a module must return a table";
+		}
+
+		if (!failure.empty())
+		{
+			// The file will not run, so the module goes back as it was rather than
+			// disappearing under the scripts that hold it.
+			lua_pop(state, 1);
+			sol::stack::push(state, previous);
+			lua_setfield(state, loadedIndex, key.c_str());
+			lua_pop(state, 2);
+			return MakeError(ErrorCode::ValidationFailed, "{}", failure);
+		}
+
+		const int freshIndex = lua_absindex(state, lua_gettop(state));
+		sol::stack::push(state, previous);
+		const int oldIndex = lua_absindex(state, lua_gettop(state));
+		PatchTableInPlace(state, oldIndex, freshIndex);
+
+		// The patched table is the module, so it goes back into the cache. What comes
+		// off afterwards is the fresh table, then `loaded`, then `package`.
+		lua_setfield(state, loadedIndex, key.c_str());
+		lua_pop(state, 3);
+		[[maybe_unused]] const int after = lua_gettop(state);
+		BS_CORE_ASSERT(after == base, "reloading a module left the stack behind");
+		return {};
 	}
 
 	ScriptInstance* ScriptEngine::CreateInstance(Entity entity, const ScriptClass& scriptClass)

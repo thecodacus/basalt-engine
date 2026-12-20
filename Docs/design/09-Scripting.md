@@ -314,7 +314,7 @@ Private state (§9.3–§9.5 refer to these names):
    2. *A module's chunk name is its path*, `"@Scripts/Utils/Math.lua"`, so a syntax error inside a module points at the file that has it and not at the `require` that asked for it.
    3. *A module is an ordinary chunk of the session's VM.* It is compiled and run there, so it gets that VM's sandbox, allocator and watchdog: a module cannot open a file, and a module that loops ends the call the way a callback that loops does.
 
-   [§9.4](#94-hot-reload-editor-sessions-only) step 4's reload of a required module is not implemented, because hot reload itself is not yet and the searcher does not record which file a module came from.
+   The searcher records nothing about which file a module came from, so [§9.4](#94-hot-reload-editor-sessions-only) step 4 does not ask it to: a reload drops `package.loaded[name]`, requires the name again and patches the table the first `require` returned (see the notes under §9.4).
 4. Install the watchdog hook (§9.3.3).
 5. Bind all API modules in this order: value types → `Math` → `Random` → `Log` → `Time` → `Input` (+ `Key`, `Mouse`, `Gamepad`) → `Entity` + component proxies → `Scene` → `Assets` → `Physics` → `Audio` → `UI` → `Debug` → `Renderer` → `Application` → `Storage` → `Test` → `ScriptBase` (coroutine methods). Each `Bind<Module>` looks up its entries' IDs in the already-built `ScriptApiRegistry` (§9.5.1) for coverage counting.
 6. Create the persistent `Game` table: `Game = {}`.
@@ -499,6 +499,15 @@ Triggered by `FileWatcher` (a `.lua` file changed), by `script.write`, or by `sc
    Script classes that captured module *locals* (`local M = require(...)`) see the patched table, because the table identity is unchanged.
 
 Instances keep all their state (`self.*` fields) through a reload. That is the point of patching in place.
+
+**Implementation notes (M11.7).** `ScriptEngine::ReloadClass` and `ScriptEngine::ReloadModule` are step 3 and step 4. Four things worth writing down:
+
+1. *Step 3 takes the source from its caller.* Steps 1 and 2 belong to whoever imports the file: the importer re-reads it, and the asset manager swaps the contents. `ReloadClass(handle, source, chunkName, properties)` is handed the new source and the new schema, so a source that will not run can be refused without the old class, its instances or their state going with it -- and without an import having to happen first.
+2. *The patch is two passes over string keys, and the keys come off after the walk.* A class table is keyed by the names of its methods, and `lua_tolstring` on a key that is not a string would rewrite that key on the way to reading it, so anything that is not a string is left alone. Removal happens after the first walk finishes, because taking a key out of a table `lua_next` is walking is not something the manual allows. The metatable is not a key, so `{ __index = ScriptBase }` survives on its own.
+3. *A property the instance already has is not touched.* Step 3.4's `rawget(self, name) == nil` is the whole rule: a field a script wrote is its own, whether or not the new schema declares it, and only the ones the table does not have get the override or the default. A reload therefore never overwrites work a running game did.
+4. *Step 4 patches by re-requiring, not by finding the file.* The searcher records no path, so `ReloadModule(name)` takes the old table out of `package.loaded[name]`, requires the name again -- which reads the file -- and patches the old table in place with step 3.2's rules. The identity a class captured as `local M = require(...)` is the one that survives, which is the property the step exists for. A module that raises on the way back is put back as it was, and a module whose value is not a table has no identity to keep and is simply dropped.
+
+What step 3 does **not** do is undo anything: it un-faults an instance and runs `OnReload`, and a chunk that fails on load leaves the class exactly as it was. A reload is not a transaction over the game's state, and the section does not claim one.
 
 ## 9.5 Binding implementation
 

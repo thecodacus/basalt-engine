@@ -176,6 +176,27 @@ namespace Basalt::Scripting
 		// the engine reaches Lua through a table the engine built.
 		[[nodiscard]] lua_State* GetState();
 
+		// 09-Scripting.md section 9.4 step 3: patch a class the session has loaded,
+		// in place, from the source that just replaced the one it was loaded from.
+		// Every instance keeps the fields it wrote -- that is the point of patching
+		// in place -- and gains the new schema's properties it does not have yet, with
+		// their overrides or defaults. A faulted instance is un-faulted, and `OnReload`
+		// runs on each one that has it.
+		//
+		// The source comes from the caller because section 9.4's steps 1 and 2 belong
+		// to whoever imports the file: this is step 3, and an error here leaves the old
+		// class, its instances and their state exactly as they were. `properties` is
+		// the new schema, which the importer read from the class table's `Properties`
+		// (section 9.2.3); an empty one declares nothing new.
+		[[nodiscard]] Result<void> ReloadClass(AssetHandle handle, std::string_view source, std::string_view chunkName,
+			const std::vector<ScriptPropertyDesc>& properties = {});
+
+		// Section 9.4 step 4: reload a module a script required. A loaded table is
+		// patched in place, which keeps the identity the classes that captured it as a
+		// local rely on; anything else is dropped, so the next `require` reads the file
+		// again. An error leaves the module as it was.
+		[[nodiscard]] Result<void> ReloadModule(std::string_view name);
+
 	private:
 		// Section 9.6.14's pump and its three methods read the records, the scene's
 		// pause state and the error rules, and none of those belong to the bindings.
@@ -211,6 +232,11 @@ namespace Basalt::Scripting
 		// rather than being told: 09-Scripting.md section 9.3.1 gives it no setter,
 		// and the state is the scene's to own.
 		[[nodiscard]] bool IsScenePaused() const;
+
+		// Section 9.2.3's conversion for one instance's properties, run again by a
+		// reload (section 9.4 step 3.4): the override if it is valid, else the default,
+		// for every declared property the instance table does not have yet.
+		void AssignReloadedProperties(ScriptInstance& instance);
 
 		struct Impl;
 		std::unique_ptr<Impl> m_Impl;
