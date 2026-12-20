@@ -1,36 +1,26 @@
 # LeakSanitizer suppressions for the linux-clang-asan job, docs/design/13-Testing.md
-# section 13.8.2.
+# section 13.8.2. This file holds no patterns today, and the reason is worth
+# recording because the failure it replaces is a confusing one.
 #
-# LeakSanitizer aborts a test at exit (ASAN_OPTIONS=abort_on_error=1), so a leak
-# anywhere in the process fails the test that happened to run last. Four of them
-# are not ours: they are allocated inside the Vulkan loader and its validation
-# layers, and inside the Mesa lavapipe driver, by code the engine neither calls
-# with an allocation of its own nor can free. Every frame of each report is inside
-# /vulkan-sdk or /usr/lib/x86_64-linux-gnu/libvulkan_lvp.so, which is what makes
-# them the driver's and the SDK's to fix.
+# It used to hold four. Three were inside the Vulkan SDK -- a per-physical-device
+# record and a shader-validation cache object the validation layers make, and one
+# allocation the loader makes per VkInstance it destroys after its physical
+# devices were enumerated -- and the fourth was a buffer inside the Mesa lavapipe
+# driver. None of them is needed any more, and not one of them was fixed: the
+# linux-clang-asan job now preloads the software driver, and that removed the
+# whole class of leak.
 #
-# These patterns are deliberately as narrow as a module or one function each: a
-# leak with any other stack still fails the run. If a Vulkan SDK or Mesa update
-# renames one of them, the job goes red again and the pattern is updated here --
-# never by turning leak detection off.
+# The loader dlopen()s an ICD and dlclose()s it again once the last VkInstance
+# goes away. Driver memory still live at that moment has no loaded module for
+# LeakSanitizer to map its addresses against, so the report prints every frame
+# as "<unknown module>". That is also why the leak:libvulkan_lvp.so pattern
+# stopped matching: the module was gone from the process, which is the same
+# reason its memory looked leaked in the first place. A preloaded library is
+# never unloaded, so the memory stays reachable, the leak stops being a leak,
+# and a driver that ever does leak one gets a named frame to match against.
 #
-# Mesa lavapipe: 384 and 576 bytes in 8 and 12 allocations of an unsymbolized
-# internal buffer, identical across every run.
-leak:libvulkan_lvp.so
-# Vulkan-ValidationLayers, per physical device: sl_instance_device.cpp allocates
-# a record during vkEnumeratePhysicalDevices and frees it only when the instance
-# is destroyed, which a process that exits after the last device does not do.
-leak:CommonPostCallRecordEnumeratePhysicalDevice
-# Vulkan-ValidationLayers: the shader-validation cache object created while the
-# device is set up (shader_utils.h ValidationCache::Create).
-leak:ValidationCache::Create
-# The Vulkan loader itself, one allocation per VkInstance that is destroyed after
-# its physical devices were enumerated (128 bytes on the CI runner). The stack is
-# setup_loader_term_phys_devs under terminator_EnumeratePhysicalDevices, both in
-# Vulkan-Loader/loader/loader.c. Twenty-five lines of C reproduce it with no
-# Basalt code at all: vkCreateInstance, vkEnumeratePhysicalDevices,
-# vkDestroyInstance -- no device, no extensions, no layers -- leaks the same
-# allocation, and doubling the instance count doubles the report. Destroying the
-# instance is the correct thing to do (06-Renderer.md section 6.1.7) and the
-# loader is the only party that can free what it allocated.
-leak:setup_loader_term_phys_devs
+# A pattern belongs here only for a leak that is entirely inside a third-party
+# module and that the engine cannot prevent. Adding one is a last resort: the
+# fix is always to stop the leak, and a suppression that quietly covers a real
+# engine leak is a hole in the only gate that sees them. Never answer a leak by
+# turning detection off.

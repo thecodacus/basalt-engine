@@ -307,6 +307,32 @@ jobs:
           path: .ccache
           key: ccache-linux-clang-asan-${{ github.sha }}
 
+      - name: Keep the software Vulkan driver loaded
+        # After the build on purpose: only the tests run with this set, and a
+        # driver preloaded into the compiler would be at best wasted work.
+        #
+        # The loader dlopen()s an ICD and dlclose()s it again once the last
+        # VkInstance goes away. Driver memory still live at that moment then has
+        # no loaded module for LeakSanitizer to map its addresses against, so the
+        # report prints every frame as "<unknown module>" -- and no suppression
+        # pattern narrow enough to be honest can name a leak it cannot name.
+        # Preloading the driver removes the cause rather than the report: a
+        # preloaded library is never unloaded, so that memory stays reachable and
+        # there is no leak to report. The path is read from the ICD manifest so
+        # the step follows the driver the loader will actually pick.
+        run: |
+          set -eu
+          for manifest in /usr/share/vulkan/icd.d/lvp_icd.*.json /etc/vulkan/icd.d/lvp_icd.*.json; do
+            [ -f "$manifest" ] || continue
+            driver=$(grep -o '"library_path"[^,]*' "$manifest" | head -1 | cut -d'"' -f4)
+            if [ -n "$driver" ] && [ -f "$driver" ]; then
+              echo "Preloading $driver so LeakSanitizer can name the driver's frames"
+              echo "LD_PRELOAD=$driver" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "::warning::no lavapipe ICD manifest found; third-party Vulkan leaks may be unnameable"
+
       - name: CTest Unit
         run: ctest --test-dir build/ci-linux-clang -L Unit -j 4 --output-on-failure
 
