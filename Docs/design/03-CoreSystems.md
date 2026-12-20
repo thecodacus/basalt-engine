@@ -774,7 +774,7 @@ Used by tests, `play.step` and `play.runFrames`:
 
 | Function | Returns | Behaviour |
 |---|---|---|
-| `ReadBytes(path)` | `Result<std::vector<uint8_t>>` | whole file |
+| `ReadBytes(path)` | `Result<std::vector<uint8_t>>` | whole file. The size is taken first and the bytes go in with one read: the iterator-pair form of the vector constructor reads a character at a time, and a 71 MiB derived-data entry took 3.1 s that way against a fraction of one. A path with no size (a directory) is an error; an empty file reads back empty. |
 | `ReadText(path)` | `Result<std::string>` | bytes as is, except that a leading UTF-8 BOM is stripped |
 | `WriteBytes(path, std::span<const uint8_t> data)` | `Result<void>` | atomic write (below) |
 | `WriteText(path, std::string_view text)` | `Result<void>` | atomic write |

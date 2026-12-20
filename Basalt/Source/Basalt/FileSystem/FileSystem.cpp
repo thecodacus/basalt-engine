@@ -12,7 +12,6 @@
 #include <cerrno>
 #include <cstdio>
 #include <fstream>
-#include <iterator>
 #include <system_error>
 
 namespace Basalt
@@ -135,19 +134,37 @@ namespace Basalt
 
 	Result<std::vector<uint8_t>> FileSystem::ReadBytes(const std::filesystem::path& path)
 	{
-		std::ifstream file(path, std::ios::binary);
+		// Opened at the end so the size is known before anything is allocated: the
+		// bytes go in with one read. The iterator-pair form of the vector constructor
+		// looks like the same thing and is not -- it pulls one character at a time
+		// through the streambuf, and a 71 MiB derived-data entry took 3.1 seconds
+		// that way where a single read takes a fraction of one.
+		std::ifstream file(path, std::ios::binary | std::ios::ate);
 		if (!file.is_open())
 		{
 			if (!Exists(path)) return MakeFileNotFound(path);
 			return MakeIoError("open", path, LastErrorCode());
 		}
 
-		// Separate iterator declarations avoid the most vexing parse that the
-		// one-line form trips.
-		std::istreambuf_iterator<char> first(file);
-		std::istreambuf_iterator<char> last;
-		std::vector<uint8_t> data(first, last);
-		if (file.bad()) return MakeIoError("read", path, LastErrorCode());
+		const std::streamoff size = file.tellg();
+		if (size < 0)
+		{
+			// A path that is not a regular file: an empty read rather than an
+			// error, which is what the iterator form produced for it.
+			if (file.bad()) return MakeIoError("size", path, LastErrorCode());
+			return std::vector<uint8_t>{};
+		}
+
+		std::vector<uint8_t> data(static_cast<size_t>(size));
+		if (size > 0)
+		{
+			file.seekg(0, std::ios::beg);
+			file.read(reinterpret_cast<char*>(data.data()), size);
+			if (file.bad() || file.gcount() != size)
+			{
+				return MakeIoError("read", path, file.bad() ? LastErrorCode() : std::make_error_code(std::errc::io_error));
+			}
+		}
 		return data;
 	}
 

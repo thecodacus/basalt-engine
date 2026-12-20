@@ -266,6 +266,7 @@ Each row is one doctest test case. The suite is in brackets after the name. Colu
 | Test name | Given | When | Then |
 |---|---|---|---|
 | `FileSystem: atomic write replaces file` [Unit] | an existing file | it is written with the atomic text write | the file has the new content and no `.tmp` file remains |
+| `FileSystem: reads a file whole, whatever its size` [Unit] | a 6 MiB file of patterned bytes, an empty file and a directory | each is read with `ReadBytes` | the 6 MiB file comes back byte-identical, the empty file reads back empty, and the directory is an error |
 | `FileSystem: interrupted write keeps old file` [Unit] | an existing file and a stale `.tmp` next to it, as left by a crash before the rename | the target is read, then written again | the read returns the old content; the new write succeeds and the stale `.tmp` is gone |
 | `FileSystem: vfs resolves mount points` [Unit] | `assets://`, `engine://` and `user://` mounted on temp directories | `assets://A/b.png`, `engine://Meshes/Cube`, `user://Storage.json` and `foo://x` are resolved | the first three map into their roots; the unknown scheme returns an error |
 | `FileSystem: vfs rejects escaping paths` [Unit] | the same mounts | `assets://../secret` and an absolute path are resolved | both return `ErrorCode::InvalidArgument` |

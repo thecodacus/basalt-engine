@@ -8,8 +8,10 @@
 
 #include <doctest.h>
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 using Basalt::DirectoryEntry;
 using Basalt::ErrorCode;
@@ -60,6 +62,43 @@ TEST_SUITE("Unit")
 		REQUIRE(after.IsOk());
 		CHECK(after.GetValue() == "new");
 		CHECK_FALSE(std::filesystem::exists(staleTemp));
+	}
+
+	TEST_CASE("FileSystem: reads a file whole, whatever its size")
+	{
+		TestEnvironment env;
+
+		// A derived-data entry is tens of megabytes, and reading it a character at a
+		// time cost seconds. The read takes the size first and fills the buffer in
+		// one go, so what is pinned here is that the size is right at a scale no
+		// stream buffer covers, and that the two sizes that are not a normal file
+		// behave the way callers expect.
+		constexpr size_t size = 6 * 1024 * 1024;
+		const auto path = env.GetTempDirectory() / "large.bin";
+		std::vector<uint8_t> written(size);
+		for (size_t index = 0; index < size; ++index)
+		{
+			written[index] = static_cast<uint8_t>(index * 31u + (index / 4096u));
+		}
+		REQUIRE(FileSystem::WriteBytes(path, written).IsOk());
+
+		const auto read = FileSystem::ReadBytes(path);
+		REQUIRE(read.IsOk());
+		CHECK(read.GetValue().size() == size);
+		CHECK(read.GetValue() == written);
+
+		// An empty file is empty, not a failure: callers treat a zero-length asset
+		// as an asset with nothing in it.
+		const auto empty = env.GetTempDirectory() / "empty.bin";
+		REQUIRE(FileSystem::WriteBytes(empty, {}).IsOk());
+		const auto emptyRead = FileSystem::ReadBytes(empty);
+		REQUIRE(emptyRead.IsOk());
+		CHECK(emptyRead.GetValue().empty());
+
+		// A directory has no size to read; that is an error, not a crash and not an
+		// empty read.
+		const auto directory = FileSystem::ReadBytes(env.GetTempDirectory());
+		CHECK(directory.IsError());
 	}
 
 	TEST_CASE("FileSystem: vfs resolves mount points")
