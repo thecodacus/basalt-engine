@@ -217,7 +217,7 @@ namespace Basalt::Scripting
 
 		// The sandbox runs after the libraries are open and before anything else
 		// touches a global: from here on `_G` raises on a name it does not know.
-		ApplyScriptSandbox(state, ScriptSandboxSettings{ LogLevel::Info, true });
+		ApplyScriptSandbox(state, ScriptSandboxSettings{ LogLevel::Info, true, settings.Vfs });
 		ScriptWatchdogInstall(state, ScriptWatchdogInstructions);
 		m_Impl->Active = true;
 		return {};

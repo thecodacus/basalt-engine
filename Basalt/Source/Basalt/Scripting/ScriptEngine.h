@@ -29,6 +29,11 @@
 
 struct lua_State;
 
+namespace Basalt
+{
+	class VirtualFileSystem;
+}
+
 namespace Basalt::Scripting
 {
 	// How a session is configured, 09-Scripting.md section 9.3.1.
@@ -48,6 +53,10 @@ namespace Basalt::Scripting
 		// user://Storage.json in a game, <Project>/.basalt/Storage.json in the
 		// editor.
 		std::filesystem::path StoragePath;
+		// The file system `require` reads modules through (09-Scripting.md section
+		// 9.3.2 step 3), owned by the Application that mounted the schemes. Null
+		// leaves every module not found rather than reaching for the file system.
+		const VirtualFileSystem* Vfs = nullptr;
 	};
 
 	// What the VM is using, 09-Scripting.md section 9.3.1.

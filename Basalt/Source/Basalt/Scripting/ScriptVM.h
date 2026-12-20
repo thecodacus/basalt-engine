@@ -24,6 +24,11 @@
 
 struct lua_State;
 
+namespace Basalt
+{
+	class VirtualFileSystem;
+}
+
 namespace Basalt::Scripting
 {
 	// The memory of one VM, 09-Scripting.md section 9.3.3. Owned by whoever
@@ -103,6 +108,11 @@ namespace Basalt::Scripting
 		// `package` for the VFS-backed searcher of section 9.3.2; a state that
 		// only reads a class table keeps none of them.
 		bool Session = false;
+		// Where a session's `require` reads modules from. Null means no scheme is
+		// mounted, so every module comes back "not found" -- which is the honest
+		// answer, and it keeps the file-system searchers out of a VM that was never
+		// given anything to search.
+		const VirtualFileSystem* Vfs = nullptr;
 	};
 
 	// Applies the sandbox in place: everything the list of section 9.3.2 step 3

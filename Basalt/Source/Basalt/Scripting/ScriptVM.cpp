@@ -5,6 +5,7 @@
 
 #include "Basalt/Core/Log.h"
 #include "ScriptLog.h"
+#include "ScriptRequire.h"
 
 #include <lauxlib.h>
 #include <lua.h>
@@ -243,11 +244,10 @@ namespace Basalt::Scripting
 
 		if (settings.Session)
 		{
-			// `require` and `package` come back in M11.6 with the searchers of
-			// 09-Scripting section 9.3.2 step 3, which read through the VFS. Until
-			// then they are gone rather than left pointing at the file system.
-			SetGlobalToNil(state, "require");
-			SetGlobalToNil(state, "package");
+			// `require` and `package` stay, and what they do is decided here and
+			// nowhere else: the searchers of 09-Scripting.md section 9.3.2 step 3
+			// read through the VFS, so a module can only come from a mount.
+			InstallScriptRequire(state, settings.Vfs);
 
 			// debug keeps `traceback` and nothing else: getinfo, sethook and
 			// friends reach the stack of the state and with it anything the engine

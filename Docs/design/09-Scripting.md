@@ -301,12 +301,20 @@ Private state (§9.3–§9.5 refer to these names):
 | `math` | all functions; `math.random` and `math.randomseed` are replaced by versions backed by the session PRNG (§9.6.4) |
 | `os` | only `clock`, `time`, `date`, `difftime` |
 | `debug` | only `traceback` |
-| `package` | only `loaded`; `package.searchers` is replaced by `{ preloadSearcher, vfsSearcher }` and kept internal (not reachable from Lua) |
+| `package` | `loaded` and `preload`; `package.searchers` is replaced by `{ preloadSearcher, vfsSearcher }` and is internal: no script API describes it |
 | `require` | the standard `require` using the searchers above |
 
    Removed: `dofile`, `loadfile`, `io`, `os.execute`/`exit`/`getenv`/`remove`/`rename`/`tmpname`/`setlocale`, `package.loadlib`, `package.cpath`, `package.path`, `package.searchpath`, every other `debug` function.
 
-   `vfsSearcher(name)`: maps `"Utils.Math"` → `assets://Scripts/Utils/Math.lua`, reads it through the VFS, compiles it with `luaL_loadbufferx(..., "@Scripts/Utils/Math.lua", "t")`, and returns the loader. Not found → returns the string `"\n\tno script 'Scripts/Utils/Math.lua'"` (the standard searcher protocol).
+   `vfsSearcher(name)`: maps `"Utils.Math"` → `assets://Scripts/Utils/Math.lua`, reads it through the VFS, compiles it with `luaL_loadbufferx(..., "@Scripts/Utils/Math.lua", "t")`, and returns the loader. Not found → returns the message `no script 'Scripts/Utils/Math.lua'` as its first result (the standard searcher protocol: `findloader` puts its own `"\n\t"` in front of whatever a searcher reports, so the searcher does not repeat it).
+
+   **Implementation notes (M11.6).** `ScriptRequire/ScriptRequire.cpp` holds both searchers and the `package` trim, and `ApplyScriptSandbox` is the only thing that decides what `package` looks like. Three things worth writing down:
+
+   1. *The searchers are the only way in.* The four `package` fields above are removed before the searchers are replaced, so a module comes from a mount and from nowhere else. A session whose `ScriptSessionSettings::Vfs` is null therefore answers every module with "no script" rather than reaching for the file system: nothing is mounted, so nothing is found.
+   2. *A module's chunk name is its path*, `"@Scripts/Utils/Math.lua"`, so a syntax error inside a module points at the file that has it and not at the `require` that asked for it.
+   3. *A module is an ordinary chunk of the session's VM.* It is compiled and run there, so it gets that VM's sandbox, allocator and watchdog: a module cannot open a file, and a module that loops ends the call the way a callback that loops does.
+
+   [§9.4](#94-hot-reload-editor-sessions-only) step 4's reload of a required module is not implemented, because hot reload itself is not yet and the searcher does not record which file a module came from.
 4. Install the watchdog hook (§9.3.3).
 5. Bind all API modules in this order: value types → `Math` → `Random` → `Log` → `Time` → `Input` (+ `Key`, `Mouse`, `Gamepad`) → `Entity` + component proxies → `Scene` → `Assets` → `Physics` → `Audio` → `UI` → `Debug` → `Renderer` → `Application` → `Storage` → `Test` → `ScriptBase` (coroutine methods). Each `Bind<Module>` looks up its entries' IDs in the already-built `ScriptApiRegistry` (§9.5.1) for coverage counting.
 6. Create the persistent `Game` table: `Game = {}`.

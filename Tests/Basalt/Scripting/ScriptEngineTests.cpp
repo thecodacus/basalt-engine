@@ -19,7 +19,12 @@ namespace
 	// The sandbox probe of 13-Testing.md section 13.3. Raw reads rather than
 	// plain ones: the strict-globals table of 09-Scripting section 9.3.2 step 7
 	// raises on a read of a name that is not there, and every name probed here
-	// is one the sandbox removed.
+	// is one the sandbox removed. `require` is not among them: a session has it,
+	// and the four `package` fields below are what its searchers no longer see.
+	// `package.path` and `package.cpath` are the ones that matter -- with a path a
+	// script could aim, a module would come from the file system rather than from a
+	// mount (section 9.3.2 step 3, and see `Scripting: require resolves through
+	// vfs`).
 	constexpr const char* SandboxProbe = R"LUA(
 		local function gone(path)
 			local parts = {}
@@ -32,7 +37,8 @@ namespace
 			return rawget(current, parts[#parts]) == nil
 		end
 
-		local names = { "io", "dofile", "loadfile", "os.execute", "string.dump", "debug.getinfo", "require" }
+		local names = { "io", "dofile", "loadfile", "os.execute", "string.dump", "debug.getinfo", "package.path", "package.cpath",
+				"package.loadlib", "package.searchpath" }
 		local present = {}
 		for _, name in ipairs(names) do
 			if not gone(name) then present[#present + 1] = name end
