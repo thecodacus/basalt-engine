@@ -1259,7 +1259,10 @@ Sphere–AABB test (centre c, radius r, box min/max): `d² = Σ over x, y, z of 
 - **Overflow:** `RendererFeedback` is cleared at the start of the pass, so the counter is per frame, and copied to a
   staging buffer at the end of it. The staging buffer asks for `CpuAccessMode::Read`, which is what puts it in
   host-visible memory; there is one per frame in flight, and the one written two frames ago is the one read, because
-  that is the frame whose fence `BeginFrame` has already waited on. A non-zero `[0]` logs `BS_CORE_WARN_TAG("Renderer", "{} clusters exceeded 128 lights; extra lights ignored in those clusters")`, at most once per 5 seconds.
+  that is the frame whose fence `BeginFrame` has already waited on. "The one written two frames ago" is a statement
+  about *slots*: it is the slot of the frame in flight, never one picked by a counter of its own, because the other
+  slot belongs to the frame that is still in flight and its copy may not have landed. Until `FramesInFlight` frames
+  have been presented no slot holds a copy at all and `RendererStats` keeps its neutral values. A non-zero `[0]` logs `BS_CORE_WARN_TAG("Renderer", "{} clusters exceeded 128 lights; extra lights ignored in those clusters")`, at most once per 5 seconds.
 - **Light list preparation (CPU, pass 0):**
   1. collect point and spot lights whose bounding sphere intersects the camera frustum;
   2. if more than 1024 remain, keep the 1024 with the highest `Intensity × max(Color) / max(distance², 1)` and Warn once per second;
@@ -1940,7 +1943,8 @@ It is initialised to `{1, 0, 0, 0}`. `Histogram` is a `RWStructuredBuffer<uint>`
 
 The two dispatches bind their own set-0 layouts (`Renderer::GetExposureHistogramLayout`, `Renderer::GetExposureAdaptLayout`) because a compute pass binds nothing of the view (§6.3.6): `HistogramCS` declares `ExposureInput` at `t0` and the histogram at `u0`, `ExposureAdaptCS` the exposure buffer at `u0` and the histogram at `u1`.
 
-**Read-back.** Pass 10 copies `ExposureBuffer` into a host-visible staging buffer, one per frame in flight, and `RendererStats::Exposure` reads the copy two frames later exactly as `OverflowingClusters` does (§6.15). The renderer's own use of the exposure -- the pass-5 clear of §6.6.2 -- reads the same value, so the clear divides by an exposure two frames old; at any adaptation speed in §6.4.3's range that is indistinguishable from the current one.
+**Read-back.** Pass 10 copies `ExposureBuffer` into a host-visible staging buffer, one per frame in flight, and `RendererStats::Exposure` reads the copy two frames later exactly as `OverflowingClusters` does (§6.15) — the
+slot of the frame in flight, which is the only fenced one (§6.6.4). The renderer's own use of the exposure -- the pass-5 clear of §6.6.2 -- reads the same value, so the clear divides by an exposure two frames old; at any adaptation speed in §6.4.3's range that is indistinguishable from the current one.
 
 ### 6.10.4 Tonemap and composite (`TonemapPS`, fullscreen → `Ldr`)
 

@@ -326,4 +326,80 @@ TEST_SUITE("Gpu")
 		context.GetGraphicsDevice().WaitIdle();
 		Renderer::Shutdown();
 	}
+
+	// The exposure the pass writes is read back through a staging buffer with two
+	// frames in flight, and only the slot of the frame in flight is fenced: the one
+	// the frame before it wrote. A read-back counter that picked the slot on its own
+	// mapped the busy slot on half the frames -- and, before any frame had written
+	// either, a slot no frame had ever filled. The renderer then divided the frame by
+	// what that memory held: 1.5e-05 in practice, which section 6.6.2's clear turns
+	// into a black frame with a bloomed cube in it. The viewport capture test met
+	// that on a loaded machine and could not say why.
+	TEST_CASE("Exposure: the read-back reads a copy that has landed")
+	{
+		GpuTestContext context;
+		REQUIRE(context.GetDevice() != nullptr);
+
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+
+		TestAssetManager assets;
+		const Result<void> initialized = Renderer::Initialize(context.GetGraphicsDevice(), fileSystem);
+		REQUIRE(initialized.IsOk());
+		BuildFixture(assets, context);
+
+		constexpr uint32_t width = 320;
+		constexpr uint32_t height = 180;
+
+		Scene scene;
+		Entity plane = scene.CreateEntity("Plane");
+		TransformComponent& planeTransform = plane.GetOrAddComponent<TransformComponent>();
+		planeTransform.Translation = glm::vec3(0.0f, 0.0f, 0.0f);
+		planeTransform.Scale = glm::vec3(40.0f, 40.0f, 0.2f);
+		scene.NotifyTransformChanged(plane);
+		MeshComponent& planeMesh = plane.AddComponent<MeshComponent>();
+		planeMesh.Mesh = PlaneHandle;
+		planeMesh.Materials = { GreyMaterialHandle };
+		AddCamera(scene, glm::vec3(0.0f, 0.0f, 4.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+
+		SceneRendererSpecification specification;
+		specification.DebugName = "ExposureReadBack";
+		specification.OutputWidth = width;
+		specification.OutputHeight = height;
+		SceneRenderer sceneRenderer(context.GetGraphicsDevice(), assets, specification);
+
+		const auto buildScene = [&](uint32_t frame)
+		{
+			RenderScene renderScene;
+			Basalt::TransformSystem::Update(scene);
+			scene.BuildRenderScene(renderScene, &assets, width, height);
+			renderScene.DeltaTime = 1.0f / 60.0f;
+			renderScene.PostProcess.Exposure = ExposureMode::Auto;
+			renderScene.PostProcess.AdaptationSpeed = 1.5f;
+			renderScene.ResetTemporalState = frame == 1;
+			return renderScene;
+		};
+
+		// GraphicsDevice::FramesInFlight frames have to go by before any copy has
+		// been fenced, and the stats keep their neutral 1 until then: reading a
+		// staging buffer no frame has written is how a frame comes out black.
+		for (uint32_t frame = 1; frame <= GraphicsDevice::FramesInFlight; ++frame)
+		{
+			context.CaptureScene(sceneRenderer, buildScene, width, height, 1);
+			CHECK_MESSAGE(ExposureOf(sceneRenderer) == 1.0f,
+				"frame " << frame << " took its exposure from a copy that had not landed: " << ExposureOf(sceneRenderer));
+		}
+
+		// And once copies have landed the read-back still works: the same 0.18 patch
+		// as the adaptation case, converging on the same bin centre.
+		context.CaptureScene(sceneRenderer, buildScene, width, height, 300);
+		const float adapted = ExposureOf(sceneRenderer);
+		const float binCentre = -10.0f + ((ExpectedBin(0.18f) - 1.0f + 0.5f) / 254.0f) * 30.0f;
+		const float expected = std::exp2(std::log2(0.18f) - binCentre);
+		CHECK_MESSAGE(
+			std::abs(adapted - expected) < 0.01f, "the exposure is " << adapted << ", not the " << expected << " of the histogram");
+
+		context.GetGraphicsDevice().WaitIdle();
+		Renderer::Shutdown();
+	}
 }

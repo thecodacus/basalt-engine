@@ -395,9 +395,15 @@ namespace Basalt
 		// changed, since the AABBs depend on nothing else (section 6.6.1, pass 3).
 		void UpdateClusterGrid(const RenderScene& scene);
 
-		// Copies RendererFeedback to staging and reads the copy of two frames ago
-		// into m_Stats.OverflowingClusters, warning at most once every five
-		// seconds (section 6.6.4).
+		// Maps the staging copy of the slot the frame in flight is about to write,
+		// which is the one BeginFrame fenced, or null when no frame has filled it
+		// yet. Only that slot may be mapped: the other belongs to the frame still
+		// in flight and its copy may not have landed.
+		[[nodiscard]] void* MapFencedStagingSlot(const nvrhi::BufferHandle& staging) const;
+
+		// Copies RendererFeedback to staging and reads the copy of the frame
+		// in flight's slot into m_Stats.OverflowingClusters, warning at most once
+		// every five seconds (section 6.6.4).
 		void UpdateLightOverflow();
 
 		// The forward pipeline of one ALPHA_MODE permutation (0 Opaque, 1 Mask,
@@ -584,8 +590,8 @@ namespace Basalt
 		// staging buffer so RendererStats can report the exposure two frames later.
 		void RenderExposure(nvrhi::ICommandList* commandList, const RenderScene& scene);
 
-		// Reads the staging copy the previous frames recorded into
-		// RendererStats::Exposure. Same two-frame lag as the cluster counter.
+		// Reads the staging copy the frame in flight's slot holds into
+		// RendererStats::Exposure. Same slot rule as the cluster counter.
 		void UpdateExposureStats();
 
 		// Pass 4 (section 6.9): the depth prefilter, the horizon search, the two
@@ -752,10 +758,6 @@ namespace Basalt
 		// Queries released by the read-back above, reused by the next frame rather
 		// than created and destroyed every one.
 		std::vector<nvrhi::TimerQueryHandle> m_FreeTimerQueries;
-		bool m_TimerQueriesSupported = true;
-		// Counts frames since the renderer started, so the staging slot to read
-		// is two frames behind the one being written.
-		uint32_t m_FeedbackReadBack = 0;
 		// Section 6.10.3: the exposure multiplier and its log2 and average log
 		// luminance, four floats, written by ExposureAdaptCS and read by the
 		// tonemap at t11 of set 0.
@@ -769,12 +771,6 @@ namespace Basalt
 		nvrhi::BufferHandle m_ExposureConstants;
 		nvrhi::ComputePipelineHandle m_ExposureHistogramPipeline;
 		nvrhi::ComputePipelineHandle m_ExposureAdaptPipeline;
-		// Section 6.10.3: the exposure snaps to its target on the first frame, on a
-		// scene reset and after a resize. Set here, cleared by the dispatch that
-		// consumes it.
-		bool m_ExposureResetPending = true;
-		// The exposure read-back counter, as m_FeedbackReadBack is for the clusters.
-		uint32_t m_ExposureReadBack = 0;
 		// The CPU copy of ExposureBuffer[0] the pass-5 clear divides by (section
 		// 6.6.2). RendererStats::Exposure mirrors it for the UI and the tests; this
 		// is the one the renderer itself uses, and it is never the stats' cleared
@@ -800,6 +796,12 @@ namespace Basalt
 		glm::mat4 m_ClusterAabbProjection{};
 		bool m_NoDeviceWarned = false;
 		bool m_ClusterAabbsDirty = true;
+		// Section 6.10.3: the exposure snaps to its target on the first frame, on a
+		// scene reset and after a resize. Set by Render, cleared by the dispatch that
+		// consumes it.
+		bool m_ExposureResetPending = true;
+		// Set once when the device cannot create timer queries, and then never again.
+		bool m_TimerQueriesSupported = true;
 		// Section 6.10.3's constants, last on purpose. ExposureConstants is
 		// alignas(16) so the buffer the pass writes is laid out for the GPU, and an
 		// alignas(16) member anywhere in a class gives the whole class extended

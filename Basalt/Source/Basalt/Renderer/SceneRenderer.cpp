@@ -3727,23 +3727,47 @@ namespace Basalt
 			return;
 		}
 		const uint32_t slot = m_Device->GetFrameInFlightIndex();
-		if (slot >= m_ExposureStaging.size() || m_ExposureStaging[slot] == nullptr)
+		if (slot >= m_ExposureStaging.size())
 		{
 			return;
 		}
 
-		// Two frames behind the write, as the cluster counters are: the frame in flight
-		// has already fenced the copy being read.
-		const uint32_t readSlot = (slot + GraphicsDevice::FramesInFlight - m_ExposureReadBack) % GraphicsDevice::FramesInFlight;
-		void* mapped = m_Device->GetDevice()->mapBuffer(m_ExposureStaging[readSlot].Get(), nvrhi::CpuAccessMode::Read);
+		// The slot of the frame in flight, whose copy BeginFrame fenced: the one the
+		// frame before it wrote. See MapFencedStagingSlot.
+		void* mapped = MapFencedStagingSlot(m_ExposureStaging[slot]);
 		if (mapped != nullptr)
 		{
 			const float* values = static_cast<const float*>(mapped);
 			m_Stats.Exposure = values[0];
 			m_Exposure = values[0];
-			m_Device->GetDevice()->unmapBuffer(m_ExposureStaging[readSlot].Get());
+			m_Device->GetDevice()->unmapBuffer(m_ExposureStaging[slot].Get());
 		}
-		++m_ExposureReadBack;
+	}
+
+	void* SceneRenderer::MapFencedStagingSlot(const nvrhi::BufferHandle& staging) const
+	{
+		if (m_Device == nullptr || staging == nullptr)
+		{
+			return nullptr;
+		}
+
+		// A staging slot is written once every FramesInFlight frames, and BeginFrame
+		// waits for the fence of the frame that used this slot before this one may
+		// submit to it, so the copy in the slot of the frame in flight is complete by
+		// the time this frame reads it. The other slot belongs to the frame still in
+		// flight: mapping it returns whatever the copy has not overwritten yet. The
+		// read-back counters this replaced walked the slots on their own, so on half
+		// the frames they mapped the busy one and the renderer took its exposure from
+		// a buffer no frame had ever written -- 1.5e-05, which divided the frame down
+		// to black -- and its cluster count from a half-copied one.
+		//
+		// Until FramesInFlight frames have been presented no slot has been written,
+		// and a staging buffer starts out holding nothing at all.
+		if (m_Device->GetFrameIndex() < GraphicsDevice::FramesInFlight)
+		{
+			return nullptr;
+		}
+		return m_Device->GetDevice()->mapBuffer(staging.Get(), nvrhi::CpuAccessMode::Read);
 	}
 
 	void SceneRenderer::UpdateClusterGrid(const RenderScene& scene)
@@ -3814,22 +3838,20 @@ namespace Basalt
 		}
 
 		const uint32_t slot = m_Device->GetFrameInFlightIndex();
-		if (slot >= m_FeedbackStaging.size() || m_FeedbackStaging[slot] == nullptr)
+		if (slot >= m_FeedbackStaging.size())
 		{
 			return;
 		}
 
-		// Section 6.6.4: the counter is read two frames after it was written, so
-		// the frame in flight has already fenced the copy being read here.
-		const uint32_t readSlot = (slot + GraphicsDevice::FramesInFlight - m_FeedbackReadBack) % GraphicsDevice::FramesInFlight;
-		void* mapped = m_Device->GetDevice()->mapBuffer(m_FeedbackStaging[readSlot].Get(), nvrhi::CpuAccessMode::Read);
+		// Section 6.6.4: the counter is read from the slot of the frame in flight,
+		// the one BeginFrame fenced -- see MapFencedStagingSlot.
+		void* mapped = MapFencedStagingSlot(m_FeedbackStaging[slot]);
 		if (mapped != nullptr)
 		{
 			const uint32_t* counters = static_cast<const uint32_t*>(mapped);
 			m_Stats.OverflowingClusters = counters[FeedbackOverflow];
-			m_Device->GetDevice()->unmapBuffer(m_FeedbackStaging[readSlot].Get());
+			m_Device->GetDevice()->unmapBuffer(m_FeedbackStaging[slot].Get());
 		}
-		++m_FeedbackReadBack;
 
 		if (m_Stats.OverflowingClusters > 0)
 		{
