@@ -130,9 +130,16 @@ TEST_SUITE("Unit")
 			CHECK(Run(engine, "return tostring(2 * Vec3(1, 2, 3))") == "Vec3(2, 4, 6)");
 			CHECK(Run(engine, "return tostring(Vec3(1, 2, 3) * Vec3(2, 2, 2))") == "Vec3(2, 4, 6)");
 			CHECK(Run(engine, "return tostring(-Vec3(1, -2, 3))") == "Vec3(-1, 2, -3)");
-			// Division by zero is +/-Inf, not an error (9.6.2).
-			// Division by zero is +/-Inf rather than an error; 0/0 stays NaN.
-			CHECK(Run(engine, "return tostring(Vec3(1, 0, 0) / 0)") == "Vec3(inf, -nan, -nan)");
+			// Division by zero is +/-Inf rather than an error, and 0/0 stays NaN
+			// (9.6.2). The NaN is compared through Lua's own arithmetic rather
+			// than through its spelling: the CRT of each platform prints one
+			// differently, and the point of the line is the value, not the text.
+			CHECK(
+				Run(engine,
+					"local v = Vec3(1, 0, 0) / 0\n"
+					"local w = Vec3(-1, 0, 0) / 0\n"
+					"return tostring(v.x > 0) .. ' ' .. tostring(w.x < 0) .. ' ' .. tostring(v.y ~= v.y) .. ' ' .. tostring(v.z ~= v.z)") ==
+				"true true true true");
 			CHECK(Run(engine, "return tostring(Vec3(1, 2, 3) == Vec3(1, 2, 3))") == "true");
 			CHECK(Run(engine, "return tostring(Vec3(1, 2, 3) == Vec4(1, 2, 3, 0))") == "false");
 		}
