@@ -15,9 +15,9 @@
 
 #if defined(BS_PLATFORM_WINDOWS)
 #include <io.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <windows.h>
-#include <wrl.h>
 #elif defined(BS_PLATFORM_MACOS)
 #include <mach-o/dyld.h>
 #include <sys/sysctl.h>
@@ -327,51 +327,38 @@ namespace Basalt
 		}
 
 #if defined(BS_PLATFORM_WINDOWS)
-		// IFileOperation with FOFX_RECYCLEONDELETE is the supported way: the shell
-		// moves the item into the recycle bin and keeps the undo entry a plain delete
-		// cannot.
-		const HRESULT initialized = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-		struct ComGuard
-		{
-			bool Owned = false;
-			~ComGuard()
-			{
-				if (Owned) ::CoUninitialize();
-			}
-		} guard;
-		guard.Owned = SUCCEEDED(initialized);
-
-		Microsoft::WRL::ComPtr<IFileOperation> operation;
-		const HRESULT created = ::CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&operation));
-		if (FAILED(created))
-		{
-			return MakeError(
-				ErrorCode::IoError, "MoveToTrash: IFileOperation could not be created (0x{:08x})", static_cast<unsigned long>(created));
-		}
-		// The flags of 03-CoreSystems.md section 3.14. FOFX_NOXPACK and
-		// FOFX_NOCOPYHEADER are not in the SDK -- nothing by those names exists on
-		// IFileOperation -- so they are not here; MSVC stopped the build on both.
-		operation->SetOperationFlags(FOFX_RECYCLEONDELETE | FOFX_RENAME);
-		operation->SetProgressTitle(L"Moving to recycle bin");
-
-		// The shell takes a pidl list; SHCreateItemFromParsingName builds one from a
-		// path without touching the ANSI code page (14 section 14.3.2).
+		// The shell's delete-with-undo, which is what "move to the recycle bin" means
+		// on Windows: FO_DELETE with FOF_ALLOWUNDO sends the item to the bin and keeps
+		// the undo entry a plain delete cannot. This is SHFileOperation rather than
+		// IFileOperation because the shell implements the former in terms of the latter
+		// and adds nothing here needs the COM object: no apartment to initialise, no
+		// pidl to build, no progress sink to pass.
+		//
+		// The three UI flags matter in a headless run: a refusal that pops a dialog
+		// would hang the process instead of returning a code. The path has to be the
+		// absolute one too -- a relative path is deleted for good, silently, even with
+		// FOF_ALLOWUNDO set.
 		const std::string utf8 = FileSystem::ToUtf8(absolute);
 		const int length = ::MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()), nullptr, 0);
-		std::wstring wide(length > 0 ? static_cast<size_t>(length) : 0, L'\0');
-		if (length > 0) ::MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()), wide.data(), length);
-
-		PIDLIST_ABSOLUTE itemId = nullptr;
-		const HRESULT parsed = ::SHCreateItemFromParsingName(wide.c_str(), nullptr, IID_PPV_ARGS(&itemId));
-		if (FAILED(parsed) || itemId == nullptr)
+		if (length <= 0)
 		{
-			return MakeError(ErrorCode::FileNotFound, "MoveToTrash: '{}' is not a shell item", FileSystem::ToUtf8(absolute));
+			return MakeError(ErrorCode::InvalidArgument, "MoveToTrash: '{}' is not a valid path", FileSystem::ToUtf8(absolute));
 		}
 
-		const ITEMIDLIST_ABSOLUTE_ARRAY items{ itemId, nullptr };
-		const HRESULT performed = operation->DeleteItems(&items, nullptr);
-		::ILFree(itemId);
-		if (FAILED(performed))
+		// pFrom is a list of paths, each NUL terminated and the list terminated by a
+		// second one: one path, so two NULs after it. Sized for both.
+		std::wstring wide(static_cast<size_t>(length) + 2, L'\0');
+		::MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), length, wide.data(), length);
+
+		SHFILEOPSTRUCTW operation{};
+		operation.hwnd = nullptr;
+		operation.wFunc = FO_DELETE;
+		operation.pFrom = wide.c_str();
+		operation.pTo = nullptr;
+		operation.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+
+		const int performed = ::SHFileOperationW(&operation);
+		if (performed != 0 || operation.fAnyOperationsAborted)
 		{
 			return MakeError(ErrorCode::IoError, "MoveToTrash: the recycle bin refused '{}' (0x{:08x})", FileSystem::ToUtf8(absolute),
 				static_cast<unsigned long>(performed));

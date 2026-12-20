@@ -85,7 +85,7 @@ namespace Basalt
 		static std::FILE* OpenFileForRead(const std::filesystem::path& path);
 
 		// Moves a file or a directory to the OS recycle bin (03 section 3.14):
-		// Windows IFileOperation with FOFX_RECYCLEONDELETE, macOS
+		// Windows SHFileOperationW with FO_DELETE and FOF_ALLOWUNDO, macOS
 		// -[NSFileManager trashItemAtURL:resultingItemURL:error:], and on Linux
 		// the freedesktop.org Trash spec -- into $XDG_DATA_HOME/Trash/files with a
 		// matching .trashinfo in Trash/info. A user asset is never hard-deleted, so

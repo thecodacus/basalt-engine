@@ -1412,7 +1412,7 @@ The option tables and the cross-option rules for each executable are in [01-Arch
 
 | Function | Windows | macOS | Linux |
 |---|---|---|---|
-| `MoveToTrash` | `IFileOperation` with `FOFX_RECYCLEONDELETE` | `-[NSFileManager trashItemAtURL:resultingItemURL:error:]` | the freedesktop.org Trash spec: move to `$XDG_DATA_HOME/Trash/files/` and write a matching `.trashinfo` |
+| `MoveToTrash` | `SHFileOperationW` with `FO_DELETE` and `FOF_ALLOWUNDO`, plus `FOF_SILENT`, `FOF_NOCONFIRMATION` and `FOF_NOERRORUI` so a refusal returns a code instead of showing a dialog | `-[NSFileManager trashItemAtURL:resultingItemURL:error:]` | the freedesktop.org Trash spec: move to `$XDG_DATA_HOME/Trash/files/` and write a matching `.trashinfo` |
 | `ShowMessageBox` | `MessageBoxW` | `NSAlert` | `zenity --error/--info` via `posix_spawn` if found, else stderr only |
 
 The macOS functions are implemented in `PlatformUtilsMac.mm` (Objective-C++), compiled only on macOS and linked with `-framework Foundation -framework AppKit`.
