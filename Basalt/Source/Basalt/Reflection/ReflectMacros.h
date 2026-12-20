@@ -11,8 +11,11 @@
 #include "Basalt/Reflection/EnumTraits.h"
 #include "Basalt/Reflection/FieldDescriptor.h"
 
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace Basalt::Detail
 {

@@ -8,6 +8,8 @@
 
 #include "Basalt/Core/Window.h"
 
+#include <string>
+
 struct GLFWwindow;
 
 namespace Basalt

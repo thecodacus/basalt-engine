@@ -11,6 +11,7 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <filesystem>
+#include <string>
 #include <vector>
 
 namespace Basalt

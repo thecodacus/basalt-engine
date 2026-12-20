@@ -10,6 +10,9 @@
 
 #include "Importer.h"
 
+#include <span>
+#include <string_view>
+
 namespace Basalt::Editor
 {
 	class GltfImporter final : public Importer

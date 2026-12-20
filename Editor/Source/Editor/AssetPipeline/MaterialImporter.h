@@ -12,6 +12,9 @@
 
 #include "Importer.h"
 
+#include <span>
+#include <string_view>
+
 namespace Basalt::Editor
 {
 	class MaterialImporter final : public Importer

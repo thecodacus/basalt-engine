@@ -9,6 +9,9 @@
 
 #include "Importer.h"
 
+#include <span>
+#include <string_view>
+
 namespace Basalt::Editor
 {
 	class FontImporter final : public Importer

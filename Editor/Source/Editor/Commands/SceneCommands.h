@@ -12,6 +12,8 @@
 #include "Basalt/Scene/Scene.h"
 #include "EditorCommand.h"
 
+#include <string>
+
 namespace Basalt::Editor
 {
 	// Writes the scene's section 5.1.2 settings: gravity, ambient colour and the fixed

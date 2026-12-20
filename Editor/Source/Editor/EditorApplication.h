@@ -12,6 +12,8 @@
 #include "Basalt/Core/Base.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 
+#include <memory>
+
 namespace Basalt
 {
 	class GraphicsDevice;

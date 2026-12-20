@@ -10,6 +10,8 @@
 
 #include <spdlog/fmt/fmt.h>
 
+#include <string>
+
 namespace Basalt
 {
 	// A key was pressed (03 section 3.5.3).

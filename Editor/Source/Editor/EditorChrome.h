@@ -15,6 +15,7 @@
 #include "UnsavedChangesPrompt.h"
 
 #include <filesystem>
+#include <string>
 
 namespace Basalt::Editor
 {

@@ -10,6 +10,9 @@
 #include "Importer.h"
 #include "TextureAssets.h"
 
+#include <span>
+#include <string_view>
+
 namespace Basalt::Editor
 {
 	class TextureImporter final : public Importer

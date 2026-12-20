@@ -13,6 +13,9 @@
 #include "Basalt/Serialization/JsonUtils.h"
 #include "EditorCommand.h"
 
+#include <string>
+#include <string_view>
+
 namespace Basalt::Editor
 {
 	// The part of a project file that section 10.4.2 stores in the command: every

@@ -7,6 +7,8 @@
 
 #include "Basalt/Core/Window.h"
 
+#include <string>
+
 namespace Basalt
 {
 	class HeadlessWindow final : public Window
