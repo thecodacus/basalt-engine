@@ -14,10 +14,16 @@
 #include <thread>
 
 #if defined(BS_PLATFORM_WINDOWS)
+// windows.h first, and the comment below is what keeps it there: the shell
+// headers declare against types it defines without including it themselves, and
+// sorted alphabetically shellapi.h lands in front of all of them. Without this
+// MSVC reports EXTERN_C and DECLSPEC_IMPORT as undefined inside the SDK's own
+// header, and SHFILEOPSTRUCTW with it.
+#include <windows.h>
+// The rest of the Win32 headers this file needs.
 #include <io.h>
 #include <shellapi.h>
 #include <shlobj.h>
-#include <windows.h>
 #elif defined(BS_PLATFORM_MACOS)
 #include <mach-o/dyld.h>
 #include <sys/sysctl.h>
