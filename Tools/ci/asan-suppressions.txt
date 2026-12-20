@@ -2,10 +2,10 @@
 # section 13.8.2.
 #
 # LeakSanitizer aborts a test at exit (ASAN_OPTIONS=abort_on_error=1), so a leak
-# anywhere in the process fails the test that happened to run last. Three of them
-# are not ours: they are allocated inside the Vulkan loader's validation layers and
-# inside the Mesa lavapipe driver, by code the engine neither calls with an
-# allocation of its own nor can free. Every frame of each report is inside
+# anywhere in the process fails the test that happened to run last. Four of them
+# are not ours: they are allocated inside the Vulkan loader and its validation
+# layers, and inside the Mesa lavapipe driver, by code the engine neither calls
+# with an allocation of its own nor can free. Every frame of each report is inside
 # /vulkan-sdk or /usr/lib/x86_64-linux-gnu/libvulkan_lvp.so, which is what makes
 # them the driver's and the SDK's to fix.
 #
@@ -24,3 +24,13 @@ leak:CommonPostCallRecordEnumeratePhysicalDevice
 # Vulkan-ValidationLayers: the shader-validation cache object created while the
 # device is set up (shader_utils.h ValidationCache::Create).
 leak:ValidationCache::Create
+# The Vulkan loader itself, one allocation per VkInstance that is destroyed after
+# its physical devices were enumerated (128 bytes on the CI runner). The stack is
+# setup_loader_term_phys_devs under terminator_EnumeratePhysicalDevices, both in
+# Vulkan-Loader/loader/loader.c. Twenty-five lines of C reproduce it with no
+# Basalt code at all: vkCreateInstance, vkEnumeratePhysicalDevices,
+# vkDestroyInstance -- no device, no extensions, no layers -- leaks the same
+# allocation, and doubling the instance count doubles the report. Destroying the
+# instance is the correct thing to do (06-Renderer.md section 6.1.7) and the
+# loader is the only party that can free what it allocated.
+leak:setup_loader_term_phys_devs
