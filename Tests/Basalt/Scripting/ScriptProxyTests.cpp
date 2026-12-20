@@ -12,8 +12,12 @@
 #include "Common/TestEnvironment.h"
 
 #include <doctest.h>
+#include <glm/glm.hpp>
 #include <sol/sol.hpp>
 
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <string>
 #include <utility>
 #include <vector>
@@ -78,6 +82,107 @@ end
 function Class:UseAfterDestroy()
 	Class:Try(function()
 		return self.Transform.Translation
+	end)
+end
+
+-- Section 9.6.7's Transform methods, reached through the proxy the class holds.
+-- Each returns what it produced as an array, so a case compares numbers in C++
+-- rather than a formatted string: a NaN or a -0 is spelled by the platform.
+function Class:SetLocal(x, y, z)
+	self.Transform.Translation = Vec3(x, y, z)
+end
+
+function Class:WorldPosition()
+	local v = self.Transform:GetWorldPosition()
+	return { v.x, v.y, v.z }
+end
+
+function Class:WorldScale()
+	local v = self.Transform:GetWorldScale()
+	return { v.x, v.y, v.z }
+end
+
+function Class:WorldRotation()
+	local q = self.Transform:GetWorldRotation()
+	return { q.x, q.y, q.z, q.w }
+end
+
+function Class:SetWorldPosition(x, y, z)
+	self.Transform:SetWorldPosition(Vec3(x, y, z))
+end
+
+function Class:SetWorldRotation(x, y, z, w)
+	self.Transform:SetWorldRotation(Quat(x, y, z, w))
+end
+
+function Class:Forward()
+	local v = self.Transform:GetForward()
+	return { v.x, v.y, v.z }
+end
+
+function Class:Right()
+	local v = self.Transform:GetRight()
+	return { v.x, v.y, v.z }
+end
+
+function Class:Up()
+	local v = self.Transform:GetUp()
+	return { v.x, v.y, v.z }
+end
+
+function Class:Translate(x, y, z, space)
+	self.Transform:Translate(Vec3(x, y, z), space)
+end
+
+function Class:Rotate(x, y, z, space)
+	self.Transform:Rotate(Vec3(x, y, z), space)
+end
+
+function Class:ReadEulerAngles()
+	local v = self.Transform.EulerAngles
+	return { v.x, v.y, v.z }
+end
+
+function Class:WriteEulerAngles(x, y, z)
+	self.Transform.EulerAngles = Vec3(x, y, z)
+end
+
+function Class:LookAt(x, y, z)
+	self.Transform:LookAt(Vec3(x, y, z))
+end
+
+function Class:LookAtChild(name)
+	local other = self.Entity:FindChild(name)
+	if other == nil then
+		Record(self, "no child " .. name)
+		return
+	end
+	self.Transform:LookAt(other)
+end
+
+function Class:PointRoundTrip(x, y, z)
+	local world = self.Transform:TransformPoint(Vec3(x, y, z))
+	local back = self.Transform:InverseTransformPoint(world)
+	return { back.x, back.y, back.z }
+end
+
+function Class:DirectionRoundTrip(x, y, z)
+	local world = self.Transform:TransformDirection(Vec3(x, y, z))
+	local back = self.Transform:InverseTransformDirection(world)
+	return { back.x, back.y, back.z }
+end
+
+-- A wrong argument type raises section 9.5.4's message.
+function Class:WrongArgument()
+	Class:Try(function()
+		self.Transform:Translate(5)
+	end)
+end
+
+-- A method the component does not have raises the same message a field does.
+function Class:UnknownMethod()
+	Class:Try(function()
+		return self.Transform:Nonsense()
 	end)
 end
 
@@ -196,7 +301,85 @@ return Class
 		// Read through get<T> rather than assigned from an index: a proxy assigned
 		// to a sol::function is an ambiguous conversion under GCC's -Werror.
 		const sol::function function = self.get<sol::function>(method);
-		function(self, std::forward<Arguments>(arguments)...);
+		const sol::protected_function_result result = function(self, std::forward<Arguments>(arguments)...);
+		// A raise escaping a call the case expects to succeed is the case's bug, and
+		// a discarded result would hide it: the failure would surface later as a
+		// value that never changed, which sends the reader to the wrong function.
+		if (!result.valid())
+		{
+			const sol::error raised = result;
+			std::fprintf(stderr, "%s raised: %s\n", method, raised.what());
+		}
+		CHECK(result.valid());
+	}
+
+	// Calls a method and reads the array of numbers it returns. Returning an array
+	// keeps the comparison in C++, where the expectation is a number and not a
+	// formatted string.
+	template<typename... Arguments>
+	std::vector<float> CallArray(const sol::table& self, const char* method, Arguments&&... arguments)
+	{
+		const sol::function function = self.get<sol::function>(method);
+		const sol::table result = function(self, std::forward<Arguments>(arguments)...);
+		std::vector<float> values;
+		if (!result.valid()) return values;
+
+		lua_State* const state = result.lua_state();
+		const int base = lua_gettop(state);
+		sol::stack::push(state, result);
+		const lua_Integer count = lua_rawlen(state, -1);
+		for (lua_Integer index = 1; index <= count; ++index)
+		{
+			lua_rawgeti(state, -1, index);
+			values.push_back(static_cast<float>(lua_tonumber(state, -1)));
+			lua_pop(state, 1);
+		}
+		lua_settop(state, base);
+		BS_CORE_ASSERT(lua_gettop(state) == base, "reading a returned array left the stack behind");
+		return values;
+	}
+
+	// Calls a method that takes an entity and returns nothing.
+	template<typename Argument>
+	void CallWith(const sol::table& self, const char* method, Argument&& argument)
+	{
+		const sol::function function = self.get<sol::function>(method);
+		function(self, std::forward<Argument>(argument));
+	}
+
+	// A glm::vec3 as the numbers Difference compares.
+	std::vector<float> Numbers(const glm::vec3& value)
+	{
+		return { value.x, value.y, value.z };
+	}
+
+	// A tolerance on every component: a quaternion product and a matrix product
+	// both accumulate a single-precision error, which is what section 9.6.7's own
+	// note about GetWorldScale being lossy amounts to.
+	bool Close(const std::vector<float>& value, const std::initializer_list<float> expected)
+	{
+		if (value.size() != expected.size()) return false;
+		std::size_t index = 0;
+		for (const float number : expected)
+		{
+			if (std::abs(value[index++] - number) > 1.0e-3f) return false;
+		}
+		return true;
+	}
+
+	// Empty when the two agree, and otherwise what was seen. A CHECK on a bool
+	// would hide the numbers, which are the whole point of the assertion.
+	std::string Difference(const std::vector<float>& value, const std::initializer_list<float> expected)
+	{
+		if (Close(value, expected)) return {};
+		std::string seen = "got {";
+		for (const float number : value)
+			seen.append(std::to_string(number)).append(", ");
+		seen.append("} expected {");
+		for (const float number : expected)
+			seen.append(std::to_string(number)).append(", ");
+		seen.append("}");
+		return seen;
 	}
 
 	std::string EntityLabel(const Basalt::Entity& entity)
@@ -296,6 +479,125 @@ TEST_SUITE("Unit")
 		Call(fixture.Self, "UnknownField");
 		const std::vector<std::string> after{ "held", "7.0", "BoxCollider has no field or method 'Nonsense'" };
 		CHECK_MESSAGE(fixture.Log() == after, "an unwritable field raises");
+		api.SetCoverageEnabled(coverageWasOn);
+	}
+
+	TEST_CASE("Scripting: transform methods")
+	{
+		ProxyFixture fixture;
+		SetUp(fixture);
+
+		// Counted for the whole case, because the calls below are the ones that are
+		// checked. Restored at the end: the registry is process-wide.
+		Basalt::Scripting::ScriptApiRegistry& api = fixture.Engine.GetApiRegistry();
+		const bool coverageWasOn = api.IsCoverageEnabled();
+		api.SetCoverageEnabled(true);
+
+		// A parent, so every world reading below has a chain to go through. The
+		// local translation is set afterwards: SetParent keeps the world transform,
+		// so the local one it leaves behind says nothing about the chain.
+		Basalt::Entity parent = fixture.Scene.CreateEntity("Parent");
+		parent.GetComponent<Basalt::TransformComponent>().Translation = glm::vec3(10.0f, 0.0f, 0.0f);
+		const Basalt::Result<void> parented = fixture.Scene.SetParent(fixture.Target, parent);
+		REQUIRE_MESSAGE(parented.IsOk(), "the target can take a parent");
+
+		// A child of the target, so a method can be handed an Entity and still have
+		// a world position of its own. FindChild is how a script reaches it.
+		Basalt::Entity marker = fixture.Scene.CreateEntity("Marker");
+		const Basalt::Result<void> placed = fixture.Scene.SetParent(marker, fixture.Target);
+		REQUIRE_MESSAGE(placed.IsOk(), "the marker can be a child");
+		// SetParent keeps the world transform, so the local translation has to be
+		// written afterwards or the marker lands on its parent.
+		marker.GetComponent<Basalt::TransformComponent>().Translation = glm::vec3(10.0f, 0.0f, 0.0f);
+
+		const auto translation = [&fixture]() { return Numbers(fixture.Target.GetComponent<Basalt::TransformComponent>().Translation); };
+
+		// Section 9.6.7: GetWorldPosition is the local translation with the parent
+		// chain applied.
+		Call(fixture.Self, "SetLocal", 0.0, 2.0, 0.0);
+		const std::vector<float> position = CallArray(fixture.Self, "WorldPosition");
+		CHECK_MESSAGE(Difference(position, { 10.0f, 2.0f, 0.0f }) == std::string{}, "GetWorldPosition includes the parent");
+
+		// Rotate turns the entity by degrees, and GetForward reads the axis it now
+		// faces: -Z, which a 90-degree yaw about +Y has turned to -X.
+		Call(fixture.Self, "Rotate", 0.0, 90.0, 0.0);
+		const std::vector<float> forward = CallArray(fixture.Self, "Forward");
+		CHECK_MESSAGE(Difference(forward, { -1.0f, 0.0f, 0.0f }) == std::string{}, "GetForward is the world -Z axis");
+
+		// Translate defaults to the entity's own axes, so local +Z -- which the yaw
+		// above turned to world +X -- is what the translation gains.
+		Call(fixture.Self, "Translate", 0.0, 0.0, 1.0);
+		CHECK_MESSAGE(Difference(translation(), { 1.0f, 2.0f, 0.0f }) == std::string{}, "Translate is local by default");
+
+		// 'World' takes the delta as it is.
+		Call(fixture.Self, "Translate", 1.0f, 0.0f, 0.0f, "World");
+		CHECK_MESSAGE(Difference(translation(), { 2.0f, 2.0f, 0.0f }) == std::string{}, "Translate 'World' is a world delta");
+
+		// SetWorldPosition writes the local translation a world position needs. The
+		// entity is at (20, 5, 0) in the world and its parent sits at (10, 0, 0).
+		Call(fixture.Self, "SetWorldPosition", 20.0, 5.0, 0.0);
+		CHECK_MESSAGE(Difference(translation(), { 10.0f, 5.0f, 0.0f }) == std::string{},
+			"SetWorldPosition writes the local translation for a world position");
+
+		// EulerAngles is section 9.6.7's script-only property: degrees, and the same
+		// rotation the Rotation field holds. A 90-degree yaw is the one above.
+		Call(fixture.Self, "WriteEulerAngles", 0.0, 90.0, 0.0);
+		const std::vector<float> angles = CallArray(fixture.Self, "ReadEulerAngles");
+		CHECK_MESSAGE(Difference(angles, { 0.0f, 90.0f, 0.0f }) == std::string{}, "EulerAngles reads back in degrees");
+		const std::vector<float> turned = CallArray(fixture.Self, "Forward");
+		CHECK_MESSAGE(Difference(turned, { -1.0f, 0.0f, 0.0f }) == std::string{}, "writing EulerAngles writes the rotation");
+
+		// LookAt turns the entity so -Z faces the point. From (20, 5, 0) the point
+		// (10, 5, -10) lies 45 degrees to the left of -Z.
+		Call(fixture.Self, "LookAt", 10.0, 5.0, -10.0);
+		const std::vector<float> facing = CallArray(fixture.Self, "ReadEulerAngles");
+		CHECK_MESSAGE(Difference(facing, { 0.0f, 45.0f, 0.0f }) == std::string{}, "LookAt faces the point");
+
+		// LookAt also takes an entity, and resolves it through its world position.
+		// The marker sits 10 metres along the target's own +X, so facing it is a
+		// 90-degree yaw to the right of wherever the entity is.
+		Call(fixture.Self, "WriteEulerAngles", 0.0, 0.0, 0.0);
+		Call(fixture.Self, "LookAtChild", "Marker");
+		const std::vector<float> atMarker = CallArray(fixture.Self, "ReadEulerAngles");
+		CHECK_MESSAGE(Difference(atMarker, { 0.0f, -90.0f, 0.0f }) == std::string{}, "LookAt takes an entity");
+
+		// The two conversions undo each other, in both directions.
+		Call(fixture.Self, "WriteEulerAngles", 0.0, 0.0, 0.0);
+		const std::vector<float> round = CallArray(fixture.Self, "PointRoundTrip", 1.0, 2.0, 3.0);
+		CHECK_MESSAGE(Difference(round, { 1.0f, 2.0f, 3.0f }) == std::string{}, "TransformPoint and its inverse undo each other");
+		const std::vector<float> direction = CallArray(fixture.Self, "DirectionRoundTrip", 0.0, 0.0, 1.0);
+		CHECK_MESSAGE(Difference(direction, { 0.0f, 0.0f, 1.0f }) == std::string{}, "TransformDirection and its inverse undo each other");
+
+		// GetWorldScale and GetWorldRotation read the same world matrix, and the
+		// scale is the parent's -- which is what "including every parent" means. The
+		// axes are unit length whatever the scale, so GetRight and GetUp do not move.
+		parent.GetComponent<Basalt::TransformComponent>().Scale = glm::vec3(2.0f, 2.0f, 2.0f);
+		const std::vector<float> scale = CallArray(fixture.Self, "WorldScale");
+		CHECK_MESSAGE(Difference(scale, { 2.0f, 2.0f, 2.0f }) == std::string{}, "GetWorldScale carries the parent's scale");
+		const std::vector<float> worldRotation = CallArray(fixture.Self, "WorldRotation");
+		CHECK_MESSAGE(Difference(worldRotation, { 0.0f, 0.0f, 0.0f, 1.0f }) == std::string{},
+			"GetWorldRotation is the identity for an unturned chain");
+		const std::vector<float> right = CallArray(fixture.Self, "Right");
+		CHECK_MESSAGE(Difference(right, { 1.0f, 0.0f, 0.0f }) == std::string{}, "GetRight is the world +X axis");
+		const std::vector<float> up = CallArray(fixture.Self, "Up");
+		CHECK_MESSAGE(Difference(up, { 0.0f, 1.0f, 0.0f }) == std::string{}, "GetUp is the world +Y axis");
+
+		// A wrong argument raises section 9.5.4's message, and a method the
+		// component does not have raises the message section 9.5.3 step 3 gives an
+		// unknown field -- a method and a field are one lookup.
+		Call(fixture.Self, "WrongArgument");
+		Call(fixture.Self, "UnknownMethod");
+		const std::vector<std::string> raised{ "held", "Transform:Translate: expects a Vec3, got number",
+			"Transform has no field or method 'Nonsense'" };
+		CHECK_MESSAGE(fixture.Log() == raised, "a wrong argument and an unknown method raise");
+
+		// Section 9.5.6: every call above counted against the entry the reference
+		// describes, which DescribeComponentMembers wrote from the same table.
+		const auto counted = [&api](const char* name, Basalt::Scripting::ScriptApiKind kind)
+		{ return api.GetEntries()[api.FindID("Transform", name, kind)].CallCount > 0; };
+		CHECK_MESSAGE(counted("GetWorldPosition", Basalt::Scripting::ScriptApiKind::Method), "a method counts");
+		CHECK_MESSAGE(counted("EulerAngles", Basalt::Scripting::ScriptApiKind::PropertyRead), "a property read counts");
+		CHECK_MESSAGE(counted("EulerAngles", Basalt::Scripting::ScriptApiKind::PropertyWrite), "a property write counts");
 		api.SetCoverageEnabled(coverageWasOn);
 	}
 } // namespace

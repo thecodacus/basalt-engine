@@ -13,16 +13,20 @@
 
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Components.h"
+#include "Basalt/Scene/EulerAngles.h"
 #include "Basalt/Scene/Scene.h"
 #include "ScriptApiBinding.h"
 #include "ScriptClass.h"
 #include "ScriptEngine.h"
 #include "ScriptValueTypes.h"
 
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <lauxlib.h>
 #include <lua.h>
 #include <sol/sol.hpp>
 
+#include <array>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -70,6 +74,54 @@ namespace Basalt::Scripting
 			std::string_view Example;
 			bool Writable;
 		};
+
+		// A member of a component that reflection does not describe: a hand-written
+		// method of section 9.6.7's tables, or a script-only property such as
+		// Transform.EulerAngles. Section 9.5.3 step 1 looks here before the reflected
+		// fields, so a method and a field of the same name cannot both answer.
+		enum class ComponentMemberKind
+		{
+			Method,
+			PropertyRead,
+			PropertyWrite
+		};
+
+		// One installed callable on one component's proxy, and what the generated
+		// reference needs to know about it. A property has one entry per direction;
+		// `Function` is the getter for a read and the setter for a write.
+		struct ComponentMember
+		{
+			std::string_view Component;
+			std::string_view Name;
+			ComponentMemberKind Kind;
+			ScriptFunction Function;
+			std::string_view Signature;
+			std::string_view Description;
+			std::string_view Example;
+		};
+
+		// The frame of reference `Translate` and `Rotate` take (section 9.6.7).
+		enum class TransformSpace
+		{
+			Local,
+			World
+		};
+
+		// The registry kind a member is counted and described as. One place, because
+		// the two tables that read a member must not disagree about what it is.
+		[[nodiscard]] ScriptApiKind ScriptApiKindOf(ComponentMemberKind kind)
+		{
+			switch (kind)
+			{
+				case ComponentMemberKind::Method:
+					return ScriptApiKind::Method;
+				case ComponentMemberKind::PropertyRead:
+					return ScriptApiKind::PropertyRead;
+				case ComponentMemberKind::PropertyWrite:
+					return ScriptApiKind::PropertyWrite;
+			}
+			return ScriptApiKind::Method;
+		}
 
 		// luaL_error does not return -- it longjmps to the last lua_pcall -- but it
 		// is declared to return int, so every binding that returns something other
@@ -123,6 +175,23 @@ namespace Basalt::Scripting
 		int ProxyEntity(lua_State* state);
 		int ProxyIndex(lua_State* state);
 		int ProxyNewIndex(lua_State* state);
+		int TransformEulerAnglesRead(lua_State* state);
+		int TransformEulerAnglesWrite(lua_State* state);
+		int GetWorldPosition(lua_State* state);
+		int GetWorldRotation(lua_State* state);
+		int GetWorldScale(lua_State* state);
+		int SetWorldPosition(lua_State* state);
+		int SetWorldRotation(lua_State* state);
+		int GetForward(lua_State* state);
+		int GetRight(lua_State* state);
+		int GetUp(lua_State* state);
+		int LookAt(lua_State* state);
+		int Translate(lua_State* state);
+		int Rotate(lua_State* state);
+		int TransformPoint(lua_State* state);
+		int InverseTransformPoint(lua_State* state);
+		int TransformDirection(lua_State* state);
+		int InverseTransformDirection(lua_State* state);
 		const EntityMember* FindEntityMember(std::string_view name);
 		ScriptEntity* EntityAt(lua_State* state, int index);
 		ComponentProxy* ProxyAt(lua_State* state, int index);
@@ -176,6 +245,51 @@ namespace Basalt::Scripting
              "if e.Tag == 'Enemy' then ... end",																													 true  },
 		};
 
+		// Section 9.6.7's component methods. Transform is the first, and the only
+		// one so far, because it is the only component whose every operation already
+		// has an implementation to call: the world matrix (Scene::GetWorldTransform)
+		// and the Euler convention (5.3.1). The rest wait for the module that owns
+		// them -- physics for RigidBody, the material runtime for Mesh.
+		const ComponentMember ComponentMembers[] = {
+			{ "Transform", "EulerAngles",               ComponentMemberKind::PropertyRead,  TransformEulerAnglesRead,  "EulerAngles: Vec3",
+             "Local rotation in degrees, pitch about +X, yaw about +Y, roll about +Z",																																	  "local angle = e.Transform.EulerAngles"                   },
+			{ "Transform", "EulerAngles",               ComponentMemberKind::PropertyWrite, TransformEulerAnglesWrite, "EulerAngles: Vec3",
+             "Local rotation in degrees, pitch about +X, yaw about +Y, roll about +Z",																																	  "e.Transform.EulerAngles = Vec3(0, 90, 0)"                },
+			{ "Transform", "GetWorldPosition",          ComponentMemberKind::Method,        GetWorldPosition,          "GetWorldPosition(): Vec3",
+             "The position the entity appears at, including every parent",																																				  "local where = e.Transform:GetWorldPosition()"            },
+			{ "Transform", "GetWorldRotation",          ComponentMemberKind::Method,        GetWorldRotation,          "GetWorldRotation(): Quat",
+             "The rotation the entity appears with, including every parent",																																				"local facing = e.Transform:GetWorldRotation()"           },
+			{ "Transform", "GetWorldScale",             ComponentMemberKind::Method,        GetWorldScale,             "GetWorldScale(): Vec3",
+             "The scale the entity appears with. Lossy once a parent's non-uniform scale shears the basis.",																												"local size = e.Transform:GetWorldScale()"                },
+			{ "Transform", "SetWorldPosition",          ComponentMemberKind::Method,        SetWorldPosition,          "SetWorldPosition(p: Vec3): void",
+             "Writes the local Translation so the world position is `p`",																																				   "e.Transform:SetWorldPosition(Vec3(0, 2, 0))"             },
+			{ "Transform", "SetWorldRotation",          ComponentMemberKind::Method,        SetWorldRotation,          "SetWorldRotation(q: Quat): void",
+             "Writes the local Rotation so the world rotation is `q`",																																					  "e.Transform:SetWorldRotation(Quat.Identity)"             },
+			{ "Transform", "GetForward",                ComponentMemberKind::Method,        GetForward,                "GetForward(): Vec3",                               "The world -Z axis, unit length",
+             "local ahead = e.Transform:GetForward()"																																																								 },
+			{ "Transform", "GetRight",                  ComponentMemberKind::Method,        GetRight,                  "GetRight(): Vec3",                                 "The world +X axis, unit length",
+             "local right = e.Transform:GetRight()"																																																								   },
+			{ "Transform", "GetUp",                     ComponentMemberKind::Method,        GetUp,                     "GetUp(): Vec3",                                    "The world +Y axis, unit length",
+             "local up = e.Transform:GetUp()"																																																										 },
+			{ "Transform", "LookAt",                    ComponentMemberKind::Method,        LookAt,                    "LookAt(target: Vec3 | Entity, up?: Vec3): void",
+             "Turns the entity so its -Z faces `target`, which is a world point or another entity. "
+				"Does nothing when the target is at the same position.",																																					"e.Transform:LookAt(player.Transform:GetWorldPosition())" },
+			{ "Transform", "Translate",                 ComponentMemberKind::Method,        Translate,                 "Translate(delta: Vec3, space?: string): void",
+             "`space` is 'Local' (the default), along the entity's own axes, or 'World'",																																   "e.Transform:Translate(Vec3(0, 0, 1))"                    },
+			{ "Transform", "Rotate",                    ComponentMemberKind::Method,        Rotate,                    "Rotate(eulerDegrees: Vec3, space?: string): void",
+             "Degrees. `space` is 'Local' (the default) or 'World'",																																						"e.Transform:Rotate(Vec3(0, 90, 0))"                      },
+			{ "Transform", "TransformPoint",            ComponentMemberKind::Method,        TransformPoint,            "TransformPoint(p: Vec3): Vec3",
+             "A local point in world space, including scale",																																							   "local world = e.Transform:TransformPoint(Vec3(1, 0, 0))" },
+			{ "Transform", "InverseTransformPoint",     ComponentMemberKind::Method,        InverseTransformPoint,
+             "InverseTransformPoint(p: Vec3): Vec3",																													   "A world point in the entity's local space",
+             "local here = e.Transform:InverseTransformPoint(target)"																																																				 },
+			{ "Transform", "TransformDirection",        ComponentMemberKind::Method,        TransformDirection,        "TransformDirection(d: Vec3): Vec3",
+             "A local direction in world space, in the entity's own frame of scale",																																		"e.Transform:TransformDirection(Vec3(0, 0, 1))"           },
+			{ "Transform", "InverseTransformDirection", ComponentMemberKind::Method,        InverseTransformDirection,
+             "InverseTransformDirection(d: Vec3): Vec3",																												   "A world direction in the entity's local space",
+             "e.Transform:InverseTransformDirection(velocity)"																																																						},
+		};
+
 		// ---- the proxies ----
 
 		// Whether a field's type has a Lua form at all. ToFieldValue and PushField
@@ -215,6 +329,57 @@ namespace Basalt::Scripting
 		{
 			if (g_Registry == nullptr) return;
 			g_Registry->Hit(g_Registry->FindID(component.Name, field.Name, kind));
+		}
+
+		// Section 9.5.3 step 1: the component's own members are looked up before its
+		// reflected fields, so a method and a field of the same name cannot both
+		// answer. A linear walk of a table of a dozen entries is cheaper than the map
+		// a lookup table would need maintaining.
+		[[nodiscard]] const ComponentMember* FindComponentMember(
+			std::string_view component, std::string_view name, ComponentMemberKind kind)
+		{
+			for (const ComponentMember& member : ComponentMembers)
+			{
+				if (member.Component == component && member.Name == name && member.Kind == kind) return &member;
+			}
+			return nullptr;
+		}
+
+		// What __index answers with: a method, or a script-only property.
+		[[nodiscard]] const ComponentMember* FindReadableComponentMember(std::string_view component, std::string_view name)
+		{
+			const ComponentMember* const method = FindComponentMember(component, name, ComponentMemberKind::Method);
+			return method != nullptr ? method : FindComponentMember(component, name, ComponentMemberKind::PropertyRead);
+		}
+
+		[[nodiscard]] std::uint32_t ComponentMemberID(const ComponentMember& member)
+		{
+			return g_Registry->FindID(member.Component, member.Name, ScriptApiKindOf(member.Kind));
+		}
+
+		// Section 9.5.6 counts a call against the entry the reference describes, which
+		// for a component member is the (Component, Name, Method|Property) entry
+		// DescribeComponentMembers writes from the same table.
+		void HitComponentMember(const ComponentMember& member)
+		{
+			if (g_Registry == nullptr) return;
+			g_Registry->Hit(ComponentMemberID(member));
+		}
+
+		// A method as a callable a script can call. Section 9.6.7 writes them
+		// `t:GetWorldPosition()`, so __index answers with something callable and the
+		// call hands the proxy back as the first argument. The callable is the
+		// instrumented one, so the hit is the call's and not the lookup's.
+		void PushComponentMember(lua_State* state, const ComponentMember& member)
+		{
+			if (g_Registry == nullptr)
+			{
+				// The scratch state that parses a schema has no session to count
+				// against, and 9.5.1 binds the same callables uncounted there.
+				lua_pushcfunction(state, member.Function);
+				return;
+			}
+			ScriptPushFunction(state, member.Function, ComponentMemberID(member), *g_Registry);
 		}
 
 		// The type of the value at `index`, or null. Both proxies answer to it.
@@ -766,6 +931,407 @@ namespace Basalt::Scripting
 			return 1;
 		}
 
+		// ---- component methods, section 9.6.7 ----
+
+		// Two thresholds, both about "is there a direction at all": a target closer
+		// than this is the position the entity is already at, and an up axis whose
+		// cross with that direction is this short has no right-hand side.
+		constexpr float DirectionEpsilon = 1.0e-6f;
+
+		void PushVec3(lua_State* state, const glm::vec3& value)
+		{
+			const std::array<float, 3> components{
+				{ value.x, value.y, value.z }
+			};
+			PushScriptValue(state, "Vec3", components);
+		}
+
+		void PushQuat(lua_State* state, const glm::quat& value)
+		{
+			// Section 9.2.2 writes a quaternion (x, y, z, w); glm's constructor and
+			// its members are (w, x, y, z).
+			const std::array<float, 4> components{
+				{ value.x, value.y, value.z, value.w }
+			};
+			PushScriptValue(state, "Quat", components);
+		}
+
+		// The Transform a method of section 9.6.7 acts on: the component the proxy
+		// names, on the entity the proxy is on. Null after a raise -- the method is
+		// only reachable through a Transform proxy, and both the entity and the
+		// component are checked before anything is read.
+		TransformComponent* RequireTransform(lua_State* state, const ComponentProxy& proxy)
+		{
+			const Entity owner = ResolveOwner(state, proxy);
+			if (!owner.IsValid()) return nullptr;
+			void* const storage = RequireComponent(state, proxy);
+			return storage != nullptr ? static_cast<TransformComponent*>(storage) : nullptr;
+		}
+
+		// The world matrix of the entity's parent chain, which is what turns a world
+		// value into a local one. Scene::GetWorldTransform multiplies the chain
+		// itself rather than reading a cache, so a read between two updates is
+		// current (5.3.4) -- which is what a script calling this after setting a
+		// parent needs.
+		[[nodiscard]] glm::mat4 ParentWorldMatrix(Entity entity)
+		{
+			const Entity parent = entity.GetParent();
+			return parent.IsValid() ? entity.GetScene()->GetWorldTransform(parent) : glm::mat4{ 1.0f };
+		}
+
+		// A world matrix split into the three things section 9.6.7 asks for. The
+		// basis columns are the axes with the scale folded in, so their lengths are
+		// the scales; a mirrored basis is put back to a rotation by moving the sign
+		// into the scale, because casting a mirror to a quaternion answers with
+		// something unrelated to any rotation.
+		struct WorldDecomposition
+		{
+			glm::vec3 Translation{ 0.0f, 0.0f, 0.0f };
+			glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+			glm::vec3 Scale{ 1.0f, 1.0f, 1.0f };
+		};
+
+		[[nodiscard]] WorldDecomposition DecomposeWorld(const glm::mat4& world)
+		{
+			WorldDecomposition result;
+			result.Translation = glm::vec3{ world[3] };
+
+			const glm::vec3 xAxis{ world[0] };
+			const glm::vec3 yAxis{ world[1] };
+			const glm::vec3 zAxis{ world[2] };
+			glm::vec3 scale{ glm::length(xAxis), glm::length(yAxis), glm::length(zAxis) };
+			result.Scale = scale;
+			// A negative scale component mirrors the entity along that axis (5.2.2).
+			// The mirror belongs to the scale, not to the rotation, so it goes back
+			// into the scale before the basis is read.
+			if (glm::determinant(glm::mat3{ xAxis, yAxis, zAxis }) < 0.0f) scale.x = -scale.x;
+
+			// An axis of no length has no direction to read. A TransformComponent's
+			// own scale cannot be one (5.2.2 clamps it) but a chain of parents can
+			// make one, and the identity is the honest answer rather than a NaN from
+			// dividing by nothing.
+			if (glm::length(xAxis) == 0.0f || glm::length(yAxis) == 0.0f || glm::length(zAxis) == 0.0f) return result;
+
+			const glm::vec3 safe{ scale.x != 0.0f ? scale.x : 1.0f, scale.y != 0.0f ? scale.y : 1.0f, scale.z != 0.0f ? scale.z : 1.0f };
+			const glm::mat3 basis{ xAxis / safe.x, yAxis / safe.y, zAxis / safe.z };
+			result.Rotation = glm::normalize(glm::quat_cast(basis));
+			return result;
+		}
+
+		// --- reading arguments, section 9.5.4 ---
+
+		// Every message names the method first, the way the value types name theirs
+		// (`Vec3:Dot: expects a Vec3`), so a script sees which call was wrong.
+		[[nodiscard]] bool ReadVec3(lua_State* state, int index, std::string_view method, glm::vec3& out)
+		{
+			std::string name;
+			std::vector<float> components;
+			if (!ReadScriptValue(state, index, name, components) || name != "Vec3" || components.size() != 3)
+			{
+				Raise(state, "Transform:%.*s: expects a Vec3, got %s", static_cast<int>(method.size()), method.data(),
+					lua_typename(state, lua_type(state, index)));
+				return false;
+			}
+			out = glm::vec3{ components[0], components[1], components[2] };
+			return true;
+		}
+
+		[[nodiscard]] bool ReadQuat(lua_State* state, int index, std::string_view method, glm::quat& out)
+		{
+			std::string name;
+			std::vector<float> components;
+			if (!ReadScriptValue(state, index, name, components) || name != "Quat" || components.size() != 4)
+			{
+				Raise(state, "Transform:%.*s: expects a Quat, got %s", static_cast<int>(method.size()), method.data(),
+					lua_typename(state, lua_type(state, index)));
+				return false;
+			}
+			out = glm::quat{ components[3], components[0], components[1], components[2] };
+			return true;
+		}
+
+		// The optional trailing "Local" or "World". Absent means Local, which is what
+		// section 9.6.7 gives both methods; anything else is a wrong argument.
+		[[nodiscard]] TransformSpace ReadSpace(lua_State* state, int index, std::string_view method)
+		{
+			if (lua_isnoneornil(state, index)) return TransformSpace::Local;
+			const std::string_view space = luaL_checkstring(state, index);
+			if (space == "Local") return TransformSpace::Local;
+			if (space == "World") return TransformSpace::World;
+			Raise(state, "Transform:%.*s: expects 'Local' or 'World', got '%.*s'", static_cast<int>(method.size()), method.data(),
+				static_cast<int>(space.size()), space.data());
+			return TransformSpace::Local;
+		}
+
+		// The target of LookAt: a world point, or another entity's position.
+		[[nodiscard]] bool ReadLookAtTarget(lua_State* state, int index, glm::vec3& out)
+		{
+			if (EntityAt(state, index) != nullptr)
+			{
+				const Entity live = ResolveEntity(state, index);
+				if (!live.IsValid()) return false;
+				// The target's own position, not its parent's: the chain is what
+				// Scene::GetWorldTransform multiplies, and the entity at the end of
+				// it is the point the script meant.
+				out = glm::vec3{ live.GetScene()->GetWorldTransform(live)[3] };
+				return true;
+			}
+			return ReadVec3(state, index, "LookAt", out);
+		}
+
+		// Every write goes through here so the scene hears about it: 5.3.5 asks every
+		// path outside physics to call NotifyTransformChanged, and a script moving an
+		// entity is exactly such a path.
+		void CommitTransform(Entity owner)
+		{
+			owner.GetScene()->NotifyTransformChanged(owner);
+		}
+
+		int TransformEulerAnglesRead(lua_State* state)
+		{
+			TransformComponent* const transform = RequireTransform(state, *ProxyAt(state, 1));
+			if (transform == nullptr) return 0;
+			PushVec3(state, EulerDegreesFromQuat(transform->Rotation));
+			return 1;
+		}
+
+		int TransformEulerAnglesWrite(lua_State* state)
+		{
+			const ComponentProxy* const proxy = ProxyAt(state, 1);
+			TransformComponent* const transform = RequireTransform(state, *proxy);
+			if (transform == nullptr) return 0;
+			glm::vec3 degrees;
+			if (!ReadVec3(state, 3, "EulerAngles", degrees)) return 0;
+			transform->Rotation = QuatFromEulerDegrees(degrees);
+			CommitTransform(ResolveOwner(state, *proxy));
+			return 0;
+		}
+
+		int GetWorldPosition(lua_State* state)
+		{
+			const Entity owner = ResolveOwner(state, *ProxyAt(state, 1));
+			if (!owner.IsValid()) return 0;
+			PushVec3(state, glm::vec3{ owner.GetScene()->GetWorldTransform(owner)[3] });
+			return 1;
+		}
+
+		int GetWorldRotation(lua_State* state)
+		{
+			const Entity owner = ResolveOwner(state, *ProxyAt(state, 1));
+			if (!owner.IsValid()) return 0;
+			PushQuat(state, DecomposeWorld(owner.GetScene()->GetWorldTransform(owner)).Rotation);
+			return 1;
+		}
+
+		int GetWorldScale(lua_State* state)
+		{
+			const Entity owner = ResolveOwner(state, *ProxyAt(state, 1));
+			if (!owner.IsValid()) return 0;
+			PushVec3(state, DecomposeWorld(owner.GetScene()->GetWorldTransform(owner)).Scale);
+			return 1;
+		}
+
+		int SetWorldPosition(lua_State* state)
+		{
+			const ComponentProxy* const proxy = ProxyAt(state, 1);
+			TransformComponent* const transform = RequireTransform(state, *proxy);
+			if (transform == nullptr) return 0;
+			glm::vec3 target;
+			if (!ReadVec3(state, 2, "SetWorldPosition", target)) return 0;
+			const Entity owner = ResolveOwner(state, *proxy);
+			// The parent's inverse takes a world point into the parent's frame, which
+			// is the frame Translation is written in (5.3.1).
+			transform->Translation = glm::vec3{
+				glm::inverse(ParentWorldMatrix(owner)) * glm::vec4{ target, 1.0f }
+			};
+			CommitTransform(owner);
+			return 0;
+		}
+
+		int SetWorldRotation(lua_State* state)
+		{
+			const ComponentProxy* const proxy = ProxyAt(state, 1);
+			TransformComponent* const transform = RequireTransform(state, *proxy);
+			if (transform == nullptr) return 0;
+			glm::quat target;
+			if (!ReadQuat(state, 2, "SetWorldRotation", target)) return 0;
+			const Entity owner = ResolveOwner(state, *proxy);
+			const glm::quat parentRotation = DecomposeWorld(ParentWorldMatrix(owner)).Rotation;
+			transform->Rotation = glm::normalize(glm::inverse(parentRotation) * target);
+			CommitTransform(owner);
+			return 0;
+		}
+
+		// GetForward, GetRight and GetUp are one rotation applied to one axis, so
+		// they share all of it: read the world rotation and turn the axis. The world
+		// rotation rather than the basis columns, so a scale never reaches the
+		// answer -- section 9.6.7 promises unit length.
+		void PushWorldAxis(lua_State* state, const glm::vec3& axis)
+		{
+			const Entity owner = ResolveOwner(state, *ProxyAt(state, 1));
+			if (!owner.IsValid())
+			{
+				lua_pushnil(state);
+				return;
+			}
+			const glm::quat rotation = DecomposeWorld(owner.GetScene()->GetWorldTransform(owner)).Rotation;
+			PushVec3(state, rotation * axis);
+		}
+
+		int GetForward(lua_State* state)
+		{
+			// -Z, which is the way an entity faces (5.3.1).
+			PushWorldAxis(state, glm::vec3{ 0.0f, 0.0f, -1.0f });
+			return 1;
+		}
+
+		int GetRight(lua_State* state)
+		{
+			PushWorldAxis(state, glm::vec3{ 1.0f, 0.0f, 0.0f });
+			return 1;
+		}
+
+		int GetUp(lua_State* state)
+		{
+			PushWorldAxis(state, glm::vec3{ 0.0f, 1.0f, 0.0f });
+			return 1;
+		}
+
+		int LookAt(lua_State* state)
+		{
+			const ComponentProxy* const proxy = ProxyAt(state, 1);
+			TransformComponent* const transform = RequireTransform(state, *proxy);
+			if (transform == nullptr) return 0;
+			glm::vec3 target;
+			if (!ReadLookAtTarget(state, 2, target)) return 0;
+			glm::vec3 up{ 0.0f, 1.0f, 0.0f };
+			if (!lua_isnoneornil(state, 3) && !ReadVec3(state, 3, "LookAt", up)) return 0;
+
+			const Entity owner = ResolveOwner(state, *proxy);
+			const glm::vec3 eye{ owner.GetScene()->GetWorldTransform(owner)[3] };
+			const glm::vec3 direction = target - eye;
+			// Section 9.6.7: nothing to do when the target is where the entity
+			// already is. There is no direction to face, and inventing one would
+			// spin the entity for nothing.
+			if (glm::length(direction) <= DirectionEpsilon) return 0;
+
+			// The basis whose -Z faces the target: +Z away from it, +X to the right
+			// of it. An up axis parallel to the direction has no right, so the caller
+			// asked for a rotation that does not exist (9.5.4: a programmer mistake).
+			const glm::vec3 zAxis = glm::normalize(-direction);
+			const glm::vec3 cross = glm::cross(up, zAxis);
+			if (glm::length(cross) <= DirectionEpsilon)
+			{
+				Raise(state, "Transform:LookAt: the up axis is parallel to the direction to the target");
+				return 0;
+			}
+			const glm::vec3 xAxis = glm::normalize(cross);
+			const glm::mat3 basis{ xAxis, glm::cross(zAxis, xAxis), zAxis };
+			const glm::quat parentRotation = DecomposeWorld(ParentWorldMatrix(owner)).Rotation;
+			transform->Rotation = glm::normalize(glm::inverse(parentRotation) * glm::quat_cast(basis));
+			CommitTransform(owner);
+			return 0;
+		}
+
+		int Translate(lua_State* state)
+		{
+			const ComponentProxy* const proxy = ProxyAt(state, 1);
+			TransformComponent* const transform = RequireTransform(state, *proxy);
+			if (transform == nullptr) return 0;
+			glm::vec3 delta;
+			if (!ReadVec3(state, 2, "Translate", delta)) return 0;
+			const TransformSpace space = ReadSpace(state, 3, "Translate");
+			if (space == TransformSpace::World)
+			{
+				transform->Translation += delta;
+			}
+			else
+			{
+				// Along the entity's own axes: the local rotation turns the delta into
+				// the parent's frame, which is the frame Translation is written in.
+				transform->Translation += transform->Rotation * delta;
+			}
+			CommitTransform(ResolveOwner(state, *proxy));
+			return 0;
+		}
+
+		int Rotate(lua_State* state)
+		{
+			const ComponentProxy* const proxy = ProxyAt(state, 1);
+			TransformComponent* const transform = RequireTransform(state, *proxy);
+			if (transform == nullptr) return 0;
+			glm::vec3 degrees;
+			if (!ReadVec3(state, 2, "Rotate", degrees)) return 0;
+			const TransformSpace space = ReadSpace(state, 3, "Rotate");
+			const glm::quat step = QuatFromEulerDegrees(degrees);
+			if (space == TransformSpace::World)
+			{
+				// Section 9.6.7: worldRot = step * worldRot. The local rotation is
+				// the world one with the parent's taken off, so the parent's rotation
+				// moves between the two: local' = parent^-1 * step * parent * local.
+				const Entity owner = ResolveOwner(state, *proxy);
+				const glm::quat parentRotation = DecomposeWorld(ParentWorldMatrix(owner)).Rotation;
+				transform->Rotation = glm::normalize(glm::inverse(parentRotation) * step * parentRotation * transform->Rotation);
+			}
+			else
+			{
+				transform->Rotation = glm::normalize(transform->Rotation * step);
+			}
+			CommitTransform(ResolveOwner(state, *proxy));
+			return 0;
+		}
+
+		// The four conversions are one matrix and one vector, differing in whether
+		// the matrix is inverted and whether the value carries a position. They
+		// share the resolving and the reading, and nothing else.
+		[[nodiscard]] bool Convert(lua_State* state, std::string_view method, bool inverse, bool point)
+		{
+			const ComponentProxy* const proxy = ProxyAt(state, 1);
+			if (RequireTransform(state, *proxy) == nullptr) return false;
+			glm::vec3 value;
+			if (!ReadVec3(state, 2, method, value)) return false;
+			const Entity owner = ResolveOwner(state, *proxy);
+			const glm::mat4 world = owner.GetScene()->GetWorldTransform(owner);
+			if (point)
+			{
+				const glm::vec4 result = (inverse ? glm::inverse(world) : world) * glm::vec4{ value, 1.0f };
+				PushVec3(state, glm::vec3{ result });
+				return true;
+			}
+			// A direction has no position, so the translation column drops out and
+			// only the basis is left. Its columns still carry the scale, which is why
+			// this is not the same as TransformDirection on a unit vector: 9.6.7 asks
+			// for the rotation only, so the basis is read as axes, not as scaled ones.
+			const glm::vec3 xAxis{ world[0] };
+			const glm::vec3 yAxis{ world[1] };
+			const glm::vec3 zAxis{ world[2] };
+			const glm::vec3 scale{ glm::length(xAxis), glm::length(yAxis), glm::length(zAxis) };
+			const glm::vec3 safe{ scale.x != 0.0f ? scale.x : 1.0f, scale.y != 0.0f ? scale.y : 1.0f, scale.z != 0.0f ? scale.z : 1.0f };
+			const glm::mat3 basis{ xAxis / safe.x, yAxis / safe.y, zAxis / safe.z };
+			PushVec3(state, (inverse ? glm::transpose(basis) : basis) * value);
+			return true;
+		}
+
+		int TransformPoint(lua_State* state)
+		{
+			return Convert(state, "TransformPoint", false, true) ? 1 : 0;
+		}
+
+		int InverseTransformPoint(lua_State* state)
+		{
+			return Convert(state, "InverseTransformPoint", true, true) ? 1 : 0;
+		}
+
+		int TransformDirection(lua_State* state)
+		{
+			return Convert(state, "TransformDirection", false, false) ? 1 : 0;
+		}
+
+		int InverseTransformDirection(lua_State* state)
+		{
+			return Convert(state, "InverseTransformDirection", true, false) ? 1 : 0;
+		}
+
 		// ---- metamethods ----
 
 		int EntityToString(lua_State* state)
@@ -924,6 +1490,19 @@ namespace Basalt::Scripting
 			}
 			const std::string_view key = luaL_checkstring(state, 2);
 
+			if (const ComponentMember* const member = FindReadableComponentMember(proxy->Descriptor->Name, key))
+			{
+				if (member->Kind == ComponentMemberKind::Method)
+				{
+					PushComponentMember(state, *member);
+					return 1;
+				}
+				// A script-only property is read by reading the key, so the answer is
+				// the value and the hit is this read.
+				HitComponentMember(*member);
+				return member->Function(state);
+			}
+
 			for (const FieldDescriptor& field : proxy->Descriptor->Fields)
 			{
 				if (field.Name != key) continue;
@@ -948,6 +1527,15 @@ namespace Basalt::Scripting
 			const ComponentProxy* const proxy = ProxyAt(state, 1);
 			if (proxy == nullptr || proxy->Descriptor == nullptr) return 0;
 			const std::string_view key = luaL_checkstring(state, 2);
+
+			// A script-only property (section 9.6.7's `t.EulerAngles`) is not a
+			// reflected field, so it is written by the table rather than by a patch.
+			if (const ComponentMember* const member = FindComponentMember(proxy->Descriptor->Name, key, ComponentMemberKind::PropertyWrite))
+			{
+				HitComponentMember(*member);
+				member->Function(state);
+				return 0;
+			}
 
 			const FieldDescriptor* found = nullptr;
 			for (const FieldDescriptor& field : proxy->Descriptor->Fields)
@@ -1153,10 +1741,30 @@ namespace Basalt::Scripting
 		}
 	}
 
+	// One entry per hand-written component member, from the same table __index and
+	// __newindex read, so the described list and the installed list are one list.
+	// Section 9.6.7's methods are documented from that table rather than derived
+	// from reflection: a method has no reflected field to take a tooltip from.
+	void DescribeComponentMembers(ScriptApiRegistry& registry)
+	{
+		for (const ComponentMember& member : ComponentMembers)
+		{
+			ScriptApiEntry entry;
+			entry.Module = std::string(member.Component);
+			entry.Name = std::string(member.Name);
+			entry.Kind = ScriptApiKindOf(member.Kind);
+			entry.Signature = std::string(member.Signature);
+			entry.Description = std::string(member.Description);
+			entry.Example = std::string(member.Example);
+			registry.Register(std::move(entry));
+		}
+	}
+
 	void DescribeScriptEntity(ScriptApiRegistry& registry)
 	{
 		// The Entity API, which no reflection table describes.
 		DescribeComponentFields(registry);
+		DescribeComponentMembers(registry);
 		for (const EntityProperty& property : EntityProperties)
 		{
 			ScriptApiEntry entry;

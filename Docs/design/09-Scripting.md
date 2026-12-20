@@ -802,6 +802,32 @@ Every reflected field of every component is readable and writable from Lua with 
 | `t:TransformPoint(p)` / `t:InverseTransformPoint(p)` | `Vec3` | local ↔ world, including scale |
 | `t:TransformDirection(d)` / `t:InverseTransformDirection(d)` | `Vec3` | rotation only |
 
+*Implementation status.* The Transform table above is implemented, in
+`ScriptEntity.cpp`, together with the `EulerAngles` script-only property. The rest of the
+components' tables arrive with the subsystem that owns them. Three decisions the table leaves
+open:
+
+- **A member table is read by three places, not written in three.** `ComponentMembers` in
+  `ScriptEntity.cpp` holds every method and script-only property, and `ProxyIndex`,
+  `ProxyNewIndex` and the describe pass all consult that one table. The list a script can
+  reach, the order names resolve in and the list `engine.docs` describes therefore cannot
+  drift apart, and the (Component, Name, Kind) entry each hit is counted against comes from
+  the same row (§9.5.3 step 1 and §9.5.6).
+- **A method is a callable, a property is a value.** `t:GetForward` answers with the
+  instrumented callable, so `t:GetForward()` works and the counted hit is the *call*;
+  `t.EulerAngles` answers with the value, because reading the key *is* the read. Both go
+  through the same `Hit`, and both are checked before the reflected fields of the same name
+  (§9.5.3), so a method and a field can never both answer for one key.
+- **A world matrix is decomposed, not quaternion-cast.** `quat_cast` of a mirrored basis
+  answers with something unrelated to any rotation, so the determinant's sign is moved into
+  the scale first, and a zero-length column keeps the identity rotation rather than dividing
+  by nothing. A component's own scale cannot be zero (§5.2), but a chain of parents can make
+  one column of the product degenerate.
+
+Every scripted write ends in `Scene::NotifyTransformChanged`, because §5.3.5 gives that call
+to every path outside physics, and every world reading goes through `Scene::GetWorldTransform`
+rather than a cache: it multiplies the parent chain, so it is current between updates.
+
 **Camera** (fields per §5.2)
 
 | API | Returns | Details |
