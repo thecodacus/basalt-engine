@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -55,6 +56,28 @@ namespace
 #else
 		return static_cast<std::int32_t>(::getpid());
 #endif
+	}
+
+	// Runs `work` on its own thread while the editor is ticked, and keeps ticking
+	// until it is done. The tick count is not the limit -- the wall clock is. The
+	// editor answers a queued request on its next frame, so a loop that runs out of
+	// frames stops answering while the worker is still waiting for the answer: the
+	// frames go by in a fraction of a second and the worker, competing for a core
+	// with everything else the machine is doing, has not even connected yet. This is
+	// the shape HeadlessEditorFixture::Call uses, for the same reason.
+	void RunWhileTicking(Basalt::Testing::HeadlessEditorFixture& fixture, const std::function<void()>& work)
+	{
+		std::atomic<bool> finished{ false };
+		std::thread worker(
+			[&]
+			{
+				work();
+				finished = true;
+			});
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(180);
+		while (!finished.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)
+			fixture.Tick(1);
+		worker.join();
 	}
 
 	// One schema in the shape `engine.listCommands --schemas` answers it, so the
@@ -359,24 +382,21 @@ TEST_SUITE("Editor")
 		// child runs on a thread while the frames run here: waiting for the child on the
 		// main thread would be a deadlock, and the request would time out instead of
 		// being answered. The deadline is short for the same reason in reverse -- a call
-		// that is never answered must not cost two minutes.
+		// that is never answered must not cost two minutes -- but it is not tiny: the
+		// editor answers on its next frame, and a frame on a loaded machine can take
+		// longer than 3 s to arrive.
 		bool ran = false;
 		const auto RunCtl = [&](const std::vector<std::string>& arguments, int& status)
 		{
 			std::vector<std::string> withDeadline = arguments;
-			withDeadline.insert(withDeadline.begin(), { "--timeout", "3000" });
+			withDeadline.insert(withDeadline.begin(), { "--timeout", "20000" });
 
-			std::atomic<bool> finished{ false };
-			std::thread child(
+			RunWhileTicking(fixture,
 				[&]
 				{
 					status = -1;
 					ran = RunChildProcess(BS_ENGINECTL_EXECUTABLE, withDeadline, output, status);
-					finished = true;
 				});
-			for (int frame = 0; frame < 6000 && !finished.load(); ++frame)
-				fixture.Tick(1);
-			child.join();
 		};
 
 		SUBCASE("a successful call leaves 0")
@@ -754,19 +774,7 @@ TEST_SUITE("Editor")
 		// The session runs its own client on this thread and the editor answers between
 		// frames, so the request is made while the frames run -- the same shape as the
 		// CLI's exit-code test, minus the subprocess.
-		const auto OnEditorThread = [&fixture](const std::function<void()>& work)
-		{
-			std::atomic<bool> finished{ false };
-			std::thread worker(
-				[&]
-				{
-					work();
-					finished = true;
-				});
-			for (int frame = 0; frame < 6000 && !finished.load(); ++frame)
-				fixture.Tick(1);
-			worker.join();
-		};
+		const auto OnEditorThread = [&fixture](const std::function<void()>& work) { RunWhileTicking(fixture, work); };
 
 		const auto RoundTrip = [&](const std::string& line)
 		{
@@ -910,19 +918,7 @@ TEST_SUITE("Editor")
 		// The session runs its own client on this thread and the editor answers between
 		// frames, so the request is made while the frames run -- the same shape as the
 		// CLI's exit-code test, minus the subprocess.
-		const auto OnEditorThread = [&fixture](const std::function<void()>& work)
-		{
-			std::atomic<bool> finished{ false };
-			std::thread worker(
-				[&]
-				{
-					work();
-					finished = true;
-				});
-			for (int frame = 0; frame < 6000 && !finished.load(); ++frame)
-				fixture.Tick(1);
-			worker.join();
-		};
+		const auto OnEditorThread = [&fixture](const std::function<void()>& work) { RunWhileTicking(fixture, work); };
 
 		const auto RoundTrip = [&](const std::string& line)
 		{
