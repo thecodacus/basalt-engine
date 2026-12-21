@@ -325,7 +325,12 @@ namespace Basalt::Editor
 					layer.EndTestRun();
 					run->Abort();
 					JobOutcome cancelled;
-					cancelled.Error = MakeRpcError(RpcErrorCode::JobFailed, "the test run was cancelled");
+					// Section 11.6's `Cancelled`, and 11.5.2's error for a job that was
+					// cancelled: the caller that was waiting on it hears why.
+					cancelled.Cancelled = true;
+					RpcErrorObject cancelledError = MakeRpcError(RpcErrorCode::JobFailed, "the test run was cancelled");
+					cancelledError.Data["ErrorCode"] = "Cancelled";
+					cancelled.Error = std::move(cancelledError);
 					return cancelled;
 				}
 

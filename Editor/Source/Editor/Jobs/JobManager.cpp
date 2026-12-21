@@ -121,8 +121,9 @@ namespace Basalt::Editor
 			// and a const optional would copy them instead.
 			if (std::optional<JobOutcome> outcome = entry->Step())
 			{
-				Finish(entry->Job.Id, outcome->Succeeded ? JobState::Succeeded : JobState::Failed, std::move(outcome->Result),
-					std::move(outcome->Error));
+				const JobState state =
+					outcome->Cancelled ? JobState::Cancelled : (outcome->Succeeded ? JobState::Succeeded : JobState::Failed);
+				Finish(entry->Job.Id, state, std::move(outcome->Result), std::move(outcome->Error));
 				continue;
 			}
 

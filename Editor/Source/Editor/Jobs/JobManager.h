@@ -70,6 +70,10 @@ namespace Basalt::Editor
 	struct JobOutcome
 	{
 		bool Succeeded = false;
+		// Section 11.6: a step that found the cancel flag set between its own steps ends
+		// the job `Cancelled`, which is neither a success nor a failure. A step that was
+		// merely stopped by something else answers `Failed` with its error.
+		bool Cancelled = false;
 		Json::Document Result = Json::Document(nullptr);
 		RpcErrorObject Error = MakeRpcError(RpcErrorCode::JobFailed, "the job failed");
 	};

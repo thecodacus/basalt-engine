@@ -445,9 +445,11 @@ namespace Basalt::Editor
 				// the session it started is stopped and the test is answered.
 				m_Result = m_Runner->GetResult();
 				m_Result.Message = begun.GetError().Message;
+				// The runner first: it borrows registry references from the session's Lua
+				// state, and stopping the session frees that state.
+				m_Runner.reset();
 				if (const Result<void> stopped = m_Layer.StopPlay(); stopped.IsError())
 					BS_CORE_WARN_TAG("Tests", "the session of '{}' could not be stopped: {}", name, stopped.GetError().Message);
-				m_Runner.reset();
 				m_Summary.Results.push_back(m_Result);
 				++m_Done;
 				continue;
@@ -477,16 +479,19 @@ namespace Basalt::Editor
 			if (!m_Runner->IsFinished()) return;
 
 			m_Result = m_Runner->GetResult();
+			const std::string name = m_CurrentTest;
+			m_CurrentTest.clear();
+			// The runner goes first, always: it holds registry references into the session's
+			// Lua state, and stopping the session takes that state with it. Unreferencing
+			// after the state is gone is a use-after-free.
+			m_Runner.reset();
 			// Section 9.8.2 step 6: the session stops and the edit scene comes back
 			// exactly as it was. A session that will not stop is logged and the run goes
 			// on: the next test opens its own scene before it starts its own session, and
 			// one test that wedged the editor is not a reason to abandon the rest of the
 			// selection.
-			const std::string name = m_CurrentTest;
 			if (const Result<void> stopped = m_Layer.StopPlay(); stopped.IsError())
 				BS_CORE_WARN_TAG("Tests", "the session of '{}' could not be stopped: {}", name, stopped.GetError().Message);
-			m_Runner.reset();
-			m_CurrentTest.clear();
 			m_Summary.Results.push_back(m_Result);
 			++m_Done;
 
@@ -506,10 +511,13 @@ namespace Basalt::Editor
 		if (m_Runner != nullptr)
 		{
 			const std::string name = m_CurrentTest;
+			m_CurrentTest.clear();
+			// A cancelled test is a test suspended mid-wait, so its runner is the one case
+			// where the destructor really does unreference: the runner has to go before the
+			// session, whose Lua state it borrows.
+			m_Runner.reset();
 			if (const Result<void> stopped = m_Layer.StopPlay(); stopped.IsError())
 				BS_CORE_WARN_TAG("Tests", "the session of '{}' could not be stopped: {}", name, stopped.GetError().Message);
-			m_Runner.reset();
-			m_CurrentTest.clear();
 		}
 		m_Files.clear();
 		m_Finished = true;

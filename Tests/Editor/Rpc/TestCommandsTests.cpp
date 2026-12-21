@@ -450,34 +450,65 @@ TEST_CASE("Rpc: a test run makes the mutating commands busy")
 	fixture.Start();
 	REQUIRE(fixture.IsRunning());
 
+	// A run of 100000 frames, because every request an agent sends is answered over
+	// frames and a frame is a step of the run: a short test finishes while the agent is
+	// still asking, and then nothing is busy. Section 11.4.19 promises the busy rules
+	// for as long as the run is going, and cancelling it is how an agent ends one.
 	Json::Document write = Json::Document::object();
-	write["Name"] = "Slow";
-	write["Source"] = PassingTest(60);
+	write["Name"] = "Long";
+	write["Source"] = "return {\n\tScene = \"Scenes/Main.scene\",\n\tTimeoutFrames = 100000,\n"
+					  "\tRun = function()\n\t\tTest.WaitFrames(100000)\n\t\tTest.Pass()\n\tend,\n}\n";
 	CHECK(fixture.Call("test.write", &write).Status == 200);
 
 	Json::Document params = Json::Document::object();
 	const Basalt::Testing::RpcConnection::Reply submitted = fixture.Call("test.run", &params);
 	REQUIRE(submitted.Status == 200);
+	REQUIRE(submitted.ResultJson().contains("JobID"));
+	const std::string jobId = submitted.ResultJson().at("JobID").get<std::string>();
 
-	// Two frames in, the run is under way and owns the play machinery, so section
-	// 11.2.4's rule applies to every mutating command and to `play.*` and `input.*`.
 	fixture.Tick(2);
 	Json::Document create = Json::Document::object();
 	create["Name"] = "WhileBusy";
 	const Basalt::Testing::RpcConnection::Reply mutating = fixture.Call("entity.create", &create);
+	if (mutating.Status != 200) CAPTURE(mutating.Body);
 	CHECK(mutating.ErrorCode() == static_cast<int>(RpcErrorCode::Busy));
 	const Basalt::Testing::RpcConnection::Reply playing = fixture.Call("play.start");
+	if (playing.Status != 200) CAPTURE(playing.Body);
 	CHECK(playing.ErrorCode() == static_cast<int>(RpcErrorCode::Busy));
 	Json::Document press = Json::Document::object();
 	press["Key"] = "Space";
 	const Basalt::Testing::RpcConnection::Reply pressing = fixture.Call("input.key", &press);
+	if (pressing.Status != 200) CAPTURE(pressing.Body);
 	CHECK(pressing.ErrorCode() == static_cast<int>(RpcErrorCode::Busy));
 	// A command that reads is not blocked: an agent has to be able to watch the run.
 	CHECK(fixture.Call("test.list").Status == 200);
 
-	// When it is over the editor takes commands again, and the entity the run refused
-	// was never created.
-	RunToCompletion(fixture, params, 600);
+	// Section 11.6's cancel runs between steps: the run it stops has stopped, the
+	// editor takes commands again, and the entity the run refused was never created.
+	Json::Document cancel = Json::Document::object();
+	cancel["JobID"] = jobId;
+	REQUIRE(fixture.Call("job.cancel", &cancel).Status == 200);
+	Json::Document poll = Json::Document::object();
+	poll["JobID"] = jobId;
+	Json::Document state = Json::Document::object();
+	for (std::uint32_t frame = 0; frame < 600; ++frame)
+	{
+		fixture.Tick(1);
+		poll["JobID"] = jobId;
+		const Basalt::Testing::RpcConnection::Reply polled = fixture.Call("job.status", &poll);
+		REQUIRE(polled.Status == 200);
+		if (!polled.ResultJson().contains("JobID"))
+		{
+			CAPTURE(polled.Body);
+			FAIL("the run's job is gone");
+		}
+		state = polled.ResultJson();
+		if (state.at("State").get<std::string>() != "Running") break;
+	}
+	if (!state.contains("State")) CAPTURE(state.dump());
+	CHECK(state.at("State").get<std::string>() == "Cancelled");
+	CHECK(fixture.GetEditorLayer().GetContext().GetPlayState() == Basalt::Editor::PlayState::Edit);
+
 	const Basalt::Testing::RpcConnection::Reply after = fixture.Call("entity.create", &create);
 	if (after.Status != 200) CAPTURE(after.Body);
 	CHECK(after.Status == 200);
