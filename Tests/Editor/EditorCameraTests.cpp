@@ -306,4 +306,26 @@ TEST_SUITE("Editor")
 		setPose.SetPose(glm::vec3(1.0f), 0.0f, 0.0f, 5.0f);
 		CHECK_FALSE(setPose.IsAnimating());
 	}
+
+	TEST_CASE("Editor: FinishTransition completes a running focus at once")
+	{
+		// The RPC viewport commands snap the transition (section 11.4.12): a headless
+		// editor has no viewport panel to tick the camera, so a transition that never
+		// advances would never frame the screenshot an agent takes.
+		EditorCamera camera;
+		camera.SetPose(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f, 0.0f, 10.0f);
+		const AABB bounds{ glm::vec3(-1.0f, -1.0f, -1.0f), glm::vec3(1.0f, 1.0f, 1.0f) };
+		camera.Focus(bounds);
+		CHECK(camera.IsAnimating());
+
+		camera.FinishTransition();
+		CHECK_FALSE(camera.IsAnimating());
+		const glm::vec3 snapped = camera.GetPosition();
+		CHECK(glm::length(snapped) > 0.001f);
+		CHECK(camera.GetFocalDistance() == doctest::Approx(4.157f).epsilon(0.01f));
+
+		// Nothing moves afterwards: the transition is over, not merely paused.
+		Step(camera, ViewportInput{}, 0.5f);
+		CHECK(glm::length(camera.GetPosition() - snapped) < 1.0e-4f);
+	}
 }

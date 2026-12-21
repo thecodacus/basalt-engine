@@ -155,6 +155,7 @@ TEST_SUITE("Unit")
 			{ Basalt::BuiltinAssets::MeshCapsule,           "engine://Meshes/Capsule",          Basalt::AssetType::Mesh           },
 			{ Basalt::BuiltinAssets::MeshCylinder,          "engine://Meshes/Cylinder",         Basalt::AssetType::Mesh           },
 			{ Basalt::BuiltinAssets::MeshCone,              "engine://Meshes/Cone",             Basalt::AssetType::Mesh           },
+			{ Basalt::BuiltinAssets::MeshError,             "engine://Meshes/ErrorCube",        Basalt::AssetType::Mesh           },
 			{ Basalt::BuiltinAssets::EnvironmentDefaultSky, "engine://HDRIs/DefaultSky",        Basalt::AssetType::EnvironmentMap },
 			{ Basalt::BuiltinAssets::MaterialDefaultLit,    "engine://Materials/DefaultLit",    Basalt::AssetType::Material       },
 			{ Basalt::BuiltinAssets::MaterialDefaultUnlit,  "engine://Materials/DefaultUnlit",  Basalt::AssetType::Material       },
@@ -204,6 +205,16 @@ TEST_SUITE("Unit")
 		CHECK(manager.GetErrorAsset(Basalt::AssetType::Script) != nullptr);
 		CHECK(manager.GetErrorAsset(Basalt::AssetType::Prefab) != nullptr);
 		CHECK(manager.GetErrorAsset(Basalt::AssetType::Scene) == nullptr);
+
+		// The mesh error asset is a dedicated Error-flagged cube (section 4.8), not
+		// one of the seven primitives. When its assignment sat inside the primitive
+		// loop, the last primitive -- the cone -- became the error asset, and
+		// consumers that compare a resolved mesh against the error asset (the
+		// editor's collider gizmo) refused to draw the built-in cone's own collider.
+		const Basalt::Ref<Basalt::Asset> errorMesh = manager.GetErrorAsset(Basalt::AssetType::Mesh);
+		REQUIRE(errorMesh != nullptr);
+		CHECK(errorMesh->HasFlag(Basalt::AssetFlags::Error));
+		CHECK(errorMesh.get() != manager.GetAsset(Basalt::AssetHandle(Basalt::BuiltinAssets::MeshCone)).get());
 
 		// The cube by path, which is what a scene's "_path" hint resolves to.
 		const Basalt::Ref<Basalt::Mesh> cube = manager.GetAsset<Basalt::Mesh>(Basalt::AssetHandle(Basalt::BuiltinAssets::MeshCube));
@@ -332,6 +343,27 @@ TEST_SUITE("Unit")
 			}
 			CHECK_MESSAGE(boundary == 0u, (label + " has no boundary edge"));
 			CHECK_MESSAGE(nonmanifold == 0u, (label + " has no non-manifold edge"));
+
+			// Every one of these is convex, so the bounds centre is inside it and a
+			// correctly wound closed surface faces away from that point. A folded or
+			// inverted patch points into the shape and fails this: the capsule's
+			// bottom hemisphere once ran its rings pole-first, folding the cap inside
+			// itself while staying watertight.
+			const Basalt::AABB bounds = data.Submeshes[0].LocalBounds;
+			const glm::vec3 interior = (bounds.Min + bounds.Max) * 0.5f;
+			uint32_t inward = 0;
+			for (size_t index = 0; index + 2 < data.Indices.size(); index += 3)
+			{
+				const glm::vec3& a = data.Positions[data.Indices[index]];
+				const glm::vec3& b = data.Positions[data.Indices[index + 1]];
+				const glm::vec3& c = data.Positions[data.Indices[index + 2]];
+				const float area = glm::length(glm::cross(b - a, c - a));
+				if (area < 1e-9f) continue;
+				const glm::vec3 outward = (a + b + c) / 3.0f - interior;
+				if (glm::length(outward) < 1e-6f) continue;
+				if (glm::dot(glm::normalize(glm::cross(b - a, c - a)), glm::normalize(outward)) < 0.0f) ++inward;
+			}
+			CHECK_MESSAGE(inward == 0u, (label + " has no inward-facing triangle"));
 		}
 	}
 

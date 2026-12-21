@@ -2131,7 +2131,7 @@ This is the basic `fwidth` grid of Golus 2022. Colours are in sRGB.
 - Drawn twice: in the ID pass (`ID_PASS = 1`, writes `PickId`, alpha test 0.5); and visibly in `AfterTonemap` (`ID_PASS = 0`), where the pixel is discarded when the scene depth is in front of the icon depth.
 - Tinted with the light colour (lights) or white.
 
-**Debug visualisation**, drawn through `DebugRenderer` (depth-tested, §6.6.8) by `EditorDebugDraw::Collect` each frame:
+**Debug visualisation**, drawn through `DebugRenderer` by `EditorDebugDraw::Collect` each frame. The collider wireframes are drawn as **overlay** primitives (§6.6.8, pass 13, no depth), so a collider inside its mesh -- a character's capsule, a convex hull -- shows through the mesh instead of hiding in it; every other gizmo below stays depth-tested:
 
 | What | When | Colour (linear) |
 |---|---|---|

@@ -213,6 +213,10 @@ namespace Basalt::Editor
 			bounds.Min -= grow;
 			bounds.Max += grow;
 			context.GetCamera().Focus(bounds);
+			// The transition completes at once: a headless editor has no viewport panel
+			// to tick the camera, and an agent framing a subject wants the screenshot it is
+			// about to take framed now (section 11.4.12).
+			context.GetCamera().FinishTransition();
 
 			const glm::vec3 target = (bounds.Min + bounds.Max) * 0.5f;
 			Json::Document result = Json::Document::object();

@@ -841,7 +841,7 @@
         },
         "CharacterController": {
           "Height": 2.0,
-          "Radius": 0.35,
+          "Radius": 0.5,
           "MaxSlopeAngle": 50.0,
           "StepHeight": 0.4,
           "Layer": "Characters",

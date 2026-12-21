@@ -298,7 +298,11 @@ namespace Basalt
 			}
 			rows.push_back({ glm::half_pi<float>(), halfHeight, false });  // the equator, top of the cylinder
 			rows.push_back({ glm::half_pi<float>(), -halfHeight, false }); // the bottom of the cylinder
-			for (uint32_t ring = CapsuleRingsPerHemisphere - 1; ring >= 1; --ring)
+			// The bottom hemisphere's rings run from just below the equator down to
+			// just above the pole, so the profile stays monotonic from the top pole
+			// to the bottom. Emitted pole-first they fold back up and the strips
+			// between the cylinder row, the rings and the pole cross each other.
+			for (uint32_t ring = 1; ring < CapsuleRingsPerHemisphere; ++ring)
 			{
 				const float theta = glm::half_pi<float>() +
 					(glm::half_pi<float>() * static_cast<float>(ring)) / static_cast<float>(CapsuleRingsPerHemisphere);

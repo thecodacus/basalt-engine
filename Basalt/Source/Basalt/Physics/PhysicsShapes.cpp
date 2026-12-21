@@ -1,6 +1,7 @@
 #include "PhysicsShapes.h"
 
 #include "Basalt/Core/Log.h"
+#include "ColliderOutlines.h"
 #include "JoltUtils.h"
 
 // Jolt's own headers. `<Jolt/Jolt.h>` defines the macros and core types the
@@ -204,25 +205,22 @@ namespace Basalt
 
 		// Section 7.3.3: the mesh's positions with the *signed* world scale, and
 		// a winding swap when the product of the three axes is negative, which
-		// is what a mirrored scale does to a triangle's outward face.
+		// is what a mirrored scale does to a triangle's outward face. The positions
+		// and the triangle list come from the same helper the editor's collider
+		// outline uses (ColliderOutlines.h), so the two cannot disagree about which
+		// vertices exist.
 		const bool mirrors = worldScale.x * worldScale.y * worldScale.z < 0.0f;
-		const std::vector<glm::vec3>& source = mesh->GetPositions();
-		std::vector<JPH::Vec3> vertices;
-		vertices.reserve(source.size());
-		for (const glm::vec3& position : source)
-			vertices.push_back(ToJolt(position * worldScale));
+		const MeshColliderGeometry geometry = MakeMeshColliderGeometry(*mesh, worldScale);
 
 		// Every submesh is merged into one triangle list, so an index outside the
 		// position list would read past it and is skipped rather than trusted.
 		JPH::IndexedTriangleList triangles;
-		const std::vector<uint32_t>& indices = mesh->GetIndices();
-		triangles.reserve(indices.size() / 3);
-		for (size_t i = 0; i + 2 < indices.size(); i += 3)
+		triangles.reserve(geometry.Triangles.size() / 3);
+		for (size_t i = 0; i + 2 < geometry.Triangles.size(); i += 3)
 		{
-			const uint32_t a = indices[i];
-			const uint32_t b = indices[i + 1];
-			const uint32_t c = indices[i + 2];
-			if (a >= vertices.size() || b >= vertices.size() || c >= vertices.size()) continue;
+			const uint32_t a = geometry.Triangles[i];
+			const uint32_t b = geometry.Triangles[i + 1];
+			const uint32_t c = geometry.Triangles[i + 2];
 			triangles.emplace_back(mirrors ? JPH::IndexedTriangle{ a, c, b, 0 } : JPH::IndexedTriangle{ a, b, c, 0 });
 		}
 
@@ -235,20 +233,16 @@ namespace Basalt
 
 		if (collider.Convex || bodyIsDynamic)
 		{
-			std::vector<glm::vec3> points;
-			points.reserve(vertices.size());
-			for (const JPH::Vec3& vertex : vertices)
-				points.push_back(ToGlm(vertex));
-			result.Shape = BuildConvexHull(points, entityName);
+			result.Shape = BuildConvexHull(geometry.Vertices, entityName);
 			return result;
 		}
 
 		// Jolt's mesh shape stores plain `Float3` vertices, which is the same
-		// three floats as its `Vec3` without the swizzles.
+		// three floats as a `Vec3` without the swizzles.
 		JPH::VertexList list;
-		list.reserve(vertices.size());
-		for (const JPH::Vec3& vertex : vertices)
-			list.push_back(JPH::Float3{ vertex.GetX(), vertex.GetY(), vertex.GetZ() });
+		list.reserve(geometry.Vertices.size());
+		for (const glm::vec3& vertex : geometry.Vertices)
+			list.push_back(JPH::Float3{ vertex.x, vertex.y, vertex.z });
 		result.Shape = CreateShape(JPH::MeshShapeSettings(std::move(list), std::move(triangles)), "Mesh", entityName);
 		return result;
 	}

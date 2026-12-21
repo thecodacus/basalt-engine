@@ -688,7 +688,7 @@ All return `Result`. Lua converts errors into raised errors ([09-Scripting.md §
 ## 7.8 Editor
 
 - **No simulation in edit mode.** "Simulate" play mode ([10-Editor.md §10.5](10-Editor.md)) runs physics with the editor camera.
-- **Collider wireframes** are drawn by `DebugRenderer` in the colour code of [06-Renderer.md §6.12](06-Renderer.md): green static, blue dynamic, orange kinematic, yellow trigger, cyan character. They show for selected entities, or for all entities via the viewport toggle "Show Colliders". In play mode the wireframes follow the bodies.
+- **Collider wireframes** are drawn by `DebugRenderer` in the colour code of [06-Renderer.md §6.12](06-Renderer.md): green static, blue dynamic, orange kinematic, yellow trigger, cyan character. They show for selected entities, or for all entities via the viewport toggle "Show Colliders". In play mode the wireframes follow the bodies. They are drawn as overlay primitives ([06-Renderer.md §6.6.8](06-Renderer.md), pass 13, no depth), so a collider inside its mesh -- a character's capsule, a convex hull -- shows through the mesh instead of hiding in it.
 - **"Fit to mesh"** button on Box/Sphere/Capsule colliders (RPC `component.fitCollider`). Using the entity's `MeshComponent` mesh local AABB (union of submeshes):
   - Box: `HalfExtents = aabb.extents`, `Offset = aabb.center`;
   - Sphere: `Radius = length(aabb.extents)`, `Offset = aabb.center`;

@@ -140,7 +140,7 @@
         },
         "CharacterController": {
           "Height": 2.0,
-          "Radius": 0.35,
+          "Radius": 0.5,
           "Layer": "Default"
         }
       }

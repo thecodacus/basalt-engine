@@ -54,6 +54,7 @@ namespace Basalt
 			{ "engine://Meshes/Capsule",          AssetHandle(BuiltinAssets::MeshCapsule)           },
 			{ "engine://Meshes/Cylinder",         AssetHandle(BuiltinAssets::MeshCylinder)          },
 			{ "engine://Meshes/Cone",             AssetHandle(BuiltinAssets::MeshCone)              },
+			{ "engine://Meshes/ErrorCube",        AssetHandle(BuiltinAssets::MeshError)             },
 			{ "engine://HDRIs/DefaultSky",        AssetHandle(BuiltinAssets::EnvironmentDefaultSky) },
 			{ "engine://Materials/DefaultLit",    AssetHandle(BuiltinAssets::MaterialDefaultLit)    },
 			{ "engine://Materials/DefaultUnlit",  AssetHandle(BuiltinAssets::MaterialDefaultUnlit)  },
@@ -111,10 +112,12 @@ namespace Basalt
 	{
 		void Register(AssetManagerBase& manager, GraphicsDevice* device)
 		{
-			// Section 4.8: the object each type falls back to. Most built-ins
-			// double as their type's error asset; the mesh's is the Cube, drawn
-			// with the ErrorMaterial, and only the Material needs an object of its
-			// own.
+			// Section 4.8: the object each type falls back to. The mesh's error
+			// asset is a dedicated cube (ErrorCube) rather than one of the seven
+			// primitives below: an error asset has to be an object no legitimate
+			// asset is, or a consumer that compares a resolved mesh against it --
+			// like the editor's collider-outline gizmo -- would reject a legitimate
+			// mesh too.
 			std::map<AssetType, Ref<Asset>> errorAssets;
 
 			// The seven primitives (section 4.9).
@@ -145,8 +148,24 @@ namespace Basalt
 						BS_CORE_WARN_TAG(
 							"Asset", "Built-in mesh {} could not be uploaded: {}", primitive.Name, uploaded.GetError().Message);
 				}
-				errorAssets[AssetType::Mesh] = mesh;
 				manager.RegisterAsset(mesh, MakeBuiltinMetadata(AssetHandle(primitive.Handle), AssetType::Mesh, path), AssetFlags::Builtin);
+			}
+
+			// Section 4.8's mesh error asset. This assignment used to sit inside the
+			// primitive loop above, so every primitive overwrote it and the last one
+			// -- the cone -- became the error asset: the editor's gizmo then refused
+			// the built-in cone's own collider, and a failed mesh load would have
+			// rendered a cone instead of the error stand-in.
+			{
+				Ref<Mesh> errorCube = MakeMesh(BuiltinMeshes::BuildCube());
+				if (device != nullptr)
+				{
+					if (const Result<void> uploaded = MeshGpu::Upload(*device, *errorCube); uploaded.IsError())
+						BS_CORE_WARN_TAG("Asset", "Built-in error mesh could not be uploaded: {}", uploaded.GetError().Message);
+				}
+				manager.RegisterAsset(errorCube, MakeBuiltinMetadata(AssetHandle(MeshError), AssetType::Mesh, "engine://Meshes/ErrorCube"),
+					AssetFlags::Builtin | AssetFlags::Error);
+				errorAssets[AssetType::Mesh] = errorCube;
 			}
 
 			// The three built-in materials. ErrorMaterial has a role of its own

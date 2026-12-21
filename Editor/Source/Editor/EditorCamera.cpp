@@ -261,6 +261,20 @@ namespace Basalt::Editor
 		StartTransition(target);
 	}
 
+	void EditorCamera::FinishTransition()
+	{
+		if (!IsAnimating()) return;
+		// The same pose OnUpdate would reach at the end of the ease-out, reached at
+		// once: a headless editor never ticks the camera from a viewport panel, and an
+		// agent framing a subject wants the frame now.
+		m_Elapsed = FocusDuration;
+		m_Pitch = m_TransitionTarget.Pitch;
+		m_Yaw = m_TransitionTarget.Yaw;
+		m_FocalDistance = ClampFloat(m_TransitionTarget.FocalDistance, MinFocalDistance, MaxFocalDistance);
+		m_Position = m_TransitionTarget.FocalPoint - GetForward() * m_FocalDistance;
+		Normalize();
+	}
+
 	void EditorCamera::OrbitBy(const float deltaXPixels, const float deltaYPixels)
 	{
 		// The position has to be recomputed with the *new* orientation but the *old*

@@ -37,6 +37,7 @@ namespace Basalt
 		inline constexpr uint64_t MeshCapsule = 0x0000000000000005ULL;
 		inline constexpr uint64_t MeshCylinder = 0x0000000000000006ULL;
 		inline constexpr uint64_t MeshCone = 0x0000000000000007ULL;
+		inline constexpr uint64_t MeshError = 0x0000000000000008ULL;
 		inline constexpr uint64_t EnvironmentDefaultSky = 0x000000000000000fULL;
 		inline constexpr uint64_t MaterialDefaultLit = 0x0000000000000010ULL;
 		inline constexpr uint64_t MaterialDefaultUnlit = 0x0000000000000011ULL;

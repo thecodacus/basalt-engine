@@ -993,7 +993,7 @@ All steps run on the main thread unless marked.
 | Type | Error asset | Visible effect |
 |---|---|---|
 | `Texture2D` | `Checker` (magenta/black) | In a material, a non-null map handle that resolves to the error asset binds `Checker` for `BaseColorMap`/`EmissiveMap`, `FlatNormal` for `NormalMap`, and `White` for the others |
-| `Mesh` | `Cube` | rendered with `ErrorMaterial` |
+| `Mesh` | `ErrorCube` (a dedicated cube) | rendered with `ErrorMaterial` |
 | `Material` | `ErrorMaterial` (unlit magenta) | |
 | `EnvironmentMap` | `DefaultSky` | |
 | `Font` | `DefaultFont` | |
@@ -1057,6 +1057,7 @@ Built-ins are created in code by `BuiltinAssets::Register(AssetManagerBase&, Gra
 | `0000000000000005` | `engine://Meshes/Capsule` | Mesh | along Y, radius 0.5, cylinder half-height 0.5 (total height 2.0, matching the `CapsuleCollider` defaults); 32 segments, 8 rings per hemisphere |
 | `0000000000000006` | `engine://Meshes/Cylinder` | Mesh | along Y, radius 0.5, height 1.0, centred; 32 segments; capped (separate cap vertices with ±Y normals) |
 | `0000000000000007` | `engine://Meshes/Cone` | Mesh | along Y, base radius 0.5 at y = −0.5, apex at y = +0.5; 32 segments; capped base |
+| `0000000000000008` | `engine://Meshes/ErrorCube` | Mesh | 1×1×1 m cube, the same geometry as `Cube`; the mesh error asset of §4.8, flagged `Error` and rendered with `ErrorMaterial` |
 | `000000000000000f` | `engine://HDRIs/DefaultSky` | EnvironmentMap | `Basalt/Resources/HDRIs/DefaultSky.hdr`: Poly Haven "kloofendal_48d_partly_cloudy_puresky", 1K, CC0; default settings |
 | `0000000000000010` | `engine://Materials/DefaultLit` | Material | Lit, BaseColor (1,1,1,1), Metallic 0, Roughness 0.5 |
 | `0000000000000011` | `engine://Materials/DefaultUnlit` | Material | Unlit, BaseColor (1,1,1,1) |

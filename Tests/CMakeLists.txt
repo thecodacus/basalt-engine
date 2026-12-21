@@ -23,6 +23,7 @@ add_executable(BasaltTests
 	Basalt/Platform/HeadlessWindowTests.cpp
 	Basalt/Physics/PhysicsBodyTests.cpp
 	Basalt/Physics/PhysicsCharacterTests.cpp
+	Basalt/Physics/PhysicsColliderOutlineTests.cpp
 	Basalt/Physics/PhysicsContactTests.cpp
 	Basalt/Physics/PhysicsQueryTests.cpp
 	Basalt/Physics/PhysicsSyncTests.cpp

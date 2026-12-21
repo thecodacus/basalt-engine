@@ -15,6 +15,7 @@
 #include <nvrhi/nvrhi.h>
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace nvrhi
@@ -85,6 +86,17 @@ namespace Basalt
 		// How many vertices the frame holds, which is what a test asserts a shape
 		// produced rather than what a screenshot shows.
 		[[nodiscard]] size_t GetVertexCount() const { return m_DepthVertices.size() + m_OverlayVertices.size(); }
+
+		// The frame's depth-tested vertices, in the order BuildFrameVertices laid
+		// them out: a test asserts a gizmo's world-space geometry, not just a count.
+		[[nodiscard]] std::span<const DebugVertex> GetVertices() const { return { m_DepthVertices.data(), m_DepthVertices.size() }; }
+
+		// The frame's overlay-pass vertices (pass 13, no depth): the editor's collider
+		// outlines live here, so a test asserting their coordinates reads this too.
+		[[nodiscard]] std::span<const DebugVertex> GetOverlayVertices() const
+		{
+			return { m_OverlayVertices.data(), m_OverlayVertices.size() };
+		}
 
 		// Records one of the frame's two debug passes. `forOverlayPass` picks pass 13
 		// (over Output, no depth) or pass 8 (into SceneColor, depth-tested). `viewSet`

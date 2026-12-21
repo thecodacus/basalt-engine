@@ -9,6 +9,7 @@
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scene/TransformSystem.h"
+#include "ColliderOutlines.h"
 #include "JoltContactListener.h"
 #include "JoltLayers.h"
 #include "JoltUtils.h"
@@ -927,7 +928,10 @@ namespace Basalt
 
 		// Section 7.5.1 step 2's shape, centred on the entity's origin: the feet
 		// are half a height below it. A height of exactly two radii is a sphere.
-		const float halfHeightCyl = 0.5f * height - radius;
+		// The dimensions come from the same function the editor's collider outline
+		// draws (ColliderOutlines.h), so the gizmo and the character cannot
+		// disagree about the capsule's size.
+		const float halfHeightCyl = MakeCharacterCapsule(height, radius).HalfHeight;
 		JPH::CapsuleShapeSettings capsule(halfHeightCyl, radius);
 		JPH::SphereShapeSettings sphere(radius);
 		const JPH::ShapeSettings* shapeSettings =

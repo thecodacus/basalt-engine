@@ -118,6 +118,12 @@ namespace Basalt::Editor
 		// Sets the state directly, clamped, and cancels a running transition.
 		void SetPose(glm::vec3 position, float pitchDegrees, float yawDegrees, float focalDistance);
 
+		// Completes a running transition immediately: the pose snaps to the target.
+		// The RPC viewport commands call it, so an agent's screenshot is framed at
+		// once -- a headless editor has no viewport panel to tick the camera, and a
+		// transition that never advances would never finish.
+		void FinishTransition();
+
 		void SetViewportSize(uint32_t width, uint32_t height);
 		void SetSettings(const EditorCameraSettings& settings)
 		{
