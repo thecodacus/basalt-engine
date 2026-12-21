@@ -149,6 +149,10 @@ namespace Basalt
 			case ErrorCode::PhysicsInitFailed:
 			case ErrorCode::PhysicsNoBody:
 			case ErrorCode::PhysicsWrongMotionType:
+			// An engine that could not come up (no audio device and no backend) is
+			// the same answer as a subsystem that is not there at all: the request is
+			// not valid for this editor right now.
+			case ErrorCode::AudioInitFailed:
 				rpc = Rpc::InvalidState;
 				break;
 			case ErrorCode::UnsupportedFormat:

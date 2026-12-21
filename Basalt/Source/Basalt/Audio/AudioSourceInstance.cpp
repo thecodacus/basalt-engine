@@ -1,0 +1,381 @@
+// AudioSourceInstance, docs/design/08-Audio.md section 8.1.2 and 8.3.
+
+#include "Basalt/Audio/AudioSourceInstance.h"
+
+#include "Basalt/Asset/AssetManagerBase.h"
+#include "Basalt/Asset/AudioClip.h"
+#include "Basalt/Asset/BuiltinAssets.h"
+#include "Basalt/Core/Log.h"
+
+// miniaudio.h is a C header whose inline helpers use C-style casts.
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wold-style-cast"
+#endif
+#include <miniaudio.h>
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+namespace Basalt
+{
+	namespace
+	{
+		constexpr const char* Tag = "Audio";
+	}
+
+	AudioSourceInstance::AudioSourceInstance(AudioEngine& engine, AssetManagerBase& assets, const AudioSourceComponent& component)
+		: m_Engine(engine),
+		  m_Assets(assets),
+		  m_Component(component)
+	{
+		m_Engine.RegisterSource(this);
+		// Init the sound from the component (08 section 8.3.2). A source that starts
+		// paused (or on an inactive entity) inits its sound but does not start it.
+		(void)InitSound(component);
+	}
+
+	AudioSourceInstance::~AudioSourceInstance()
+	{
+		m_Engine.UnregisterSource(this);
+		UninitSound();
+	}
+
+	Result<void> AudioSourceInstance::InitSound(const AudioSourceComponent& component)
+	{
+		UninitSound();
+
+		m_Component = component;
+		m_Group = component.Group;
+		m_ClipHandle = component.Clip;
+		m_WarnedNoClip = false;
+
+		bool streamed = false;
+		if (!ResolveClip(component, m_ClipPath, streamed))
+		{
+			// No playable clip: a silent placeholder, one Warn (08 section 8.3.2 step 2).
+			m_ClipPath.clear();
+			if (!m_WarnedNoClip && !component.Clip.IsValid() && component.PlayOnStart)
+			{
+				BS_CORE_WARN_TAG(Tag, "Audio source has no clip assigned; it will play silence");
+				m_WarnedNoClip = true;
+			}
+			// Still init a silent sound so Play/Pause/IsPlaying behave (no audio output).
+			return {};
+		}
+
+		// Step 1: the flags. A streamed clip streams (and never decodes); the engine's
+		// import-time decision (AudioClip::GetMode) wins.
+		ma_uint32 flags = streamed ? MA_SOUND_FLAG_STREAM : MA_SOUND_FLAG_DECODE;
+
+		// Step 2: init the sound into the component's group. A failure here leaves the
+		// source silent (08 section 8.8).
+		ma_sound_group* group = m_Engine.GetNativeGroup(component.Group);
+		const ma_result result = ma_sound_init_from_file(m_Engine.GetNativeEngine(), m_ClipPath.c_str(), flags, group, nullptr, &m_Sound);
+		if (result != MA_SUCCESS)
+		{
+			BS_CORE_WARN_TAG(Tag, "Audio source could not load {}: {}", m_ClipPath, ma_result_description(result));
+			m_Sound = {};
+			return MakeError(ErrorCode::AudioInitFailed, "could not load {}", m_ClipPath);
+		}
+		m_SoundInitialized = true;
+
+		// Steps 3-6: apply every field.
+		ma_sound_set_volume(&m_Sound, std::clamp(component.Volume, 0.0f, 1.0f));
+		ma_sound_set_pitch(&m_Sound, std::clamp(component.Pitch, 0.1f, 4.0f));
+		ma_sound_set_looping(&m_Sound, component.Loop ? MA_TRUE : MA_FALSE);
+		if (component.Spatial)
+		{
+			ma_sound_set_spatialization_enabled(&m_Sound, MA_TRUE);
+			ma_sound_set_min_distance(&m_Sound, component.MinDistance);
+			ma_sound_set_max_distance(&m_Sound, component.MaxDistance);
+			ma_sound_set_rolloff(&m_Sound, component.Rolloff);
+			ma_sound_set_attenuation_model(&m_Sound, ma_attenuation_model_inverse);
+			ma_sound_set_doppler_factor(&m_Sound, 0.0f);
+		}
+		else
+		{
+			ma_sound_set_spatialization_enabled(&m_Sound, MA_FALSE);
+		}
+
+		// Step 7: a source with PlayOnStart starts now unless paused by any reason.
+		if (component.PlayOnStart && !m_Paused && !m_PausedByEngine && !m_PausedByInactive)
+		{
+			ma_sound_start(&m_Sound);
+		}
+		return {};
+	}
+
+	void AudioSourceInstance::UninitSound()
+	{
+		if (m_SoundInitialized)
+		{
+			ma_sound_uninit(&m_Sound);
+			m_SoundInitialized = false;
+		}
+		m_Sound = {};
+	}
+
+	bool AudioSourceInstance::ResolveClip(const AudioSourceComponent& component, std::string& outPath, bool& outStreamed) const
+	{
+		// The silent clip's own path is empty; treat it and an invalid handle as silent.
+		if (!component.Clip.IsValid())
+		{
+			return false;
+		}
+		// The built-in silent clip resolves to an empty VFS path.
+		if (component.Clip == AssetHandle(BuiltinAssets::AudioSilent))
+		{
+			return false;
+		}
+		const Ref<AudioClip> clip = m_Assets.GetAsset<AudioClip>(component.Clip);
+		if (clip == nullptr)
+		{
+			return false;
+		}
+		// A clip in error state plays nothing (08 section 8.4 step 1).
+		if (clip->HasFlag(AssetFlags::Error))
+		{
+			return false;
+		}
+		if (clip->GetVfsPath().empty())
+		{
+			return false;
+		}
+		outPath = clip->GetVfsPath();
+		outStreamed = clip->GetMode() == AudioClip::LoadMode::Stream;
+		return true;
+	}
+
+	void AudioSourceInstance::ApplyField(const AudioSourceComponent& component, AudioSourceChange change)
+	{
+		if (!m_SoundInitialized)
+		{
+			return;
+		}
+		switch (change)
+		{
+			case AudioSourceChange::Volume:
+				ma_sound_set_volume(&m_Sound, std::clamp(component.Volume, 0.0f, 1.0f));
+				break;
+			case AudioSourceChange::Pitch:
+				ma_sound_set_pitch(&m_Sound, std::clamp(component.Pitch, 0.1f, 4.0f));
+				break;
+			case AudioSourceChange::Loop:
+				ma_sound_set_looping(&m_Sound, component.Loop ? MA_TRUE : MA_FALSE);
+				break;
+			case AudioSourceChange::Spatial:
+				if (component.Spatial)
+				{
+					ma_sound_set_spatialization_enabled(&m_Sound, MA_TRUE);
+					ma_sound_set_min_distance(&m_Sound, component.MinDistance);
+					ma_sound_set_max_distance(&m_Sound, component.MaxDistance);
+					ma_sound_set_rolloff(&m_Sound, component.Rolloff);
+					ma_sound_set_attenuation_model(&m_Sound, ma_attenuation_model_inverse);
+				}
+				else
+				{
+					ma_sound_set_spatialization_enabled(&m_Sound, MA_FALSE);
+				}
+				break;
+			case AudioSourceChange::MinDistance:
+				ma_sound_set_min_distance(&m_Sound, component.MinDistance);
+				break;
+			case AudioSourceChange::MaxDistance:
+				ma_sound_set_max_distance(&m_Sound, component.MaxDistance);
+				break;
+			case AudioSourceChange::Rolloff:
+				ma_sound_set_rolloff(&m_Sound, component.Rolloff);
+				break;
+			case AudioSourceChange::Group:
+				// A group change re-inits the sound into the new group, preserving the
+				// playback position (08 section 8.3.2).
+				break;
+			case AudioSourceChange::Clip:
+				// Handled by ApplyComponent before reaching here.
+				break;
+			case AudioSourceChange::None:
+				break;
+		}
+	}
+
+	void AudioSourceInstance::ApplyComponent(const AudioSourceComponent& component, AudioSourceChange change)
+	{
+		// Clip or Group: re-init the sound (08 section 8.3.2 steps 6-7).
+		if ((static_cast<uint32_t>(change) &
+				(static_cast<uint32_t>(AudioSourceChange::Clip) | static_cast<uint32_t>(AudioSourceChange::Group))) != 0)
+		{
+			const float position = GetPlaybackPosition();
+			const bool wasPlaying = IsPlaying();
+			(void)InitSound(component);
+			if (position > 0.0f)
+			{
+				Seek(position);
+				if (wasPlaying)
+				{
+					ma_sound_start(&m_Sound);
+				}
+			}
+			return;
+		}
+		m_Component = component;
+		m_Group = component.Group;
+		ApplyField(component, change);
+	}
+
+	void AudioSourceInstance::Play()
+	{
+		if (!m_SoundInitialized)
+		{
+			return;
+		}
+		// A sound only starts when no pause reason is active (08 section 8.6).
+		m_Paused = false;
+		if (!m_PausedByEngine && !m_PausedByInactive)
+		{
+			// Restart from the beginning.
+			ma_sound_seek_to_second(&m_Sound, 0.0f);
+			ma_sound_start(&m_Sound);
+		}
+	}
+
+	void AudioSourceInstance::Stop()
+	{
+		if (!m_SoundInitialized)
+		{
+			return;
+		}
+		// Stop clears the cursor (08 section 8.3.1).
+		ma_sound_stop(&m_Sound);
+		m_Paused = false;
+	}
+
+	void AudioSourceInstance::Pause()
+	{
+		if (!m_SoundInitialized)
+		{
+			return;
+		}
+		m_Paused = true;
+		if (ma_sound_is_playing(&m_Sound))
+		{
+			// Stop keeps the cursor (08 section 8.3.1's Pause).
+			ma_sound_stop(&m_Sound);
+		}
+	}
+
+	void AudioSourceInstance::Resume()
+	{
+		if (!m_SoundInitialized)
+		{
+			return;
+		}
+		m_Paused = false;
+		if (!m_PausedByEngine && !m_PausedByInactive)
+		{
+			ma_sound_start(&m_Sound);
+		}
+	}
+
+	bool AudioSourceInstance::IsPlaying() const
+	{
+		return m_SoundInitialized && ma_sound_is_playing(&m_Sound) == MA_TRUE;
+	}
+
+	bool AudioSourceInstance::IsPaused() const
+	{
+		// Paused by any reason, and not currently playing.
+		return !IsPlaying() && (m_Paused || m_PausedByEngine || m_PausedByInactive);
+	}
+
+	void AudioSourceInstance::Seek(float seconds)
+	{
+		if (!m_SoundInitialized)
+		{
+			return;
+		}
+		ma_sound_seek_to_second(&m_Sound, seconds);
+	}
+
+	float AudioSourceInstance::GetPlaybackPosition() const
+	{
+		if (!m_SoundInitialized)
+		{
+			return 0.0f;
+		}
+		ma_uint64 cursor = 0;
+		ma_uint64 length = 0;
+		ma_sound_get_cursor_in_pcm_frames(&m_Sound, &cursor);
+		ma_sound_get_length_in_pcm_frames(&m_Sound, &length);
+		// The cursor and length are in the sound's sample rate; the engine's decode
+		// rate is the spec's sample rate.
+		const uint32_t rate = m_Engine.GetSpecificationSampleRate();
+		return rate > 0 ? static_cast<float>(cursor) / static_cast<float>(rate) : 0.0f;
+	}
+
+	float AudioSourceInstance::GetLength() const
+	{
+		if (!m_SoundInitialized)
+		{
+			return 0.0f;
+		}
+		ma_uint64 length = 0;
+		ma_sound_get_length_in_pcm_frames(&m_Sound, &length);
+		const uint32_t rate = m_Engine.GetSpecificationSampleRate();
+		return rate > 0 ? static_cast<float>(length) / static_cast<float>(rate) : 0.0f;
+	}
+
+	void AudioSourceInstance::SetWorldTransform(const glm::vec3& position, const glm::vec3& /*forward*/)
+	{
+		if (!m_SoundInitialized)
+		{
+			return;
+		}
+		// Only meaningful for a spatial sound; 2D sources ignore it.
+		ma_sound_set_position(&m_Sound, position.x, position.y, position.z);
+	}
+
+	void AudioSourceInstance::SetEnginePaused(bool paused)
+	{
+		m_PausedByEngine = paused;
+		if (!m_SoundInitialized)
+		{
+			return;
+		}
+		if (paused)
+		{
+			if (ma_sound_is_playing(&m_Sound))
+			{
+				ma_sound_stop(&m_Sound);
+			}
+		}
+		else if (!m_Paused && !m_PausedByInactive)
+		{
+			ma_sound_start(&m_Sound);
+		}
+	}
+
+	void AudioSourceInstance::SetEntityActive(bool active)
+	{
+		if (active)
+		{
+			if (m_PausedByInactive)
+			{
+				m_PausedByInactive = false;
+				if (!m_Paused && !m_PausedByEngine && m_PlayingBeforeInactive && m_SoundInitialized)
+				{
+					ma_sound_start(&m_Sound);
+				}
+			}
+		}
+		else
+		{
+			if (!m_PausedByInactive && m_SoundInitialized && ma_sound_is_playing(&m_Sound))
+			{
+				m_PlayingBeforeInactive = true;
+				ma_sound_stop(&m_Sound);
+			}
+			m_PausedByInactive = true;
+		}
+	}
+} // namespace Basalt

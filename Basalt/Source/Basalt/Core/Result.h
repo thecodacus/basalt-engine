@@ -52,6 +52,7 @@ namespace Basalt
 		PhysicsInitFailed,
 		PhysicsNoBody,
 		PhysicsWrongMotionType,
+		AudioInitFailed,
 	};
 
 	// The exact enumerator name of the code, e.g. "NotFound" (03 section
@@ -114,6 +115,8 @@ namespace Basalt
 				return "PhysicsNoBody";
 			case ErrorCode::PhysicsWrongMotionType:
 				return "PhysicsWrongMotionType";
+			case ErrorCode::AudioInitFailed:
+				return "AudioInitFailed";
 		}
 		// Only a value outside the enumeration falls out of the switch. The
 		// check does not end the function: MSVC reports the statements after a
