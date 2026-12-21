@@ -278,4 +278,86 @@ TEST_SUITE("Editor")
 			CHECK(other.GetComponent<Basalt::TagComponent>().Tag != "Shared");
 		}
 	}
+	TEST_CASE_FIXTURE(InspectorFixture, "Editor: the physics collider warnings follow 07-Physics 7.8")
+	{
+		SUBCASE("a RigidBody without a collider is flagged")
+		{
+			Entity body = GetScene().CreateEntity("LoneBody");
+			body.GetOrAddComponent<Basalt::RigidBodyComponent>();
+
+			const std::vector<std::string> warnings = InspectorPanel::CollectPhysicsWarnings(GetScene(), body);
+			REQUIRE_MESSAGE(warnings.size() == 1, "exactly one warning: " << warnings.size());
+			CHECK(warnings.front().find("no collider") != std::string::npos);
+		}
+
+		SUBCASE("a RigidBody with a collider is not flagged for the missing collider")
+		{
+			Entity body = GetScene().CreateEntity("BoxedBody");
+			body.GetOrAddComponent<Basalt::RigidBodyComponent>();
+			body.GetOrAddComponent<Basalt::BoxColliderComponent>();
+
+			const std::vector<std::string> warnings = InspectorPanel::CollectPhysicsWarnings(GetScene(), body);
+			for (const std::string& warning : warnings)
+			{
+				CHECK(warning.find("no collider") == std::string::npos);
+			}
+		}
+
+		SUBCASE("a Dynamic body under a parent is flagged for the parenting rule")
+		{
+			// A fresh parent (the fixture already parents Other under Cube, so
+			// reusing it would close a cycle). SetParent(child, parent).
+			Entity cube = GetScene().FindEntityByName("Cube");
+			Entity parent = GetScene().CreateEntity("RigidBodyParent");
+			REQUIRE_MESSAGE(GetScene().SetParent(cube, parent).IsOk(), "Cube is parented under a new entity");
+			cube.GetOrAddComponent<Basalt::RigidBodyComponent>();
+			cube.GetOrAddComponent<Basalt::BoxColliderComponent>();
+
+			const std::vector<std::string> warnings = InspectorPanel::CollectPhysicsWarnings(GetScene(), cube);
+			bool foundParenting = false;
+			for (const std::string& warning : warnings)
+			{
+				if (warning.find("parent transform") != std::string::npos) foundParenting = true;
+			}
+			CHECK_MESSAGE(foundParenting, "the Dynamic-under-parent warning is shown");
+		}
+
+		SUBCASE("a Static body under a parent is not flagged")
+		{
+			Entity cube = GetScene().FindEntityByName("Cube");
+			Entity parent = GetScene().CreateEntity("StaticBodyParent");
+			REQUIRE_MESSAGE(GetScene().SetParent(cube, parent).IsOk(), "Cube is parented under a new entity");
+			Basalt::RigidBodyComponent& body = cube.GetOrAddComponent<Basalt::RigidBodyComponent>();
+			body.Type = Basalt::BodyType::Static;
+			cube.GetOrAddComponent<Basalt::BoxColliderComponent>();
+
+			const std::vector<std::string> warnings = InspectorPanel::CollectPhysicsWarnings(GetScene(), cube);
+			for (const std::string& warning : warnings)
+			{
+				CHECK(warning.find("parent transform") == std::string::npos);
+			}
+		}
+
+		SUBCASE("a non-convex MeshCollider on a Dynamic body is flagged")
+		{
+			Entity body = GetScene().CreateEntity("MeshBody");
+			body.GetOrAddComponent<Basalt::RigidBodyComponent>();
+			Basalt::MeshColliderComponent& mesh = body.GetOrAddComponent<Basalt::MeshColliderComponent>();
+			mesh.Convex = false;
+
+			const std::vector<std::string> warnings = InspectorPanel::CollectPhysicsWarnings(GetScene(), body);
+			bool foundMesh = false;
+			for (const std::string& warning : warnings)
+			{
+				if (warning.find("non-convex") != std::string::npos) foundMesh = true;
+			}
+			CHECK_MESSAGE(foundMesh, "the non-convex-mesh warning is shown");
+		}
+
+		SUBCASE("an entity without a RigidBody is never flagged")
+		{
+			Entity plain = GetScene().CreateEntity("Plain");
+			CHECK(InspectorPanel::CollectPhysicsWarnings(GetScene(), plain).empty());
+		}
+	}
 } // namespace TEST_SUITE("Editor")

@@ -57,9 +57,21 @@ namespace Basalt::Editor
 			const ComponentDescriptor& descriptor, const Basalt::ScriptComponent& script, const Basalt::ScriptPropertySchema& schema,
 			std::string_view name, const Basalt::Json::Document& value);
 
+		// 07-Physics.md section 7.8's three inspector warnings for one entity, as the
+		// text lines the panel draws: a RigidBody without colliders, a Dynamic body
+		// whose parent has a transform (section 7.4.5), and a non-convex MeshCollider
+		// on a Dynamic body. Empty when the entity is consistent. Public for the same
+		// reason as EditField: this is how section 7.8's warnings are covered without
+		// a window.
+		[[nodiscard]] static std::vector<std::string> CollectPhysicsWarnings(Scene& scene, Entity& entity);
+
 	private:
 		// The header row: the active checkbox, the name, the tag and the UUID.
 		void DrawHeader(EditorContext& context, Scene& scene, Entity& entity);
+
+		// Section 7.8: draws CollectPhysicsWarnings as amber warning lines under the
+		// header.
+		void DrawPhysicsWarnings(EditorContext& context, Scene& scene, Entity& entity);
 
 		// One collapsible section per component.
 		void DrawComponent(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor, void* component,

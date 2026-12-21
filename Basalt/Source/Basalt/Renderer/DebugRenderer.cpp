@@ -480,7 +480,8 @@ namespace Basalt
 		{
 			const uint32_t width = resources.GetOutputWidth();
 			const uint32_t height = resources.GetOutputHeight();
-			if (m_OutputFramebuffer && m_OutputFramebufferWidth == width && m_OutputFramebufferHeight == height)
+			if (m_OutputFramebuffer && m_OutputFramebufferWidth == width && m_OutputFramebufferHeight == height &&
+				m_OutputFramebufferTexture == resources.GetOutput())
 			{
 				return m_OutputFramebuffer;
 			}
@@ -489,11 +490,13 @@ namespace Basalt
 			m_OutputFramebuffer = m_Device->createFramebuffer(description);
 			m_OutputFramebufferWidth = width;
 			m_OutputFramebufferHeight = height;
+			m_OutputFramebufferTexture = resources.GetOutput();
 			return m_OutputFramebuffer;
 		}
 		const uint32_t width = resources.GetInternalWidth();
 		const uint32_t height = resources.GetInternalHeight();
-		if (m_SceneFramebuffer && m_FramebufferWidth == width && m_FramebufferHeight == height)
+		if (m_SceneFramebuffer && m_FramebufferWidth == width && m_FramebufferHeight == height &&
+			m_FramebufferSceneColor == resources.GetSceneColor() && m_FramebufferDepth == resources.GetDepth())
 		{
 			return m_SceneFramebuffer;
 		}
@@ -503,6 +506,8 @@ namespace Basalt
 		m_SceneFramebuffer = m_Device->createFramebuffer(description);
 		m_FramebufferWidth = width;
 		m_FramebufferHeight = height;
+		m_FramebufferSceneColor = resources.GetSceneColor();
+		m_FramebufferDepth = resources.GetDepth();
 		return m_SceneFramebuffer;
 	}
 

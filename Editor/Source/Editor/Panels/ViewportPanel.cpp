@@ -8,6 +8,7 @@
 #include "../EditorContext.h"
 #include "../EditorLayer.h"
 #include "../GizmoTransform.h"
+#include "../Gizmos/EditorDebugDraw.h"
 #include "../Gizmos/EntityIdPass.h"
 #include "../Gizmos/IconPass.h"
 #include "../Gizmos/SelectionOutline.h"
@@ -266,6 +267,17 @@ namespace Basalt::Editor
 		if (m_Outline != nullptr)
 		{
 			m_Outline->Update(*scene, out, context.GetSelection());
+		}
+
+		// Section 6.12.4: the editor's debug visualisation -- collider wireframes, light
+		// ranges, directional arrows, selected camera frustums and audio ranges -- drawn
+		// through the frame's debug renderer. The panel owns the debug renderer (it is the
+		// SceneRenderer's), and Collect rebuilds the gizmos every frame.
+		{
+			EditorDebugDrawOptions debugOptions;
+			debugOptions.ShowAllColliders = context.GetSettings().ShowColliders;
+			debugOptions.AspectRatio = out.Camera.AspectRatio;
+			EditorDebugDraw::Collect(*scene, m_Renderer->GetDebug(), context.GetSelection(), debugOptions);
 		}
 		return true;
 	}

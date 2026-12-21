@@ -142,11 +142,17 @@ namespace Basalt
 		nvrhi::BufferHandle m_OverlayBuffer;
 		nvrhi::FramebufferHandle m_SceneFramebuffer;
 		nvrhi::FramebufferHandle m_OutputFramebuffer;
-		// The sizes the cached framebuffers were built for, so a resize rebuilds them.
+		// The sizes and attachment textures the cached framebuffers were built for, so a
+		// resize -- or a frame resource the view layer recreated at the same size --
+		// rebuilds them rather than drawing into a stale attachment whose state this
+		// command list never tracked.
 		uint32_t m_FramebufferWidth = 0;
 		uint32_t m_FramebufferHeight = 0;
 		uint32_t m_OutputFramebufferWidth = 0;
 		uint32_t m_OutputFramebufferHeight = 0;
+		nvrhi::ITexture* m_FramebufferSceneColor = nullptr;
+		nvrhi::ITexture* m_FramebufferDepth = nullptr;
+		nvrhi::ITexture* m_OutputFramebufferTexture = nullptr;
 
 		// Builds the input layout, the two pipelines and nothing else, once.
 		void EnsureResources();

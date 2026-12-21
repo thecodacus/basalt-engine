@@ -347,6 +347,7 @@ namespace Basalt::Editor
 		if (targets.empty()) targets.push_back(active);
 
 		DrawHeader(context, *scene, active);
+		DrawPhysicsWarnings(context, *scene, active);
 		ImGui::Separator();
 
 		// One collapsible section per component, in registry order, holding the
@@ -445,6 +446,54 @@ namespace Basalt::Editor
 		// NOTE (M9.6): the prefab bar — "Prefab: <path>" with Select Asset, Apply All,
 		// Revert All and Unpack — lands with the prefab system, which is also what
 		// writes PrefabComponent.
+	}
+
+	std::vector<std::string> InspectorPanel::CollectPhysicsWarnings(Scene& /*scene*/, Entity& entity)
+	{
+		std::vector<std::string> warnings;
+		if (!entity.IsValid()) return warnings;
+
+		RigidBodyComponent* body = entity.TryGetComponent<RigidBodyComponent>();
+		if (body == nullptr) return warnings;
+
+		const bool hasCollider = entity.HasComponent<BoxColliderComponent>() || entity.HasComponent<SphereColliderComponent>() ||
+			entity.HasComponent<CapsuleColliderComponent>() || entity.HasComponent<MeshColliderComponent>();
+		if (!hasCollider)
+		{
+			warnings.emplace_back("RigidBody has no collider; the body will not collide with anything.");
+		}
+
+		// Section 7.4.5: physics owns a Dynamic body's world pose, so a parent's
+		// movement does not drag it. Worth saying out loud when the parent moves.
+		if (body->Type == BodyType::Dynamic)
+		{
+			const Entity parent = entity.GetParent();
+			if (parent.IsValid() && parent.HasComponent<TransformComponent>())
+			{
+				warnings.emplace_back("A Dynamic body's parent transform does not move it; physics owns its world pose.");
+			}
+
+			// A non-convex MeshCollider on a Dynamic body: Jolt can only simulate a
+			// convex hull for a dynamic shape, so the mesh is rejected at body
+			// creation. Flag it here rather than let it fail silently in play mode.
+			if (const MeshColliderComponent* mesh = entity.TryGetComponent<MeshColliderComponent>(); mesh != nullptr && !mesh->Convex)
+			{
+				warnings.emplace_back("A non-convex MeshCollider cannot drive a Dynamic body; Jolt needs a convex hull.");
+			}
+		}
+
+		return warnings;
+	}
+
+	void InspectorPanel::DrawPhysicsWarnings(EditorContext& /*context*/, Scene& scene, Entity& entity)
+	{
+		const std::vector<std::string> warnings = CollectPhysicsWarnings(scene, entity);
+		for (const std::string& warning : warnings)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{ 1.0F, 0.8F, 0.2F, 1.0F });
+			ImGui::TextWrapped("%s", warning.c_str());
+			ImGui::PopStyleColor();
+		}
 	}
 
 	void InspectorPanel::DrawComponent(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor,

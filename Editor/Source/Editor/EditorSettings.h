@@ -56,9 +56,9 @@ namespace Basalt
 		// Section 10.3's View menu.
 		bool ShowGrid = true;
 		bool ShowIcons = true;
-		// NOTE (M9): the collider debug draw of 6.12.4 needs the debug renderer,
-		// which does not exist yet; the toggle is stored and drawn, and nothing
-		// reads it.
+		// Section 10.3's "Show Colliders" / 6.12.4's viewport toggle: draws every
+		// collider's wireframe, not only the selected entities'. Read by
+		// EditorDebugDraw::Collect each frame.
 		bool ShowColliders = false;
 
 		GizmoState Gizmo;

@@ -33,6 +33,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/EditorCamera.cpp
 	Source/Editor/Gizmos/EntityIdPass.cpp
 	Source/Editor/Gizmos/EntityPicker.cpp
+	Source/Editor/Gizmos/EditorDebugDraw.cpp
 	Source/Editor/Gizmos/SelectionOutline.cpp
 	Source/Editor/Gizmos/IconPass.cpp
 	Source/Editor/Gizmos/ViewAxisGizmo.cpp
