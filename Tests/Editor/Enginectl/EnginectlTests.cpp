@@ -307,6 +307,18 @@ TEST_SUITE("Editor")
 			CHECK(ParseArgs({ "status" }, none).SubcommandKind == Basaltctl::Subcommand::Status);
 			CHECK(ParseArgs({ "commands", "--schemas" }, none).Schemas);
 			CHECK(ParseArgs({ "batch", "requests.json", "--atomic" }, none).Atomic);
+
+			// Section 11.5.2's `test [<filter>]`, whose flags belong to it and nowhere
+			// else: on another subcommand they are positionals.
+			const ParseResult testRun =
+				ParseArgs({ "test", "Board/*", "--test-report", "junit.xml", "--stop-on-failure", "--coverage" }, none);
+			CHECK(testRun.SubcommandKind == Basaltctl::Subcommand::Test);
+			CHECK(testRun.TestFilter == "Board/*");
+			CHECK(testRun.TestReport == "junit.xml");
+			CHECK(testRun.StopOnFailure);
+			CHECK(testRun.Coverage);
+			// No filter is section 11.4.19's `*`, so nothing is sent for one.
+			CHECK(ParseArgs({ "test" }, none).TestFilter.empty());
 			CHECK(ParseArgs({ "--pretty", "version" }, none).Pretty);
 			CHECK(ParseArgs({ "--project", "/tmp/x", "status" }, none).Project == "/tmp/x");
 

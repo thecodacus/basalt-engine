@@ -106,6 +106,12 @@ namespace Basaltctl
 		std::string DebugView;
 		// `commands [<namespace>]`.
 		std::string Namespace;
+		// `test [<filter>] [--test-report <path>] [--stop-on-failure] [--coverage]`,
+		// section 11.5.2. An empty filter is section 11.4.19's `*`.
+		std::string TestFilter;
+		std::string TestReport;
+		bool StopOnFailure = false;
+		bool Coverage = false;
 		std::string Endpoint;
 		std::string Token;
 		std::string Editor;

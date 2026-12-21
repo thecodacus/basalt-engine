@@ -202,6 +202,7 @@ add_executable(BasaltEditorTests
 	Editor/Rpc/SchemaTests.cpp
 	Editor/Enginectl/EnginectlTests.cpp
 	Editor/Testing/ScriptTestBatchTests.cpp
+	Editor/Rpc/TestCommandsTests.cpp
 	Common/TestEnvironment.cpp)
 
 target_compile_definitions(BasaltEditorTests PRIVATE

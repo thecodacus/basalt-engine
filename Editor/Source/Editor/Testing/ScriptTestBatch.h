@@ -116,6 +116,11 @@ namespace Basalt::Editor
 		[[nodiscard]] std::size_t SelectedCount() const { return m_SelectedCount; }
 		[[nodiscard]] std::size_t DoneCount() const { return m_Done; }
 
+		// Stops the run where it is: the session under way is stopped and the rest of the
+		// selection is left alone. `job.cancel` asks for this -- what has already been
+		// reported stands, and the tests that never ran are not reported.
+		void Abort();
+
 		// Writes the JUnit report the options asked for. A report that will not write
 		// fails the run rather than passing quietly with the numbers nowhere to read
 		// them, so this is the last thing a caller does.

@@ -499,6 +499,20 @@ namespace Basalt::Editor
 		StartNextTest();
 	}
 
+	void ScriptTestRun::Abort()
+	{
+		if (m_Runner != nullptr)
+		{
+			const std::string name = m_CurrentTest;
+			if (const Result<void> stopped = m_Layer.StopPlay(); stopped.IsError())
+				BS_CORE_WARN_TAG("Tests", "the session of '{}' could not be stopped: {}", name, stopped.GetError().Message);
+			m_Runner.reset();
+			m_CurrentTest.clear();
+		}
+		m_Files.clear();
+		m_Finished = true;
+	}
+
 	Result<void> ScriptTestRun::Finish()
 	{
 		if (!m_Options.ReportPath.empty())

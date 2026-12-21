@@ -50,6 +50,7 @@
 #include "Rpc/Handlers/ProjectCommands.h"
 #include "Rpc/Handlers/SceneCommands.h"
 #include "Rpc/Handlers/SelectionCommands.h"
+#include "Rpc/Handlers/TestCommands.h"
 #include "Rpc/Handlers/ViewportCommands.h"
 
 #include <imgui.h>
@@ -183,6 +184,10 @@ namespace Basalt::Editor
 
 	Result<void> EditorLayer::CloseProject(bool /*force*/)
 	{
+		// A test run holds a selection over the project's own scene files; the project
+		// going away ends it, and with it the Busy rule that would otherwise answer for a
+		// run this editor is no longer doing.
+		m_ActiveTestRun.reset();
 		// Section 10.5.1 refuses this while playing: the runtime scene is a copy of the
 		// edit scene, and closing the project would destroy the assets it was built
 		// from out from under the session that is running.
@@ -724,7 +729,22 @@ namespace Basalt::Editor
 		RegisterObservationCommands(*m_Commands, *this);
 		RegisterInputCommands(*m_Commands, *this);
 		RegisterPlayCommands(*m_Commands, *this);
+		RegisterTestCommands(*m_Commands, *this);
 		m_RpcDispatcher = std::make_unique<RpcDispatcher>(*m_Context, *m_Commands);
+		// Section 11.2.4's first Busy rule. The batch of `test.run` opens its own scene
+		// and drives its own session, so a mutation, a play command or injected input that
+		// arrived in the middle of one would land in a session the run is stepping -- and
+		// the run would report the result of a game nobody asked for.
+		m_RpcDispatcher->SetBusyCheck(
+			[this](const std::string& method, RpcCommandFlags flags) -> RpcErrorObject
+			{
+				if (m_ActiveTestRun == nullptr) return {};
+				const bool playOrInput = method.starts_with("play.") || method.starts_with("input.");
+				if (!playOrInput && !HasFlag(flags, RpcCommandFlag::Mutating)) return {};
+				RpcErrorObject busy = RpcBusy("a test run is in progress", m_ActiveTestRunJob.ToString());
+				busy.Data["JobID"] = m_ActiveTestRunJob.ToString();
+				return busy;
+			});
 		m_RpcServer = std::make_unique<RpcServer>();
 
 		// 01-Architecture.md section 1.9.1 step 16: a batch mode runs once the editor
@@ -1165,6 +1185,18 @@ namespace Basalt::Editor
 	void EditorLayer::SetTestRunOptions(const TestRunOptions& options)
 	{
 		m_TestRunOptions = options;
+	}
+
+	void EditorLayer::StartTestRun(std::shared_ptr<ScriptTestRun> run, UUID job)
+	{
+		m_ActiveTestRun = std::move(run);
+		m_ActiveTestRunJob = job;
+	}
+
+	void EditorLayer::EndTestRun()
+	{
+		m_ActiveTestRun.reset();
+		m_ActiveTestRunJob = UUID::Invalid();
 	}
 
 	void EditorLayer::UpdateTestRun()

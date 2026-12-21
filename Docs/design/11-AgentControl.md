@@ -1918,6 +1918,32 @@ Test files live in `<Project>/Tests/<Name>.test.lua` ([§9.8](09-Scripting.md)).
 { "JobID": "7a7a7a7a7a7a7a7a" }
 ```
 
+> **NOTE (implementation, M11.8).** All five commands are implemented over
+> `ScriptTestRun` (`Editor/Source/Editor/Testing/ScriptTestBatch.{h,cpp}`), which drives one
+> play session one frame at a time so `job.status` shows a real `Progress` and `Phase`
+> instead of a job that is somehow finished in one frame. Four points the section left open:
+>
+> - **The Busy rules of §11.2.4 are enforced through the dispatcher's `SetBusyCheck`,** and
+>   the hook blocks a `Mutating` command, `play.*` and `input.*`, and nothing else: an agent
+>   must still be able to watch a run with `test.list`, `job.status` and `editor.getState`.
+>   The editor layer holds the run as a shared pointer plus the job id rather than a flag, so
+>   the rule cannot outlive the run -- and `CloseProject` clears it, because a job cancelled
+>   that way is never asked to finish.
+> - **A `Filter` that matches nothing is answered by the call, not by the job.** §11.4.19
+>   lists "no test matched" as a `JobFailed` case; the selection is resolved in the handler
+>   instead, so the agent gets §9.8's own `ValidationFailed` for it without paying for a job.
+>   An unreadable *individual* file is still discovered by the run and comes back as an
+>   `Error` result, which is what §9.8.2 wants; a project with no `Tests` directory at all is
+>   a `NotFound`. A `JobFailed` is left for the cases the run cannot survive -- the report
+>   could not be written, or the run was cancelled.
+> - **`Coverage` resolves the sentence's two halves against each other.** The run counts as
+>   failed when an entry is uncovered, and the job succeeds even when tests fail: a failing
+>   *test* is a result, a failing *gate* is a run that did not do its job. So the gate fails
+>   the job with `JobFailed`, and `error.data` carries `Covered`, `Total` and `Uncovered`,
+>   because a failed job's `Result` is not read.
+> - **`Errors[].Column` is always 0.** The syntax check is `LoadString`'s, which reports a
+>   line and no column; §9.8's own errors do not carry one either.
+
 ### 11.4.20 `export`
 
 **`export.validate`**: flags P, E, F. Params: none.
@@ -2103,11 +2129,17 @@ If none is found → exit 3.
 | `basaltctl mcp [--project <p>] [--windowed]` | MCP server (§11.5.6) | MCP on stdout |
 
 > **NOTE (implementation, M10.8).** Of the table above, `version`, `status`, `call`,
-> `commands`, the generated `<namespace> <verb>` form, `logs`, `events`, `mcp`, `screenshot`
-> and the `start`/`new`/`stop` algorithms of §11.5.5 are implemented. `batch`, `test` and
+> `commands`, the generated `<namespace> <verb>` form, `logs`, `events`, `mcp`, `screenshot`,
+> `test` and the `start`/`new`/`stop` algorithms of §11.5.5 are implemented. `batch` and
 > `export` are not: each needs machinery that does not exist yet (a client-side batch file
-> runner, the test runner of §11.4.19 and the exporter). The parser accepts all three and the
-> executable says so and exits 2 rather than pretending.
+> runner and the exporter). The parser accepts both and the executable says so and exits 2
+> rather than pretending.
+>
+> **`test` polls `job.status` every 500 ms rather than awaiting one `job.wait`,** which is
+> the one row where this chapter's table and the implementation disagree: a batch of tests
+> runs for minutes, and a client blocked inside a single request shows nothing while it does.
+> `export` is specified the same way for the same reason. The table's `job.wait` is what a
+> client that wants one answer should use.
 >
 > `screenshot` asks the editor for the picture rather than copying one afterwards: `--out`
 > becomes the command's `Path` when it is absolute and the process's working directory

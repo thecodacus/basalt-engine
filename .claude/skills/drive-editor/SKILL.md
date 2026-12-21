@@ -20,6 +20,17 @@ status: planned
 - Many related edits: use `batch` with `"Atomic": true` and `$ref` (e.g. `{"$ref": "0.ID"}`) to
   wire results together. It is one undo step.
 - Long jobs (`asset.import`, `test.run`, `export.build`): `basaltctl` waits by default.
+  While a `test.run` is going, mutating commands, `play.*` and `input.*` come back `Busy`;
+  `test.list`, `job.status` and `editor.getState` still work, so a run can be watched.
+
+## Project tests
+- `basaltctl test [<filter>]` runs them and exits 0 only when every test passed. Add
+  `--stop-on-failure`, `--test-report <path>` or `--coverage` as needed; a coverage gate that
+  fails comes back as a failed job naming the uncovered entries.
+- Authoring: `test.list`, then `test.create {Name}` for a template or `test.write {Name, Source}`
+  for real source -- `test.write` always writes and then validates, so its `Errors` say what to
+  fix. `test.read` reads a file back. A name matches `^[A-Za-z][A-Za-z0-9_]{0,63}$`.
+- A test's `Scene` defaults to the project's startup scene and may be any scene by AssetRef.
 
 ## References
 - Entities: a UUID hex string, `{"Path": "Parent/Child"}`, or `{"Name": "Unique"}`.

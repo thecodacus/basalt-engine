@@ -271,6 +271,14 @@ namespace Basalt::Editor
 		// the server failed to start; the dispatcher always exists, because the frame
 		// runs its queue whether or not anything is listening.
 		[[nodiscard]] RpcServer* GetRpcServer() const { return m_RpcServer.get(); }
+
+		// Section 11.2.4's Busy rules hang on these: a `test.run` job owns the play
+		// machinery, so while one is under way the mutating commands and `play.*` and
+		// `input.*` answer Busy rather than changing the scene a test is testing.
+		// `job` is what `data.Reason` names.
+		void StartTestRun(std::shared_ptr<ScriptTestRun> run, UUID job);
+		void EndTestRun();
+		[[nodiscard]] bool IsTestRunActive() const { return m_ActiveTestRun != nullptr; }
 		[[nodiscard]] RpcDispatcher* GetRpcDispatcher() const { return m_RpcDispatcher.get(); }
 		[[nodiscard]] CommandRegistry& GetCommandRegistry()
 		{
@@ -465,6 +473,9 @@ namespace Basalt::Editor
 		DocsOptions m_DocsOptions;
 		bool m_DocsComplete = false;
 		TestRunOptions m_TestRunOptions;
+		// The `test.run` job's selection, or null when none is running.
+		std::shared_ptr<ScriptTestRun> m_ActiveTestRun;
+		UUID m_ActiveTestRunJob = UUID::Invalid();
 		// The selection under way, one frame at a time. Null until the project is open.
 		std::unique_ptr<ScriptTestRun> m_TestRun;
 		bool m_TestRunComplete = false;

@@ -731,6 +731,28 @@ namespace Basaltctl
 					result.Json = true;
 					continue;
 				}
+				// Section 11.5.2's test flags. They belong to `test` and nowhere else,
+				// so on the other subcommands they stay positionals.
+				if (lower == "test" && (word == "--test-report" || word == "--stop-on-failure" || word == "--coverage"))
+				{
+					if (word == "--test-report")
+					{
+						if (index + 1 >= rest.size())
+						{
+							result.Error = "--test-report needs a value";
+							result.Exit = ExitCode::Usage;
+							return result;
+						}
+						result.TestReport = rest[index + 1];
+						++index;
+						continue;
+					}
+					if (word == "--stop-on-failure")
+						result.StopOnFailure = true;
+					else
+						result.Coverage = true;
+					continue;
+				}
 				// Section 11.5.2's screenshot flags. They belong to `screenshot` and
 				// nowhere else, so on the other subcommands they stay positionals, which
 				// is what an unrecognised word is.
@@ -810,6 +832,12 @@ namespace Basaltctl
 				result.Error = "new needs --name";
 				result.Exit = ExitCode::Usage;
 				return result;
+			}
+			if (lower == "test")
+			{
+				// Section 11.5.2: `basaltctl test [<filter>]`. No filter is the
+				// command's own `*`, so nothing is sent for one.
+				if (!result.Positional.empty()) result.TestFilter = result.Positional[0];
 			}
 			if (lower == "screenshot")
 			{

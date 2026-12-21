@@ -15,6 +15,7 @@
 #include "RpcClient.h"
 
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -32,6 +33,32 @@ namespace
 	void Print(const nlohmann::json& value, const bool pretty)
 	{
 		std::cout << (pretty ? value.dump(2) : value.dump()) << "\n";
+	}
+
+	// A duration to three decimal places, which is how section 13.4.4's line prints one.
+	std::string FormatSeconds(const double seconds)
+	{
+		char buffer[32] = {};
+		std::snprintf(buffer, sizeof(buffer), "%.3f", seconds);
+		return buffer;
+	}
+
+	// Section 13.4.4's line for one test result, spelled the way the editor spells it
+	// for `--run-tests`, so the two outputs of one run are the same lines.
+	std::string FormatTestLine(const nlohmann::json& result)
+	{
+		const std::string status = result.value("Status", std::string{ "Passed" });
+		const std::string name = result.value("Name", std::string{});
+		const std::string frames = std::to_string(result.value("Frames", 0));
+		if (status == "Passed")
+		{
+			return "PASS " + name + " (" + frames + " frames, " + FormatSeconds(result.value("DurationSeconds", 0.0)) + " s)";
+		}
+		if (status == "Error")
+		{
+			return "ERROR " + name + ": " + result.value("Message", std::string{ "the test file is not valid" });
+		}
+		return "FAIL " + name + ": " + result.value("Message", std::string{ "the test failed" }) + " (" + frames + " frames)";
 	}
 
 	// Section 11.5.4: on an error the error object goes to stderr, so a pipeline
@@ -187,6 +214,8 @@ namespace
 				   "  stop [--force] [--kill]                 ask the editor to quit\n"
 				   "  call <method> [<json> | @file.json]     one raw request\n"
 				   "  <namespace> <verb> [--Param value ...]  a registered command\n"
+				   "  test [<filter>] [--test-report <p>] [--stop-on-failure] [--coverage]\n"
+				   "                                      the project's script tests, and whether they passed\n"
 				   "  screenshot [--camera <C>] [--size WxH] [--out <f>] [--debug-view <V>]\n"
 				   "                                      a PNG of the viewport, and where it went\n"
 				   "  logs [--follow] [--level <L>] [--tag <T>]... [--json]\n"
@@ -194,7 +223,7 @@ namespace
 				   "  commands [<namespace>] [--schemas]      the registered commands\n"
 				   "  mcp [--project <p>] [--windowed]        a Model Context Protocol server\n"
 				   "\n"
-				   "not implemented yet: batch, test, export.\n"
+				   "not implemented yet: batch, export.\n"
 				   "\n"
 				   "exit codes: 0 success, 1 the editor refused, 2 usage, 3 no editor, 4 timeout.\n",
 			stdout);
@@ -480,10 +509,93 @@ int main(int argc, char** argv)
 			return 0;
 		}
 
+		case Basaltctl::Subcommand::Test:
+		{
+			// Section 11.5.2's `basaltctl test [<filter>]`: `test.run`, then the job's
+			// answer read once, and section 13.4.4's lines printed from it. The job is
+			// polled rather than awaited in one `job.wait` call because a batch runs for
+			// minutes and a client that blocks in one request shows nothing while it does
+			// -- `export` polls for the same reason.
+			nlohmann::json params = nlohmann::json::object();
+			if (!parsed.TestFilter.empty()) params["Filter"] = parsed.TestFilter;
+			if (parsed.StopOnFailure) params["StopOnFailure"] = true;
+			if (parsed.Coverage) params["Coverage"] = true;
+			if (!parsed.TestReport.empty()) params["JUnitPath"] = parsed.TestReport;
+
+			const Basaltctl::CallOutcome submitted = client.Call("test.run", params);
+			if (!submitted.Ok)
+			{
+				PrintError(submitted.Error);
+				return 1;
+			}
+			if (!submitted.Result.contains("JobID"))
+			{
+				std::cerr << "basaltctl: the editor answered without a job\n";
+				return 1;
+			}
+			const std::string jobId = submitted.Result["JobID"].get<std::string>();
+
+			nlohmann::json status;
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(parsed.WaitSeconds);
+			for (;;)
+			{
+				nlohmann::json query = nlohmann::json::object();
+				query["JobID"] = jobId;
+				const Basaltctl::CallOutcome polled = client.Call("job.status", query);
+				if (!polled.Ok)
+				{
+					PrintError(polled.Error);
+					return 1;
+				}
+				status = polled.Result;
+				const std::string state = status.value("State", std::string{ "Running" });
+				if (state != "Running" && state != "Queued") break;
+				if (std::chrono::steady_clock::now() >= deadline)
+				{
+					std::cerr << "basaltctl: the test run did not finish within " << parsed.WaitSeconds << " seconds\n";
+					return 1;
+				}
+				std::this_thread::sleep_for(std::chrono::milliseconds(500));
+			}
+
+			if (status.value("State", std::string{}) != "Succeeded")
+			{
+				// The run itself could not happen -- no test matched, or a file could not
+				// be read. Section 11.4.19: that is a failed job, not a failed test.
+				PrintError(status.value("Error", nlohmann::json{}));
+				return 1;
+			}
+
+			const nlohmann::json& result = status["Result"];
+			for (const nlohmann::json& test : result.value("Results", nlohmann::json::array()))
+			{
+				std::cout << FormatTestLine(test) << "\n";
+			}
+			const int passed = result.value("Passed", 0);
+			const int total = passed + result.value("Failed", 0) + result.value("Errored", 0);
+			std::cout << passed << " of " << total << " test(s) passed\n";
+
+			// Section 13.6.1's gate, printed the way `--coverage` prints it.
+			bool gatePassed = true;
+			if (parsed.Coverage && result.contains("Coverage") && !result["Coverage"].is_null())
+			{
+				const std::size_t missing = result["Coverage"].value("Uncovered", nlohmann::json::array()).size();
+				if (missing != 0)
+				{
+					gatePassed = false;
+					std::cout << "Script API coverage gate FAILED: " << missing << " of " << result["Coverage"].value("Total", 0)
+							  << " entries never called\n";
+				}
+			}
+
+			// Section 11.5.4: the exit code says whether the run passed, which is what
+			// makes `basaltctl test` usable as a CI gate.
+			return passed == total && gatePassed ? 0 : 1;
+		}
+
 		default:
-			// `batch`, `test` and `export` need machinery of their own:
-			// a batch file runner, the test runner of §11.4.19 and the exporter. They
-			// are not faked here; the parser already accepted them.
+			// `batch` and `export` need machinery of their own: a batch file runner and
+			// the exporter. They are not faked here; the parser already accepted them.
 			std::cerr << "basaltctl: not implemented yet\n";
 			return 2;
 	}
