@@ -25,6 +25,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Asset/RuntimeAssetManager.cpp
 	Source/Basalt/Audio/AudioProbe.cpp
 	Source/Basalt/Physics/PhysicsSettingsJson.cpp
+	Source/Basalt/Physics/PhysicsShapes.cpp
 	Source/Basalt/Physics/PhysicsSystem.cpp
 	Source/Basalt/Core/Application.cpp
 	Source/Basalt/Core/Assert.cpp
@@ -34,6 +35,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Core/KeyCodes.cpp
 	Source/Basalt/Core/LinearAllocator.cpp
 	Source/Basalt/Core/Log.cpp
+	Source/Basalt/Core/Math.cpp
 	Source/Basalt/Core/ThreadPool.cpp
 	Source/Basalt/Core/Time.cpp
 	Source/Basalt/Core/UUID.cpp

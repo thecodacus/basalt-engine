@@ -14,6 +14,8 @@
 
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Result.h"
+#include "Basalt/Physics/PhysicsBody.h"
+#include "Basalt/Scene/Components.h"
 #include "glm/glm.hpp"
 #include "glm/gtc/quaternion.hpp"
 
@@ -21,9 +23,13 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 // Jolt is declared here rather than included, so that a header the rest of
 // the engine may see never pulls a Jolt header in (07-Physics.md). The
@@ -43,6 +49,7 @@ namespace JPH
 namespace Basalt
 {
 	class Scene;
+	class AssetManagerBase;
 
 	// The clamped, scene-ready settings of section 7.2.2. Built from the
 	// project's `Settings.Physics` (section 7.9) with the scene's own overrides
@@ -123,6 +130,38 @@ namespace Basalt
 		// Section 7.2.5, in its order. Idempotent.
 		void Shutdown();
 
+		// --- Bodies (sections 7.3.1, 7.3.3, 7.3.4, 7.3.5, 7.3.6) ---
+
+		// Section 7.3.1's sweep: every eligible entity in the scene, in the
+		// creation order section 5.8.2 gives.
+		void CreateBodiesForScene();
+
+		// Section 7.3.4's single body. An entity that is not eligible (section
+		// 7.3.1) is a no-op with the warning that section lists; the reason for
+		// every other failure has been logged by the time this returns.
+		void CreateBody(Entity entity);
+
+		// Section 7.3.5. A body whose entity went inactive is already out of the
+		// simulation, so it is destroyed without being removed again.
+		void DestroyBody(Entity entity);
+
+		// Section 7.3.6: the flags merge per entity and are applied at the start
+		// of the next fixed step.
+		void MarkBodyChanged(Entity entity, BodyChange flags);
+
+		// Section 7.2's record for an entity, or null when it has no body.
+		// Section 7.2.2's operation table does not list a reader, but §7.3.7,
+		// §7.4.2 and the collider debug draw all need one, and a test cannot
+		// assert a body's motion type any other way; recorded in the M12.2 plan
+		// row.
+		[[nodiscard]] const PhysicsBodyRecord* FindBodyRecord(Entity entity) const;
+
+		// Section 7.3.3's mesh collider reads the mesh through the asset manager.
+		// The system is constructed with the scene and the settings only
+		// (section 7.3), and the assets belong to the session that borrows the
+		// scene (05 section 5.1.2), so they are handed over by the session.
+		void SetAssetManager(AssetManagerBase* assets) { m_Assets = assets; }
+
 		// --- Layers and settings (sections 7.2.2, 7.2.4) ---
 
 		[[nodiscard]] const PhysicsSettings& GetSettings() const { return m_Settings; }
@@ -140,7 +179,7 @@ namespace Basalt
 
 		// The number of body records. Zero until bodies exist (section 7.3).
 		[[nodiscard]] uint32_t GetBodyCount() const;
-		[[nodiscard]] bool HasBody(entt::entity entity) const;
+		[[nodiscard]] bool HasBody(Entity entity) const;
 
 	private:
 		// The two pieces of process state section 7.2.1 asserts on: whether the
@@ -150,6 +189,16 @@ namespace Basalt
 
 		Scene* m_Scene = nullptr;
 		PhysicsSettings m_Settings;
+		// Section 7.2's private state. Section 7.2.2's table keys `m_Bodies` by
+		// `entt::entity` and stores a `JPH::BodyID` in the record; the integral
+		// value and Jolt's packed id are used instead because this folder keeps
+		// Jolt out of its headers and `entt::entity` has no `std::hash`.
+		std::unordered_map<uint32_t, PhysicsBodyRecord> m_Bodies;
+		std::unordered_map<uint32_t, uint32_t> m_BodyToEntity;
+		std::vector<std::pair<uint32_t, BodyChange>> m_ChangeQueue;
+		AssetManagerBase* m_Assets = nullptr;
+		// Section 7.3.4 step 5 reports the body limit once per session.
+		bool m_BodyLimitReported = false;
 
 		Scope<JPH::TempAllocatorImpl> m_TempAllocator;
 		Scope<JPH::JobSystemThreadPool> m_JobSystem;
