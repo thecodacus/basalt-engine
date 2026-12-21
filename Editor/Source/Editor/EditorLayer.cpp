@@ -49,6 +49,7 @@
 #include "Rpc/Handlers/PlayCommands.h"
 #include "Rpc/Handlers/ProjectCommands.h"
 #include "Rpc/Handlers/SceneCommands.h"
+#include "Rpc/Handlers/ScriptCommands.h"
 #include "Rpc/Handlers/SelectionCommands.h"
 #include "Rpc/Handlers/TestCommands.h"
 #include "Rpc/Handlers/ViewportCommands.h"
@@ -750,6 +751,7 @@ namespace Basalt::Editor
 		RegisterInputCommands(*m_Commands, *this);
 		RegisterPlayCommands(*m_Commands, *this);
 		RegisterTestCommands(*m_Commands, *this);
+		RegisterScriptCommands(*m_Commands);
 		m_RpcDispatcher = std::make_unique<RpcDispatcher>(*m_Context, *m_Commands);
 		// Section 11.2.4's first Busy rule. The batch of `test.run` opens its own scene
 		// and drives its own session, so a mutation, a play command or injected input that

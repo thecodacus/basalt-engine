@@ -208,6 +208,18 @@ namespace Basalt::Editor
 		[[nodiscard]] Result<AssetHandle> CreateAsset(AssetType type, std::string_view assetsRelativePath, const Json::Document& data);
 		[[nodiscard]] Result<void> SetAssetData(AssetHandle handle, const Json::Document& data);
 
+		// 11-AgentControl.md section 11.4.9's authoring operations for a script. A script
+		// is text rather than a document, so its source is written as text and its `.meta`
+		// is made here with a fresh handle when the file is new -- which is the whole of
+		// section 4.4.8 step 1: what the source *means* is the importer's business, and
+		// this call does not interpret it. An existing file keeps the handle its `.meta`
+		// carries and is reloaded in place, the way `SetAssetData` reloads a material.
+		//
+		// Whether the source is a valid script is not asked here: a script with errors is
+		// still an asset (section 4.4.8 step 6), and section 11.4.9's `script.write`
+		// reports the errors in its result rather than refusing the write.
+		[[nodiscard]] Result<AssetHandle> WriteScriptSource(std::string_view assetsRelativePath, std::string_view source);
+
 		// Section 4.1: what the content browser does when a user renames, moves or
 		// deletes something under `Assets/`. Both take absolute paths and move or
 		// trash the `.meta` sidecar together with the source, so a rename keeps its

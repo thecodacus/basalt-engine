@@ -78,6 +78,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Rpc/Handlers/EntityCommands.cpp
 	Source/Editor/Rpc/Handlers/SceneCommands.cpp
 	Source/Editor/Rpc/Handlers/SceneContext.cpp
+	Source/Editor/Rpc/Handlers/ScriptCommands.cpp
 	Source/Editor/Rpc/Handlers/SelectionCommands.cpp
 	Source/Editor/Rpc/Handlers/TestCommands.cpp
 	Source/Editor/Rpc/RpcServer.cpp

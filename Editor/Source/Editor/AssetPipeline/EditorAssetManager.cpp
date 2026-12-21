@@ -1378,6 +1378,73 @@ namespace Basalt::Editor
 		return handle;
 	}
 
+	Result<AssetHandle> EditorAssetManager::WriteScriptSource(const std::string_view assetsRelativePath, const std::string_view source)
+	{
+		const std::filesystem::path sourcePath = m_AssetsDirectory / FileSystem::FromUtf8(assetsRelativePath);
+		if (!IsInsideAssetsDirectory(sourcePath))
+			return MakeError(ErrorCode::ValidationFailed, "'{}' is not inside the project's Assets directory", assetsRelativePath);
+
+		const std::filesystem::path metaPath = MetaPathFor(sourcePath);
+		AssetMetaFile meta;
+		const bool isNew = !FileSystem::Exists(metaPath);
+		if (isNew)
+		{
+			meta.Handle = UUID();
+			meta.Type = AssetType::Script;
+			// The version of the importer that will read it, so section 4.7 step 3's
+			// comparison sees no difference and does not re-import a second time.
+			if (const Importer* importer = FindImporter(AssetType::Script)) meta.ImporterVersion = importer->GetVersion();
+		}
+		else
+		{
+			const Result<AssetMetaFile> existing = AssetMetaFile::ReadFile(metaPath);
+			if (existing.IsError()) return MakeError(existing.GetError().Code, "{}", existing.GetError().Message);
+			meta = existing.GetValue();
+			if (meta.Type != AssetType::Script)
+				return MakeError(
+					ErrorCode::ValidationFailed, "'{}' is a {} rather than a script", assetsRelativePath, AssetTypeToString(meta.Type));
+		}
+
+		if (const Result<void> created = FileSystem::CreateDirectories(sourcePath.parent_path()); created.IsError())
+			return MakeError(created.GetError().Code, "{}", created.GetError().Message);
+		// Section 11.4.9: always written, atomically, which is what `WriteText` does.
+		if (const Result<void> written = FileSystem::WriteText(sourcePath, source); written.IsError())
+			return MakeError(written.GetError().Code, "could not write '{}'", FileSystem::ToUtf8(sourcePath));
+		if (const Result<void> writtenMeta = meta.WriteFile(metaPath); writtenMeta.IsError())
+			return MakeError(writtenMeta.GetError().Code, "{}", writtenMeta.GetError().Message);
+
+		if (isNew)
+		{
+			AssetMetadata metadata;
+			metadata.Handle = meta.Handle;
+			metadata.Path = FileSystem::ToUtf8(std::filesystem::relative(sourcePath, m_AssetsDirectory));
+			metadata.Type = AssetType::Script;
+			metadata.ImporterVersion = meta.ImporterVersion;
+			metadata.Settings = meta.Settings;
+			metadata.SourceHash = SourceHashOf(sourcePath);
+			metadata.State = AssetState::NotLoaded;
+			// Registration does not import; the next UpdateImports picks the script up
+			// like any other entry a scan registered.
+			RegisterMetadata(std::move(metadata));
+			return meta.Handle;
+		}
+
+		// The bytes changed, so the hash in the registry has to follow the file: left at
+		// the old value, section 4.7 step 5 would see the same change again on the next
+		// scan and import twice.
+		const uint64_t hash = SourceHashOf(sourcePath);
+		UpdateAssetMetadata(meta.Handle, [hash](AssetMetadata& entry) { entry.SourceHash = hash; });
+		if (IsAssetLoaded(meta.Handle) && FindImporter(AssetType::Script) != nullptr)
+		{
+			if (HasRunningImport(meta.Handle))
+				m_ReloadRequested.push_back(meta.Handle);
+			else
+				ImportAsyncInternal(meta.Handle, true);
+			PumpImports();
+		}
+		return meta.Handle;
+	}
+
 	uint64_t EditorAssetManager::Reimport(AssetHandle handle, const Json::Document& settings)
 	{
 		const AssetMetadata* metadata = GetMetadata(handle);

@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include "Basalt/Asset/ScriptAsset.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Core/Time.h"
@@ -21,6 +22,8 @@
 #include "Basalt/Scripting/ScriptSessionSettings.h"
 
 #include <memory>
+#include <string_view>
+#include <vector>
 
 namespace Basalt::Scripting
 {
@@ -87,6 +90,16 @@ namespace Basalt
 		// created on the first `Start` and never moved, so the reference outlives a
 		// `Stop` and can be used to see that the session ended.
 		[[nodiscard]] Scripting::ScriptEngine& GetScripts();
+
+		// 09-Scripting.md section 9.4 step 3's hot reload, for the caller that owns the
+		// new source and may not see the engine's header: `ScriptEngine.h` carries sol2
+		// types, and 10-Editor.md section 10.2.3 keeps those out of the editor, so the
+		// session -- which the editor does hold -- is what patches a class in place.
+		//
+		// A session that has no VM has nothing live to patch, and answers as if the
+		// reload had happened; the next scene start loads the source from the asset.
+		[[nodiscard]] Result<void> ReloadScript(
+			AssetHandle script, std::string_view source, std::string_view chunkName, const std::vector<ScriptPropertyDesc>& properties);
 
 	private:
 		// The context of §5.1.2, refilled from the options for every scene start.

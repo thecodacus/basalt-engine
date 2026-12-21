@@ -84,6 +84,16 @@ namespace Basalt
 		return *m_Engine;
 	}
 
+	Result<void> RuntimeSession::ReloadScript(const AssetHandle script, const std::string_view source, const std::string_view chunkName,
+		const std::vector<ScriptPropertyDesc>& properties)
+	{
+		// Created on the first `Start` and never before it, so a session that is not
+		// running has no class to patch -- and making one here would be a VM for a
+		// scene nobody is running.
+		if (m_Engine == nullptr) return {};
+		return m_Engine->ReloadClass(script, source, chunkName, properties);
+	}
+
 	void RuntimeSession::Update(Timestep ts)
 	{
 		if (m_Scene == nullptr) return;
