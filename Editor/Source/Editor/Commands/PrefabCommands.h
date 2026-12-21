@@ -106,6 +106,9 @@ namespace Basalt::Editor
 		[[nodiscard]] std::string GetDescription() const override;
 
 	private:
+		// Set on the first Execute, so an undo propagates to the same prefab the
+		// revert took its values from.
+		AssetHandle m_Prefab = AssetHandle::Invalid();
 		std::vector<std::pair<UUID, std::vector<std::string>>> m_PreviousOverrides;
 		std::vector<Json::Document> m_Destroyed;
 	};

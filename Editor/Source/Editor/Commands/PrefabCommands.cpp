@@ -341,6 +341,7 @@ namespace Basalt::Editor
 			return MakeError(ErrorCode::ValidationFailed, "'{}' is not a prefab instance", entity.GetName());
 		}
 		const AssetHandle prefab = marker->Prefab;
+		m_Prefab = prefab;
 
 		if (m_PreviousOverrides.empty() && m_Destroyed.empty())
 		{
@@ -383,6 +384,9 @@ namespace Basalt::Editor
 			PrefabComponent* marker = entity.TryGetComponent<PrefabComponent>();
 			if (marker != nullptr) marker->Overrides = overrides;
 		}
+		// The claims are back, so propagating puts the values they claim on the
+		// instance again: an undone revert is a revert that never happened.
+		PrefabSystem::Propagate(*editScene, *assets, m_Prefab);
 		return {};
 	}
 
