@@ -94,6 +94,12 @@ namespace Basalt
 		return m_Engine->ReloadClass(script, source, chunkName, properties);
 	}
 
+	Result<Json::Document> RuntimeSession::Evaluate(const std::string_view code, Scripting::ScriptEvalFailure* failure)
+	{
+		if (m_Engine == nullptr) return MakeError(ErrorCode::InvalidState, "there is no running session");
+		return m_Engine->Evaluate(code, failure);
+	}
+
 	void RuntimeSession::Update(Timestep ts)
 	{
 		if (m_Scene == nullptr) return;

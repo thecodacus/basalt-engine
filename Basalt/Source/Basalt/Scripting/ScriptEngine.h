@@ -16,6 +16,7 @@
 #include "Basalt/Scene/Entity.h"
 #include "Basalt/Scripting/ScriptApiRegistry.h"
 #include "Basalt/Scripting/ScriptClass.h"
+#include "Basalt/Scripting/ScriptEval.h"
 #include "Basalt/Scripting/ScriptSessionSettings.h"
 #include "Basalt/Serialization/JsonUtils.h"
 
@@ -79,7 +80,12 @@ namespace Basalt::Scripting
 		// Runs `code` in the session VM and copies what it returns out into JSON,
 		// 09-Scripting.md section 9.7.3. There is no `self`; the chunk has the
 		// full API. An error is a failed Result and faults nothing.
-		[[nodiscard]] Result<Json::Document> Evaluate(std::string_view code);
+		//
+		// `failure`, when given, is filled with the line, the message and the
+		// traceback of that error: 11-AgentControl.md section 11.3.5's `ScriptError`
+		// carries all three, and a traceback is only worth anything while the VM is
+		// still on the stack that raised it.
+		[[nodiscard]] Result<Json::Document> Evaluate(std::string_view code, ScriptEvalFailure* failure = nullptr);
 
 		// 09-Scripting.md section 9.3.5's scene start: create an instance for every
 		// entity with a `ScriptComponent`, in creation order, each with its

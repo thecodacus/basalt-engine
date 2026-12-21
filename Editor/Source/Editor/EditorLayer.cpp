@@ -45,6 +45,7 @@
 #include "Rpc/Handlers/EntityCommands.h"
 #include "Rpc/Handlers/InputCommands.h"
 #include "Rpc/Handlers/JobCommands.h"
+#include "Rpc/Handlers/LuaCommands.h"
 #include "Rpc/Handlers/ObservationCommands.h"
 #include "Rpc/Handlers/PlayCommands.h"
 #include "Rpc/Handlers/ProjectCommands.h"
@@ -765,6 +766,7 @@ namespace Basalt::Editor
 		RegisterInputCommands(*m_Commands, *this);
 		RegisterPlayCommands(*m_Commands, *this);
 		RegisterTestCommands(*m_Commands, *this);
+		RegisterLuaCommands(*m_Commands);
 		RegisterScriptCommands(*m_Commands);
 		m_RpcDispatcher = std::make_unique<RpcDispatcher>(*m_Context, *m_Commands);
 		// Section 11.2.4's first Busy rule. The batch of `test.run` opens its own scene

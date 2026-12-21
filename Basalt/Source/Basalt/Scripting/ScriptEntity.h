@@ -62,6 +62,17 @@ namespace Basalt::Scripting
 	// (section 9.5.3's rule) and each caller says what "gone" means for it.
 	[[nodiscard]] Entity ReadEntity(lua_State* state, int index, std::string_view name);
 
+	// What the proxy at `index` names, for section 11.4.15's return-value
+	// conversion: `kind` is "Entity" or "Component", `id` and `name` the entity
+	// behind it, and `component` the reflected type a component proxy stands for
+	// (empty for an Entity). False for any value that is not one of the two.
+	//
+	// A destroyed entity still answers with what it kept -- section 9.5.3's rule
+	// that a proxy names the entity it was taken from, not the entity that is
+	// there now -- so an agent can read what a chunk returned about a thing that
+	// has since been destroyed.
+	bool DescribeScriptProxy(lua_State* state, int index, std::string& kind, UUID& id, std::string& name, std::string& component);
+
 	// Installs the two proxy metatables, the `Entity` methods and the component
 	// shorthand. `registry` may be null, which binds without counting -- the
 	// scratch state used to parse a schema has no session to count against.

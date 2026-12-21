@@ -203,7 +203,8 @@ add_executable(BasaltEditorTests
 	Editor/Enginectl/EnginectlTests.cpp
 	Editor/Testing/ScriptTestBatchTests.cpp
 	Editor/Rpc/TestCommandsTests.cpp
-	Editor/Rpc/ScriptCommandsTests.cpp
+	Editor/Rpc/LuaEvalTests.cpp
+		Editor/Rpc/ScriptCommandsTests.cpp
 	Common/TestEnvironment.cpp)
 
 target_compile_definitions(BasaltEditorTests PRIVATE

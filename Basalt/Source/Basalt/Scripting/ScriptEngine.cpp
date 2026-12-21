@@ -41,14 +41,18 @@ namespace Basalt::Scripting
 		// How deep a returned table is copied, 09-Scripting.md section 9.7.3.
 		constexpr int MaxEvaluateDepth = 16;
 
-		// The tables on the path from the root to the value being copied. A table
-		// that contains itself is a cycle, and the copy stops there rather than
-		// running until the stack does. Stack indices, so the path is only ever
-		// valid for the state that is being copied.
-		bool IsOnCyclePath(const std::vector<int>& path, int index)
+		// The tables on the path from the root to the value being copied, identified by
+		// `lua_topointer`. A table that contains itself is a cycle, and the copy stops
+		// there rather than running until the stack does.
+		//
+		// A stack slot would not do: `lua_next` puts the value it hands back on top, so
+		// the table the root *is* and the copy of it the root holds sit at two different
+		// indices, and comparing indices finds no cycle in exactly the case it exists
+		// for. A pointer identifies the table, and nothing else about the slot matters.
+		bool IsOnCyclePath(const std::vector<const void*>& path, const void* table)
 		{
-			for (const int entry : path)
-				if (entry == index) return true;
+			for (const void* entry : path)
+				if (entry == table) return true;
 			return false;
 		}
 
@@ -65,16 +69,25 @@ namespace Basalt::Scripting
 			}
 		}
 
-		Json::Document ConvertEvaluated(lua_State* state, int index, int depth, const std::vector<int>& path);
+		Json::Document ConvertEvaluated(lua_State* state, int index, int depth, const std::vector<const void*>& path);
 
-		Json::Document ConvertEvaluatedTable(lua_State* state, int index, int depth, const std::vector<int>& parentPath)
+		Json::Document ConvertEvaluatedTable(lua_State* state, int index, int depth, const std::vector<const void*>& parentPath)
 		{
 			if (depth >= MaxEvaluateDepth) return FileSystem::FromUtf8("<max depth>");
 
+			// The copy pushes a nil and then the key and the value `lua_next` hands
+			// back, and a plain push does not grow the stack: Lua's contract is that a C
+			// function asks first. Without this, a chunk that hands back a table nested
+			// nine deep walks off the top of the stack -- an assert under
+			// LUA_USE_APICHECK and a scribbled stack otherwise. The depth limit bounds
+			// the recursion; this bounds it by the stack that is really there.
+			if (!lua_checkstack(state, 4)) return FileSystem::FromUtf8("<max depth>");
+
 			const int tableIndex = lua_absindex(state, index);
-			if (IsOnCyclePath(parentPath, tableIndex)) return FileSystem::FromUtf8("<cycle>");
-			std::vector<int> path{ parentPath };
-			path.push_back(tableIndex);
+			const void* const table = lua_topointer(state, tableIndex);
+			if (IsOnCyclePath(parentPath, table)) return FileSystem::FromUtf8("<cycle>");
+			std::vector<const void*> path{ parentPath };
+			path.push_back(table);
 
 			const std::int64_t length = static_cast<std::int64_t>(lua_rawlen(state, tableIndex));
 			Json::Document object = Json::Document::object();
@@ -113,7 +126,7 @@ namespace Basalt::Scripting
 			return array;
 		}
 
-		Json::Document ConvertEvaluated(lua_State* state, int index, int depth, const std::vector<int>& path)
+		Json::Document ConvertEvaluated(lua_State* state, const int index, const int depth, const std::vector<const void*>& path)
 		{
 			switch (lua_type(state, index))
 			{
@@ -138,8 +151,37 @@ namespace Basalt::Scripting
 				default:
 					break;
 			}
-			// A value type is the array of its components once the bindings of
-			// M11.5 exist; until then only the three placeholders above are.
+			// Section 11.4.15's table for the values that are not plain JSON: a
+			// value type is the array of its components, an Entity and a component
+			// proxy are what they name, and only a function, a thread and a
+			// userdata the copy does not know keeps a placeholder.
+			std::string valueName;
+			std::vector<float> components;
+			if (ReadScriptValue(state, index, valueName, components))
+			{
+				Json::Document array = Json::Document::array();
+				for (const float component : components)
+					array.push_back(component);
+				return array;
+			}
+
+			std::string kind;
+			std::string proxyName;
+			std::string componentType;
+			UUID identifier;
+			if (DescribeScriptProxy(state, index, kind, identifier, proxyName, componentType))
+			{
+				Json::Document object = Json::Document::object();
+				object["ID"] = identifier.ToString();
+				object["Name"] = proxyName;
+				// NOTE (X690): the table of section 11.4.15 lists `Entity` and not a
+				// component proxy, and a proxy is otherwise `"<userdata>"` -- which is
+				// nothing an agent can read out of `return e.Transform`. It names the
+				// entity and the reflected type it stands for.
+				if (!componentType.empty()) object["Component"] = std::move(componentType);
+				return object;
+			}
+
 			return FileSystem::FromUtf8(Describe(state, index));
 		}
 
@@ -347,12 +389,12 @@ namespace Basalt::Scripting
 		return m_Impl->ErrorCount;
 	}
 
-	Result<Json::Document> ScriptEngine::Evaluate(std::string_view code)
+	Result<Json::Document> ScriptEngine::Evaluate(std::string_view code, ScriptEvalFailure* failure)
 	{
 		if (!m_Impl->Active) return MakeError(ErrorCode::InvalidState, "there is no script session");
 
 		lua_State* const state = m_Impl->State();
-		const std::vector<int> emptyPath{};
+		const std::vector<const void*> emptyPath{};
 
 		// A plain expression is what an agent types into lua.eval, so a chunk that
 		// does not compile on its own is tried again with `return ` in front of it.
@@ -370,6 +412,13 @@ namespace Basalt::Scripting
 				const ScriptError failed = ParseLuaError("=eval", lua_tostring(state, -1));
 				lua_pop(state, 1);
 				++m_Impl->ErrorCount;
+				if (failure != nullptr)
+				{
+					// A chunk that does not compile has no call stack, so only the
+					// message and the line Lua blamed are there.
+					failure->Line = failed.Line;
+					failure->Message = failed.Message;
+				}
 				return MakeError(ErrorCode::ScriptError, "{}", failed.Message);
 			}
 		}
@@ -384,6 +433,17 @@ namespace Basalt::Scripting
 		if (status != LUA_OK)
 		{
 			const ScriptError failed = ParseLuaError("=eval", lua_tostring(state, -1));
+			// The traceback is read while the error message is still on the stack:
+			// `luaL_traceback` pushes the rendering next to it.
+			if (failure != nullptr)
+			{
+				failure->Line = failed.Line;
+				failure->Message = failed.Message;
+				luaL_traceback(state, state, nullptr, 0);
+				const char* const rendered = lua_tostring(state, -1);
+				if (rendered != nullptr) failure->Traceback = rendered;
+				lua_pop(state, 1);
+			}
 			lua_pop(state, 1);
 			++m_Impl->ErrorCount;
 			return MakeError(ErrorCode::ScriptError, "{}", failed.Message);

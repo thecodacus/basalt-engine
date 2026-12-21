@@ -1523,6 +1523,26 @@ namespace Basalt::Scripting
 
 	} // namespace
 
+	bool DescribeScriptProxy(lua_State* state, const int index, std::string& kind, UUID& id, std::string& name, std::string& component)
+	{
+		if (ScriptEntity* const entity = EntityAt(state, index))
+		{
+			kind = "Entity";
+			id = entity->ID;
+			name = entity->Name;
+			return true;
+		}
+		if (ComponentProxy* const proxy = ProxyAt(state, index))
+		{
+			kind = "Component";
+			id = proxy->Owner.ID;
+			name = proxy->Owner.Name;
+			if (proxy->Descriptor != nullptr) component = proxy->Descriptor->Name;
+			return true;
+		}
+		return false;
+	}
+
 	void PushEntity(lua_State* state, Scene* context, entt::entity handle, const UUID id, std::string_view name)
 	{
 		ScriptEntity* const data = static_cast<ScriptEntity*>(lua_newuserdata(state, sizeof(ScriptEntity)));

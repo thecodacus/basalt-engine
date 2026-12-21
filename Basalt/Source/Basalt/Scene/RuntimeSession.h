@@ -19,7 +19,9 @@
 #include "Basalt/Core/UUID.h"
 #include "Basalt/Scene/RuntimeContext.h"
 #include "Basalt/Scene/Scene.h"
+#include "Basalt/Scripting/ScriptEval.h"
 #include "Basalt/Scripting/ScriptSessionSettings.h"
+#include "Basalt/Serialization/JsonUtils.h"
 
 #include <memory>
 #include <string_view>
@@ -100,6 +102,13 @@ namespace Basalt
 		// reload had happened; the next scene start loads the source from the asset.
 		[[nodiscard]] Result<void> ReloadScript(
 			AssetHandle script, std::string_view source, std::string_view chunkName, const std::vector<ScriptPropertyDesc>& properties);
+
+		// The same reason for 11-AgentControl.md section 11.4.15's `lua.eval`: the
+		// chunk runs in this session's VM, and 09-Scripting.md section 9.7.3's
+		// conversion out of it is the engine's. A session that is not running has no VM
+		// to run in, which is an InvalidState rather than a null result -- the caller
+		// asked for something to happen.
+		[[nodiscard]] Result<Json::Document> Evaluate(std::string_view code, Scripting::ScriptEvalFailure* failure = nullptr);
 
 	private:
 		// The context of §5.1.2, refilled from the options for every scene start.
