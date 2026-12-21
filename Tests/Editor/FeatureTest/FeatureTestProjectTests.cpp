@@ -15,6 +15,7 @@
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scene/SceneSerializer.h"
+#include "Common/TestUtils.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
@@ -174,9 +175,7 @@ TEST_SUITE("Editor")
 		// What the project commits, read the way the engine reads it.
 		const std::filesystem::path committed = GetProjectDirectory() / "Assets" / "Scenes" / "AllFeatures.scene";
 		REQUIRE_MESSAGE(std::filesystem::exists(committed), "the committed scene file exists");
-		std::ifstream file(committed, std::ios::binary);
-		const std::string committedText((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-		file.close();
+		const std::string committedText = Basalt::Testing::TestUtils::ReadTextFile(committed);
 
 		// Serialize, write, read back, serialize again: nothing may move. The file
 		// is written the way every engine file is (03 section 3.11.1).
@@ -188,9 +187,7 @@ TEST_SUITE("Editor")
 			out << once;
 		}
 
-		std::ifstream back(roundTrip, std::ios::binary);
-		const std::string backText((std::istreambuf_iterator<char>(back)), std::istreambuf_iterator<char>());
-		back.close();
+		const std::string backText = Basalt::Testing::TestUtils::ReadTextFile(roundTrip);
 
 		const Result<Basalt::Json::Document> parsed = Basalt::Json::Parse(backText, "AllFeatures.roundtrip.scene");
 		if (!parsed.IsOk())
