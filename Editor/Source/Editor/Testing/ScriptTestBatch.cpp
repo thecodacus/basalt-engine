@@ -308,158 +308,218 @@ namespace Basalt::Editor
 		xml += "  </testsuite>\n</testsuites>\n";
 		return FileSystem::WriteText(path, xml);
 	}
-
-	Result<TestBatchSummary> RunScriptTests(EditorLayer& layer, const TestBatchOptions& options)
+	// One frame of the run, and the machinery around it.
+	ScriptTestRun::ScriptTestRun(EditorLayer& layer) : m_Layer(layer)
 	{
-		EditorContext& context = layer.GetContext();
+	}
+
+	Result<void> ScriptTestRun::Begin(const TestBatchOptions& options)
+	{
+		m_Options = options;
+		EditorContext& context = m_Layer.GetContext();
 		const Project* project = context.GetActiveProject();
 		if (project == nullptr) return MakeError(ErrorCode::InvalidState, "no project is open");
-		EditorAssetManager* assets = context.GetAssetManager();
-		if (assets == nullptr) return MakeError(ErrorCode::InvalidState, "no project is open");
+		if (context.GetAssetManager() == nullptr) return MakeError(ErrorCode::InvalidState, "no project is open");
 
-		// Section 13.6.1: counting is on before any VM is created, and every session a
+		// Section 13.6.1: counting is on before any VM is created, and every session the
 		// run creates counts through the same registry.
-		if (options.Coverage) Scripting::GetGlobalApiRegistry().SetCoverageEnabled(true);
+		if (m_Options.Coverage) Scripting::GetGlobalApiRegistry().SetCoverageEnabled(true);
 
-		const std::vector<Scripting::ScriptTestFile> files = Scripting::ReadScriptTestFiles(project->GetDirectory());
-		if (files.empty()) return MakeError(ErrorCode::NotFound, "the project has no Tests directory with *.test.lua files");
-		const std::vector<Scripting::ScriptTestFile> selected = SelectScriptTests(files, options.Filter);
-		if (selected.empty()) return MakeError(ErrorCode::ValidationFailed, "no test matched '{}'", options.Filter);
+		m_Files = Scripting::ReadScriptTestFiles(project->GetDirectory());
+		if (m_Files.empty()) return MakeError(ErrorCode::NotFound, "the project has no Tests directory with *.test.lua files");
+		m_Files = SelectScriptTests(std::move(m_Files), m_Options.Filter);
+		if (m_Files.empty()) return MakeError(ErrorCode::ValidationFailed, "no test matched '{}'", m_Options.Filter);
 
-		const std::filesystem::path shotDirectory = options.ScreenshotDirectory.empty()
-			? project->GetDirectory() / ".basalt" / "test-results" / "screenshots"
-			: options.ScreenshotDirectory;
+		for (const Scripting::ScriptTestFile& file : m_Files)
+			m_SelectedCount += file.TestNames().size();
+		m_ScreenshotDirectory = m_Options.ScreenshotDirectory.empty() ? project->GetDirectory() / ".basalt" / "test-results" / "screenshots"
+																	  : m_Options.ScreenshotDirectory;
+		return {};
+	}
 
-		TestBatchSummary summary;
-		for (const Scripting::ScriptTestFile& file : selected)
+	bool ScriptTestRun::StartNextTest()
+	{
+		EditorContext& context = m_Layer.GetContext();
+		const Project* project = context.GetActiveProject();
+		EditorAssetManager* assets = context.GetAssetManager();
+
+		// The tests that cannot run are answered without a frame: a file that broke a
+		// rule of section 9.8.1, or a scene the project does not have.
+		while (!m_Finished && m_FileIndex < m_Files.size())
 		{
-			for (const std::string& name : file.TestNames())
+			const Scripting::ScriptTestFile& file = m_Files[m_FileIndex];
+			const std::vector<std::string> names = file.TestNames();
+			if (m_NameIndex >= names.size())
+			{
+				++m_FileIndex;
+				m_NameIndex = 0;
+				continue;
+			}
+			const std::string& name = names[m_NameIndex];
+
+			m_Result = Scripting::ScriptTestResult{};
+			m_Result.Name = name;
+			m_Result.Path = file.Path;
+			++m_NameIndex;
+
+			if (!file.IsValid())
 			{
 				// Section 9.8.1: an invalid file is an error result with its reasons and
 				// no session at all, and a `Tests` file whose cases are all invalid still
 				// reports once per case it would have run.
-				if (!file.IsValid())
-				{
-					Scripting::ScriptTestResult result;
-					result.Name = name;
-					result.Path = file.Path;
-					result.Status = Scripting::ScriptTestResult::Outcome::Error;
-					result.Errors = file.Errors;
-					summary.Results.push_back(std::move(result));
-					continue;
-				}
+				m_Result.Status = Scripting::ScriptTestResult::Outcome::Error;
+				m_Result.Errors = file.Errors;
+				m_Summary.Results.push_back(m_Result);
+				++m_Done;
+				continue;
+			}
 
-				Scripting::ScriptTestRunOptions runOptions;
-				runOptions.TimeoutFrames = file.TimeoutFrames;
-				runOptions.Name = name;
-				runOptions.Path = file.Path;
-				runOptions.CaptureScreenshot = [&layer, &context, shotDirectory](const std::string& screenshotName)
-				{
-					ViewportPanel* viewport = layer.GetViewportPanel();
-					if (viewport == nullptr) return;
-					ViewportCaptureSpecification capture;
-					capture.Width = ScreenshotWidth;
-					capture.Height = ScreenshotHeight;
-					capture.Camera = CaptureCamera::Panel;
-					std::optional<std::vector<uint8_t>> pixels = viewport->Capture(context, capture);
-					if (!pixels.has_value()) return;
-					WritePng(shotDirectory / (screenshotName + ".png"), *pixels, ScreenshotWidth, ScreenshotHeight);
-				};
+			// Section 9.8.2 step 1: the test's own scene. A test's scene never leaks into
+			// the next test, because the next test opens its own before it starts its own
+			// session.
+			const Result<AssetHandle> scene = ResolveAssetRef(*assets, file.Scene, "Scene");
+			if (scene.IsError())
+			{
+				m_Result.Message = scene.GetError().Message;
+				m_Summary.Results.push_back(m_Result);
+				++m_Done;
+				continue;
+			}
+			const Result<void> opened = m_Layer.OpenScene(scene.GetValue(), true);
+			if (opened.IsError())
+			{
+				m_Result.Message = opened.GetError().Message;
+				m_Summary.Results.push_back(m_Result);
+				++m_Done;
+				continue;
+			}
 
-				Scripting::ScriptTestResult result;
-				result.Name = name;
-				result.Path = file.Path;
+			PlaySessionOptions playOptions;
+			// Section 9.8.2 step 1: deterministic and seeded as the file declares it, with
+			// `TestMode` on. The session starts Paused so the layer's own frame update
+			// leaves the stepping to this run -- otherwise every simulated frame would be
+			// simulated twice.
+			playOptions.Deterministic = file.Deterministic;
+			playOptions.TestMode = true;
+			playOptions.StartPaused = true;
+			const Result<void> started = m_Layer.StartPlay(playOptions);
+			if (started.IsError())
+			{
+				m_Result.Message = started.GetError().Message;
+				m_Summary.Results.push_back(m_Result);
+				++m_Done;
+				continue;
+			}
 
-				// Section 9.8.2 step 1: the test's own scene, then a session with
-				// `TestMode` on. The scene of one test never leaks into the next, because
-				// the next test opens its own before it starts its own session.
-				const Result<AssetHandle> scene = ResolveAssetRef(*assets, file.Scene, "Scene");
-				if (scene.IsError())
-				{
-					result.Status = Scripting::ScriptTestResult::Outcome::Error;
-					result.Message = scene.GetError().Message;
-					summary.Results.push_back(std::move(result));
-					continue;
-				}
-				const Result<void> opened = layer.OpenScene(scene.GetValue(), true);
-				if (opened.IsError())
-				{
-					result.Status = Scripting::ScriptTestResult::Outcome::Error;
-					result.Message = opened.GetError().Message;
-					summary.Results.push_back(std::move(result));
-					continue;
-				}
+			Scripting::ScriptTestRunOptions runOptions;
+			runOptions.TimeoutFrames = file.TimeoutFrames;
+			runOptions.Name = name;
+			runOptions.Path = file.Path;
+			runOptions.CaptureScreenshot = [this, &context](const std::string& screenshotName)
+			{
+				// Section 9.8's screenshot: a picture of what the test was looking at. A
+				// null-GPU run has no viewport, and a picture is an attachment whose
+				// absence is never the test's business.
+				ViewportPanel* viewport = m_Layer.GetViewportPanel();
+				if (viewport == nullptr) return;
+				ViewportCaptureSpecification capture;
+				capture.Width = ScreenshotWidth;
+				capture.Height = ScreenshotHeight;
+				capture.Camera = CaptureCamera::Panel;
+				const std::optional<std::vector<uint8_t>> pixels = viewport->Capture(context, capture);
+				if (!pixels.has_value()) return;
+				WritePng(m_ScreenshotDirectory / (screenshotName + ".png"), *pixels, ScreenshotWidth, ScreenshotHeight);
+			};
 
-				PlaySessionOptions playOptions;
-				// Section 9.8.2 step 1: as the file declares it. The session starts Paused
-				// so the layer's own frame update leaves the stepping to this run --
-				// otherwise every simulated frame would be simulated twice.
-				playOptions.Deterministic = file.Deterministic;
-				playOptions.TestMode = true;
-				playOptions.StartPaused = true;
-				const Result<void> started = layer.StartPlay(playOptions);
-				if (started.IsError())
-				{
-					result.Status = Scripting::ScriptTestResult::Outcome::Error;
-					result.Message = started.GetError().Message;
-					summary.Results.push_back(std::move(result));
-					continue;
-				}
-
-				{
-					// Section 9.8.2 step 3's order, one frame at a time: the scene's
-					// stages, then the test coroutine, then whatever it yielded.
-					Scripting::ScriptTestRunner runner(context.GetSession()->GetScripts(), runOptions);
-					const Result<std::string> source = FileSystem::ReadText(project->GetDirectory() / FileSystem::FromUtf8(file.Path));
-					Result<void> begun;
-					if (source.IsOk())
-						begun =
-							runner.Begin(source.GetValue(), fmt::format("@{}", FileSystem::ToUtf8(file.Path)), CaseNameOf(name, file.Name));
-					else
-						begun = source.GetError();
-					if (begun.IsOk())
-					{
-						while (!runner.IsFinished())
-						{
-							// Injected input takes effect at the next BeginFrame, and a
-							// test's frames are frames of their own rather than the editor's.
-							Input::BeginFrame();
-							context.GetSession()->Update(Timestep(TestFrameSeconds));
-							runner.Step(Timestep(TestFrameSeconds));
-						}
-					}
-					result = runner.GetResult();
-					if (!begun.IsOk())
-					{
-						result.Status = Scripting::ScriptTestResult::Outcome::Error;
-						result.Message = begun.GetError().Message;
-					}
-				}
-
-				// Section 9.8.2 step 6: the session stops and the edit scene comes back
-				// exactly as it was. A session that will not stop is logged and the run
-				// goes on: the next test opens its own scene before it starts its own
-				// session, and one test that wedged the editor is not a reason to abandon
-				// the rest of the selection.
-				if (const Result<void> stopped = layer.StopPlay(); stopped.IsError())
+			m_Runner = std::make_unique<Scripting::ScriptTestRunner>(context.GetSession()->GetScripts(), runOptions);
+			const std::filesystem::path sourcePath = project->GetDirectory() / FileSystem::FromUtf8(file.Path);
+			const Result<std::string> source = FileSystem::ReadText(sourcePath);
+			const Result<void> begun = source.IsOk()
+				? m_Runner->Begin(source.GetValue(), fmt::format("@{}", FileSystem::ToUtf8(file.Path)), CaseNameOf(name, file.Name))
+				: Result<void>(source.GetError());
+			if (!begun.IsOk())
+			{
+				// A file that was there a moment ago and is not now, or does not compile:
+				// the session it started is stopped and the test is answered.
+				m_Result = m_Runner->GetResult();
+				m_Result.Message = begun.GetError().Message;
+				if (const Result<void> stopped = m_Layer.StopPlay(); stopped.IsError())
 					BS_CORE_WARN_TAG("Tests", "the session of '{}' could not be stopped: {}", name, stopped.GetError().Message);
+				m_Runner.reset();
+				m_Summary.Results.push_back(m_Result);
+				++m_Done;
+				continue;
+			}
 
-				summary.Results.push_back(std::move(result));
+			m_CurrentTest = name;
+			return true;
+		}
+		m_Finished = true;
+		return false;
+	}
 
-				if (options.StopOnFailure && summary.Results.back().Status != Scripting::ScriptTestResult::Outcome::Passed) break;
+	void ScriptTestRun::Step()
+	{
+		if (m_Finished) return;
+
+		if (m_Runner != nullptr)
+		{
+			// Section 9.8.2 step 3's order, one frame at a time: the scene's stages, then
+			// the test coroutine, then whatever it yielded. Injected input takes effect at
+			// the next BeginFrame, and a test's frames are frames of their own rather than
+			// the editor's.
+			EditorContext& context = m_Layer.GetContext();
+			Input::BeginFrame();
+			context.GetSession()->Update(Timestep(TestFrameSeconds));
+			m_Runner->Step(Timestep(TestFrameSeconds));
+			if (!m_Runner->IsFinished()) return;
+
+			m_Result = m_Runner->GetResult();
+			// Section 9.8.2 step 6: the session stops and the edit scene comes back
+			// exactly as it was. A session that will not stop is logged and the run goes
+			// on: the next test opens its own scene before it starts its own session, and
+			// one test that wedged the editor is not a reason to abandon the rest of the
+			// selection.
+			const std::string name = m_CurrentTest;
+			if (const Result<void> stopped = m_Layer.StopPlay(); stopped.IsError())
+				BS_CORE_WARN_TAG("Tests", "the session of '{}' could not be stopped: {}", name, stopped.GetError().Message);
+			m_Runner.reset();
+			m_CurrentTest.clear();
+			m_Summary.Results.push_back(m_Result);
+			++m_Done;
+
+			// Section 11.4.19's `StopOnFailure`: the run ends here and the tests after it
+			// are neither run nor reported.
+			if (m_Options.StopOnFailure && m_Result.Status != Scripting::ScriptTestResult::Outcome::Passed)
+			{
+				m_Files.clear();
+				m_Finished = true;
 			}
 		}
+		StartNextTest();
+	}
 
-		// Section 9.8.2 step 6's report, written by whoever asked for it: the command
-		// line, the batch file and `test.run` all hand over a path, and a caller that
-		// asked for none gets none. A report that will not write fails the run rather
-		// than passing quietly with the numbers nowhere to read them.
-		if (!options.ReportPath.empty())
+	Result<void> ScriptTestRun::Finish()
+	{
+		if (!m_Options.ReportPath.empty())
 		{
-			if (const Result<void> written = WriteJUnitReport(options.ReportPath, summary); written.IsError())
+			if (const Result<void> written = WriteJUnitReport(m_Options.ReportPath, m_Summary); written.IsError())
 				return MakeError(
-					ErrorCode::IoError, "could not write {}: {}", FileSystem::ToUtf8(options.ReportPath), written.GetError().Message);
+					ErrorCode::IoError, "could not write {}: {}", FileSystem::ToUtf8(m_Options.ReportPath), written.GetError().Message);
 		}
-		return summary;
+		m_Finished = true;
+		return {};
+	}
+
+	Result<TestBatchSummary> RunScriptTests(EditorLayer& layer, const TestBatchOptions& options)
+	{
+		ScriptTestRun run(layer);
+		const Result<void> begun = run.Begin(options);
+		if (begun.IsError()) return begun.GetError();
+		while (!run.IsFinished())
+			run.Step();
+		const Result<void> finished = run.Finish();
+		if (finished.IsError()) return finished.GetError();
+		return run.GetSummary();
 	}
 } // namespace Basalt::Editor

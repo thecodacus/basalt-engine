@@ -465,6 +465,8 @@ namespace Basalt::Editor
 		DocsOptions m_DocsOptions;
 		bool m_DocsComplete = false;
 		TestRunOptions m_TestRunOptions;
+		// The selection under way, one frame at a time. Null until the project is open.
+		std::unique_ptr<ScriptTestRun> m_TestRun;
 		bool m_TestRunComplete = false;
 
 		// What Start returned, so the application can turn it into an exit code.

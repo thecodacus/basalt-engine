@@ -22,6 +22,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -75,6 +76,73 @@ namespace Basalt::Editor
 		}
 	};
 
+	// One selection, driven a frame at a time.
+	//
+	// A batch is a job in 11-AgentControl.md section 11.6's sense: it takes longer than
+	// a frame, and section 11.4.19 says the play machinery is busy while it runs. So the
+	// run is not a loop a caller sits inside. `Step` advances ONE frame of the test under
+	// way, which is what lets `job.status` report progress and the editor keep drawing
+	// between tests.
+	//
+	// The run owns the play session for as long as it goes: it opens each test's own
+	// scene, starts a session Paused -- so the layer's own frame update does not step a
+	// session the run is already stepping -- and stops the session before the next test,
+	// which leaves the edit scene exactly as it was.
+	class ScriptTestRun
+	{
+	public:
+		explicit ScriptTestRun(EditorLayer& layer);
+		ScriptTestRun(const ScriptTestRun&) = delete;
+		ScriptTestRun& operator=(const ScriptTestRun&) = delete;
+
+		// Reads the project's `Tests` directory and applies the filter. An error means
+		// the run cannot happen at all: no project open, no test files, or nothing
+		// matching the filter. A test that fails is not an error.
+		Result<void> Begin(const TestBatchOptions& options);
+
+		// Advances the run: one frame of the test under way, or the setup of the next
+		// one. A test that cannot start -- a file that does not compile, a scene the
+		// project does not have -- is answered without spending a frame, so one call
+		// may answer several of those and still leave the run unfinished. Does nothing
+		// once `IsFinished`.
+		void Step();
+
+		[[nodiscard]] bool IsFinished() const { return m_Finished; }
+		// What has been answered so far. The report is written by `Finish`, not here.
+		[[nodiscard]] const TestBatchSummary& GetSummary() const { return m_Summary; }
+		// The test under way, for a job's `Phase`; the two counts are what its
+		// progress is.
+		[[nodiscard]] const std::string& CurrentTest() const { return m_CurrentTest; }
+		[[nodiscard]] std::size_t SelectedCount() const { return m_SelectedCount; }
+		[[nodiscard]] std::size_t DoneCount() const { return m_Done; }
+
+		// Writes the JUnit report the options asked for. A report that will not write
+		// fails the run rather than passing quietly with the numbers nowhere to read
+		// them, so this is the last thing a caller does.
+		[[nodiscard]] Result<void> Finish();
+
+	private:
+		// Sets up the next test that can run, answering the ones that cannot. Returns
+		// false when the selection is exhausted.
+		bool StartNextTest();
+
+		EditorLayer& m_Layer;
+		TestBatchOptions m_Options;
+		// The selected files and where the run has got to in them.
+		std::vector<Scripting::ScriptTestFile> m_Files;
+		std::size_t m_FileIndex = 0;
+		std::size_t m_NameIndex = 0;
+		std::size_t m_SelectedCount = 0;
+		std::size_t m_Done = 0;
+		// The test under way. Its runner lives as long as its session does.
+		std::unique_ptr<Scripting::ScriptTestRunner> m_Runner;
+		Scripting::ScriptTestResult m_Result;
+		std::string m_CurrentTest;
+		std::filesystem::path m_ScreenshotDirectory;
+		bool m_Finished = false;
+		TestBatchSummary m_Summary;
+	};
+
 	// The tests of `files` the filter keeps, in the order `files` gives them. A filter
 	// of `*` keeps everything; anything else is either `tag:<Tag>`, which keeps the
 	// files carrying that tag, or a glob over test names in which `*` is any run of
@@ -86,13 +154,12 @@ namespace Basalt::Editor
 	// test that used its frames, and `ERROR` for a file that never ran.
 	[[nodiscard]] std::string FormatTestLine(const Scripting::ScriptTestResult& result);
 
-	// Runs the selection in the open project. The caller owns the frame the run happens
-	// in: this drives the sessions itself and leaves the editor exactly as it found it,
-	// so a windowed `--run-tests` shows the edit scene when it is over.
+	// Runs the whole selection in the open project, one frame per test. For a caller that
+	// has no frame loop to hand the run to -- a test, or a driver that only wants the
+	// numbers. `ScriptTestRun` is the same run a caller can step itself.
 	//
-	// An error means the run could not happen -- no project, no test files, no test
-	// matching the filter, or a scene the project does not have. A test that fails is
-	// not an error: it is a result, and `Summary::AllPassed` says so.
+	// An error means the run could not happen, or the report could not be written. A test
+	// that fails is not an error: it is a result, and `Summary::AllPassed` says so.
 	[[nodiscard]] Result<TestBatchSummary> RunScriptTests(EditorLayer& layer, const TestBatchOptions& options);
 
 	// Section 9.8.2 step 6's JUnit XML, with the per-test fields the section lists:

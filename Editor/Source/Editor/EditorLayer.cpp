@@ -56,6 +56,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <memory>
 #include <thread>
 
 namespace Basalt::Editor
@@ -1172,22 +1173,47 @@ namespace Basalt::Editor
 		// EditorApplication opens the project after the layer is pushed, so the first
 		// frame or two of a windowed run have nothing to test yet.
 		if (!m_Context->IsProjectOpen()) return;
+
+		if (m_TestRun == nullptr)
+		{
+			TestBatchOptions options = m_TestRunOptions.Batch;
+			// Section 9.8.2 step 6: the report goes to the project's own directory unless
+			// --test-report said otherwise. A run writes no file when the path is empty;
+			// only this command line default fills that in, because a caller that asked
+			// for no report should get none.
+			if (options.ReportPath.empty())
+			{
+				if (const Project* project = m_Context->GetActiveProject())
+					options.ReportPath = project->GetDirectory() / ".basalt" / "test-results" / "junit.xml";
+			}
+			m_TestRun = std::make_unique<ScriptTestRun>(*this);
+			const Result<void> begun = m_TestRun->Begin(options);
+			if (begun.IsError())
+			{
+				BS_CORE_ERROR_TAG("Tests", "{}", begun.GetError().Message);
+				std::fprintf(stderr, "error: %s\n", begun.GetError().Message.c_str());
+				Application::Get().SetExitCode(1);
+				Application::Get().Close();
+				return;
+			}
+		}
+
+		// One frame of the selection per editor frame, so the window keeps drawing and a
+		// run of a hundred tests is a hundred frames the user can watch rather than a
+		// freeze. The layer's own update does not step the session: the run starts every
+		// session Paused and steps it itself.
+		m_TestRun->Step();
+		if (!m_TestRun->IsFinished()) return;
 		m_TestRunComplete = true;
 
-		const Project* project = m_Context->GetActiveProject();
-		TestBatchOptions options = m_TestRunOptions.Batch;
-		// Section 9.8.2 step 6: the report goes to the project's own directory unless
-		// --test-report said otherwise. RunScriptTests writes no file when the path is
-		// empty; only this command line default fills that in, because a caller that
-		// asked for no report should get none.
-		if (options.ReportPath.empty() && project != nullptr)
-			options.ReportPath = project->GetDirectory() / ".basalt" / "test-results" / "junit.xml";
-
-		const Result<TestBatchSummary> summary = RunScriptTests(*this, options);
-		if (summary.IsError())
+		const TestBatchSummary& summary = m_TestRun->GetSummary();
+		// Section 9.8.2 step 6's report is written before the exit code is decided: a run
+		// whose numbers could not be written has not passed.
+		const Result<void> finished = m_TestRun->Finish();
+		if (finished.IsError())
 		{
-			BS_CORE_ERROR_TAG("Tests", "{}", summary.GetError().Message);
-			std::fprintf(stderr, "error: %s\n", summary.GetError().Message.c_str());
+			BS_CORE_ERROR_TAG("Tests", "{}", finished.GetError().Message);
+			std::fprintf(stderr, "error: %s\n", finished.GetError().Message.c_str());
 			Application::Get().SetExitCode(1);
 			Application::Get().Close();
 			return;
@@ -1195,10 +1221,10 @@ namespace Basalt::Editor
 
 		// 13-Testing.md section 13.4.4's four lines, on stdout: this is the machine-facing
 		// half of the run, and a CI job reads these.
-		for (const Scripting::ScriptTestResult& result : summary.GetValue().Results)
+		for (const Scripting::ScriptTestResult& result : summary.Results)
 			std::printf("%s\n", FormatTestLine(result).c_str());
 		std::fflush(stdout);
-		std::printf("%u of %u test(s) passed\n", summary.GetValue().Passed(), summary.GetValue().Total());
+		std::printf("%u of %u test(s) passed\n", summary.Passed(), summary.Total());
 		std::fflush(stdout);
 
 		// Section 13.6.1's report is written whatever the run decided, so a gate that
@@ -1210,8 +1236,8 @@ namespace Basalt::Editor
 				BS_CORE_ERROR_TAG(
 					"Tests", "could not write {}: {}", FileSystem::ToUtf8(m_TestRunOptions.CoverageReportPath), written.GetError().Message);
 		}
-		bool allPassed = summary.GetValue().AllPassed();
-		if (options.Coverage)
+		bool allPassed = summary.AllPassed();
+		if (m_TestRunOptions.Batch.Coverage)
 		{
 			const std::string gate = FormatCoverageGate(CollectCoverageReport());
 			if (!gate.empty())
