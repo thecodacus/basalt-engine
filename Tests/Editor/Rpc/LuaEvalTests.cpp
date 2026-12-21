@@ -103,8 +103,8 @@ TEST_CASE("Rpc: lua.eval succeeds")
 	CHECK_MESSAGE(!error.at("data").at("Traceback").get<std::string>().empty(), "the traceback names the call that failed");
 	// Section 11.3.5's envelope: the message is the error's own `message`, and `data`
 	// carries what only a script failure has.
-	CHECK_MESSAGE(error.at("message").get<std::string>().find("the chunk failed on purpose") != std::string::npos,
-		"the message is Lua's own");
+	CHECK_MESSAGE(
+		error.at("message").get<std::string>().find("the chunk failed on purpose") != std::string::npos, "the message is Lua's own");
 
 	// The default context follows the editor state (section 11.3.4), and asking for the
 	// one that has no VM is refused rather than answered with a chunk that did nothing.

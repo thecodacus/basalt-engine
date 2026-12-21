@@ -93,8 +93,7 @@ namespace Basalt::Editor
 			if (bindings == actionObject.end() || !bindings->is_array())
 				return MakeError(ErrorCode::ValidationFailed, "{}.Bindings is not an array", path);
 			if (bindings->size() > 16)
-				return MakeError(ErrorCode::ValidationFailed, "{} has {} bindings; at most 16 are allowed", path,
-								 bindings->size());
+				return MakeError(ErrorCode::ValidationFailed, "{} has {} bindings; at most 16 are allowed", path, bindings->size());
 
 			InputAction action;
 			action.Name = actionName;
@@ -104,8 +103,7 @@ namespace Basalt::Editor
 			{
 				const std::string bindingPath = path + ".Bindings[" + std::to_string(bindingIndex) + "]";
 				++bindingIndex;
-				if (!bindingObject.is_object())
-					return MakeError(ErrorCode::ValidationFailed, "{} is not an object", bindingPath);
+				if (!bindingObject.is_object()) return MakeError(ErrorCode::ValidationFailed, "{} is not an object", bindingPath);
 
 				const auto type = bindingObject.find("Type");
 				if (type == bindingObject.end() || !type->is_string())
@@ -132,8 +130,8 @@ namespace Basalt::Editor
 						return MakeError(ErrorCode::ValidationFailed, "{} has no string Key", bindingPath);
 					const std::optional<KeyCode> code = KeyCodeFromString(key->get<std::string>());
 					if (!code.has_value())
-						return MakeError(ErrorCode::ValidationFailed, "{}.Key '{}' is not a key name", bindingPath,
-										 key->get<std::string>());
+						return MakeError(
+							ErrorCode::ValidationFailed, "{}.Key '{}' is not a key name", bindingPath, key->get<std::string>());
 					binding.Type = InputBindingType::Key;
 					binding.Key = *code;
 				}
@@ -145,7 +143,7 @@ namespace Basalt::Editor
 					const std::optional<MouseButton> code = MouseButtonFromString(button->get<std::string>());
 					if (!code.has_value())
 						return MakeError(ErrorCode::ValidationFailed, "{}.Button '{}' is not a mouse button name", bindingPath,
-										 button->get<std::string>());
+							button->get<std::string>());
 					binding.Type = InputBindingType::MouseButton;
 					binding.Mouse = *code;
 				}
@@ -157,7 +155,7 @@ namespace Basalt::Editor
 					const std::optional<GamepadButton> code = GamepadButtonFromString(button->get<std::string>());
 					if (!code.has_value())
 						return MakeError(ErrorCode::ValidationFailed, "{}.Button '{}' is not a gamepad button name", bindingPath,
-										 button->get<std::string>());
+							button->get<std::string>());
 					binding.Type = InputBindingType::GamepadButton;
 					binding.Button = *code;
 				}
@@ -168,8 +166,8 @@ namespace Basalt::Editor
 						return MakeError(ErrorCode::ValidationFailed, "{} has no string Axis", bindingPath);
 					const std::optional<GamepadAxis> code = GamepadAxisFromString(axis->get<std::string>());
 					if (!code.has_value())
-						return MakeError(ErrorCode::ValidationFailed, "{}.Axis '{}' is not a gamepad axis name", bindingPath,
-										 axis->get<std::string>());
+						return MakeError(
+							ErrorCode::ValidationFailed, "{}.Axis '{}' is not a gamepad axis name", bindingPath, axis->get<std::string>());
 					binding.Type = InputBindingType::GamepadAxis;
 					binding.Axis = *code;
 
@@ -180,8 +178,8 @@ namespace Basalt::Editor
 							return MakeError(ErrorCode::ValidationFailed, "{}.Threshold is not a number", bindingPath);
 						const double value = threshold->get<double>();
 						if (std::fabs(value) < 0.05 || std::fabs(value) > 1.0)
-							return MakeError(ErrorCode::ValidationFailed, "{}.Threshold {} is outside [0.05, 1] in magnitude",
-											 bindingPath, value);
+							return MakeError(
+								ErrorCode::ValidationFailed, "{}.Threshold {} is outside [0.05, 1] in magnitude", bindingPath, value);
 						binding.Threshold = static_cast<float>(value);
 					}
 				}

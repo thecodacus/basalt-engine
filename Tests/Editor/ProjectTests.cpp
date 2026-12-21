@@ -276,45 +276,57 @@ TEST_SUITE("Editor")
 	// opened with input that silently does nothing.
 	TEST_CASE("Editor: project input actions are read and the ones 3.6.4 refuses are refused")
 	{
-		const auto projectWith = [](Basalt::Json::Document actions) {
+		const auto projectWith = [](Basalt::Json::Document actions)
+		{
 			Basalt::Json::Document document = Basalt::Json::Document::object();
 			document["Format"] = "Project";
 			document["Version"] = 1;
 			document["Name"] = "Actions";
 			document["EngineVersion"] = "0.1.0";
-			document["Settings"] = Basalt::Json::Document::object({ { "Input", Basalt::Json::Document::object({ { "Actions", actions } }) } });
+			document["Settings"] = Basalt::Json::Document::object({
+				{ "Input", Basalt::Json::Document::object({ { "Actions", actions } }) }
+            });
 			return Basalt::Editor::ProjectFile::FromJson(document);
 		};
-		const auto action = [](const char* name, Basalt::Json::Document bindings) {
+		const auto action = [](const char* name, Basalt::Json::Document bindings)
+		{
 			Basalt::Json::Document entry = Basalt::Json::Document::object();
 			entry["Name"] = name;
 			entry["Bindings"] = std::move(bindings);
 			return entry;
 		};
-		const auto bindings = [](std::initializer_list<Basalt::Json::Document> entries) {
+		const auto bindings = [](std::initializer_list<Basalt::Json::Document> entries)
+		{
 			Basalt::Json::Document list = Basalt::Json::Document::array();
-			for (const Basalt::Json::Document& entry : entries) list.push_back(entry);
+			for (const Basalt::Json::Document& entry : entries)
+				list.push_back(entry);
 			return list;
 		};
 
 		// --- The four binding types, read into the engine's own table ---
 		{
 			const Basalt::Result<Basalt::Editor::ProjectFile> parsed = projectWith(bindings({
-				action("Jump", bindings({
-					Basalt::Json::Document::object({ { "Type", "Key" }, { "Key", "Space" } }),
-					Basalt::Json::Document::object({ { "Type", "GamepadButton" }, { "Button", "A" } }),
-				})),
-				action("Fire", bindings({ Basalt::Json::Document::object({ { "Type", "MouseButton" }, { "Button", "Left" } }) })),
-				action("MoveRight", bindings({ Basalt::Json::Document::object(
-												  { { "Type", "GamepadAxis" }, { "Axis", "LeftX" }, { "Threshold", -0.5 } }) })),
+				action("Jump",
+					bindings({
+							  Basalt::Json::Document::object({ { "Type", "Key" }, { "Key", "Space" } }),
+							  Basalt::Json::Document::object({ { "Type", "GamepadButton" }, { "Button", "A" } }),
+							  }
+                    )),
+				action("Fire", bindings({ Basalt::Json::Document::object({ { "Type", "MouseButton" }, { "Button", "Left" } })                                                                                    }
+                    )),
+				action("MoveRight",
+					bindings(
+						{ Basalt::Json::Document::object({ { "Type", "GamepadAxis" }, { "Axis", "LeftX" }, { "Threshold", -0.5 } }) }
+                    )),
 			}));
 			REQUIRE_MESSAGE(parsed.IsOk(), "a project with three well-formed actions was refused: " << parsed.GetError().Message);
 
 			const Basalt::Result<std::vector<Basalt::InputAction>> read = Basalt::Editor::ReadInputActions(parsed.GetValue());
-		 REQUIRE_MESSAGE(read.IsOk(), "the actions were refused: " << read.GetError().Message);
+			REQUIRE_MESSAGE(read.IsOk(), "the actions were refused: " << read.GetError().Message);
 			CHECK_MESSAGE(read.GetValue().size() == 3, "every declared action was read");
 
-			const auto find = [&read](const char* name) -> const Basalt::InputAction* {
+			const auto find = [&read](const char* name) -> const Basalt::InputAction*
+			{
 				for (const Basalt::InputAction& entry : read.GetValue())
 				{
 					if (entry.Name == name) return &entry;
@@ -352,48 +364,44 @@ TEST_SUITE("Editor")
 			const char* Path;
 		};
 		const std::vector<Refusal> refusals = {
-			{ "an action with no name",
-			  bindings({ Basalt::Json::Document::object({ { "Bindings", bindings({}) } }) }),
-			  "Actions[0]" },
-			{ "an action name that is not an identifier",
-			  bindings({ action("Jump Now", bindings({})) }),
-			  "Actions[0].Name" },
-			{ "an action declared twice",
-			  bindings({ action("Jump", bindings({})), action("Jump", bindings({})) }),
-			  "Actions[1].Name" },
-			{ "a binding that is not an object", bindings({ action("Jump", bindings({ 7 })) }), "Actions[0].Bindings[0]" },
-			{ "a binding with no type",
-			  bindings({ action("Jump", bindings({ Basalt::Json::Document::object({ { "Key", "Space" } }) })) }),
-			  "Actions[0].Bindings[0]" },
+			{ "an action with no name",                          bindings({ Basalt::Json::Document::object({ { "Bindings", bindings({}) } }) }),                     "Actions[0]"             },
+			{ "an action name that is not an identifier",        bindings({ action("Jump Now", bindings({})) }),                                                     "Actions[0].Name"        },
+			{ "an action declared twice",                        bindings({ action("Jump", bindings({})), action("Jump", bindings({})) }),                           "Actions[1].Name"        },
+			{ "a binding that is not an object",                 bindings({ action("Jump", bindings({ 7 })) }),                                                      "Actions[0].Bindings[0]" },
+			{ "a binding with no type",                          bindings({ action("Jump", bindings({ Basalt::Json::Document::object({ { "Key", "Space" } }) })) }),
+             "Actions[0].Bindings[0]"																																						 },
 			{ "a binding type the engine does not have",
-			  bindings({ action("Jump", bindings({ Basalt::Json::Document::object({ { "Type", "Telepathy" } }) })) }),
-			  "Actions[0].Bindings[0].Type" },
+             bindings({ action("Jump", bindings({ Basalt::Json::Document::object({ { "Type", "Telepathy" } }) })) }),
+             "Actions[0].Bindings[0].Type"																																					},
 			{ "a key name that is not a key",
-			  bindings({ action("Jump", bindings({ Basalt::Json::Document::object({ { "Type", "Key" }, { "Key", "NotAKey" } }) })) }),
-			  "Actions[0].Bindings[0].Key" },
+             bindings({ action("Jump", bindings({ Basalt::Json::Document::object({ { "Type", "Key" }, { "Key", "NotAKey" } }) })) }),
+             "Actions[0].Bindings[0].Key"																																					 },
 			{ "a Key binding with a key the type does not have",
-			  bindings({ action("Jump", bindings({ Basalt::Json::Document::object({ { "Type", "Key" }, { "Axis", "LeftX" } }) })) }),
-			  "Actions[0].Bindings[0].Axis" },
+             bindings({ action("Jump", bindings({ Basalt::Json::Document::object({ { "Type", "Key" }, { "Axis", "LeftX" } }) })) }),
+             "Actions[0].Bindings[0].Axis"																																					},
 			{ "a mouse button name that is not one",
-			  bindings({ action("Jump", bindings({ Basalt::Json::Document::object(
-								   { { "Type", "MouseButton" }, { "Button", "Thumb" } }) })) }),
-			  "Actions[0].Bindings[0].Button" },
+             bindings(
+					{ action("Jump", bindings({ Basalt::Json::Document::object({ { "Type", "MouseButton" }, { "Button", "Thumb" } }) })) }),
+             "Actions[0].Bindings[0].Button"																																				  },
 			{ "an axis name that is not an axis",
-			  bindings({ action("Jump", bindings({ Basalt::Json::Document::object(
-								   { { "Type", "GamepadAxis" }, { "Axis", "Up" } }) })) }),
-			  "Actions[0].Bindings[0].Axis" },
+             bindings({ action("Jump", bindings({ Basalt::Json::Document::object({ { "Type", "GamepadAxis" }, { "Axis", "Up" } }) })) }),
+             "Actions[0].Bindings[0].Axis"																																					},
 			{ "a threshold outside [0.05, 1]",
-			  bindings({ action("Jump", bindings({ Basalt::Json::Document::object(
-								   { { "Type", "GamepadAxis" }, { "Axis", "LeftX" }, { "Threshold", 0.01 } }) })) }),
-			  "Actions[0].Bindings[0].Threshold" },
-			{ "seventeen bindings", bindings({ action("Jump", [&] {
-													Basalt::Json::Document many = Basalt::Json::Document::array();
-													for (int i = 0; i < 17; ++i)
-														many.push_back(Basalt::Json::Document::object(
-															{ { "Type", "Key" }, { "Key", "Space" } }));
-													return many;
-												}()) }),
-			  "Actions[0]" },
+             bindings({ action("Jump",
+					bindings(
+						{ Basalt::Json::Document::object({ { "Type", "GamepadAxis" }, { "Axis", "LeftX" }, { "Threshold", 0.01 } }) })) }),
+             "Actions[0].Bindings[0].Threshold"																																			   },
+			{ "seventeen bindings",
+             bindings({ action("Jump",
+					[&]
+					{
+						Basalt::Json::Document many = Basalt::Json::Document::array();
+						for (int i = 0; i < 17; ++i)
+							many.push_back(Basalt::Json::Document::object({
+								{ "Type", "Key" }, { "Key", "Space" } }));
+						return many;
+					}()) }),
+             "Actions[0]"																																															 },
 		};
 
 		for (const Refusal& refusal : refusals)
@@ -404,7 +412,7 @@ TEST_SUITE("Editor")
 			if (parsed.IsError())
 			{
 				CHECK_MESSAGE(parsed.GetError().Message.find(refusal.Path) != std::string::npos,
-							  "the message does not name " << refusal.Path << ": " << parsed.GetError().Message);
+					"the message does not name " << refusal.Path << ": " << parsed.GetError().Message);
 			}
 		}
 	}
