@@ -534,4 +534,63 @@ TEST_SUITE("Unit")
 
 		engine.Shutdown();
 	}
+
+	// 13-Testing.md "Audio: one-shot stealing": a full pool steals the oldest
+	// serial, and a stale handle is a no-op (08-Audio.md section 8.5).
+	TEST_CASE("Audio: one-shot stealing")
+	{
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountTestData(fileSystem));
+
+		TestAssetManager assets(nullptr);
+		const AssetHandle sineHandle(0x000000000000A008ULL);
+		RegisterSineClip(assets, sineHandle);
+		// A different clip, so the mix proves which voice is still in the slot.
+		auto noiseClip = std::make_shared<AudioClip>();
+		noiseClip->SetData("assets://Audio/Noise_10s.ogg", AudioClip::LoadMode::Decompress, 10.0f, 2, 48000);
+		const AssetHandle noiseHandle(0x000000000000A009ULL);
+		assets.RegisterClip(noiseClip, "assets://Audio/Noise_10s.ogg", noiseHandle);
+
+		AudioEngineSpecification spec = HeadlessSpec(fileSystem);
+		spec.MaxOneShotVoices = 8;
+		AudioEngine engine;
+		REQUIRE(engine.Initialize(spec).IsOk());
+
+		const Ref<AudioClip> sine = assets.GetAsset<AudioClip>(sineHandle);
+		const Ref<AudioClip> noise = assets.GetAsset<AudioClip>(noiseHandle);
+
+		// The eight one-shots fill the pool, slot by slot.
+		std::vector<VoiceHandle> handles;
+		for (uint32_t slot = 0; slot < 8; ++slot)
+		{
+			const VoiceHandle handle = engine.PlayOneShot(sine, {});
+			CHECK_MESSAGE(handle.IsValid(), "the one-shot did not start");
+			CHECK(handle.Slot == slot);
+			handles.push_back(handle);
+		}
+
+		// The ninth steals the slot of the oldest serial: slot zero.
+		const VoiceHandle ninth = engine.PlayOneShot(noise, {});
+		CHECK(ninth.IsValid());
+		CHECK_MESSAGE(ninth.Slot == 0, "the ninth one-shot did not take the oldest slot");
+
+		// Only the stolen slot plays now; the stale handle for it is a no-op and
+		// the voice keeps playing, while the real handle silences it.
+		for (std::size_t i = 1; i < handles.size(); ++i)
+		{
+			engine.StopOneShot(handles[i]);
+		}
+		engine.Update(0.1f);
+		CHECK(MixRms(engine.GetLastHeadlessMix()) > 0.0f);
+
+		engine.StopOneShot(handles[0]);
+		engine.Update(0.1f);
+		CHECK_MESSAGE(MixRms(engine.GetLastHeadlessMix()) > 0.0f, "the stale handle stopped the stolen voice");
+
+		engine.StopOneShot(ninth);
+		engine.Update(0.1f);
+		CHECK(MixRms(engine.GetLastHeadlessMix()) == doctest::Approx(0.0f).epsilon(0.001f));
+
+		engine.Shutdown();
+	}
 }

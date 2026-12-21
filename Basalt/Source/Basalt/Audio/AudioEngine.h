@@ -176,6 +176,9 @@ namespace Basalt
 		// The clip handles PlayOneShot has already warned about (08 section 8.5
 		// step 1's warn-once), plus the null-clip case.
 		std::vector<AssetHandle> m_WarnedOneShotClips;
+		// The clip handles whose one-shot decode already logged its Error (08 section
+		// 8.5 step 3).
+		std::vector<AssetHandle> m_FailedOneShotClips;
 		bool m_NullOneShotClipWarned = false;
 		// The headless scratch buffer, reused across Update calls.
 		std::vector<float> m_HeadlessMix;

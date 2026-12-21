@@ -337,9 +337,24 @@ namespace Basalt
 		OneShotVoice& voice = m_Voices[slotIndex];
 
 		// Step 3: decode the clip. One-shots always decode; the resource manager
-		// shares the decoded data with other sounds of the same clip.
-		ma_sound_init_from_file(
+		// shares the decoded data with other sounds of the same clip. A decode that
+		// fails leaves the slot free and errors once per clip (08 section 8.5 step 3).
+		const ma_result result = ma_sound_init_from_file(
 			&m_Engine, clip->GetVfsPath().c_str(), MA_SOUND_FLAG_DECODE, GroupOrNull(params.Group), nullptr, &voice.Sound);
+		if (result != MA_SUCCESS)
+		{
+			for (const AssetHandle& failed : m_FailedOneShotClips)
+			{
+				if (failed == clip->GetHandle())
+				{
+					return VoiceHandle{};
+				}
+			}
+			m_FailedOneShotClips.push_back(clip->GetHandle());
+			BS_CORE_ERROR_TAG(Tag, "PlayOneShot: failed to load clip {}: {}", clip->GetVfsPath(), ma_result_description(result));
+			voice.Sound = {};
+			return VoiceHandle{};
+		}
 
 		// Step 4: volume, pitch and spatialisation.
 		ma_sound_set_volume(&voice.Sound, ClampTo(params.Volume, 0.0f, 2.0f, "one-shot Volume"));
