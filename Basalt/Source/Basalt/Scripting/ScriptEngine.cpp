@@ -620,7 +620,8 @@ namespace Basalt::Scripting
 		lua_State* const state = m_Impl->State();
 		if (state == nullptr) return MakeError(ErrorCode::InvalidState, "there is no script session");
 		const std::string name(chunkName);
-		const int base = lua_gettop(state);
+		// Read by the stack-balance assert below, which Dist compiles out.
+		[[maybe_unused]] const int base = lua_gettop(state);
 
 		// Step 3.1: the new chunk runs in a call scope of its own, so a script that
 		// loops at load time runs out of budget like any other call.
@@ -737,7 +738,8 @@ namespace Basalt::Scripting
 		lua_State* const state = m_Impl->State();
 		if (state == nullptr) return MakeError(ErrorCode::InvalidState, "there is no script session");
 		const std::string key(name);
-		const int base = lua_gettop(state);
+		// Read by the stack-balance assert below, which Dist compiles out.
+		[[maybe_unused]] const int base = lua_gettop(state);
 
 		// `package.loaded[name]`, which is where the module's table lives.
 		lua_getglobal(state, "package");

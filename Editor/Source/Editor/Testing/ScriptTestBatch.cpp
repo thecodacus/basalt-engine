@@ -374,21 +374,23 @@ namespace Basalt::Editor
 				continue;
 			}
 
-			// Section 9.8.2 step 1: the test's own scene. A test's scene never leaks into
-			// the next test, because the next test opens its own before it starts its own
-			// session.
-			const Result<AssetHandle> scene = ResolveAssetRef(*assets, file.Scene, "Scene");
-			if (scene.IsError())
+			// Section 9.8.2 step 1: the test's own scene, and 11-AgentControl.md
+			// §11.4.19's promise that the editor state is unchanged afterwards -- so it is
+			// loaded into a Scene of its own and handed to the session, never opened as the
+			// edit scene. A test's scene therefore cannot leak into the next test, and the
+			// project's edit scene survives the whole run.
+			const Result<AssetHandle> sceneAsset = ResolveAssetRef(*assets, file.Scene, "Scene");
+			if (sceneAsset.IsError())
 			{
-				m_Result.Message = scene.GetError().Message;
+				m_Result.Message = sceneAsset.GetError().Message;
 				m_Summary.Results.push_back(m_Result);
 				++m_Done;
 				continue;
 			}
-			const Result<void> opened = m_Layer.OpenScene(scene.GetValue(), true);
-			if (opened.IsError())
+			const Result<Ref<Scene>> loaded = m_Layer.LoadScene(sceneAsset.GetValue());
+			if (loaded.IsError())
 			{
-				m_Result.Message = opened.GetError().Message;
+				m_Result.Message = loaded.GetError().Message;
 				m_Summary.Results.push_back(m_Result);
 				++m_Done;
 				continue;
@@ -402,7 +404,7 @@ namespace Basalt::Editor
 			playOptions.Deterministic = file.Deterministic;
 			playOptions.TestMode = true;
 			playOptions.StartPaused = true;
-			const Result<void> started = m_Layer.StartPlay(playOptions);
+			const Result<void> started = m_Layer.StartPlayOnScene(playOptions, loaded.GetValue());
 			if (started.IsError())
 			{
 				m_Result.Message = started.GetError().Message;

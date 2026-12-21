@@ -223,6 +223,13 @@ TEST_SUITE("Editor")
 		Scene* const editScene = context.GetEditScene();
 		REQUIRE_MESSAGE(editScene != nullptr, "an open project has an edit scene");
 		const uint32_t entitiesBefore = editScene->GetEntityCount();
+		// Section 11.4.19: a test runs on a scene of its own, so the batch must not open
+		// one as the edit scene. The selection is what gives that away -- opening a scene
+		// clears it -- and it needs no second scene asset to be visible.
+		REQUIRE_MESSAGE(!editScene->GetRootEntities().empty(), "the template scene has an entity");
+		const UUID selected = editScene->GetRootEntities()[0];
+		context.GetSelection().Select(selected);
+		CHECK(context.GetSelection().GetCount() == 1);
 
 		// Section 9.8.1's two file shapes, in the project the fixture copied.
 		WriteTest(*this, "Passes", R"Lua(
@@ -271,6 +278,8 @@ return {
 		CHECK(context.GetRuntimeScene() == nullptr);
 		CHECK(context.GetActiveScene() == editScene);
 		CHECK(editScene->GetEntityCount() == entitiesBefore);
+		CHECK(context.GetSelection().GetCount() == 1);
+		CHECK(context.GetSelection().Contains(selected));
 	}
 
 	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: script test batch refuses an empty or unmatched selection")

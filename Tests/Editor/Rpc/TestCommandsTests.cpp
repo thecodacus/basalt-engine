@@ -13,6 +13,7 @@
 // 13-Testing.md section 13.6.3 selects them by name.
 
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/Scene/Scene.h"
 #include "Common/TestEnvironment.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
@@ -329,8 +330,20 @@ TEST_CASE("Rpc: test.run succeeds")
 
 	WriteTwoTests(fixture);
 
-	const Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
 	REQUIRE_FALSE(context.IsPlaying());
+	// Section 11.4.19: the editor state is unchanged afterwards, and 09-Scripting.md
+	// section 9.8.2 step 1 runs each test on a scene of its own. The state that gives
+	// that away is the selection, which opening a scene clears: a run that made the test's
+	// scene the edit scene would take the selection with it. (Comparing the edit scene
+	// pointer is not enough -- a fresh load of the same asset lands on the freed address
+	// often enough to look unchanged, which is what Address Sanitizer caught.)
+	Scene* const editScene = context.GetEditScene();
+	REQUIRE_MESSAGE(editScene != nullptr, "an open project has an edit scene");
+	const UUID selected = editScene->GetRootEntities().empty() ? UUID{} : editScene->GetRootEntities()[0];
+	REQUIRE_MESSAGE(selected.IsValid(), "the template scene has an entity to select");
+	context.GetSelection().Select(selected);
+	CHECK(context.GetSelection().GetCount() == 1);
 
 	const Json::Document status = RunToCompletion(fixture, Json::Document::object(), 400);
 	CHECK(status.at("State").get<std::string>() == "Succeeded");
@@ -373,7 +386,9 @@ TEST_CASE("Rpc: test.run succeeds")
 	const std::filesystem::path report = fixture.GetProjectDirectory() / ".basalt" / "test-results" / "junit.xml";
 	CHECK(std::filesystem::exists(report));
 	CHECK_FALSE(context.IsPlaying());
-	CHECK(context.GetEditScene() != nullptr);
+	CHECK(context.GetRuntimeScene() == nullptr);
+	CHECK(context.GetSelection().GetCount() == 1);
+	CHECK(context.GetSelection().Contains(selected));
 }
 
 TEST_CASE("Rpc: test.run rejects invalid params")

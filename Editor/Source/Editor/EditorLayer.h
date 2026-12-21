@@ -92,6 +92,14 @@ namespace Basalt::Editor
 		// waves through.
 		[[nodiscard]] Result<void> OpenScene(AssetHandle handle, bool force = false);
 
+		// Section 10.1.2's load step on its own: reads the scene asset `handle` names into
+		// a fresh Scene and returns it, without touching the edit scene, the selection or
+		// the undo stack. `OpenScene` is this plus installing the result; the script test
+		// batch of section 9.8.2 step 1 needs the load alone, because a test runs on a
+		// scene of its own and 11-AgentControl.md §11.4.19 promises the editor state is
+		// unchanged afterwards.
+		[[nodiscard]] Result<Ref<Scene>> LoadScene(AssetHandle handle);
+
 		// Section 10.1.2: writes a new scene file at the assets-relative `path` and
 		// opens it when `open` is set, returning its handle. `path` must end in
 		// `.scene` and stay inside `Assets/`; an existing file needs `overwrite`.
@@ -157,6 +165,13 @@ namespace Basalt::Editor
 		// `options.StartPaused` is set. Fails with InvalidState while already playing,
 		// and when no project or scene is open.
 		[[nodiscard]] Result<void> StartPlay(const PlaySessionOptions& options = {});
+
+		// The same session started on a scene the caller brings rather than a copy of the
+		// edit scene. The layer takes ownership of `scene`. Its only caller is the script
+		// test batch, which per section 9.8.2 step 1 runs each test on its own scene -- so
+		// nothing the batch loads here is ever the edit scene, and the scene the play
+		// button starts is still §10.5.1's copy.
+		[[nodiscard]] Result<void> StartPlayOnScene(const PlaySessionOptions& options, Ref<Scene> scene);
 
 		// Stops the runtime scene and returns to Edit. Fails with InvalidState when
 		// not playing.

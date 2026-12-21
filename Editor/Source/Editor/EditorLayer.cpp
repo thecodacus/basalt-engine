@@ -369,22 +369,9 @@ namespace Basalt::Editor
 		}
 	}
 
-	Result<void> EditorLayer::OpenScene(AssetHandle handle, bool force)
+	Result<Ref<Scene>> EditorLayer::LoadScene(const AssetHandle handle)
 	{
 		EditorContext& context = *m_Context;
-		// Section 10.5.1 refuses this while playing: the runtime scene is a copy of the
-		// edit scene, and swapping the edit scene under it would leave the session
-		// looking at a scene nothing edits any more.
-		if (context.IsPlaying()) return MakeError(ErrorCode::InvalidState, "stop play mode first");
-
-		// Section 10.6.3: opening a scene is one of the actions that discard the open
-		// one, so a dirty scene refuses unless the caller forced it. The windowed modal
-		// asks; RPC and the startup scene pass Force.
-		if (!force && context.GetUndoStack().IsDirty())
-		{
-			return MakeError(ErrorCode::InvalidState, "unsaved changes; call scene.save or pass Force: true");
-		}
-
 		EditorAssetManager* assets = context.GetAssetManager();
 		if (assets == nullptr) return MakeError(ErrorCode::InvalidState, "no project open");
 
@@ -410,6 +397,39 @@ namespace Basalt::Editor
 		if (loaded.IsError())
 		{
 			return MakeError(ErrorCode::ValidationFailed, "'{}' is not a scene: {}", FileSystem::ToUtf8(source), loaded.GetError().Message);
+		}
+		return scene;
+	}
+
+	Result<void> EditorLayer::OpenScene(AssetHandle handle, bool force)
+	{
+		EditorContext& context = *m_Context;
+		// Section 10.5.1 refuses this while playing: the runtime scene is a copy of the
+		// edit scene, and swapping the edit scene under it would leave the session
+		// looking at a scene nothing edits any more.
+		if (context.IsPlaying()) return MakeError(ErrorCode::InvalidState, "stop play mode first");
+
+		// Section 10.6.3: opening a scene is one of the actions that discard the open
+		// one, so a dirty scene refuses unless the caller forced it. The windowed modal
+		// asks; RPC and the startup scene pass Force.
+		if (!force && context.GetUndoStack().IsDirty())
+		{
+			return MakeError(ErrorCode::InvalidState, "unsaved changes; call scene.save or pass Force: true");
+		}
+
+		const EditorAssetManager* assets = context.GetAssetManager();
+		if (assets == nullptr) return MakeError(ErrorCode::InvalidState, "no project open");
+		const AssetMetadata* metadata = assets->GetMetadata(handle);
+		if (metadata == nullptr) return MakeError(ErrorCode::NotFound, "asset {} is not in this project", handle.ToString());
+
+		Ref<Scene> scene;
+		if (const Result<Ref<Scene>> loaded = LoadScene(handle); loaded.IsOk())
+		{
+			scene = std::move(loaded.GetValue());
+		}
+		else
+		{
+			return loaded.GetError();
 		}
 
 		// Counted here because the move below leaves the Ref empty.
@@ -1393,13 +1413,27 @@ namespace Basalt::Editor
 		// NOTE (M9.8): the modal "Waiting for imports" and the 30 s bound need the
 		// import jobs' query, which arrives with the progress popup of section 10.6.4.
 
+		return StartPlayOnScene(options, Scene::Copy(context.GetEditSceneRef()));
+	}
+
+	Result<void> EditorLayer::StartPlayOnScene(const PlaySessionOptions& options, Ref<Scene> scene)
+	{
+		EditorContext& context = *m_Context;
+
+		// Section 10.5.1's table again: the state the session may not be started from.
+		// The edit scene is required only when the session starts on a copy of it, which
+		// is what StartPlay does; a script test brings a scene of its own.
+		if (context.IsPlaying()) return MakeError(ErrorCode::InvalidState, "already playing");
+		if (!context.IsProjectOpen()) return MakeError(ErrorCode::InvalidState, "no project open");
+		if (scene == nullptr) return MakeError(ErrorCode::InvalidState, "there is no scene to play");
+
 		context.SetPlayOptions(options);
 
 		// Steps 4 to 6, and 09-Scripting.md section 9.3.1's ownership: the session
-		// owns the running scene and the one VM that owns its scripts. The play scene
-		// is a copy, so the edit scene is untouched no matter what the game does, and
-		// UUIDs are preserved, which is what lets the selection survive the copy
-		// (section 10.1.2).
+		// owns the running scene and the one VM that owns its scripts. StartPlay hands
+		// over a copy of the edit scene, so the edit scene is untouched no matter what
+		// the game does, and UUIDs are preserved, which is what lets the selection
+		// survive the copy (section 10.1.2).
 		RuntimeSessionOptions sessionOptions;
 		sessionOptions.Assets = context.GetAssetManager();
 		sessionOptions.Scripts.EditorSession = true;
@@ -1420,7 +1454,7 @@ namespace Basalt::Editor
 		}
 
 		auto session = std::make_unique<RuntimeSession>(std::move(sessionOptions));
-		if (Result<void> started = session->Start(Scene::Copy(context.GetEditSceneRef())); !started.IsOk())
+		if (Result<void> started = session->Start(std::move(scene)); !started.IsOk())
 		{
 			// Step 7: the scene's start reported a failure of its own. Play starts
 			// either way, because a game that faults one body is still a game worth

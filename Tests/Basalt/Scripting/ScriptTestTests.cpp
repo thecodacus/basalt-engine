@@ -306,7 +306,7 @@ TEST_SUITE("Unit")
 			Fixture fixture;
 			fixture.Start(true);
 			// The call and the name that raised, which is not always the whole call.
-			for (const std::pair call : {
+			for (const auto& call : {
 					 std::pair{ "Test.WaitFrames(1)",             "Test.WaitFrames"  },
                      std::pair{ "Test.WaitSeconds(1)",            "Test.WaitSeconds" },
 					 std::pair{ "Test.WaitUntil(function() end)", "Test.WaitUntil"   },
