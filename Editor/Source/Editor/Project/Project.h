@@ -7,6 +7,7 @@
 
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Base.h"
+#include "Basalt/Core/Input.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Serialization/JsonUtils.h"
 
@@ -108,4 +109,13 @@ namespace Basalt::Editor
 	// section 10.2.2), so a subsystem that needs a single value before its settings
 	// type exists reads it here. 0 when the path is absent or is not a number.
 	[[nodiscard]] std::uint64_t ReadSettingsInteger(const ProjectFile& file, std::initializer_list<std::string_view> keys);
+
+	// The project's `Settings.Input.Actions`, decoded into the engine's own action
+	// table. `ValidationFailed` carries the JSON path of the first declaration section
+	// 3.6.4 refuses -- an unknown name, a missing or extra key, a threshold outside
+	// [0.05, 1], more than 16 bindings, a duplicate or invalid action name -- because
+	// that section validates the section at project load: a project whose actions the
+	// engine cannot read is refused rather than opened with input that silently does
+	// nothing.
+	[[nodiscard]] Result<std::vector<InputAction>> ReadInputActions(const ProjectFile& file);
 } // namespace Basalt::Editor

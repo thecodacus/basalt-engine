@@ -472,8 +472,15 @@ namespace Basalt::Editor
 			// the test coroutine, then whatever it yielded. Injected input takes effect at
 			// the next BeginFrame, and a test's frames are frames of their own rather than
 			// the editor's.
+			//
+			// The frame's input snapshot is NOT taken here: Application::Update already
+			// called Input::BeginFrame before the editor's layers ran, and this runs
+			// inside one of those layers. A second snapshot in the same frame would clear
+			// the per-frame edges the injection just set -- pressed, released, the mouse
+			// delta and the scroll delta -- before the coroutine that injected them is
+			// resumed to read them, so a test could never see an edge at all. One frame of
+			// input is one snapshot, wherever the test runs.
 			EditorContext& context = m_Layer.GetContext();
-			Input::BeginFrame();
 			context.GetSession()->Update(Timestep(TestFrameSeconds));
 			m_Runner->Step(Timestep(TestFrameSeconds));
 			if (!m_Runner->IsFinished()) return;

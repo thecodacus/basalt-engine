@@ -13,6 +13,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/AssetPipeline/FontImporter.cpp
 	Source/Editor/AssetPipeline/GltfImporter.cpp
 	Source/Editor/AssetPipeline/MaterialImporter.cpp
+	Source/Editor/AssetPipeline/SceneImporter.cpp
 	Source/Editor/AssetPipeline/ModelManifest.cpp
 	Source/Editor/AssetPipeline/ScriptImporter.cpp
 	Source/Editor/AssetPipeline/TextureAssets.cpp

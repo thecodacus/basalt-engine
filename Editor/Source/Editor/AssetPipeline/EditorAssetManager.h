@@ -176,6 +176,16 @@ namespace Basalt::Editor
 		// to change the file or its settings first.
 		void UpdateImports();
 
+		// True while `UpdateImports` still has work to do: an asset in `NotLoaded`
+		// whose type has an importer, or a job in flight.
+		//
+		// Section 4.3.1's imports advance once per frame and the layer's own update
+		// runs them after the `--run-tests` step, so the first frame of a run would
+		// see the placeholder of every asset the scene references rather than the
+		// asset (section 4.3.3's loading policy). A caller that is about to start a
+		// session waits on this instead.
+		[[nodiscard]] bool HasPendingImports() const;
+
 		// Section 4.3.1: the `FileWatcher`'s debounced batch (section 4.7). A
 		// modified source reloads its loaded asset in place, so a held `Ref` keeps
 		// pointing at the same object with the new contents; a new file gets its

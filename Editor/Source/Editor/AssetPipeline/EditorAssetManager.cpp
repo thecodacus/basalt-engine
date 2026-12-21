@@ -17,6 +17,7 @@
 #include "FontImporter.h"
 #include "GltfImporter.h"
 #include "MaterialImporter.h"
+#include "SceneImporter.h"
 #include "ScriptImporter.h"
 #include "TextureImporter.h"
 
@@ -95,6 +96,7 @@ namespace Basalt::Editor
 		RegisterImporter(CreateScope<TextureImporter>());
 		RegisterImporter(CreateScope<GltfImporter>());
 		RegisterImporter(CreateScope<MaterialImporter>());
+		RegisterImporter(CreateScope<SceneImporter>());
 		RegisterImporter(CreateScope<ScriptImporter>());
 		RegisterImporter(CreateScope<FontImporter>());
 		RegisterImporter(CreateScope<EnvironmentMapImporter>());
@@ -376,6 +378,24 @@ namespace Basalt::Editor
 			ImportAsync(handle);
 		}
 		PumpImports();
+	}
+
+	bool EditorAssetManager::HasPendingImports() const
+	{
+		for (const auto& [handle, metadata] : GetAllMetadata())
+		{
+			// The same three exclusions `UpdateImports` makes: a type with no importer
+			// is never pending, and a sub-asset's blob arrives with its parent's.
+			if (metadata.State != AssetState::NotLoaded) continue;
+			if (metadata.Parent.IsValid()) continue;
+			if (FindImporter(metadata.Type) == nullptr) continue;
+			return true;
+		}
+		for (const std::unique_ptr<ImportJob>& job : m_Jobs)
+		{
+			if (job != nullptr && !job->Finished) return true;
+		}
+		return false;
 	}
 
 	std::unique_ptr<EditorAssetManager::ImportJob> EditorAssetManager::StartImport(AssetHandle handle)

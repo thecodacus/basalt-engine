@@ -4,6 +4,7 @@
 #include "Basalt/Core/Application.h"
 #include "Basalt/Core/Events/Event.h"
 #include "Basalt/Core/Events/InputEvents.h"
+#include "Basalt/Core/Input.h"
 #include "Basalt/Core/KeyCodes.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/ThreadPool.h"
@@ -122,6 +123,15 @@ namespace Basalt::Editor
 		const std::filesystem::path projectFilePath = opened.GetValue()->GetFilePath();
 
 		m_Context->SetActiveProject(std::move(opened).GetValue(), std::move(assets));
+
+		// 03-CoreSystems.md section 3.6.3: the project's input actions are the ones a
+		// running game reads, so they are handed to the engine when the project opens
+		// rather than when a session starts. A project with no actions clears the
+		// table, which is what makes an unknown action name an error rather than a
+		// leftover from the last project.
+		const Result<std::vector<InputAction>> actions = ReadInputActions(m_Context->GetActiveProject()->GetFile());
+		if (actions.IsError()) return actions.GetError();
+		Input::SetActions(actions.GetValue());
 
 		// Section 10.1.2: `EditScene` is non-null whenever a project is open. It starts
 		// as the project's `StartupScene` (section 10.2.2), or as an empty scene when
@@ -457,7 +467,7 @@ namespace Basalt::Editor
 		context.SetEditScene(std::move(scene));
 		context.SetEditSceneIdentity(handle, FileSystem::FromUtf8(metadata->Path));
 
-		BS_CORE_INFO_TAG("Editor", "Opened '{}' with {} entities", metadata->Path, entityCount);
+		BS_CORE_INFO_TAG("Editor", "Opened '{}' with {} root entities", metadata->Path, entityCount);
 		return {};
 	}
 
@@ -1243,6 +1253,11 @@ namespace Basalt::Editor
 		// EditorApplication opens the project after the layer is pushed, so the first
 		// frame or two of a windowed run have nothing to test yet.
 		if (!m_Context->IsProjectOpen()) return;
+		// Section 4.3.3: until an asset's import finishes, `GetAsset` serves the type's
+		// placeholder. The imports of the layer's own update have not run yet on the
+		// frame a project opens, so a run that started here would fail on a script or a
+		// material it could not load rather than on anything the test got wrong.
+		if (EditorAssetManager* assets = m_Context->GetAssetManager(); assets != nullptr && assets->HasPendingImports()) return;
 
 		if (m_TestRun == nullptr)
 		{
