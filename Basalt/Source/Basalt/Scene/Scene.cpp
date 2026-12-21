@@ -6,6 +6,7 @@
 #include "Basalt/Core/Clock.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/Result.h"
+#include "Basalt/Physics/PhysicsSystem.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/NameRules.h"
 #include "Basalt/Scene/SceneSerializer.h"
@@ -402,9 +403,7 @@ namespace Basalt
 		// Section 5.3.5: in Edit this does nothing. When Running or Paused it
 		// forwards to PhysicsSystem::NotifyTransformChanged, which queues a
 		// teleport for the entity's body on the next fixed step.
-		// NOTE (M12): PhysicsSystem does not exist yet, so there is nothing to
-		// forward to even when the scene is running.
-		(void)entity;
+		if (m_Physics != nullptr) m_Physics->NotifyTransformChanged(entity);
 	}
 
 	void Scene::DestroyEntity(Entity entity)
@@ -499,7 +498,14 @@ namespace Basalt
 
 	void Scene::NotifyActiveChanged(const Entity& entity)
 	{
-		if (m_RuntimeContext.Scripts == nullptr || !entity.IsValid()) return;
+		if (!entity.IsValid()) return;
+		// Section 7.3.7: the entity's body leaves the simulation when the entity
+		// goes inactive. Told once for the whole subtree here rather than per
+		// entity: the system walks the subtree itself, in the same order. A copy,
+		// because reading the active flag goes through the registry.
+		Entity self = entity;
+		if (m_Physics != nullptr) m_Physics->OnEntityActiveChanged(self, self.IsActive());
+		if (m_RuntimeContext.Scripts == nullptr) return;
 		// Pre-order, so a parent is told before its children (section 5.8.2 rule 1).
 		// Not a const walk: an Entity's active state and its children are read
 		// through the scene's registry, which is not const. Children go on the
@@ -560,6 +566,13 @@ namespace Basalt
 			{
 				m_RuntimeContext.Scripts->DestroyInstance(Entity{ current, this });
 			}
+
+			// Section 5.7.2 step 4: the body goes next, and it is
+			// PhysicsSystem::DestroyBody that synthesises the Exit events of the
+			// pairs this entity took part in (section 7.3.5). A character's inner
+			// body goes with its character. Null in Edit state, where no body was
+			// ever created.
+			if (m_Physics != nullptr) m_Physics->DestroyBody(Entity{ current, this });
 
 			// Detach from the parent's Children, or from the root list.
 			const UUID parentUuid = m_Registry.get<RelationshipComponent>(current).Parent;
@@ -845,8 +858,26 @@ namespace Basalt
 		// and resolve to error assets.
 		// NOTE (M4): the asset manager does not exist yet.
 
-		// Step 3: physics bodies for every eligible entity, in creation order.
-		// NOTE (M12): PhysicsSystem does not exist yet.
+		// Step 3: physics comes up before a script sees the scene, so the first
+		// OnCreate can already query it. The settings are the engine's defaults
+		// with the scene's gravity override (section 5.1.2); the project's
+		// `Settings.Physics` object belongs to ProjectSettings, which has no
+		// definition yet (13-Testing.md section 13.4.1's gap, recorded in the
+		// M12.7 plan row).
+		{
+			PhysicsSettings settings;
+			settings.Gravity = m_Settings.Gravity;
+			m_Physics = std::make_unique<PhysicsSystem>(this, settings);
+			// Section 7.3.3's mesh collider reads a mesh through the session's
+			// asset manager, which the context hands over.
+			m_Physics->SetAssetManager(m_RuntimeContext.Assets);
+			// Section 7.2.3: a failed initialise leaves the scene without physics
+			// and logs. It is not a reason to refuse to run the scene.
+			if (m_Physics->Initialize().IsOk())
+			{
+				m_Physics->CreateBodiesForScene();
+			}
+		}
 
 		// Step 4: one audio source instance per AudioSource entity, each
 		// PlayOnStart one already playing.
@@ -885,11 +916,21 @@ namespace Basalt
 		// is an order to reverse; for now every instance is dropped.
 		if (m_RuntimeContext.Scripts != nullptr) m_RuntimeContext.Scripts->OnSceneStop();
 		// NOTE (M13): every audio source instance is stopped and destroyed.
-		// NOTE (M12): PhysicsSystem::Shutdown, then the system is destroyed.
+		// Section 7.2.5, once the scripts above have had OnDestroy: a script that
+		// queries physics from its own OnDestroy still sees the world.
 
 		// Step 4: entities the destroy queue still holds never see a callback;
 		// they are removed as they would be with every stage empty.
 		FlushDestroyQueue();
+
+		// The system is shut down and destroyed together: nothing outside the
+		// scene owns one (section 7.2.2), and a second scene starting in the same
+		// process gets its own.
+		if (m_Physics != nullptr)
+		{
+			m_Physics->Shutdown();
+			m_Physics.reset();
+		}
 
 		m_FixedStepAccumulator = 0.0f;
 		m_PendingSceneLoad = UUID(0);
@@ -1106,12 +1147,18 @@ namespace Basalt
 		// script's change is in the step that reads it, then physics, then the
 		// contacts physics produced.
 		RunEntityStage(RuntimeStage::FixedUpdate, fixedDt);
-		// NOTE (M12): Physics->FixedStep(fixedDt) -- changes, teleports,
-		// kinematics, characters, the step, the pull and the contacts.
+		// 2. Physics steps the world: queued changes and teleports, kinematic
+		//    targets, characters, the Jolt step itself, the pull back into
+		//    Transforms and the contact events (section 7.4.2).
+		if (m_Physics != nullptr) m_Physics->FixedStep(fixedDt);
 		RunEntityStage(RuntimeStage::PhysicsStep);
-		// NOTE (M11/M12): Scripts->DispatchContactEvents of the events
-		// Physics->ConsumeContactEvents produced, in the order of
-		// 07-Physics.md section 7.4.4.
+		// 3. The events the step produced go to the scripts in the order of
+		//    section 7.4.4, before anything else in the frame runs. An empty list
+		//    is the usual answer and dispatches nothing.
+		if (m_Physics != nullptr && m_RuntimeContext.Scripts != nullptr)
+		{
+			m_RuntimeContext.Scripts->DispatchContactEvents(m_Physics->ConsumeContactEvents());
+		}
 		RunEntityStage(RuntimeStage::ContactEvents);
 		(void)fixedDt;
 	}

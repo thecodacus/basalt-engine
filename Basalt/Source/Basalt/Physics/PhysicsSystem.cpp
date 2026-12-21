@@ -1191,6 +1191,7 @@ namespace Basalt
 		// `Entity` it belongs to.
 		for (const Entity entity : m_Scene->GetEntitiesInCreationOrder())
 		{
+			if (!entity.IsValid()) continue;
 			const auto record = m_Characters.find(EntityKey(entity));
 			// Section 7.3.7: a character whose entity is inactive is skipped, its
 			// inner body already out of the simulation.
@@ -1722,6 +1723,7 @@ namespace Basalt
 		m_ChangeQueue.clear();
 		for (const auto& [entity, flags] : queued)
 		{
+			if (!entity.IsValid()) continue;
 			const bool recreate = (flags & BodyChange::Recreate) != BodyChange::None;
 			if (recreate)
 			{
@@ -1746,6 +1748,10 @@ namespace Basalt
 		JPH::BodyInterface& bodies = m_JoltSystem->GetBodyInterface();
 		for (const Entity entity : queue)
 		{
+			// Destroyed this frame: its body goes with the flush, and the entity's
+			// transform is not readable any more.
+			if (!entity.IsValid()) continue;
+
 			// Section 7.5.1: a character is moved by its position alone -- its
 			// rotation comes from the entity every step and its shape ignores the
 			// scale.
@@ -1803,6 +1809,7 @@ namespace Basalt
 		// another pushes them in the order the scene was built in.
 		for (const Entity entity : m_Scene->GetEntitiesInCreationOrder())
 		{
+			if (!entity.IsValid()) continue;
 			const auto record = m_Bodies.find(EntityKey(entity));
 			if (record == m_Bodies.end() || !record->second.InSimulation) continue;
 			if (record->second.MotionType != static_cast<uint8_t>(JPH::EMotionType::Kinematic)) continue;
@@ -2179,6 +2186,9 @@ namespace Basalt
 		// entity it belongs to.
 		for (const Entity entity : m_Scene->GetEntitiesInCreationOrder())
 		{
+			// A body destroyed this frame is still in Jolt's active list until the
+			// flush removes it, and its entity is not writable any more.
+			if (!entity.IsValid()) continue;
 			const auto record = m_Bodies.find(EntityKey(entity));
 			if (record == m_Bodies.end() || !record->second.InSimulation) continue;
 			// A dynamic body's pose belongs to physics; a static or kinematic one

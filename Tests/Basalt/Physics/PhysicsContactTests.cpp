@@ -337,20 +337,21 @@ TEST_SUITE("Unit")
 		scriptEntity(right, rightScript, "Right");
 		scriptEntity(victim, victimScript, "Victim");
 
-		Basalt::PhysicsSettings settings;
-		Basalt::PhysicsSystem physics(scene.get(), settings);
-		REQUIRE_MESSAGE(physics.Initialize().IsOk(), "the physics system did not initialise");
-		physics.CreateBodiesForScene();
-		REQUIRE_MESSAGE(physics.GetBodyCount() == 3, "the three entities did not all get a body");
-
 		Basalt::Scripting::ScriptSessionSettings sessionSettings;
 		REQUIRE_MESSAGE(engine.BeginSession(sessionSettings).IsOk(), "the session did not start");
 		REQUIRE_MESSAGE(scene->OnRuntimeStart(context).IsOk(), "the scene did not start");
 
+		// Section 7.2.2: the running scene owns the system, so this case drives the
+		// one the scene created rather than a system of its own -- two systems over
+		// one scene would each see the contacts and report them twice.
+		Basalt::PhysicsSystem* const physics = scene->GetPhysics();
+		REQUIRE_MESSAGE(physics != nullptr, "the running scene has no physics system");
+		REQUIRE_MESSAGE(physics->GetBodyCount() == 3, "the three entities did not all get a body");
+
 		// One step is enough: both side contacts are there from the first step, so the
 		// physics addresses the victim twice and the two sides once each.
-		physics.FixedStep(kDt);
-		const std::vector<Basalt::PhysicsContactEvent> events = physics.ConsumeContactEvents();
+		physics->FixedStep(kDt);
+		const std::vector<Basalt::PhysicsContactEvent> events = physics->ConsumeContactEvents();
 		REQUIRE_MESSAGE(
 			CountFor(events, victim.GetUUID()) >= 2, "the victim was addressed by fewer than two events, so nothing was skipped");
 		CHECK_MESSAGE(CountFor(events, left.GetUUID()) == 1, "Left was not addressed by exactly one event");
@@ -367,6 +368,9 @@ TEST_SUITE("Unit")
 		// `IsValid() == false`. 07-Physics.md section 7.4.4 step 2 keeps the physics
 		// from producing such an event; 09-Scripting.md section 9.3.4 keeps the script
 		// engine from delivering one.
+		// The frame that destroys the victim also steps physics, and that step
+		// reports nothing new: Jolt raises a contact once per pair, and the pair's
+		// contacts are already in the batch above.
 		scene->DestroyEntity(victim);
 		scene->OnUpdateRuntime(Basalt::Timestep{ kDt });
 		REQUIRE_MESSAGE(!victim.IsValid(), "the victim did not leave the scene");

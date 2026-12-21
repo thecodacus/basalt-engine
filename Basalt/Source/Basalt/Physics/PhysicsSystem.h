@@ -195,7 +195,16 @@ namespace Basalt
 
 		// Section 7.4.2's seven steps in their order: changes, teleports,
 		// kinematic targets, characters, the step itself, the pull and the
-		// contacts. Characters (step 4) arrive with the character milestone.
+		// contacts.
+		//
+		// Every loop in a step that reads an entity skips one that reports itself
+		// invalid: 05-ECS-Scene.md section 5.7.2 step 2 makes an entity invalid the
+		// moment it is destroyed, while its body stays in the simulation until the
+		// flush's step 4 removes it. Physics keeps simulating such a body for the
+		// rest of the frame, which is what section 5.7.2 asks of every subsystem,
+		// but it never reads the entity again: reading its components or writing
+		// its transform through an invalid `Entity` is a programmer error the
+		// entity did not commit.
 		void FixedStep(float fixedDeltaTime);
 
 		// Section 7.2.2: the events of the last `FixedStep`, moved out. An empty

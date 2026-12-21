@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -29,16 +30,19 @@
 namespace Basalt
 {
 	class AssetManagerBase;
+	// Owned by a running scene (section 7.2.2): a scene creates it in
+	// OnRuntimeStart and destroys it in OnRuntimeStop. Nothing outside the scene
+	// owns one, which is why it is only declared here.
+	class PhysicsSystem;
 
 	// The per-scene values of section 5.1.2, saved in the scene file's `Settings`
 	// object (section 5.5.1). A null `FixedDeltaTime` means the project's
 	// `1 / Settings.Physics.FixedRate` applies; the ranges are the section's.
 	//
-	// NOTE (M10.4): nothing reads these yet -- gravity belongs to the physics
-	// subsystem, ambient light to the one that has a SkyLight, and the fixed step to
-	// the simulation loop -- but the scene file format has held the object since
-	// section 5.5.1 defined it, so a scene written by an older build keeps its
-	// values and the RPC of 11-AgentControl.md section 11.4.4 can report them.
+	// NOTE (M12.7): `Gravity` overrides the physics system's gravity for as long as
+	// the scene runs (section 7.2.2's constructor argument), and `FixedDeltaTime` is
+	// the fixed step section 5.8.1 step 3.1 feeds the loop. Ambient light waits for
+	// the subsystem that has a SkyLight.
 	struct SceneSettings
 	{
 		// m/s^2, each component [-1000, 1000]. Overrides the project's gravity while
@@ -252,6 +256,11 @@ namespace Basalt
 		void RequestLoadScene(UUID scene);
 		UUID ConsumePendingSceneLoad();
 
+		// The running scene's physics (section 7.2.2), or null in Edit state and
+		// whenever the system could not be initialised (section 7.2.3). A caller that
+		// wants to ask physics something tests for this first.
+		[[nodiscard]] PhysicsSystem* GetPhysics() const { return m_Physics.get(); }
+
 		SceneState GetState() const;
 		bool IsRunning() const;
 
@@ -395,6 +404,10 @@ namespace Basalt
 
 		SceneState m_State = SceneState::Edit;
 		RuntimeContext m_RuntimeContext;
+		// Section 7.2.2: created in OnRuntimeStart, shut down and destroyed in
+		// OnRuntimeStop once the scripts have had OnDestroy. Unique because the scene
+		// is the only owner and play mode copies the whole scene.
+		std::unique_ptr<PhysicsSystem> m_Physics;
 		TimeState m_Time;
 		float m_FixedStepAccumulator = 0.0f; // seconds (section 5.8.1 step 3)
 		// Section 6.4.4 step 1 warns about a missing camera once per scene, not
