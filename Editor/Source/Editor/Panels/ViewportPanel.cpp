@@ -277,6 +277,9 @@ namespace Basalt::Editor
 			EditorDebugDrawOptions debugOptions;
 			debugOptions.ShowAllColliders = context.GetSettings().ShowColliders;
 			debugOptions.AspectRatio = out.Camera.AspectRatio;
+			// A MeshCollider's wireframe is its mesh's edges, so Collect reads the mesh
+			// through the project's asset manager.
+			debugOptions.Assets = context.GetAssetManager();
 			EditorDebugDraw::Collect(*scene, m_Renderer->GetDebug(), context.GetSelection(), debugOptions);
 		}
 		return true;

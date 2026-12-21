@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include "Basalt/Asset/AssetManagerBase.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Renderer/DebugRenderer.h"
 
@@ -42,6 +43,9 @@ namespace Basalt::Editor
 		// The viewport's aspect, for a selected camera's frustum. The caller fills it
 		// from the frame's render camera; 16:9 is the fallback when it has none.
 		float AspectRatio = 16.0F / 9.0F;
+		// The asset manager the MeshCollider wireframes read their mesh through. Null
+		// means no MeshCollider can be drawn, the shape it would draw is unknown.
+		AssetManagerBase* Assets = nullptr;
 	};
 
 	// Section 6.12.4's linear colours, so the palette lives in one place and a test can

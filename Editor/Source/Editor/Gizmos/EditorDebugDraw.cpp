@@ -3,6 +3,7 @@
 #include "EditorDebugDraw.h"
 
 #include "../Selection.h"
+#include "Basalt/Asset/Mesh.h"
 #include "Basalt/Math/Projection.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/Scene.h"
@@ -39,6 +40,48 @@ namespace Basalt::Editor
 		glm::vec3 WorldOffset(const glm::mat4& world, const glm::vec3& offset)
 		{
 			return glm::vec3(world * glm::vec4(offset, 0.0F));
+		}
+
+		// The MeshCollider's own mesh. Its handle names the mesh when it names one, and
+		// otherwise the entity's Mesh component is what 07-Physics.md section 7.3.3 says
+		// the invalid handle means. Null when neither resolves, or when what resolves is
+		// the error asset or the same object as the error asset: a gizmo that cannot know
+		// the shape draws nothing rather than a stand-in the collider does not have.
+		const Mesh* ResolveColliderMesh(Entity& entity, const MeshColliderComponent& collider, AssetManagerBase* assets)
+		{
+			if (assets == nullptr) return nullptr;
+			const UUID handle = collider.Mesh.IsValid() ? collider.Mesh : entity.GetComponent<MeshComponent>().Mesh;
+			if (!handle.IsValid()) return nullptr;
+			const Ref<Mesh> mesh = assets->GetAsset<Mesh>(handle);
+			if (mesh == nullptr) return nullptr;
+			const Ref<Asset> errorMesh = assets->GetErrorAsset(AssetType::Mesh);
+			if (mesh->HasFlag(AssetFlags::Error) || (errorMesh != nullptr && errorMesh.get() == mesh.get()))
+			{
+				return nullptr;
+			}
+			return mesh.get();
+		}
+
+		// A mesh's triangle edges as lines. Each edge is emitted once: an edge belongs to
+		// the triangle whose smallest index it holds, so an edge shared by two triangles
+		// is one line rather than two. Out-of-range indices skip the triangle, which is
+		// what PhysicsShapes does too, so the outline stays the shape's own.
+		void DrawMeshWireframe(DebugRenderer& debug, const std::vector<glm::vec3>& positions, const std::vector<uint32_t>& indices,
+			const glm::mat4& localToWorld, const glm::vec4& colour)
+		{
+			for (size_t i = 0; i + 2 < indices.size(); i += 3)
+			{
+				const uint32_t triangle[3] = { indices[i], indices[i + 1], indices[i + 2] };
+				if (triangle[0] >= positions.size() || triangle[1] >= positions.size() || triangle[2] >= positions.size()) continue;
+				for (int edge = 0; edge < 3; ++edge)
+				{
+					const uint32_t from = triangle[edge];
+					const uint32_t to = triangle[(edge + 1) % 3];
+					if (to <= from) continue;
+					debug.DrawLine(glm::vec3(localToWorld * glm::vec4(positions[from], 1.0F)),
+						glm::vec3(localToWorld * glm::vec4(positions[to], 1.0F)), colour);
+				}
+			}
 		}
 	} // namespace
 
@@ -81,8 +124,43 @@ namespace Basalt::Editor
 						: EditorDebugColours::Static;
 					debug.DrawCapsule(centre + WorldOffset(world, capsule->Offset), rotation, capsule->Radius, capsule->HalfHeight, colour);
 				}
-				// A MeshCollider has no single wireframe primitive; the mesh's own
-				// outline is the selection outline's job, so it is left to the mesh.
+				else if (const MeshColliderComponent* meshCollider = entity.TryGetComponent<MeshColliderComponent>();
+						 meshCollider != nullptr)
+				{
+					// Section 6.12.4 asks for the collider's wireframe, and a mesh collider's
+					// shape is its triangle list, so the outline is the mesh's own edges --
+					// the same positions and indices PhysicsShapes builds the Jolt shape
+					// from. A convex shape, or a dynamic body, simulates a hull
+					// (07-Physics.md section 7.3.3), so its honest outline is the hull's
+					// bounds rather than edges nobody can collide with.
+					const glm::vec4 colour = entity.HasComponent<RigidBodyComponent>()
+						? ColliderColour(entity.GetComponent<RigidBodyComponent>())
+						: EditorDebugColours::Static;
+					const Mesh* colliderMesh = ResolveColliderMesh(entity, *meshCollider, options.Assets);
+					if (colliderMesh == nullptr || colliderMesh->GetPositions().empty()) continue;
+
+					// A MeshColliderComponent carries no Offset of its own: unlike the three
+					// primitives above its shape is the mesh itself, placed by the entity's
+					// world transform and nothing else.
+					const bool hull = meshCollider->Convex ||
+						(entity.HasComponent<RigidBodyComponent>() && entity.GetComponent<RigidBodyComponent>().Type == BodyType::Dynamic);
+					if (hull)
+					{
+						glm::vec3 minimum = colliderMesh->GetPositions().front();
+						glm::vec3 maximum = minimum;
+						for (const glm::vec3& position : colliderMesh->GetPositions())
+						{
+							minimum = glm::min(minimum, position);
+							maximum = glm::max(maximum, position);
+						}
+						debug.DrawBox(centre + glm::vec3(world * glm::vec4((minimum + maximum) * 0.5F, 1.0F)), (maximum - minimum) * 0.5F,
+							rotation, colour);
+					}
+					else
+					{
+						DrawMeshWireframe(debug, colliderMesh->GetPositions(), colliderMesh->GetIndices(), world, colour);
+					}
+				}
 			}
 
 			if (entity.HasComponent<CharacterControllerComponent>())

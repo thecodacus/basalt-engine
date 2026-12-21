@@ -10,15 +10,21 @@
 // the engine writes, so a scene the engine cannot reproduce byte for byte is
 // never the scene under test.
 
+#include "Basalt/Asset/AssetManagerBase.h"
+#include "Basalt/Asset/BuiltinAssets.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
+#include "Basalt/Renderer/DebugRenderer.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scene/SceneSerializer.h"
+#include "Basalt/Scene/TransformSystem.h"
 #include "Common/TestUtils.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
+#include "Editor/Gizmos/EditorDebugDraw.h"
+#include "Editor/Selection.h"
 
 #include <doctest.h>
 
@@ -237,5 +243,100 @@ TEST_SUITE("Editor")
 		CHECK(context.GetPlayState() == Basalt::Editor::PlayState::Edit);
 		CHECK_MESSAGE(Basalt::Json::Dump(SceneSerializer::Serialize(*editScene)) == before, "120 scripted frames changed the edit scene");
 		CHECK(editScene->GetEntityCount() == entitiesBefore);
+	}
+
+	// A manager that knows nothing but what the test registers, the way
+	// AssetTests' stub does: the editor's manager resolves a mesh through the
+	// derived-data cache (04-AssetSystem.md section 4.5) and a unit test has no
+	// imported source file. The gizmo only ever sees an AssetManagerBase.
+	class OutlineAssetManager : public Basalt::AssetManagerBase
+	{
+	protected:
+		[[nodiscard]] Basalt::Ref<Basalt::Asset> LoadAssetObject(Basalt::AssetHandle handle) override
+		{
+			(void)handle;
+			return nullptr;
+		}
+	};
+
+	// Section 6.12.4 asks the viewport for every collider's wireframe, and a
+	// MeshCollider's shape is its triangle list. This is the case that used to be
+	// skipped with "a mesh collider has no single wireframe primitive".
+	TEST_CASE("Editor: a mesh collider draws its own shape as an outline")
+	{
+		using namespace Basalt;
+
+		OutlineAssetManager manager;
+		BuiltinAssets::Register(manager, nullptr);
+		const AssetHandle cube = AssetHandle(BuiltinAssets::MeshCube);
+
+		Scene scene;
+		Entity entity = scene.CreateEntity("MeshCollider");
+		entity.AddComponent<MeshComponent>();
+		entity.AddComponent<MeshColliderComponent>();
+
+		DebugRenderer debug;
+		Basalt::Editor::EditorDebugDrawOptions options;
+		options.ShowAllColliders = true;
+		options.Assets = &manager;
+		options.ShowLights = false;
+		options.ShowCameras = false;
+		options.ShowAudio = false;
+		const Basalt::Editor::Selection selection;
+
+		// The component's own handle names the mesh when it names one.
+		entity.GetComponent<MeshColliderComponent>().Mesh = cube;
+		Basalt::Editor::EditorDebugDraw::Collect(scene, debug, selection, options);
+		debug.Update(0.0F);
+		CHECK_MESSAGE(debug.GetVertexCount() > 0u, "a mesh collider with its own mesh handle drew no outline");
+		const size_t cubeEdges = debug.GetVertexCount();
+
+		// An invalid handle falls back to the entity's Mesh component (07-Physics.md
+		// section 7.3.3), and the outline is the same one.
+		entity.GetComponent<MeshColliderComponent>().Mesh = UUID::Invalid();
+		entity.GetComponent<MeshComponent>().Mesh = cube;
+		debug.Clear();
+		Basalt::Editor::EditorDebugDraw::Collect(scene, debug, selection, options);
+		debug.Update(0.0F);
+		CHECK_MESSAGE(debug.GetVertexCount() == cubeEdges, "the Mesh component's mesh is not the collider's outline");
+
+		// The built-in Cube is 24 vertices and 36 indices, so 12 unique edges: 24
+		// vertices. Every edge is emitted once, which is what makes this a wireframe and
+		// not a soup -- a triangle soup would be 72.
+		CHECK_MESSAGE(cubeEdges == 24u, "a mesh collider's outline is not the cube's twelve edges");
+
+		// The shape is the mesh's own and follows the entity: a translated entity moves
+		// the outline with it and keeps the same edge count.
+		entity.GetComponent<TransformComponent>().Translation = glm::vec3(3.0F, 0.0F, 0.0F);
+		TransformSystem::Update(scene);
+		debug.Clear();
+		Basalt::Editor::EditorDebugDraw::Collect(scene, debug, selection, options);
+		debug.Update(0.0F);
+		CHECK_MESSAGE(debug.GetVertexCount() == cubeEdges, "moving the entity changed the collider's outline");
+
+		// Section 7.3.3 makes a convex shape simulate a hull, and so does a dynamic body,
+		// so both draw the hull's bounds rather than edges nobody can collide with.
+		entity.GetComponent<MeshColliderComponent>().Convex = true;
+		debug.Clear();
+		Basalt::Editor::EditorDebugDraw::Collect(scene, debug, selection, options);
+		debug.Update(0.0F);
+		CHECK_MESSAGE(debug.GetVertexCount() > 0u, "a convex mesh collider contributes no outline at all");
+
+		// An unresolvable mesh draws nothing rather than a shape the collider does not
+		// have: no manager at all, and a handle nothing serves.
+		options.Assets = nullptr;
+		debug.Clear();
+		Basalt::Editor::EditorDebugDraw::Collect(scene, debug, selection, options);
+		debug.Update(0.0F);
+		CHECK_MESSAGE(debug.GetVertexCount() == 0u, "an unresolvable mesh collider drew a shape it cannot know");
+
+		options.Assets = &manager;
+		entity.GetComponent<MeshColliderComponent>().Convex = false;
+		entity.GetComponent<MeshColliderComponent>().Mesh = AssetHandle(0x000000000000BEEFULL);
+		entity.GetComponent<MeshComponent>().Mesh = AssetHandle(0x000000000000DEADULL);
+		debug.Clear();
+		Basalt::Editor::EditorDebugDraw::Collect(scene, debug, selection, options);
+		debug.Update(0.0F);
+		CHECK_MESSAGE(debug.GetVertexCount() == 0u, "a mesh handle nothing serves drew a shape");
 	}
 }
