@@ -51,7 +51,10 @@ namespace Basalt
 	class BroadPhaseLayerMapping final : public JPH::BroadPhaseLayerInterface
 	{
 	public:
-		uint GetNumBroadPhaseLayers() const override { return PhysicsBroadPhaseLayerCount; }
+		// `uint32_t` rather than Jolt's `uint` alias: the two are the same type on
+		// every platform the engine builds for, and MSVC does not accept the alias
+		// here.
+		uint32_t GetNumBroadPhaseLayers() const override { return PhysicsBroadPhaseLayerCount; }
 
 		JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer inLayer) const override
 		{

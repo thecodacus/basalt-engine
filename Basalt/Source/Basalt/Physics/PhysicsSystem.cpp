@@ -60,7 +60,7 @@ namespace Basalt
 		// Section 7.2.1 step 3: a Jolt assert is Critical here, and it breaks into
 		// a debugger when one is attached rather than ending the process.
 #if defined(JPH_ENABLE_ASSERTS)
-		bool JoltAssertCallback(const char* inExpression, const char* inMessage, const char* inFile, uint inLine)
+		bool JoltAssertCallback(const char* inExpression, const char* inMessage, const char* inFile, uint32_t inLine)
 		{
 			BS_CORE_CRITICAL_TAG(
 				"Physics", "Jolt assertion '{}' failed at {}:{}: {}", inExpression, inFile, inLine, inMessage ? inMessage : "");
