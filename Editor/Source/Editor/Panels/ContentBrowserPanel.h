@@ -90,7 +90,7 @@ namespace Basalt::Editor
 		void DrawGrid(EditorContext& context, const std::vector<Item>& items);
 		void DrawItem(EditorContext& context, const Item& item, float cellSize);
 		void DrawBackgroundMenu(EditorContext& context);
-		void DrawItemMenu(const Item& item);
+		void DrawItemMenu(EditorContext& context, const Item& item);
 		void DrawDeleteModal(EditorContext& context, EditorAssetManager& assets);
 
 		// The drop of a dragged item onto `destinationFolder` (section 10.3.5).

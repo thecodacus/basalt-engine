@@ -1,6 +1,7 @@
 #include "EditorLayer.h"
 
 #include "AssetPipeline/EditorAssetManager.h"
+#include "Basalt/Audio/AudioEngine.h"
 #include "Basalt/Core/Application.h"
 #include "Basalt/Core/Events/Event.h"
 #include "Basalt/Core/Events/InputEvents.h"
@@ -711,7 +712,8 @@ namespace Basalt::Editor
 	{
 		// Section 10.1.1 steps 1-2.
 		BS_CORE_ASSERT(m_Context == nullptr, "The editor context was created twice");
-		m_Context = std::make_unique<EditorContext>(m_Pool, m_Device, m_ImGuiLayer, m_FileSystem);
+		m_Context =
+			std::make_unique<EditorContext>(m_Pool, m_Device, m_ImGuiLayer, m_FileSystem, Application::Get().GetSpecification().Headless);
 
 		// Section 10.3's panels, in creation order. The Scene Hierarchy is the first
 		// one; the Inspector, the Content Browser, the Console and the rest follow
@@ -1427,6 +1429,13 @@ namespace Basalt::Editor
 		if (m_Context != nullptr) m_Context->GetJobs().Tick();
 		UpdateScene(ts);
 
+		// 08-Audio.md section 8.4: the engine pulls its own frames once per frame,
+		// playing or not; a headless editor runs the same call in simulated time.
+		if (m_Context != nullptr && m_Context->GetAudioEngine() != nullptr)
+		{
+			m_Context->GetAudioEngine()->Update(static_cast<float>(ts.GetSeconds()));
+		}
+
 		// Step 6: the frame-spanning requests advance after the scene they were
 		// waiting for, so `play.runFrames` counts frames the game has actually run.
 		if (m_RpcDispatcher != nullptr) m_RpcDispatcher->UpdateContinuations();
@@ -1491,6 +1500,7 @@ namespace Basalt::Editor
 		// survive the copy (section 10.1.2).
 		RuntimeSessionOptions sessionOptions;
 		sessionOptions.Assets = context.GetAssetManager();
+		sessionOptions.Audio = context.GetAudioEngine();
 		sessionOptions.Scripts.EditorSession = true;
 		sessionOptions.Scripts.Deterministic = options.Deterministic;
 		sessionOptions.Scripts.TestMode = options.TestMode;
@@ -1543,9 +1553,14 @@ namespace Basalt::Editor
 		if (RuntimeSession* session = context.GetSession(); session != nullptr)
 		{
 			// Step 2: OnDestroy for everything the session created, then the physics,
-			// audio and script teardown, each of which is empty until its subsystem
-			// exists. The session stops the scene and ends its VM together.
+			// audio and script teardown. The session stops the scene and ends its VM
+			// together; 08-Audio.md section 8.9 adds the engine's own StopAll, which
+			// silences the one-shots the scene did not own.
 			session->Stop();
+			if (AudioEngine* audio = context.GetAudioEngine(); audio != nullptr)
+			{
+				audio->StopAll();
+			}
 
 			// Step 3: the copy goes. A second reference would mean something outside the
 			// editor is holding a play scene past the session that made it.
@@ -1573,8 +1588,12 @@ namespace Basalt::Editor
 		if (context.GetPlayState() == PlayState::Paused) return {};
 		if (!context.IsPlaying()) return MakeError(ErrorCode::InvalidState, "not playing");
 
-		// Section 10.5.2: audio pauses with the simulation. The audio engine is
-		// section 8.1 (M13); until then there is nothing to pause.
+		// Section 10.5.2 and 08-Audio.md section 8.9: audio pauses with the
+		// simulation, every source and voice included.
+		if (AudioEngine* audio = context.GetAudioEngine(); audio != nullptr)
+		{
+			audio->PauseAll(true);
+		}
 		const std::string_view from = PlayStateToString(context.GetPlayState());
 		context.SetPlayState(PlayState::Paused);
 		PublishPlayStateChanged(context, from);
@@ -1587,6 +1606,10 @@ namespace Basalt::Editor
 		if (context.GetPlayState() == PlayState::Playing) return {};
 		if (!context.IsPlaying()) return MakeError(ErrorCode::InvalidState, "not playing");
 
+		if (AudioEngine* audio = context.GetAudioEngine(); audio != nullptr)
+		{
+			audio->PauseAll(false);
+		}
 		const std::string_view from = PlayStateToString(context.GetPlayState());
 		context.SetPlayState(PlayState::Playing);
 		context.SetPendingStepFrames(0);

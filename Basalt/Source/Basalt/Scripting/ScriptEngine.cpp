@@ -10,6 +10,7 @@
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Scene.h"
 #include "ScriptAssets.h"
+#include "ScriptAudio.h"
 #include "ScriptCoroutine.h"
 #include "ScriptDebug.h"
 #include "ScriptEntity.h"
@@ -287,6 +288,9 @@ namespace Basalt::Scripting
 		// Non-owning: the scene outlives the session's instances, not the other
 		// way round, and section 9.3.5 resolves an Entity property against it.
 		Scene* ActiveScene = nullptr;
+		// Non-owning, like ActiveScene: the editor or the game owns the engine and
+		// hands it to the session through RuntimeSessionOptions (08 section 8.1).
+		AudioEngine* Audio = nullptr;
 		// 09-Scripting.md section 9.6.20's run state, which `BindScriptTest` hands
 		// the module when the session was started with `TestMode` and nothing else.
 		TestRun Test;
@@ -347,6 +351,10 @@ namespace Basalt::Scripting
 		// is not here yet either, so every call asks the engine -- and one that is not
 		// playing raises the message the section names.
 		BindScriptPhysics(state, &GetApiRegistry(), this);
+		// Section 9.6.11's `Audio`: like `Physics` it reads the running session, and
+		// the engine it plays on is handed to it through SetAudioEngine; one that is
+		// not running raises the message the section names.
+		BindScriptAudio(state, &GetApiRegistry(), this);
 		// Section 9.6.17's `Debug`: the four draw calls reach the frame's debug
 		// renderer through the Renderer facade, so the module holds no engine and is a
 		// no-op when none is registered.
@@ -377,6 +385,7 @@ namespace Basalt::Scripting
 		m_Impl->Instances.clear();
 		m_Impl->Classes.clear();
 		m_Impl->ActiveScene = nullptr;
+		m_Impl->Audio = nullptr;
 		// A reference into the VM cannot outlive the VM: the table goes first.
 		m_Impl->ScriptBase = sol::table{};
 		m_Impl->Lua.reset();
@@ -1330,6 +1339,16 @@ namespace Basalt::Scripting
 	Scene* ScriptEngine::GetActiveScene() const
 	{
 		return m_Impl->ActiveScene;
+	}
+
+	void ScriptEngine::SetAudioEngine(AudioEngine* audio)
+	{
+		m_Impl->Audio = audio;
+	}
+
+	AudioEngine* ScriptEngine::GetAudioEngine() const
+	{
+		return m_Impl->Audio;
 	}
 
 	TestRun& ScriptEngine::GetTestRun()

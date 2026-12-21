@@ -1,5 +1,6 @@
 #include "EditorContext.h"
 
+#include "Basalt/Asset/AudioClip.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Scene/Scene.h"
 #include "ImGui/EditorIcons.h"
@@ -10,7 +11,8 @@
 
 namespace Basalt::Editor
 {
-	EditorContext::EditorContext(ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer, VirtualFileSystem* fileSystem)
+	EditorContext::EditorContext(
+		ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer, VirtualFileSystem* fileSystem, bool headless)
 		: m_Pool(pool),
 		  m_Device(device),
 		  m_ImGuiLayer(imguiLayer),
@@ -42,6 +44,18 @@ namespace Basalt::Editor
 		{
 			m_Icons->Load(device->GetDevice(), *fileSystem, m_ImGuiLayer != nullptr ? m_ImGuiLayer->GetRenderer() : nullptr);
 		}
+
+		// 08-Audio.md sections 8.1 and 8.9: one engine for the whole editor. Headless
+		// follows the editor: a headless editor has no device to open and section 8.1.3's
+		// simulated time is what it runs. Section 8.8's failed initialization is reported
+		// by the engine itself and leaves every entry point a no-op.
+		m_Audio = std::make_unique<AudioEngine>();
+		AudioEngineSpecification audioSpecification;
+		audioSpecification.Headless = headless;
+		// The editor's VFS is what makes `assets://` clips loadable (08 section 8.2):
+		// without it no bridge is wired and every clip fails to open.
+		audioSpecification.FileSystem = m_FileSystem;
+		(void)m_Audio->Initialize(audioSpecification);
 	}
 
 	EditorContext::~EditorContext()
@@ -49,10 +63,54 @@ namespace Basalt::Editor
 		ClearActiveProject();
 	}
 
+	void EditorContext::StartClipPreview(std::string_view path)
+	{
+		// Section 8.9: one preview at a time, and a second one stops the first.
+		StopClipPreview();
+		if (m_Audio == nullptr || !m_Audio->IsInitialized() || m_Assets == nullptr) return;
+
+		const AssetHandle handle = m_Assets->FindAssetByPath(path);
+		const Ref<Asset> resolved = m_Assets->GetAsset(handle);
+		if (resolved == nullptr) return;
+		const auto clip = std::dynamic_pointer_cast<AudioClip>(resolved);
+		if (clip == nullptr) return;
+
+		// The preview is 2D -- no position, so no attenuation -- and sits in the
+		// Master group so a quiet SFX group does not silence it (section 8.9).
+		OneShotParams params;
+		params.Group = AudioGroup::Master;
+		m_PreviewVoice = m_Audio->PlayOneShot(clip, params);
+		if (m_PreviewVoice.IsValid()) m_PreviewPath = std::string(path);
+	}
+
+	void EditorContext::StopClipPreview()
+	{
+		if (m_Audio != nullptr) m_Audio->StopOneShot(m_PreviewVoice);
+		m_PreviewVoice = VoiceHandle{};
+		m_PreviewPath.clear();
+	}
+
 	void EditorContext::SetActiveProject(Ref<Project> project, Scope<EditorAssetManager> assets)
 	{
 		m_Project = std::move(project);
 		m_Assets = std::move(assets);
+
+		// 08 section 8.2: the audio engine reads clips through the VFS, and the
+		// asset metadata's VfsPath is `assets://<relative path>`, so the project's
+		// Assets folder is mounted under that scheme for as long as the project is
+		// open. A switch remounts; a close unmounts.
+		if (m_Project != nullptr && m_FileSystem != nullptr)
+		{
+			if (m_FileSystem->IsMounted("assets"))
+			{
+				m_FileSystem->Unmount("assets");
+			}
+			const Result<void> mounted = m_FileSystem->MountDirectory("assets", m_Project->GetAssetsDirectory(), true);
+			if (mounted.IsError())
+			{
+				BS_CORE_WARN_TAG("Editor", "Could not mount the project's Assets folder under assets://: {}", mounted.GetError().Message);
+			}
+		}
 
 		// Section 10.3.5 caches thumbnails next to the derived data, so the cache
 		// directory is a sibling of it.
@@ -72,6 +130,10 @@ namespace Basalt::Editor
 		// The thumbnails belong to the project that is closing.
 		m_Thumbnails->SetDirectory({});
 		m_Assets.reset();
+		if (m_FileSystem != nullptr && m_FileSystem->IsMounted("assets"))
+		{
+			m_FileSystem->Unmount("assets");
+		}
 		// Section 10.1.1 step 5 closes the scenes with the project, and the undo
 		// stack of section 10.4.1 rule 6 is cleared with them: its entries name
 		// entities that no longer exist.

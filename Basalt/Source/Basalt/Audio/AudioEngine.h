@@ -13,7 +13,6 @@
 #pragma once
 
 #include "Basalt/Asset/AudioClip.h"
-#include "Basalt/Audio/EngineAudioVfs.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Scene/Components.h"
@@ -21,22 +20,26 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
 
-// miniaudio's engine, resource manager, sound and sound-group handles. The full
-// types are private to the translation unit; these are the opaque pointers the
-// public header needs to lay out the class. ma_sound_group is miniaudio's
-// `typedef ma_sound ma_sound_group`, so it is the same type as ma_sound.
+// miniaudio's engine, sound and sound-group handles, as the opaque pointers the
+// public signatures need. The full types, the VFS bridge and the resource
+// manager all live in AudioEngine.cpp behind AudioEngineNative: miniaudio is a
+// private dependency of Basalt (02-RepoAndBuild.md section 2.2.6), so nothing it
+// names may reach a target that links Basalt but not miniaudio.
 struct ma_engine;
-struct ma_resource_manager;
 struct ma_sound;
 using ma_sound_group = ma_sound;
 
 namespace Basalt
 {
+	struct EngineAudioVfs;
 	class VirtualFileSystem;
+	// The miniaudio state behind AudioEngine::m_Native, defined in AudioEngine.cpp.
+	struct AudioEngineNative;
 
 	// 08 section 8.1.2: everything Initialize takes. Every field is clamped to the
 	// range the table gives, with one Warn per clamped value.
@@ -129,7 +132,7 @@ namespace Basalt
 		[[nodiscard]] std::span<const float> GetLastHeadlessMix() const { return m_HeadlessMix; }
 
 		// The native handles, for AudioSourceInstance only (08 section 8.1.2).
-		[[nodiscard]] ma_engine* GetNativeEngine() { return m_Initialized ? &m_Engine : nullptr; }
+		[[nodiscard]] ma_engine* GetNativeEngine();
 		[[nodiscard]] ma_sound_group* GetNativeGroup(AudioGroup group);
 
 		// The non-owning registry PauseAll/StopAll walk (08 section 8.1.2).
@@ -146,8 +149,10 @@ namespace Basalt
 		// One slot of the one-shot pool (08 section 8.1.2's OneShotVoice).
 		struct OneShotVoice
 		{
-			// miniaudio's ma_sound is a value type the caller owns and inits in place.
-			ma_sound Sound = {};
+			// miniaudio's ma_sound, allocated when the slot is used and released when
+			// it is freed, so the header names no miniaudio value (02-RepoAndBuild.md
+			// section 2.2.6 keeps miniaudio private to Basalt).
+			std::unique_ptr<ma_sound> Sound;
 			// ma_sound_init succeeded and ma_sound_uninit has not been called.
 			bool Initialized = false;
 			bool InUse = false;
@@ -164,12 +169,9 @@ namespace Basalt
 		[[nodiscard]] float ClampVolume(float value, const char* name) const;
 
 		AudioEngineSpecification m_Specification;
-		// Declared before the resource manager so it outlives it (08 section 8.1.2).
-		EngineAudioVfs m_Vfs;
-		ma_resource_manager m_ResourceManager = {};
-		ma_engine m_Engine = {};
-		ma_sound_group m_MusicGroup = {};
-		ma_sound_group m_SFXGroup = {};
+		// The miniaudio state, created by Initialize and torn down by Shutdown;
+		// nullptr while the engine is disabled (08 section 8.8).
+		std::unique_ptr<AudioEngineNative> m_Native;
 		std::vector<OneShotVoice> m_Voices;
 		std::vector<class AudioSourceInstance*> m_Sources;
 		uint64_t m_NextSerial = 1;

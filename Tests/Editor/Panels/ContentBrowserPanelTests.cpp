@@ -42,8 +42,11 @@ using Basalt::Result;
 using Basalt::Editor::ContentBrowserPanel;
 using Basalt::Editor::EditorAssetManager;
 using Basalt::Editor::EditorContext;
+using Basalt::Editor::EditorLayer;
 using Basalt::Editor::ThumbnailCache;
 using Basalt::Json::Document;
+using Basalt::Testing::EditorFixtureOptions;
+using Basalt::Testing::EditorTemplate;
 using Basalt::Testing::HeadlessEditorFixture;
 
 namespace
@@ -501,6 +504,34 @@ TEST_SUITE("Editor")
 			other.Update(assets);
 			CHECK(other.Get(assets, asScript) == nullptr);
 		}
+
+		Stop();
+	}
+
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the clip preview API plays one clip at a time")
+	{
+		EditorFixtureOptions options;
+		options.Template = EditorTemplate::FeatureTest;
+		Start(options);
+
+		EditorLayer& layer = GetEditorLayer();
+		EditorContext& context = layer.GetContext();
+
+		context.StartClipPreview("Audio/Sine440_1s.ogg");
+		CHECK_MESSAGE(context.IsClipPreviewPlaying(), "the preview voice plays (08 section 8.9)");
+		CHECK_MESSAGE(context.GetClipPreviewPath() == "Audio/Sine440_1s.ogg", "the preview remembers its path");
+
+		// Section 8.9: one preview at a time; a second one stops the first.
+		context.StartClipPreview("Audio/Sine440_1s.flac");
+		CHECK_MESSAGE(context.IsClipPreviewPlaying(), "a second preview replaces the first");
+		CHECK_MESSAGE(context.GetClipPreviewPath() == "Audio/Sine440_1s.flac", "and the path follows");
+
+		context.StopClipPreview();
+		CHECK_MESSAGE(not context.IsClipPreviewPlaying(), "stopping clears the preview");
+		CHECK_MESSAGE(context.GetClipPreviewPath().empty(), "and forgets the path");
+
+		context.StartClipPreview("Audio/NoSuchClip.ogg");
+		CHECK_MESSAGE(not context.IsClipPreviewPlaying(), "an unknown clip is a no-op, not an error state");
 
 		Stop();
 	}

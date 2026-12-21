@@ -13,6 +13,7 @@
 
 #include "AssetPipeline/EditorAssetManager.h"
 #include "AssetPipeline/ThumbnailCache.h"
+#include "Basalt/Audio/AudioEngine.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Clock.h"
 #include "Basalt/Core/Input.h"
@@ -57,7 +58,12 @@ namespace Basalt::Editor
 		// `imguiLayer` is what section 10.3.5's thumbnails are drawn through: the
 		// backend turns an engine texture into an ImTextureID and nothing else can.
 		// Null under --null-gpu, where no panel shows an image.
-		EditorContext(ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer = nullptr, VirtualFileSystem* fileSystem = nullptr);
+		// `headless` decides whether the audio engine opens a device (08 section
+		// 8.1.3). Tests construct the context without an Application, so it is a
+		// parameter rather than an Application lookup; the editor layer passes the
+		// application's own specification.
+		EditorContext(ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer = nullptr, VirtualFileSystem* fileSystem = nullptr,
+			bool headless = true);
 		~EditorContext();
 
 		EditorContext(const EditorContext&) = delete;
@@ -249,6 +255,20 @@ namespace Basalt::Editor
 		// `Cache/Thumbnails` and ClearActiveProject empties it.
 		ThumbnailCache& GetThumbnails() { return *m_Thumbnails; }
 
+		// 08-Audio.md sections 8.1 and 8.9: the editor's one audio engine, created with
+		// the context and headless when the editor is headless. Updated once per frame
+		// by the layer; every entry point of 08-Audio.md section 8.8 survives a failed
+		// initialization, so this is only null before the constructor ran.
+		AudioEngine* GetAudioEngine() const { return m_Audio.get(); }
+
+		// 08-Audio.md section 8.9's content browser preview: one dedicated sound, 2D,
+		// in the Master group. Starting a preview stops the one before it; the content
+		// browser calls StopClipPreview when the selection moves to another asset.
+		void StartClipPreview(std::string_view path);
+		void StopClipPreview();
+		[[nodiscard]] bool IsClipPreviewPlaying() const { return m_PreviewVoice.IsValid(); }
+		[[nodiscard]] const std::string& GetClipPreviewPath() const { return m_PreviewPath; }
+
 		// The glyphs the panels and the toolbar draw (10-Editor.md sections 10.3.3,
 		// 10.3.5 and 10.3.11). Never null; `IsReady` is false under --null-gpu and every
 		// call then draws nothing.
@@ -264,6 +284,9 @@ namespace Basalt::Editor
 		Ref<Project> m_Project;
 		Scope<EditorAssetManager> m_Assets;
 		std::unique_ptr<Jobs> m_Jobs;
+		std::unique_ptr<AudioEngine> m_Audio;
+		VoiceHandle m_PreviewVoice;
+		std::string m_PreviewPath;
 		std::unique_ptr<EditorEvents> m_Events;
 		uint64_t m_ConsoleClearedThrough = 0;
 		std::unique_ptr<ThumbnailCache> m_Thumbnails;

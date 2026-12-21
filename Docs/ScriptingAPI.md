@@ -4643,6 +4643,114 @@ The character's current velocity in m/s, gravity included
 local v = e.CharacterController:GetVelocity()
 ```
 
+## AudioSource
+
+### AudioSource.Play
+
+`Play(): void`
+
+Starts the clip from the beginning
+
+```lua
+e.AudioSource:Play()
+```
+
+## AudioSource
+
+### AudioSource.Stop
+
+`Stop(): void`
+
+Stops the clip and resets its position
+
+```lua
+e.AudioSource:Stop()
+```
+
+## AudioSource
+
+### AudioSource.Pause
+
+`Pause(): void`
+
+Pauses playback where it is
+
+```lua
+e.AudioSource:Pause()
+```
+
+## AudioSource
+
+### AudioSource.Resume
+
+`Resume(): void`
+
+Continues a paused clip
+
+```lua
+e.AudioSource:Resume()
+```
+
+## AudioSource
+
+### AudioSource.IsPlaying
+
+`IsPlaying(): boolean`
+
+Whether the clip is playing right now
+
+```lua
+if e.AudioSource:IsPlaying() then
+```
+
+## AudioSource
+
+### AudioSource.IsPaused
+
+`IsPaused(): boolean`
+
+Whether playback is paused
+
+```lua
+if e.AudioSource:IsPaused() then
+```
+
+## AudioSource
+
+### AudioSource.Seek
+
+`Seek(seconds: number): void`
+
+Moves playback to `seconds`, clamped to the clip's length
+
+```lua
+e.AudioSource:Seek(0.5)
+```
+
+## AudioSource
+
+### AudioSource.GetPlaybackPosition
+
+`GetPlaybackPosition(): number`
+
+How far into the clip playback is, in seconds
+
+```lua
+local t = e.AudioSource:GetPlaybackPosition()
+```
+
+## AudioSource
+
+### AudioSource.GetLength
+
+`GetLength(): number`
+
+The clip's length in seconds
+
+```lua
+local len = e.AudioSource:GetLength()
+```
+
 ## Entity
 
 ### Entity.ID
@@ -5325,6 +5433,66 @@ The OR of the named layers' bits, for the `layerMask` of a query. An unknown nam
 
 ```lua
 local mask = Physics.LayerMask('Static', 'Default')
+```
+
+## Audio
+
+### Audio.PlayOneShot
+
+`PlayOneShot(clip: Asset, position: Vec3?, volume: number?, group: string?): Voice|nil`
+
+Plays `clip` once, at `position` when given and `volume` (clamped to [0, 2]) in the named group ("Master", "Music" or "SFX", default "SFX"). Returns the `Voice` table `{ Slot, Serial }`, or nil when the clip cannot play
+
+```lua
+local voice = Audio.PlayOneShot(clip, Vec3(0, 0, 0), 0.8)
+```
+
+## Audio
+
+### Audio.StopOneShot
+
+`StopOneShot(voice: Voice): void`
+
+Stops the voice `PlayOneShot` returned. A voice that already finished or was stolen by a newer one-shot is a no
+
+```lua
+Audio.StopOneShot(voice)
+```
+
+## Audio
+
+### Audio.SetGroupVolume
+
+`SetGroupVolume(group: string, volume: number): void`
+
+Sets the volume of one of the three groups, clamped into [0, 1]
+
+```lua
+Audio.SetGroupVolume("Music", 0.5)
+```
+
+## Audio
+
+### Audio.GetGroupVolume
+
+`GetGroupVolume(group: string): number`
+
+The current volume of one of the three groups
+
+```lua
+local v = Audio.GetGroupVolume("SFX")
+```
+
+## Audio
+
+### Audio.StopAll
+
+`StopAll(): void`
+
+Stops every playing source and one-shot voice
+
+```lua
+Audio.StopAll()
 ```
 
 ## Debug

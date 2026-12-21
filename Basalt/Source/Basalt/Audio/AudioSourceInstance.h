@@ -18,6 +18,8 @@
 
 #include <glm/glm.hpp>
 
+#include <memory>
+
 struct ma_sound;
 
 namespace Basalt
@@ -108,7 +110,9 @@ namespace Basalt
 		AudioEngine& m_Engine;
 		AssetManagerBase& m_Assets;
 		// miniaudio's ma_sound is a value type the caller owns and inits in place.
-		ma_sound m_Sound = {};
+		// Allocated by InitSound, released by UninitSound: the header names no
+		// miniaudio value (02-RepoAndBuild.md section 2.2.6).
+		std::unique_ptr<ma_sound> m_Sound;
 		bool m_SoundInitialized = false;
 		// The three pause reasons compose: a sound plays only when none is set.
 		bool m_Paused = false;           // paused by script/API

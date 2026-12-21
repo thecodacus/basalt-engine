@@ -7,6 +7,8 @@
 #include "Basalt/Asset/BuiltinAssets.h"
 #include "Basalt/Core/Log.h"
 
+#include <algorithm>
+
 // miniaudio.h is a C header whose inline helpers use C-style casts.
 #if defined(__clang__) || defined(__GNUC__)
 #pragma GCC diagnostic push
@@ -70,41 +72,43 @@ namespace Basalt
 		// Step 2: init the sound into the component's group. A failure here leaves the
 		// source silent (08 section 8.8).
 		ma_sound_group* group = m_Engine.GetNativeGroup(component.Group);
-		const ma_result result = ma_sound_init_from_file(m_Engine.GetNativeEngine(), m_ClipPath.c_str(), flags, group, nullptr, &m_Sound);
+		m_Sound = std::make_unique<ma_sound>();
+		const ma_result result =
+			ma_sound_init_from_file(m_Engine.GetNativeEngine(), m_ClipPath.c_str(), flags, group, nullptr, m_Sound.get());
 		if (result != MA_SUCCESS)
 		{
 			BS_CORE_WARN_TAG(Tag, "Audio source could not load {}: {}", m_ClipPath, ma_result_description(result));
-			m_Sound = {};
+			m_Sound.reset();
 			return MakeError(ErrorCode::AudioInitFailed, "could not load {}", m_ClipPath);
 		}
 		m_SoundInitialized = true;
 
 		// Steps 3-6: apply every field.
-		ma_sound_set_volume(&m_Sound, std::clamp(component.Volume, 0.0f, 1.0f));
-		ma_sound_set_pitch(&m_Sound, std::clamp(component.Pitch, 0.1f, 4.0f));
-		ma_sound_set_looping(&m_Sound, component.Loop ? MA_TRUE : MA_FALSE);
+		ma_sound_set_volume(m_Sound.get(), std::clamp(component.Volume, 0.0f, 1.0f));
+		ma_sound_set_pitch(m_Sound.get(), std::clamp(component.Pitch, 0.1f, 4.0f));
+		ma_sound_set_looping(m_Sound.get(), component.Loop ? MA_TRUE : MA_FALSE);
 		if (component.Spatial)
 		{
-			ma_sound_set_spatialization_enabled(&m_Sound, MA_TRUE);
-			ma_sound_set_min_distance(&m_Sound, component.MinDistance);
-			ma_sound_set_max_distance(&m_Sound, EnforceMaxDistance(component));
-			ma_sound_set_rolloff(&m_Sound, component.Rolloff);
+			ma_sound_set_spatialization_enabled(m_Sound.get(), MA_TRUE);
+			ma_sound_set_min_distance(m_Sound.get(), component.MinDistance);
+			ma_sound_set_max_distance(m_Sound.get(), EnforceMaxDistance(component));
+			ma_sound_set_rolloff(m_Sound.get(), component.Rolloff);
 		}
 		else
 		{
-			ma_sound_set_spatialization_enabled(&m_Sound, MA_FALSE);
+			ma_sound_set_spatialization_enabled(m_Sound.get(), MA_FALSE);
 		}
 
 		// Step 5's three settings apply to every source, spatial or not: an inverse
 		// falloff, no doppler shift, and absolute positioning (08 section 8.3.2).
-		ma_sound_set_attenuation_model(&m_Sound, ma_attenuation_model_inverse);
-		ma_sound_set_doppler_factor(&m_Sound, 0.0f);
-		ma_sound_set_positioning(&m_Sound, ma_positioning_absolute);
+		ma_sound_set_attenuation_model(m_Sound.get(), ma_attenuation_model_inverse);
+		ma_sound_set_doppler_factor(m_Sound.get(), 0.0f);
+		ma_sound_set_positioning(m_Sound.get(), ma_positioning_absolute);
 
 		// Step 7: a source with PlayOnStart starts now unless paused by any reason.
 		if (component.PlayOnStart && !m_Paused && !m_PausedByEngine && !m_PausedByInactive)
 		{
-			ma_sound_start(&m_Sound);
+			ma_sound_start(m_Sound.get());
 		}
 		return {};
 	}
@@ -130,10 +134,10 @@ namespace Basalt
 	{
 		if (m_SoundInitialized)
 		{
-			ma_sound_uninit(&m_Sound);
+			ma_sound_uninit(m_Sound.get());
 			m_SoundInitialized = false;
 		}
-		m_Sound = {};
+		m_Sound.reset();
 	}
 
 	bool AudioSourceInstance::ResolveClip(const AudioSourceComponent& component, std::string& outPath, bool& outStreamed) const
@@ -176,38 +180,38 @@ namespace Basalt
 		switch (change)
 		{
 			case AudioSourceChange::Volume:
-				ma_sound_set_volume(&m_Sound, std::clamp(component.Volume, 0.0f, 1.0f));
+				ma_sound_set_volume(m_Sound.get(), std::clamp(component.Volume, 0.0f, 1.0f));
 				break;
 			case AudioSourceChange::Pitch:
-				ma_sound_set_pitch(&m_Sound, std::clamp(component.Pitch, 0.1f, 4.0f));
+				ma_sound_set_pitch(m_Sound.get(), std::clamp(component.Pitch, 0.1f, 4.0f));
 				break;
 			case AudioSourceChange::Loop:
-				ma_sound_set_looping(&m_Sound, component.Loop ? MA_TRUE : MA_FALSE);
+				ma_sound_set_looping(m_Sound.get(), component.Loop ? MA_TRUE : MA_FALSE);
 				break;
 			case AudioSourceChange::Spatial:
 				if (component.Spatial)
 				{
-					ma_sound_set_spatialization_enabled(&m_Sound, MA_TRUE);
-					ma_sound_set_min_distance(&m_Sound, component.MinDistance);
-					ma_sound_set_max_distance(&m_Sound, EnforceMaxDistance(component));
-					ma_sound_set_rolloff(&m_Sound, component.Rolloff);
+					ma_sound_set_spatialization_enabled(m_Sound.get(), MA_TRUE);
+					ma_sound_set_min_distance(m_Sound.get(), component.MinDistance);
+					ma_sound_set_max_distance(m_Sound.get(), EnforceMaxDistance(component));
+					ma_sound_set_rolloff(m_Sound.get(), component.Rolloff);
 				}
 				else
 				{
-					ma_sound_set_spatialization_enabled(&m_Sound, MA_FALSE);
+					ma_sound_set_spatialization_enabled(m_Sound.get(), MA_FALSE);
 				}
 				break;
 			case AudioSourceChange::MinDistance:
-				ma_sound_set_min_distance(&m_Sound, component.MinDistance);
+				ma_sound_set_min_distance(m_Sound.get(), component.MinDistance);
 				// A narrower MinDistance can push MaxDistance under it; re-apply the
 				// pair together so the band never empties (08 section 8.3.2's table).
-				ma_sound_set_max_distance(&m_Sound, EnforceMaxDistance(component));
+				ma_sound_set_max_distance(m_Sound.get(), EnforceMaxDistance(component));
 				break;
 			case AudioSourceChange::MaxDistance:
-				ma_sound_set_max_distance(&m_Sound, EnforceMaxDistance(component));
+				ma_sound_set_max_distance(m_Sound.get(), EnforceMaxDistance(component));
 				break;
 			case AudioSourceChange::Rolloff:
-				ma_sound_set_rolloff(&m_Sound, component.Rolloff);
+				ma_sound_set_rolloff(m_Sound.get(), component.Rolloff);
 				break;
 			case AudioSourceChange::Group:
 				// A group change re-inits the sound into the new group, preserving the
@@ -235,7 +239,7 @@ namespace Basalt
 				Seek(position);
 				if (wasPlaying)
 				{
-					ma_sound_start(&m_Sound);
+					ma_sound_start(m_Sound.get());
 				}
 			}
 			return;
@@ -263,8 +267,8 @@ namespace Basalt
 		if (!m_PausedByEngine && !m_PausedByInactive)
 		{
 			// Restart from the beginning.
-			ma_sound_seek_to_second(&m_Sound, 0.0f);
-			ma_sound_start(&m_Sound);
+			ma_sound_seek_to_second(m_Sound.get(), 0.0f);
+			ma_sound_start(m_Sound.get());
 		}
 	}
 
@@ -275,7 +279,7 @@ namespace Basalt
 			return;
 		}
 		// Stop clears the cursor (08 section 8.3.1).
-		ma_sound_stop(&m_Sound);
+		ma_sound_stop(m_Sound.get());
 		m_Paused = false;
 	}
 
@@ -286,10 +290,10 @@ namespace Basalt
 			return;
 		}
 		m_Paused = true;
-		if (ma_sound_is_playing(&m_Sound))
+		if (ma_sound_is_playing(m_Sound.get()))
 		{
 			// Stop keeps the cursor (08 section 8.3.1's Pause).
-			ma_sound_stop(&m_Sound);
+			ma_sound_stop(m_Sound.get());
 		}
 	}
 
@@ -302,13 +306,13 @@ namespace Basalt
 		m_Paused = false;
 		if (!m_PausedByEngine && !m_PausedByInactive)
 		{
-			ma_sound_start(&m_Sound);
+			ma_sound_start(m_Sound.get());
 		}
 	}
 
 	bool AudioSourceInstance::IsPlaying() const
 	{
-		return m_SoundInitialized && ma_sound_is_playing(&m_Sound) == MA_TRUE;
+		return m_SoundInitialized && ma_sound_is_playing(m_Sound.get()) == MA_TRUE;
 	}
 
 	bool AudioSourceInstance::IsPaused() const
@@ -323,7 +327,9 @@ namespace Basalt
 		{
 			return;
 		}
-		ma_sound_seek_to_second(&m_Sound, seconds);
+		// Section 8.3.2's Seek: a position outside the clip is clamped, not an error.
+		const float length = GetLength();
+		ma_sound_seek_to_second(m_Sound.get(), std::clamp(seconds, 0.0f, length));
 	}
 
 	float AudioSourceInstance::GetPlaybackPosition() const
@@ -334,8 +340,8 @@ namespace Basalt
 		}
 		ma_uint64 cursor = 0;
 		ma_uint64 length = 0;
-		ma_sound_get_cursor_in_pcm_frames(&m_Sound, &cursor);
-		ma_sound_get_length_in_pcm_frames(&m_Sound, &length);
+		ma_sound_get_cursor_in_pcm_frames(m_Sound.get(), &cursor);
+		ma_sound_get_length_in_pcm_frames(m_Sound.get(), &length);
 		// The cursor and length are in the sound's sample rate; the engine's decode
 		// rate is the spec's sample rate.
 		const uint32_t rate = m_Engine.GetSpecificationSampleRate();
@@ -349,7 +355,7 @@ namespace Basalt
 			return 0.0f;
 		}
 		ma_uint64 length = 0;
-		ma_sound_get_length_in_pcm_frames(&m_Sound, &length);
+		ma_sound_get_length_in_pcm_frames(m_Sound.get(), &length);
 		const uint32_t rate = m_Engine.GetSpecificationSampleRate();
 		return rate > 0 ? static_cast<float>(length) / static_cast<float>(rate) : 0.0f;
 	}
@@ -363,10 +369,10 @@ namespace Basalt
 		m_WorldPosition = position;
 		m_WorldForward = forward;
 		// Only meaningful for a spatial sound; 2D sources ignore it.
-		ma_sound_set_position(&m_Sound, position.x, position.y, position.z);
+		ma_sound_set_position(m_Sound.get(), position.x, position.y, position.z);
 		// 08 section 8.4 step 2: the direction goes with the position, or miniaudio
 		// keeps the last one and a turning source points the wrong way.
-		ma_sound_set_direction(&m_Sound, forward.x, forward.y, forward.z);
+		ma_sound_set_direction(m_Sound.get(), forward.x, forward.y, forward.z);
 	}
 
 	void AudioSourceInstance::SetEnginePaused(bool paused)
@@ -378,14 +384,14 @@ namespace Basalt
 		}
 		if (paused)
 		{
-			if (ma_sound_is_playing(&m_Sound))
+			if (ma_sound_is_playing(m_Sound.get()))
 			{
-				ma_sound_stop(&m_Sound);
+				ma_sound_stop(m_Sound.get());
 			}
 		}
 		else if (!m_Paused && !m_PausedByInactive)
 		{
-			ma_sound_start(&m_Sound);
+			ma_sound_start(m_Sound.get());
 		}
 	}
 
@@ -398,16 +404,16 @@ namespace Basalt
 				m_PausedByInactive = false;
 				if (!m_Paused && !m_PausedByEngine && m_PlayingBeforeInactive && m_SoundInitialized)
 				{
-					ma_sound_start(&m_Sound);
+					ma_sound_start(m_Sound.get());
 				}
 			}
 		}
 		else
 		{
-			if (!m_PausedByInactive && m_SoundInitialized && ma_sound_is_playing(&m_Sound))
+			if (!m_PausedByInactive && m_SoundInitialized && ma_sound_is_playing(m_Sound.get()))
 			{
 				m_PlayingBeforeInactive = true;
-				ma_sound_stop(&m_Sound);
+				ma_sound_stop(m_Sound.get());
 			}
 			m_PausedByInactive = true;
 		}

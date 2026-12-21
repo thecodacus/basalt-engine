@@ -12,6 +12,7 @@
 #include "Basalt/Asset/AudioClip.h"
 #include "Basalt/Asset/RuntimeAssetManager.h"
 #include "Basalt/Audio/AudioSourceInstance.h"
+#include "Basalt/Audio/EngineAudioVfs.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/Time.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
@@ -592,5 +593,40 @@ TEST_SUITE("Unit")
 		CHECK(MixRms(engine.GetLastHeadlessMix()) == doctest::Approx(0.0f).epsilon(0.001f));
 
 		engine.Shutdown();
+	}
+
+	TEST_CASE("Audio: stream error warns once per stream")
+	{
+		Basalt::Testing::TestEnvironment environment;
+
+		// A reader that fails mid-stream: what a disappearing pak or disk answers
+		// after the clip has started (08 section 8.8's stream-error row).
+		struct FailingReader : Basalt::IFileReader
+		{
+			Basalt::Result<size_t> Read(std::span<uint8_t> destination) override
+			{
+				return Basalt::MakeError(Basalt::ErrorCode::IoError, "the disk went away");
+			}
+			Basalt::Result<void> Seek(int64_t offset, Basalt::SeekOrigin origin) override { return {}; }
+			uint64_t Tell() const override { return 0; }
+			uint64_t GetSize() const override { return 0; }
+		};
+
+		Basalt::AudioVfsStream stream(std::make_unique<FailingReader>(), "assets://Audio/broken.ogg");
+		std::uint8_t storage[16];
+		const std::span<uint8_t> buffer(storage);
+
+		CHECK(stream.Read(buffer).IsError());
+		CHECK_MESSAGE(stream.Read(buffer).IsError(), "the stream keeps failing");
+
+		std::size_t warns = 0;
+		for (const Basalt::LogRecord& record : environment.GetLogRecords(Basalt::LogLevel::Warn))
+		{
+			if (record.Message.find("Audio stream error on 'assets://Audio/broken.ogg'") != std::string::npos)
+			{
+				++warns;
+			}
+		}
+		CHECK_MESSAGE(warns == 1, "the stream error warns once, with the path");
 	}
 }

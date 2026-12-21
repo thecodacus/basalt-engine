@@ -2,6 +2,7 @@
 
 #include "Basalt/Audio/EngineAudioVfs.h"
 
+#include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 
 namespace Basalt
@@ -11,6 +12,8 @@ namespace Basalt
 		// The reader miniaudio holds between onOpen and onClose. miniaudio owns
 		// it for that span (section 8.2's ownership rule); onClose deletes it.
 		using Reader = IFileReader;
+
+		constexpr const char* Tag = "Audio";
 
 		ma_result OnOpen(ma_vfs* pVfs, const char* pFilePath, ma_uint32 openMode, ma_vfs_file* pFile)
 		{
@@ -33,8 +36,9 @@ namespace Basalt
 				// "file not found" rather than a generic error.
 				return opened.GetError().Code == ErrorCode::FileNotFound ? MA_DOES_NOT_EXIST : MA_ERROR;
 			}
-			// Ownership passes to miniaudio until onClose.
-			*pFile = std::move(opened.GetValue()).release();
+			// Ownership passes to miniaudio until onClose; the wrapper carries the path
+			// so a mid-stream error can name it (section 8.8).
+			*pFile = new AudioVfsStream(std::move(opened.GetValue()), pFilePath);
 			return MA_SUCCESS;
 		}
 
@@ -46,7 +50,7 @@ namespace Basalt
 
 		ma_result OnClose(ma_vfs*, ma_vfs_file file)
 		{
-			delete static_cast<Reader*>(file);
+			delete static_cast<AudioVfsStream*>(file);
 			return MA_SUCCESS;
 		}
 
@@ -108,6 +112,32 @@ namespace Basalt
 			return MA_SUCCESS;
 		}
 	} // namespace
+
+	Result<size_t> AudioVfsStream::Read(std::span<uint8_t> destination)
+	{
+		Result<size_t> const read = m_Inner->Read(destination);
+		if (read.IsError() && !m_Warned)
+		{
+			m_Warned = true;
+			BS_CORE_WARN_TAG(Tag, "Audio stream error on '{}'", m_Path);
+		}
+		return read;
+	}
+
+	Result<void> AudioVfsStream::Seek(int64_t offset, SeekOrigin origin)
+	{
+		return m_Inner->Seek(offset, origin);
+	}
+
+	uint64_t AudioVfsStream::Tell() const
+	{
+		return m_Inner->Tell();
+	}
+
+	uint64_t AudioVfsStream::GetSize() const
+	{
+		return m_Inner->GetSize();
+	}
 
 	void EngineAudioVfs::Initialize(VirtualFileSystem& vfs)
 	{

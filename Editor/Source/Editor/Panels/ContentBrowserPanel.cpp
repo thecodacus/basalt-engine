@@ -356,6 +356,20 @@ namespace Basalt::Editor
 		ImGui::BeginChild("Items", ImVec2(0.0f, 0.0f), false);
 		const std::vector<Item> items =
 			m_SearchText.empty() ? ListFolder(*assets, m_Folder) : SearchRecursively(*assets, m_Folder, m_SearchText);
+
+		// 08-Audio.md section 8.9: the preview stops when the selection moves to another
+		// asset, whichever way the selection got there.
+		if (context.IsClipPreviewPlaying())
+		{
+			const Item* selected = nullptr;
+			for (const Item& candidate : items)
+			{
+				if (candidate.Path == m_Selection) selected = &candidate;
+			}
+			const Basalt::AssetMetadata* metadata = selected != nullptr ? MetadataOf(context, *selected) : nullptr;
+			if (metadata == nullptr || metadata->Path != context.GetClipPreviewPath()) context.StopClipPreview();
+		}
+
 		DrawGrid(context, items);
 		ImGui::EndChild();
 
@@ -566,7 +580,12 @@ namespace Basalt::Editor
 		const bool hovered = ImGui::IsItemHovered();
 		const bool selected = m_Selection == item.Path;
 
-		if (ImGui::IsItemClicked()) m_Selection = item.Path;
+		if (ImGui::IsItemClicked())
+		{
+			// 08-Audio.md section 8.9: selecting another asset stops the preview.
+			if (m_Selection != item.Path) context.StopClipPreview();
+			m_Selection = item.Path;
+		}
 
 		// Section 10.3.5: a double click enters a folder, opens a scene and sends a
 		// script to the external editor; every other type only selects.
@@ -671,7 +690,7 @@ namespace Basalt::Editor
 			}
 		}
 
-		DrawItemMenu(item);
+		DrawItemMenu(context, item);
 
 		// A drag source, and a drop target when this is a folder.
 		if (hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 4.0f))
@@ -707,7 +726,7 @@ namespace Basalt::Editor
 		ImGui::EndPopup();
 	}
 
-	void ContentBrowserPanel::DrawItemMenu(const Item& item)
+	void ContentBrowserPanel::DrawItemMenu(EditorContext& context, const Item& item)
 	{
 		ImGui::PushID("itemMenu");
 		if (!ImGui::BeginPopupContextItem("##item"))
@@ -723,6 +742,21 @@ namespace Basalt::Editor
 		else if (item.Type == AssetType::Scene && ImGui::MenuItem("Open Scene"))
 		{
 			OpenScene(item);
+		}
+		else if (item.Type == AssetType::AudioClip)
+		{
+			// 08-Audio.md section 8.9: one dedicated preview sound, 2D, in the Master
+			// group; selecting another asset stops it.
+			const Basalt::AssetMetadata* metadata = MetadataOf(context, item);
+			const bool previewing = context.IsClipPreviewPlaying() && metadata != nullptr && context.GetClipPreviewPath() == metadata->Path;
+			if (previewing)
+			{
+				if (ImGui::MenuItem("Stop Preview")) context.StopClipPreview();
+			}
+			else if (metadata != nullptr && ImGui::MenuItem("Preview"))
+			{
+				context.StartClipPreview(metadata->Path);
+			}
 		}
 		if (ImGui::MenuItem("Rename", "F2")) BeginRename(item.Path);
 		if (ImGui::MenuItem("Delete", "Del")) m_DeleteTarget = item.Path;

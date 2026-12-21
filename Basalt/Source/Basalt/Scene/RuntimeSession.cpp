@@ -53,6 +53,10 @@ namespace Basalt
 			return begun;
 		}
 
+		// Section 9.6.11's `Audio` module plays on this engine; a session built with
+		// no engine simply has no audio.
+		m_Engine->SetAudioEngine(m_Options.Audio);
+
 		m_Scene = std::move(scene);
 		if (Result<void> started = m_Scene->OnRuntimeStart(MakeContext()); !started.IsOk())
 		{

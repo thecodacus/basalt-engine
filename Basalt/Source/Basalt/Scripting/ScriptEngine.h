@@ -34,6 +34,7 @@ struct lua_State;
 
 namespace Basalt
 {
+	class AudioEngine;
 	class VirtualFileSystem;
 }
 
@@ -169,6 +170,14 @@ namespace Basalt::Scripting
 		// a copy, because a session outlives the scene it ran in and the scene is the
 		// one that owns both the entity list and the asset manager.
 		[[nodiscard]] Scene* GetActiveScene() const;
+
+		// The session's audio engine, 08-Audio.md section 8.1: the owner (the
+		// RuntimeSession, from RuntimeSessionOptions) hands it the engine before the
+		// scene starts, and the `Audio` module of 09-Scripting.md section 9.6.11 acts
+		// on it. A session with no engine simply has no audio: the module raises the
+		// message section 9.5's verification order names.
+		void SetAudioEngine(AudioEngine* audio);
+		[[nodiscard]] AudioEngine* GetAudioEngine() const;
 
 		// 09-Scripting.md section 9.8.2: what the `Test` module of section 9.6.20
 		// writes while this session runs a script test, and only when

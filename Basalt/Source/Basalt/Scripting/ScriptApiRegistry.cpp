@@ -6,6 +6,7 @@
 #include "Basalt/Core/Assert.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scripting/ScriptAssets.h"
+#include "Basalt/Scripting/ScriptAudio.h"
 #include "Basalt/Scripting/ScriptCoroutine.h"
 #include "Basalt/Scripting/ScriptDebug.h"
 #include "Basalt/Scripting/ScriptEntity.h"
@@ -255,6 +256,7 @@ namespace Basalt::Scripting
 		DescribeScriptAssets(registry);
 		DescribeScriptScene(registry);
 		DescribeScriptPhysics(registry);
+		DescribeScriptAudio(registry);
 		DescribeScriptDebug(registry);
 		DescribeScriptTest(registry);
 	}
