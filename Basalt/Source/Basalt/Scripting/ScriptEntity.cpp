@@ -422,10 +422,6 @@ namespace Basalt::Scripting
 				// the scene has let go of.
 				ScriptRaise(
 					state, "Entity '%s' has been destroyed", (entity != nullptr ? LabelOf(*entity) : std::string("<none>")).c_str());
-				// Raise does not come back, but it is not declared to, so the path
-				// it would take returns an entity that is not there rather than
-				// carrying on with a null cache.
-				return Entity{};
 			}
 
 			// The UUID is the identity. A recycled EnTT handle names a different
@@ -1404,9 +1400,6 @@ namespace Basalt::Scripting
 			// A component is never assignable through the entity: `e.Transform = 5`
 			// would replace a component, and 05 section 5.1.1 has no such operation.
 			ScriptRaise(state, "Entity.%.*s is read-only", static_cast<int>(key.size()), key.data());
-			// Raise never comes back, but the compiler is entitled to assume it
-			// might, so the path it would take says so.
-			return 0;
 		}
 
 		int ProxyToString(lua_State* state)

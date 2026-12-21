@@ -97,7 +97,6 @@ namespace Basalt::Scripting
 					break;
 				default:
 					ScriptRaise(state, "Storage: %s is not a storable value", ScriptTypeName(state, index).c_str());
-					return false;
 			}
 
 			if (depth >= MaxTableDepth)

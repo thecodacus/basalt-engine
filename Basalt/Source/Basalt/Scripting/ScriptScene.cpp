@@ -208,7 +208,6 @@ namespace Basalt::Scripting
 					// query that silently answers with nothing is the worst way to
 					// deliver that.
 					ScriptRaise(state, "Scene.FindAllWith: unknown component '%.*s'", static_cast<int>(name.size()), name.data());
-					return 0;
 				}
 				wanted.push_back(descriptor);
 			}

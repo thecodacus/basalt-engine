@@ -411,7 +411,6 @@ namespace Basalt::Scripting
 			// Unreachable while CursorMode has the three enumerators CursorModes
 			// lists; a fourth one is a compile error there, not a surprise here.
 			ScriptRaise(state, "Input.GetCursorMode: the engine has no name for the current cursor mode");
-			return 1;
 		}
 
 		// `Key.Space`, `Mouse.Left` and `Gamepad.A`. The three tables are installed

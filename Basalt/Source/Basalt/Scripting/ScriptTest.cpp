@@ -54,8 +54,8 @@ namespace Basalt::Scripting
 
 		// The run this call writes to, or nothing: a session that is not a test run has
 		// no run, and section 9.6.20 wants its message rather than a crash. `ScriptRaise`
-		// unwinds the call it is in, so the return below is only ever reached by a
-		// compiler that cannot see that.
+		// unwinds the call it is in, so the return below runs only for a caller that has
+		// not been given a run to write to.
 		TestRun* RequireRun(lua_State* state)
 		{
 			if (g_Run == nullptr) ScriptRaise(state, NotATestRun);
@@ -463,7 +463,6 @@ namespace Basalt::Scripting
 			// Section 9.6.20: the test ends here. The raise is how the rest of the function
 			// stops running, and the runner reads `Status` and knows this is a pass.
 			ScriptRaise(state, "Test.Pass");
-			return 0;
 		}
 
 		int LuaLog(lua_State* state)
