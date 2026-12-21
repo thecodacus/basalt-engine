@@ -1,0 +1,11 @@
+{
+  "Format": "Material",
+  "Version": 1,
+  "Shading": "Unlit",
+  "BaseColor": [
+    0.9,
+    0.9,
+    0.9,
+    1.0
+  ]
+}

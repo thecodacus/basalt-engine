@@ -1,0 +1,998 @@
+{
+  "Format": "Scene",
+  "Version": 1,
+  "Name": "AllFeatures",
+  "Settings": {},
+  "Entities": [
+    {
+      "ID": "0000000000000101",
+      "Name": "Main Camera",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            6.0,
+            22.0
+          ],
+          "Rotation": [
+            0.9945219,
+            0.0,
+            -0.1045285,
+            0.0
+          ]
+        },
+        "Camera": {
+          "FieldOfView": 55.0,
+          "NearClip": 0.2,
+          "FarClip": 500.0
+        },
+        "PostProcess": {
+          "Exposure": "Manual",
+          "ExposureCompensation": 0.25,
+          "ManualExposure": 0.5,
+          "AdaptationSpeed": 2.0,
+          "BloomIntensity": 0.06,
+          "AORadius": 0.75,
+          "AOIntensity": 1.2,
+          "Vignette": 0.2
+        },
+        "AudioListener": {}
+      }
+    },
+    {
+      "ID": "0000000000000102",
+      "Name": "Ortho Camera",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -24.0,
+            8.0,
+            18.0
+          ],
+          "Rotation": [
+            0.9848078,
+            0.0,
+            -0.1736482,
+            0.0
+          ]
+        },
+        "Camera": {
+          "Projection": "Orthographic",
+          "FieldOfView": 40.0,
+          "OrthographicSize": 7.5,
+          "NearClip": 1.0,
+          "FarClip": 200.0,
+          "Primary": false,
+          "ClearColor": [
+            0.2,
+            0.3,
+            0.4,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "ID": "0000000000000103",
+      "Name": "Sun",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            20.0,
+            0.0
+          ],
+          "Rotation": [
+            0.8754261,
+            0.1093817,
+            -0.4082179,
+            0.2345697
+          ]
+        },
+        "DirectionalLight": {
+          "Color": [
+            1.0,
+            0.96,
+            0.9
+          ],
+          "Intensity": 4.0,
+          "ShadowDistance": 150.0,
+          "LightSize": 0.03,
+          "ShadowBias": 0.003,
+          "NormalBias": 0.6
+        }
+      }
+    },
+    {
+      "ID": "0000000000000104",
+      "Name": "Fill Light",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            10.0,
+            12.0,
+            -6.0
+          ],
+          "Rotation": [
+            -0.1677313,
+            0.254887,
+            0.0449435,
+            0.9512512
+          ]
+        },
+        "DirectionalLight": {
+          "Color": [
+            0.4,
+            0.45,
+            0.6
+          ],
+          "Intensity": 0.6,
+          "CastShadows": false,
+          "ShadowDistance": 40.0,
+          "CascadeCount": 2,
+          "ShadowBias": 0.002
+        }
+      }
+    },
+    {
+      "ID": "0000000000000105",
+      "Name": "Sky",
+      "Components": {
+        "Transform": {},
+        "SkyLight": {
+          "Environment": "000000000000000f",
+          "Intensity": 0.8,
+          "Rotation": 45.0,
+          "SkyboxBlur": 0.1
+        }
+      }
+    },
+    {
+      "ID": "0000000000000106",
+      "Name": "Sky IBL Only",
+      "Components": {
+        "Transform": {},
+        "SkyLight": {
+          "Environment": "000000000000000f",
+          "Intensity": 0.25,
+          "ShowSkybox": false
+        }
+      }
+    },
+    {
+      "ID": "0000000000000107",
+      "Name": "Root",
+      "Components": {
+        "Transform": {}
+      }
+    },
+    {
+      "ID": "0000000000000108",
+      "Name": "ChildA",
+      "Parent": "0000000000000107",
+      "Components": {
+        "Transform": {}
+      }
+    },
+    {
+      "ID": "0000000000000109",
+      "Name": "ChildB",
+      "Parent": "0000000000000107",
+      "Components": {
+        "Transform": {}
+      }
+    },
+    {
+      "ID": "000000000000010a",
+      "Name": "Enemy1",
+      "Components": {
+        "Tag": {
+          "Tag": "Enemy"
+        },
+        "Transform": {
+          "Translation": [
+            4.0,
+            1.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "ID": "000000000000010b",
+      "Name": "Enemy2",
+      "Components": {
+        "Tag": {
+          "Tag": "Enemy"
+        },
+        "Transform": {
+          "Translation": [
+            -4.0,
+            1.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "ID": "000000000000010c",
+      "Name": "Hidden",
+      "Active": false,
+      "Components": {
+        "Tag": {
+          "Tag": "Enemy"
+        },
+        "Transform": {}
+      }
+    },
+    {
+      "ID": "000000000000010d",
+      "Name": "Scripted",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        "Script": {
+          "Script": "3c8f5d20b9a14e6c",
+          "Properties": {
+            "Label": "fixture",
+            "Speed": 5.0,
+            "Spins": 3
+          }
+        }
+      }
+    },
+    {
+      "ID": "000000000000010e",
+      "Name": "Ground",
+      "Components": {
+        "Transform": {
+          "Scale": [
+            200.0,
+            1.0,
+            200.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000003",
+          "Materials": [
+            "6f1c2a4e8b3d40f7"
+          ],
+          "CastShadows": false
+        },
+        "RigidBody": {
+          "Type": "Static",
+          "Layer": "Static"
+        },
+        "BoxCollider": {
+          "HalfExtents": [
+            0.5,
+            0.01,
+            0.5
+          ],
+          "Friction": 0.8
+        }
+      }
+    },
+    {
+      "ID": "000000000000010f",
+      "Name": "Mat_Unlit",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -12.0,
+            1.0,
+            -8.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "1b7e4c90d2a34f18"
+          ]
+        }
+      }
+    },
+    {
+      "ID": "0000000000000110",
+      "Name": "Mat_Mask",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -9.0,
+            1.0,
+            -8.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "5a2d8f31c6b94e07"
+          ]
+        }
+      }
+    },
+    {
+      "ID": "0000000000000111",
+      "Name": "Mat_Metal",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -6.0,
+            1.0,
+            -8.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "9c4b6e27a1f84d35"
+          ]
+        }
+      }
+    },
+    {
+      "ID": "0000000000000112",
+      "Name": "Mat_Rough",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -3.0,
+            1.0,
+            -8.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "2e8a1d54b7c349f6"
+          ]
+        }
+      }
+    },
+    {
+      "ID": "0000000000000113",
+      "Name": "Mat_Emissive",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            1.0,
+            -8.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "7f3c9b62e8d14a29"
+          ]
+        }
+      }
+    },
+    {
+      "ID": "0000000000000114",
+      "Name": "Mat_DoubleSided",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            3.0,
+            1.0,
+            -8.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "4d1f7a08c3e54b62"
+          ]
+        }
+      }
+    },
+    {
+      "ID": "0000000000000115",
+      "Name": "PointLight",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            5.0,
+            3.0,
+            3.0
+          ]
+        },
+        "PointLight": {
+          "Color": [
+            1.0,
+            0.6,
+            0.2
+          ],
+          "Intensity": 20.0,
+          "Range": 15.0,
+          "SourceRadius": 0.1,
+          "CastShadows": true
+        }
+      }
+    },
+    {
+      "ID": "0000000000000116",
+      "Name": "SpotLight",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -5.0,
+            6.0,
+            3.0
+          ],
+          "Rotation": [
+            0.9238796,
+            0.0,
+            0.38268346,
+            0.0
+          ]
+        },
+        "SpotLight": {
+          "Color": [
+            0.8,
+            0.9,
+            1.0
+          ],
+          "Intensity": 30.0,
+          "Range": 20.0,
+          "InnerAngle": 15.0,
+          "OuterAngle": 35.0,
+          "SourceRadius": 0.15,
+          "CastShadows": true
+        }
+      }
+    },
+    {
+      "ID": "0000000000000117",
+      "Name": "PointNoShadow",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            3.0,
+            6.0
+          ]
+        },
+        "PointLight": {
+          "Range": 8.0
+        }
+      }
+    },
+    {
+      "ID": "0000000000000118",
+      "Name": "Step0",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            8.0,
+            0.5,
+            -4.0
+          ],
+          "Scale": [
+            3.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "6f1c2a4e8b3d40f7"
+          ],
+          "ReceiveShadows": false
+        }
+      }
+    },
+    {
+      "ID": "0000000000000119",
+      "Name": "Step1",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            8.0,
+            1.5,
+            -3.0
+          ],
+          "Scale": [
+            3.0,
+            2.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "6f1c2a4e8b3d40f7"
+          ]
+        }
+      }
+    },
+    {
+      "ID": "000000000000011a",
+      "Name": "Step2",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            8.0,
+            2.5,
+            -2.0
+          ],
+          "Scale": [
+            3.0,
+            3.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "6f1c2a4e8b3d40f7"
+          ]
+        }
+      }
+    },
+    {
+      "ID": "000000000000011b",
+      "Name": "Step3",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            8.0,
+            3.5,
+            -1.0
+          ],
+          "Scale": [
+            3.0,
+            4.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "6f1c2a4e8b3d40f7"
+          ]
+        }
+      }
+    },
+    {
+      "ID": "000000000000011c",
+      "Name": "Step4",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            8.0,
+            4.5,
+            0.0
+          ],
+          "Scale": [
+            3.0,
+            5.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "6f1c2a4e8b3d40f7"
+          ]
+        }
+      }
+    },
+    {
+      "ID": "000000000000011d",
+      "Name": "Step5",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            8.0,
+            5.5,
+            1.0
+          ],
+          "Scale": [
+            3.0,
+            6.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "6f1c2a4e8b3d40f7"
+          ]
+        }
+      }
+    },
+    {
+      "ID": "000000000000011e",
+      "Name": "Step6",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            8.0,
+            6.5,
+            2.0
+          ],
+          "Scale": [
+            3.0,
+            7.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "6f1c2a4e8b3d40f7"
+          ]
+        }
+      }
+    },
+    {
+      "ID": "000000000000011f",
+      "Name": "Step7",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            8.0,
+            7.5,
+            3.0
+          ],
+          "Scale": [
+            3.0,
+            8.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "6f1c2a4e8b3d40f7"
+          ]
+        }
+      }
+    },
+    {
+      "ID": "0000000000000120",
+      "Name": "Cube_Static",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            10.0,
+            0.5,
+            10.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001"
+        },
+        "RigidBody": {
+          "Type": "Static",
+          "Layer": "Static"
+        },
+        "BoxCollider": {
+          "Friction": 0.6,
+          "Restitution": 0.1,
+          "Density": 780.0
+        }
+      }
+    },
+    {
+      "ID": "0000000000000121",
+      "Name": "Cube_Dynamic",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            12.0,
+            4.0,
+            10.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001"
+        },
+        "RigidBody": {
+          "Mass": 2.0,
+          "LinearDamping": 0.1,
+          "AngularDamping": 0.1,
+          "ContinuousDetection": true,
+          "Layer": "Default",
+          "InitialLinearVelocity": [
+            0.0,
+            3.0,
+            0.0
+          ],
+          "InitialAngularVelocity": [
+            0.0,
+            90.0,
+            0.0
+          ]
+        },
+        "BoxCollider": {
+          "Offset": [
+            0.0,
+            0.01,
+            0.0
+          ],
+          "Restitution": 0.2
+        }
+      }
+    },
+    {
+      "ID": "0000000000000122",
+      "Name": "Sphere_Dynamic",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            14.0,
+            4.0,
+            10.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000002"
+        },
+        "RigidBody": {
+          "Mass": 1.5,
+          "Layer": "Default"
+        },
+        "SphereCollider": {
+          "Radius": 0.75,
+          "Offset": [
+            0.0,
+            0.1,
+            0.0
+          ],
+          "Friction": 0.4,
+          "Restitution": 0.8,
+          "Density": 800.0
+        }
+      }
+    },
+    {
+      "ID": "0000000000000123",
+      "Name": "Capsule_Kinematic",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            16.0,
+            1.0,
+            10.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000005"
+        },
+        "RigidBody": {
+          "Type": "Kinematic",
+          "LockTranslation": [
+            true,
+            false,
+            true
+          ],
+          "LockRotation": [
+            false,
+            true,
+            false
+          ],
+          "Layer": "Default"
+        },
+        "CapsuleCollider": {
+          "Radius": 0.4,
+          "HalfHeight": 0.6,
+          "Offset": [
+            0.0,
+            0.0,
+            0.05
+          ],
+          "Friction": 0.7,
+          "Restitution": 0.3,
+          "Density": 900.0
+        }
+      }
+    },
+    {
+      "ID": "0000000000000124",
+      "Name": "Convex_Mesh",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            18.0,
+            0.5,
+            10.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000007"
+        },
+        "RigidBody": {
+          "Type": "Static",
+          "GravityFactor": 0.0,
+          "IsTrigger": true,
+          "Layer": "Static"
+        },
+        "MeshCollider": {
+          "Mesh": "0000000000000007",
+          "Convex": false,
+          "Friction": 0.35,
+          "Restitution": 0.1,
+          "Density": 1200.0
+        }
+      }
+    },
+    {
+      "ID": "0000000000000125",
+      "Name": "Character",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            20.0,
+            0.9,
+            10.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000005"
+        },
+        "CharacterController": {
+          "Height": 2.0,
+          "Radius": 0.35,
+          "MaxSlopeAngle": 50.0,
+          "StepHeight": 0.4,
+          "Layer": "Characters",
+          "GravityFactor": 0.8
+        }
+      }
+    },
+    {
+      "ID": "0000000000000126",
+      "Name": "PostProcess Target",
+      "Components": {
+        "Transform": {},
+        "PostProcess": {
+          "Bloom": false,
+          "AmbientOcclusion": false,
+          "Tonemapper": "AgX",
+          "AntiAliasing": "None"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000127",
+      "Name": "Music",
+      "Components": {
+        "Transform": {},
+        "AudioSource": {
+          "Clip": "c37b0e58a9d14f46",
+          "Volume": 0.7,
+          "Pitch": 0.9,
+          "Loop": true,
+          "PlayOnStart": true,
+          "Spatial": false,
+          "Group": "Music"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000128",
+      "Name": "Sfx",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        "AudioSource": {
+          "Clip": "e60f9d24b17a4c85",
+          "Volume": 0.8,
+          "Pitch": 1.1,
+          "PlayOnStart": true,
+          "MinDistance": 2.0,
+          "MaxDistance": 30.0,
+          "Rolloff": 1.5
+        }
+      }
+    },
+    {
+      "ID": "0000000000000129",
+      "Name": "Backup Listener",
+      "Components": {
+        "Transform": {},
+        "AudioListener": {
+          "Active": false
+        }
+      }
+    },
+    {
+      "ID": "000000000000012a",
+      "Name": "ScreenTitle",
+      "Components": {
+        "Transform": {},
+        "Text": {
+          "Text": "All Features",
+          "Size": 48.0,
+          "Anchor": "Top",
+          "Alignment": "Center",
+          "Billboard": false
+        }
+      }
+    },
+    {
+      "ID": "000000000000012b",
+      "Name": "WorldLabel",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            3.0,
+            0.0
+          ]
+        },
+        "Text": {
+          "Text": "hello",
+          "Font": "4b8e2f71c05d49a3",
+          "WorldSize": 0.75,
+          "Color": [
+            1.0,
+            0.9,
+            0.2,
+            1.0
+          ],
+          "Space": "World",
+          "Anchor": "Center",
+          "Offset": [
+            -20.0,
+            20.0
+          ]
+        }
+      }
+    },
+    {
+      "ID": "000000000000012c",
+      "Name": "DisabledEntity",
+      "Active": false,
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            0.5,
+            -14.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "6f1c2a4e8b3d40f7"
+          ]
+        }
+      }
+    },
+    {
+      "ID": "000000000000012d",
+      "Name": "Prefab Instance",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            2.0,
+            0.5,
+            -14.0
+          ]
+        },
+        "Prefab": {
+          "Prefab": "8d15a7c3e96248bf",
+          "SourceEntity": "000000000000a001",
+          "Overrides": [
+            "Transform.Translation"
+          ]
+        }
+      }
+    }
+  ]
+}

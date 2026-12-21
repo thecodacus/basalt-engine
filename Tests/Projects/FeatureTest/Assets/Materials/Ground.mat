@@ -1,0 +1,13 @@
+{
+  "Format": "Material",
+  "Version": 1,
+  "Shading": "Lit",
+  "BaseColor": [
+    0.35,
+    0.35,
+    0.38,
+    1.0
+  ],
+  "Metallic": 0.0,
+  "Roughness": 0.85
+}

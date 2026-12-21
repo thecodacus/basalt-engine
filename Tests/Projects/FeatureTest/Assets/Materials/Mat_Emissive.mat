@@ -1,0 +1,10 @@
+{
+  "Format": "Material",
+  "Version": 1,
+  "Emissive": [
+    1.0,
+    0.4,
+    0.1
+  ],
+  "EmissiveStrength": 4.0
+}

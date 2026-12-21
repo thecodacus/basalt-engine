@@ -1,0 +1,35 @@
+{
+  "Format": "Prefab",
+  "Version": 1,
+  "Name": "Projectile",
+  "Entities": [
+    {
+      "ID": "000000000000a001",
+      "Name": "Projectile",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Scale": [
+            0.2,
+            0.2,
+            0.2
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000002"
+        },
+        "RigidBody": {
+          "Type": "Dynamic",
+          "Layer": "Projectiles"
+        },
+        "SphereCollider": {
+          "Radius": 0.1
+        }
+      }
+    }
+  ]
+}

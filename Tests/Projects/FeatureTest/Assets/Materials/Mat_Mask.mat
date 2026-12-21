@@ -1,0 +1,7 @@
+{
+  "Format": "Material",
+  "Version": 1,
+  "AlphaMode": "Mask",
+  "AlphaCutoff": 0.5,
+  "DoubleSided": true
+}

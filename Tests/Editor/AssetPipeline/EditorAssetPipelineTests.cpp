@@ -13,6 +13,7 @@
 #include "Basalt/Asset/Material.h"
 #include "Basalt/Asset/Mesh.h"
 #include "Basalt/Asset/Prefab.h"
+#include "Basalt/Asset/SceneAsset.h"
 #include "Basalt/Asset/ScriptAsset.h"
 #include "Basalt/Asset/Texture2D.h"
 #include "Basalt/Core/ThreadPool.h"
@@ -21,6 +22,7 @@
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Renderer/ShaderLibrary.h"
+#include "Basalt/Scene/SceneSerializer.h"
 #include "Basalt/Serialization/JsonUtils.h"
 #include "Common/FakeClock.h"
 #include "Common/GpuTestContext.h"
@@ -132,9 +134,7 @@ namespace Basalt::Testing
 			}
 		}
 
-		// Ticks until nothing under `directory` is waiting for its import. The
-		// default scene is left alone: it has no importer until the scene one
-		// lands, and the asset browser would keep it pending for ever.
+		// Ticks until nothing under `directory` is waiting for its import.
 		bool WaitForImports(HeadlessEditorFixture& fixture, EditorAssetManager& assets, const std::string& directory,
 			std::chrono::seconds budget, std::string& stillWaiting)
 		{
@@ -921,6 +921,74 @@ namespace Basalt::Testing
 			{
 				CHECK_MESSAGE(metadata->LastError.find("Format") != std::string::npos,
 					"the failure does not name the format: " << metadata->LastError);
+			}
+
+			fixture.Stop();
+		}
+
+		// 04-AssetSystem.md section 4.4.5: a scene is a JSON document the importer
+		// validates and carries whole, and SceneSerializer turns it into a Scene on
+		// load. Without this importer a `.scene` has no asset at all, which is why
+		// `Scene.Load` could not resolve a scene in the editor.
+		TEST_CASE("Asset: a scene imports as a scene asset")
+		{
+			FakeClock clock;
+			HeadlessEditorFixture fixture;
+			EditorFixtureOptions options = AssetTestOptions();
+			options.FileClock = &clock;
+			// Both refusals below log an Error, which a case fails on unless it
+			// asked for it (13-Testing.md section 9.8.2).
+			fixture.ExpectLogError("Asset", "a scene file's Format is not", 1);
+			fixture.ExpectLogError("Asset", "is newer than this build reads", 1);
+			fixture.Start(options);
+			EditorAssetManager& assets = fixture.GetAssets();
+
+			const auto writeScene = [&assets](const char* name, Json::Document document)
+			{
+				const std::filesystem::path source = assets.GetAssetsDirectory() / "Scenes" / FileSystem::FromUtf8(name);
+				return Json::WriteFile(source, document);
+			};
+
+			Json::Document good = Json::Document::object();
+			good["Format"] = "Scene";
+			good["Version"] = 1;
+			good["Name"] = "Probe";
+			good["Settings"] = Json::Document::object();
+			good["Entities"] = Json::Document::array();
+			REQUIRE_MESSAGE(writeScene("Probe.scene", good).IsOk(), "the scene file could not be written");
+
+			// Not a scene document: the importer refuses it rather than importing
+			// something SceneSerializer could not read.
+			Json::Document foreign = Json::Document::object();
+			foreign["Format"] = "Material";
+			foreign["Version"] = 1;
+			REQUIRE_MESSAGE(writeScene("Foreign.scene", foreign).IsOk(), "the foreign file could not be written");
+
+			// A version this build does not write is refused, not half-read.
+			Json::Document future = good;
+			future["Version"] = SceneSerializer::CurrentVersion + 1;
+			REQUIRE_MESSAGE(writeScene("Future.scene", future).IsOk(), "the future file could not be written");
+
+			assets.Refresh();
+			std::string stillWaiting;
+			const bool imported = WaitForImports(fixture, assets, "Scenes", std::chrono::seconds(2), stillWaiting);
+			REQUIRE_MESSAGE(imported, "the scenes were not imported: " << stillWaiting);
+
+			const AssetHandle handle = assets.FindAssetByPath("Scenes/Probe.scene");
+			REQUIRE_MESSAGE(handle.IsValid(), "the scan did not register the scene");
+			const Ref<SceneAsset> scene = assets.GetAsset<SceneAsset>(handle);
+			REQUIRE_MESSAGE(scene != nullptr, "the imported scene asset is null");
+			CHECK_MESSAGE(scene->GetDocument().contains("Name"), "the imported document lost its keys");
+			CHECK_MESSAGE(scene->GetDocument()["Name"] == "Probe", "the imported document is not the file");
+			CHECK_MESSAGE(scene->GetAssetType() == AssetType::Scene, "the asset is not a scene");
+
+			for (const char* name : { "Scenes/Foreign.scene", "Scenes/Future.scene" })
+			{
+				const AssetHandle bad = assets.FindAssetByPath(name);
+				REQUIRE_MESSAGE(bad.IsValid(), "the scan did not register " << name);
+				const AssetMetadata* metadata = assets.GetMetadata(bad);
+				REQUIRE_MESSAGE(metadata != nullptr, "no metadata for " << name);
+				CHECK_MESSAGE(metadata->State == AssetState::Failed, name << " was not refused");
 			}
 
 			fixture.Stop();

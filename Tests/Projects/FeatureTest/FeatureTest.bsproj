@@ -1,0 +1,149 @@
+{
+  "Format": "Project",
+  "Version": 1,
+  "Name": "FeatureTest",
+  "EngineVersion": "0.1.0",
+  "StartupScene": "70881c9a7c465328",
+  "BuildScenes": [
+    "70881c9a7c465328",
+    "70881c9a7c465329"
+  ],
+  "Settings": {
+    "Input": {
+      "Actions": [
+        {
+          "Name": "MoveLeft",
+          "Bindings": [
+            {
+              "Type": "Key",
+              "Key": "Left"
+            },
+            {
+              "Type": "Key",
+              "Key": "A"
+            },
+            {
+              "Type": "GamepadButton",
+              "Button": "DpadLeft"
+            },
+            {
+              "Type": "GamepadAxis",
+              "Axis": "LeftX",
+              "Threshold": -0.5
+            }
+          ]
+        },
+        {
+          "Name": "MoveRight",
+          "Bindings": [
+            {
+              "Type": "Key",
+              "Key": "Right"
+            },
+            {
+              "Type": "Key",
+              "Key": "D"
+            },
+            {
+              "Type": "GamepadButton",
+              "Button": "DpadRight"
+            },
+            {
+              "Type": "GamepadAxis",
+              "Axis": "LeftX",
+              "Threshold": 0.5
+            }
+          ]
+        },
+        {
+          "Name": "MoveUp",
+          "Bindings": [
+            {
+              "Type": "Key",
+              "Key": "Up"
+            },
+            {
+              "Type": "Key",
+              "Key": "W"
+            },
+            {
+              "Type": "GamepadButton",
+              "Button": "DpadUp"
+            },
+            {
+              "Type": "GamepadAxis",
+              "Axis": "LeftY",
+              "Threshold": 0.5
+            }
+          ]
+        },
+        {
+          "Name": "MoveDown",
+          "Bindings": [
+            {
+              "Type": "Key",
+              "Key": "Down"
+            },
+            {
+              "Type": "Key",
+              "Key": "S"
+            },
+            {
+              "Type": "GamepadButton",
+              "Button": "DpadDown"
+            },
+            {
+              "Type": "GamepadAxis",
+              "Axis": "LeftY",
+              "Threshold": -0.5
+            }
+          ]
+        },
+        {
+          "Name": "Jump",
+          "Bindings": [
+            {
+              "Type": "Key",
+              "Key": "Space"
+            },
+            {
+              "Type": "GamepadButton",
+              "Button": "A"
+            }
+          ]
+        },
+        {
+          "Name": "Fire",
+          "Bindings": [
+            {
+              "Type": "MouseButton",
+              "Button": "Left"
+            },
+            {
+              "Type": "Key",
+              "Key": "LeftControl"
+            },
+            {
+              "Type": "GamepadAxis",
+              "Axis": "RightTrigger",
+              "Threshold": 0.5
+            }
+          ]
+        },
+        {
+          "Name": "Pause",
+          "Bindings": [
+            {
+              "Type": "Key",
+              "Key": "Escape"
+            },
+            {
+              "Type": "GamepadButton",
+              "Button": "Start"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
