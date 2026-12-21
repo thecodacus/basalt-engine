@@ -367,6 +367,185 @@ namespace Basalt::Editor
 			return unbound;
 		}
 
+		// Section 11.4.9's `script.lint` `Diagnostics`: a path, a position, a severity
+		// and a message. A syntax or schema problem is an Error; a descriptor key the
+		// engine does not know is a Warning, which is what section 4.4.8 step 5 makes it.
+		//
+		// NOTE (X684): section 11.4.9 also describes running `lua-language-server
+		// --check` when the tool is on PATH. It is not run here: no build of this
+		// engine has the tool and CI has no way to install it, so a branch that parsed
+		// its log would never run anywhere. `Linter` therefore says what the diagnostics
+		// really are, and a machine that does have the tool is told so on the console
+		// rather than left to wonder.
+		bool LuaLanguageServerOnPath()
+		{
+			static const bool found = []
+			{
+				const char* const path = std::getenv("PATH");
+				if (path == nullptr) return false;
+				std::string_view directories{ path };
+				while (!directories.empty())
+				{
+					const size_t separator = directories.find(':');
+					const std::string_view entry = directories.substr(0, separator);
+					directories = separator == std::string_view::npos ? std::string_view{} : directories.substr(separator + 1);
+					if (entry.empty()) continue;
+					const std::filesystem::path candidate = std::filesystem::path(entry) / FileSystem::FromUtf8("lua-language-server");
+					// The no-throw overload: a `PATH` entry this process may not stat is
+					// not a LuaLS installation, and a lint that threw over it would fail a
+					// caller that only wanted a syntax check.
+					std::error_code error;
+					if (std::filesystem::exists(candidate, error)) return true;
+				}
+				return false;
+			}();
+			return found;
+		}
+
+		// Whether a metadata path names a file inside the project. A built-in lives under
+		// `engine://` (section 4.9), and section 11.4.9's "all scripts" is the project's
+		// own: the engine's empty script is not something an agent authors.
+		bool IsProjectPath(std::string_view path)
+		{
+			return path.find("://") == std::string_view::npos;
+		}
+
+		// Every script in the project, in the order the registry holds them: what the
+		// registry's metadata map gives, which is handle order and therefore stable.
+		std::vector<std::pair<AssetHandle, std::string>> AllScripts(EditorAssetManager& assets)
+		{
+			std::vector<std::pair<AssetHandle, std::string>> scripts;
+			for (const auto& [handle, metadata] : assets.GetAllMetadata())
+			{
+				if (metadata.Type != AssetType::Script) continue;
+				if (!IsProjectPath(metadata.Path)) continue;
+				scripts.emplace_back(handle, metadata.Path);
+			}
+			return scripts;
+		}
+
+		// The scripts section 11.4.9's `Asset` selects: the named one, or all of them.
+		// Fails with NotFound when the name is not a script in this project.
+		Result<std::vector<std::pair<AssetHandle, std::string>>> SelectedScripts(
+			EditorContext& context, EditorAssetManager& assets, const Json::Document& params)
+		{
+			if (!params.contains("Asset")) return AllScripts(assets);
+			const Result<AssetHandle> resolved = ResolveAssetRef(assets, params.at("Asset").get<std::string>(), "Asset");
+			if (resolved.IsError()) return resolved.GetError();
+			const Result<std::filesystem::path> path = ScriptPathOf(context, resolved.GetValue());
+			if (path.IsError()) return path.GetError();
+			const AssetMetadata* metadata = assets.GetMetadata(resolved.GetValue());
+			if (metadata != nullptr && !IsProjectPath(metadata->Path))
+				return MakeError(ErrorCode::NotFound, "'{}' is an engine asset rather than one of this project's scripts", metadata->Path);
+			std::vector<std::pair<AssetHandle, std::string>> one;
+			one.emplace_back(resolved.GetValue(), metadata != nullptr ? metadata->Path : std::string{});
+			return one;
+		}
+
+		RpcHandlerResult ScriptLint(EditorContext& context, const Json::Document& params)
+		{
+			EditorAssetManager* assets = context.GetAssetManager();
+			if (assets == nullptr) return RpcHandlerResult::Failed(MakeError(ErrorCode::InvalidState, "no project is open"));
+
+			const Result<std::vector<std::pair<AssetHandle, std::string>>> selected = SelectedScripts(context, *assets, params);
+			if (selected.IsError()) return RpcHandlerResult::Failed(selected.GetError());
+
+			if (LuaLanguageServerOnPath())
+				BS_CORE_WARN_TAG("Script",
+					"lua-language-server is on PATH, but section 11.4.9's LuaLS pass is not implemented: the lint is syntax-only");
+
+			Json::Document diagnostics = Json::Document::array();
+			for (const auto& [handle, relativePath] : selected.GetValue())
+			{
+				const std::filesystem::path source = assets->GetAssetsDirectory() / FileSystem::FromUtf8(relativePath);
+				const Result<std::string> text = FileSystem::ReadText(source);
+				if (text.IsError()) continue;
+
+				// The chunk name an import would give it, so a diagnostic's line matches
+				// the one the console shows for the asset.
+				const ScriptSchemaResult schema = ParseScriptSchema(text.GetValue(), "@" + relativePath);
+				for (const ScriptError& error : schema.Errors)
+				{
+					Json::Document entry = Json::Document::object();
+					entry["Path"] = relativePath;
+					entry["Line"] = error.Line;
+					entry["Column"] = 0;
+					entry["Severity"] = "Error";
+					entry["Message"] = error.Message;
+					diagnostics.push_back(std::move(entry));
+				}
+				for (const std::string& warning : schema.Warnings)
+				{
+					Json::Document entry = Json::Document::object();
+					entry["Path"] = relativePath;
+					entry["Line"] = 0;
+					entry["Column"] = 0;
+					entry["Severity"] = "Warning";
+					entry["Message"] = warning;
+					diagnostics.push_back(std::move(entry));
+				}
+			}
+
+			Json::Document result = Json::Document::object();
+			result["Linter"] = "Syntax";
+			result["Diagnostics"] = std::move(diagnostics);
+			return RpcHandlerResult::Ok(std::move(result));
+		}
+
+		RpcHandlerResult ScriptReload(EditorContext& context, const Json::Document& params)
+		{
+			EditorAssetManager* assets = context.GetAssetManager();
+			if (assets == nullptr) return RpcHandlerResult::Failed(MakeError(ErrorCode::InvalidState, "no project is open"));
+
+			const Result<std::vector<std::pair<AssetHandle, std::string>>> selected = SelectedScripts(context, *assets, params);
+			if (selected.IsError()) return RpcHandlerResult::Failed(selected.GetError());
+
+			// Section 11.4.9: the hot-reload flow of 09-Scripting.md section 9.4, forced.
+			// A script that does not parse keeps the code that is live -- the section says
+			// the previous code stays -- and its errors come back with the path they
+			// belong to. Everything that parses is reloaded into the running session and
+			// re-imported, so the asset holds the source the file has.
+			Json::Document reloaded = Json::Document::array();
+			Json::Document errors = Json::Document::array();
+			for (const auto& [handle, relativePath] : selected.GetValue())
+			{
+				const std::filesystem::path source = assets->GetAssetsDirectory() / FileSystem::FromUtf8(relativePath);
+				const Result<std::string> text = FileSystem::ReadText(source);
+				if (text.IsError())
+				{
+					Json::Document entry = Json::Document::object();
+					entry["Path"] = relativePath;
+					entry["Line"] = 0;
+					entry["Message"] = text.GetError().Message;
+					errors.push_back(std::move(entry));
+					continue;
+				}
+
+				const ScriptSchemaResult schema = ParseScriptSchema(text.GetValue(), "@" + relativePath);
+				if (!schema.Errors.empty())
+				{
+					for (const ScriptError& error : schema.Errors)
+					{
+						Json::Document entry = Json::Document::object();
+						entry["Path"] = relativePath;
+						entry["Line"] = error.Line;
+						entry["Message"] = error.Message;
+						errors.push_back(std::move(entry));
+					}
+					continue;
+				}
+
+				ReloadLiveClass(context, handle, relativePath, text.GetValue(), schema.Properties);
+				assets->Reimport(handle, Json::Document::object());
+				reloaded.push_back(relativePath);
+			}
+
+			Json::Document result = Json::Document::object();
+			result["Reloaded"] = std::move(reloaded);
+			result["Errors"] = std::move(errors);
+			return RpcHandlerResult::Ok(std::move(result));
+		}
+
 		RpcHandlerResult ScriptApiReference(EditorContext& /*context*/, const Json::Document& params)
 		{
 			// Section 11.4.9: no flags, and it needs no project -- the registry describes
@@ -443,6 +622,42 @@ namespace Basalt::Editor
 		writeSchema["properties"]["Properties"] = Schema::Nullable(Schema::FreeFormObject());
 		info.ResultSchema = std::move(writeSchema);
 		registry.Register(info, [](EditorContext& context, const Json::Document& params) { return ScriptWrite(context, params); });
+
+		info = RpcCommandInfo{};
+		info.Method = "script.lint";
+		info.Description = "Lints a script or every script, and reports the diagnostics.";
+		info.Flags = static_cast<RpcCommandFlags>(static_cast<uint32_t>(RpcCommandFlag::RequiresProject));
+		info.ParamsSchema = ParamsSchemaBuilder().Asset("Asset").Build();
+		info.Example = Json::Document::object();
+		info.Example["Asset"] = "Scripts/Board.lua";
+		Json::Document diagnosticSchema = Json::Document::object();
+		diagnosticSchema["properties"]["Path"] = Schema::AssetsPath();
+		diagnosticSchema["properties"]["Line"] = Schema::Integer(0, 1000000);
+		diagnosticSchema["properties"]["Column"] = Schema::Integer(0, 1000000);
+		diagnosticSchema["properties"]["Severity"] = Schema::Enum({ "Error", "Warning", "Info" });
+		diagnosticSchema["properties"]["Message"] = Schema::String();
+		Json::Document lintSchema = Json::Document::object();
+		lintSchema["properties"]["Linter"] = Schema::Enum({ "LuaLS", "Syntax" });
+		lintSchema["properties"]["Diagnostics"] = Schema::List(diagnosticSchema);
+		info.ResultSchema = std::move(lintSchema);
+		registry.Register(info, [](EditorContext& context, const Json::Document& params) { return ScriptLint(context, params); });
+
+		info = RpcCommandInfo{};
+		info.Method = "script.reload";
+		info.Description = "Forces the hot reload of a script or of every script.";
+		info.Flags = static_cast<RpcCommandFlags>(static_cast<uint32_t>(RpcCommandFlag::RequiresProject));
+		info.ParamsSchema = ParamsSchemaBuilder().Asset("Asset").Build();
+		info.Example = Json::Document::object();
+		info.Example["Asset"] = "Scripts/Board.lua";
+		Json::Document reloadErrorSchema = Json::Document::object();
+		reloadErrorSchema["properties"]["Path"] = Schema::AssetsPath();
+		reloadErrorSchema["properties"]["Line"] = Schema::Integer(0, 1000000);
+		reloadErrorSchema["properties"]["Message"] = Schema::String();
+		Json::Document reloadSchema = Json::Document::object();
+		reloadSchema["properties"]["Reloaded"] = Schema::List(Schema::AssetsPath());
+		reloadSchema["properties"]["Errors"] = Schema::List(reloadErrorSchema);
+		info.ResultSchema = std::move(reloadSchema);
+		registry.Register(info, [](EditorContext& context, const Json::Document& params) { return ScriptReload(context, params); });
 
 		info = RpcCommandInfo{};
 		info.Method = "script.apiReference";

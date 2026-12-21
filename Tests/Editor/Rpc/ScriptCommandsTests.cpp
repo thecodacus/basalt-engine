@@ -387,3 +387,158 @@ TEST_CASE("Rpc: script.apiReference rejects invalid params")
 	extra["Verbose"] = true;
 	CHECK(fixture.Call("script.apiReference", &extra).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
 }
+
+TEST_CASE("Rpc: script.lint succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// A script with a syntax error still imports (section 4.4.8 step 6), and its import
+	// reports the syntax error once, as an Error of its own.
+	fixture.ExpectLogError("Asset", "Scripts/Broken.lua:", 1);
+
+	Json::Document good = Json::Document::object();
+	good["Path"] = "Scripts/Good.lua";
+	good["Source"] = SpinnerSource;
+	CHECK(fixture.Call("script.write", &good).Status == 200);
+	Json::Document broken = Json::Document::object();
+	broken["Path"] = "Scripts/Broken.lua";
+	broken["Source"] = "local S = {\nreturn S";
+	CHECK(fixture.Call("script.write", &broken).Status == 200);
+	TickUntilIdle(fixture);
+
+	// Section 11.4.9: no `Asset` lints every script, and the linter says what ran.
+	const Basalt::Testing::RpcConnection::Reply whole = fixture.Call("script.lint");
+	if (whole.Status != 200) CAPTURE(whole.Body);
+	REQUIRE(whole.Status == 200);
+	CHECK(whole.ResultJson().at("Linter").get<std::string>() == "Syntax");
+	const Json::Document every = whole.ResultJson().at("Diagnostics");
+	CHECK(every.is_array());
+
+	bool sawBroken = false;
+	bool sawGood = false;
+	for (const Json::Document& diagnostic : every)
+	{
+		const std::string path = diagnostic.at("Path").get<std::string>();
+		const std::string severity = diagnostic.at("Severity").get<std::string>();
+		CHECK(diagnostic.contains("Line"));
+		CHECK(diagnostic.contains("Column"));
+		CHECK(diagnostic.contains("Message"));
+		if (path == "Scripts/Broken.lua")
+		{
+			sawBroken = severity == "Error" && diagnostic.at("Line").get<int>() > 0;
+		}
+		else if (path == "Scripts/Good.lua")
+		{
+			sawGood = severity == "Error";
+		}
+	}
+	CHECK_MESSAGE(sawBroken, "the script that does not parse is reported");
+	CHECK_FALSE(sawGood);
+
+	// One script at a time answers for that script alone.
+	Json::Document one = Json::Document::object();
+	one["Asset"] = "Scripts/Good.lua";
+	const Json::Document single = fixture.Call("script.lint", &one).ResultJson().at("Diagnostics");
+	CHECK(single.empty());
+}
+
+TEST_CASE("Rpc: script.lint rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// `Asset` is an AssetRef, and a reference that is not a script is refused by type
+	// rather than linted as one.
+	Json::Document notAScript = Json::Document::object();
+	notAScript["Asset"] = "Scenes/Main.scene";
+	CHECK(fixture.Call("script.lint", &notAScript).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document unknown = Json::Document::object();
+	unknown["Asset"] = "Scripts/Nowhere.lua";
+	CHECK(fixture.Call("script.lint", &unknown).ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	Json::Document extra = Json::Document::object();
+	extra["Verbose"] = true;
+	CHECK(fixture.Call("script.lint", &extra).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: script.reload succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document spinner = Json::Document::object();
+	spinner["Path"] = "Scripts/Spinner.lua";
+	spinner["Source"] = SpinnerSource;
+	CHECK(fixture.Call("script.write", &spinner).Status == 200);
+	Json::Document good = Json::Document::object();
+	good["Path"] = "Scripts/Good.lua";
+	good["Source"] = SpinnerSource;
+	CHECK(fixture.Call("script.write", &good).Status == 200);
+	TickUntilIdle(fixture);
+
+	// Section 11.4.9: no `Asset` forces the reload of every script, and a script that
+	// parses comes back in `Reloaded`.
+	const Basalt::Testing::RpcConnection::Reply whole = fixture.Call("script.reload");
+	if (whole.Status != 200) CAPTURE(whole.Body);
+	REQUIRE(whole.Status == 200);
+	CHECK(whole.ResultJson().at("Errors").empty());
+	// `ResultJson()` answers with a document by value, so the array has to be copied
+	// before it is walked: a reference into the temporary dangles the moment the call
+	// ends.
+	const Json::Document reloaded = whole.ResultJson().at("Reloaded");
+	bool reloadedSpinner = false;
+	for (const Json::Document& path : reloaded)
+		reloadedSpinner |= path.get<std::string>() == "Scripts/Spinner.lua";
+	CHECK_MESSAGE(reloadedSpinner, "the script that parses is reloaded");
+
+	// A script that does not parse keeps the code that is live, and its errors come back
+	// with the path they belong to. The file is changed behind the editor's back, the way
+	// a text editor outside the engine changes it.
+	const std::filesystem::path brokenPath = fixture.GetProjectDirectory() / "Assets" / "Scripts" / FileSystem::FromUtf8("Spinner.lua");
+	CHECK(FileSystem::WriteText(brokenPath, "local S = {\nreturn S").IsOk());
+	const Basalt::Testing::RpcConnection::Reply withBad = fixture.Call("script.reload");
+	REQUIRE(withBad.Status == 200);
+	// The good script still reloads; only the one that stopped parsing is left out.
+	const Json::Document stillReloaded = withBad.ResultJson().at("Reloaded");
+	CHECK(stillReloaded.size() == 1);
+	CHECK(stillReloaded[0].get<std::string>() == "Scripts/Good.lua");
+	const Json::Document errors = withBad.ResultJson().at("Errors");
+	CHECK(errors.size() == 1);
+	CHECK_FALSE(errors.empty());
+	CHECK(errors[0].at("Path").get<std::string>() == "Scripts/Spinner.lua");
+	CHECK(errors[0].at("Line").get<int>() > 0);
+	CHECK_FALSE(errors[0].at("Message").get<std::string>().empty());
+
+	// One script at a time, and a reload of a good one still answers.
+	Json::Document one = Json::Document::object();
+	one["Asset"] = "Scripts/Good.lua";
+	const Basalt::Testing::RpcConnection::Reply single = fixture.Call("script.reload", &one);
+	REQUIRE(single.Status == 200);
+	CHECK(single.ResultJson().at("Errors").empty());
+	CHECK(single.ResultJson().at("Reloaded").size() == 1);
+	TickUntilIdle(fixture);
+}
+
+TEST_CASE("Rpc: script.reload rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document notAScript = Json::Document::object();
+	notAScript["Asset"] = "Scenes/Main.scene";
+	CHECK(fixture.Call("script.reload", &notAScript).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document unknown = Json::Document::object();
+	unknown["Asset"] = "Scripts/Nowhere.lua";
+	CHECK(fixture.Call("script.reload", &unknown).ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+
+	Json::Document extra = Json::Document::object();
+	extra["Force"] = true;
+	CHECK(fixture.Call("script.reload", &extra).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
