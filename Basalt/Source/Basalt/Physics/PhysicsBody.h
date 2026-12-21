@@ -12,8 +12,10 @@
 
 #include "Basalt/Core/Base.h"
 #include "glm/glm.hpp"
+#include "glm/gtc/quaternion.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace Basalt
@@ -58,6 +60,14 @@ namespace Basalt
 		// body with a velocity keeps or clears it depending on the force mode.
 		glm::vec3 SavedLinearVelocity{ 0.0f };
 		glm::vec3 SavedAngularVelocity{ 0.0f };
+		// Section 7.4.1's `m_TeleportQueued`, held here rather than beside the
+		// queue so that the queue's element type stays the entity key.
+		bool TeleportQueued = false;
+		// Section 7.4.2 step 3: the pending kinematic targets. One slot each
+		// rather than a queue, because a target written twice in the same step is
+		// the same single move, and because the newest is the one that is used.
+		std::optional<glm::vec3> PendingMovePosition;
+		std::optional<glm::quat> PendingMoveRotation;
 	};
 
 	// The id in the form that appears in logs and in `Docs/AgentCommands.md`:

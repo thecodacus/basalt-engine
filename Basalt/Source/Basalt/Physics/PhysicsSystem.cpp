@@ -8,6 +8,7 @@
 #include "Basalt/Core/Math.h"
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Scene/Scene.h"
+#include "Basalt/Scene/TransformSystem.h"
 #include "JoltLayers.h"
 #include "JoltUtils.h"
 #include "PhysicsSettingsJson.h"
@@ -24,11 +25,15 @@
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Body/MotionProperties.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/EPhysicsUpdateError.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -659,11 +664,14 @@ namespace Basalt
 			bodies.DestroyBody(id);
 		}
 
+		const uint32_t key = EntityKey(entity);
 		m_Bodies.erase(record);
 		m_BodyToEntity.erase(bodyId);
-		// Section 7.3.5 step 4: a queued change for a body that no longer exists
-		// would rebuild nothing.
-		std::erase_if(m_ChangeQueue, [key = EntityKey(entity)](const auto& queued) { return queued.first == key; });
+		// Section 7.3.5 step 4: a queued change or teleport for a body that no
+		// longer exists would rebuild or move nothing.
+		std::erase_if(m_ChangeQueue, [key](const auto& queued) { return EntityKey(queued.first) == key; });
+		std::erase_if(m_TeleportQueue, [key](const Entity& queued) { return EntityKey(queued) == key; });
+		m_TeleportQueued.erase(key);
 	}
 
 	void PhysicsSystem::MarkBodyChanged(Entity entity, BodyChange flags)
@@ -672,12 +680,12 @@ namespace Basalt
 		const uint32_t key = EntityKey(entity);
 		for (auto& queued : m_ChangeQueue)
 		{
-			if (queued.first != key) continue;
+			if (EntityKey(queued.first) != key) continue;
 			// Section 7.3.6: the flags merge per entity.
 			queued.second = queued.second | flags;
 			return;
 		}
-		m_ChangeQueue.emplace_back(key, flags);
+		m_ChangeQueue.emplace_back(entity, flags);
 	}
 
 	const PhysicsBodyRecord* PhysicsSystem::FindBodyRecord(Entity entity) const
@@ -701,5 +709,740 @@ namespace Basalt
 	bool PhysicsSystem::HasBody(Entity entity) const
 	{
 		return m_Bodies.count(EntityKey(entity)) != 0;
+	}
+
+	// --- Synchronisation (07-Physics.md sections 7.3.7, 7.4) ---
+
+	namespace
+	{
+		// Section 7.4.2 step 2: a transform with a NaN or an infinity in it has no
+		// pose to teleport to.
+		bool IsFinite(const glm::vec3& value)
+		{
+			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+		}
+
+		bool IsFinite(const glm::quat& value)
+		{
+			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z) && std::isfinite(value.w);
+		}
+
+		// Section 7.7's mass range, which is `RigidBody.Mass`'s own.
+		constexpr float MinMass = 0.001f;
+		constexpr float MaxMass = 1000000.0f;
+
+		// Section 7.7: angular velocity is degrees per second at this boundary and
+		// radians per second inside Jolt.
+		JPH::Vec3 ToJoltDegrees(const glm::vec3& degreesPerSecond)
+		{
+			return ToJolt(glm::radians(degreesPerSecond));
+		}
+
+		glm::vec3 FromJoltDegrees(const JPH::Vec3& radiansPerSecond)
+		{
+			return glm::degrees(ToGlm(radiansPerSecond));
+		}
+
+		// Section 7.4.2 step 5: one `Warn` per flag, naming the setting that
+		// would raise the limit.
+		const char* CapacitySettingName(JPH::EPhysicsUpdateError flag)
+		{
+			switch (flag)
+			{
+				case JPH::EPhysicsUpdateError::ManifoldCacheFull:
+					return "MaxContactConstraints";
+				case JPH::EPhysicsUpdateError::BodyPairCacheFull:
+					return "MaxBodyPairs";
+				case JPH::EPhysicsUpdateError::ContactConstraintsFull:
+					return "MaxContactConstraints";
+				default:
+					return nullptr;
+			}
+		}
+	} // namespace
+
+	void PhysicsSystem::FixedStep(float fixedDeltaTime)
+	{
+		if (m_JoltSystem == nullptr || m_Scene == nullptr) return;
+		// A step of zero or less moves nothing and Jolt would divide by it.
+		if (!(fixedDeltaTime > 0.0f)) return;
+
+		ApplyBodyChanges();
+		ApplyTeleports();
+		ApplyKinematicTargets(fixedDeltaTime);
+		// Section 7.4.2 step 4 -- characters -- arrives with the character
+		// milestone; step 7 -- contacts -- with the contact milestone.
+		StepPhysics(fixedDeltaTime);
+		PullDynamicBodies();
+	}
+
+	void PhysicsSystem::OnEntityActiveChanged(Entity entity, bool active)
+	{
+		if (m_JoltSystem == nullptr || m_Scene == nullptr) return;
+		JPH::BodyInterface& bodies = m_JoltSystem->GetBodyInterface();
+		const auto record = m_Bodies.find(EntityKey(entity));
+		const auto motionType =
+			record == m_Bodies.end() ? JPH::EMotionType::Static : static_cast<JPH::EMotionType>(record->second.MotionType);
+
+		if (!active)
+		{
+			if (record == m_Bodies.end() || !record->second.InSimulation) return;
+
+			// Step 1's Exit events for the other entity of every pair arrive with
+			// the contact milestone, which is also what knows the pairs.
+
+			// Step 2: a body that goes out of the simulation keeps the velocity it
+			// had, so coming back does not restart it from rest.
+			if (motionType == JPH::EMotionType::Dynamic)
+			{
+				const JPH::BodyID id = ToJoltBodyId(record->second.JoltBodyId);
+				record->second.SavedLinearVelocity = ToGlm(bodies.GetLinearVelocity(id));
+				record->second.SavedAngularVelocity = ToGlm(bodies.GetAngularVelocity(id));
+			}
+
+			// Step 3: out of the simulation, still resolvable.
+			bodies.RemoveBody(ToJoltBodyId(record->second.JoltBodyId));
+			record->second.InSimulation = false;
+			return;
+		}
+
+		// Becoming active with no record: the entity was inactive when its bodies
+		// were built, so it gets one now.
+		if (record == m_Bodies.end())
+		{
+			CreateBody(entity);
+			return;
+		}
+		if (record->second.InSimulation) return;
+
+		const glm::mat4 world = m_Scene->GetWorldTransform(entity);
+		glm::vec3 position{ 0.0f };
+		glm::quat rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+		glm::vec3 scale{ 1.0f };
+		if (!Math::DecomposeTransform(world, position, rotation, scale)) return;
+		if (!IsFinite(position) || !IsFinite(rotation))
+		{
+			BS_CORE_ERROR_TAG("Physics", "Non-finite transform on '{}'; body not re-added to the simulation", entity.GetName());
+			return;
+		}
+
+		// The scale changed while the entity was inactive, so the shape is wrong
+		// and the body is built again instead.
+		if (scale != record->second.BuiltScale)
+		{
+			RecreateBody(entity);
+			return;
+		}
+
+		const JPH::BodyID id = ToJoltBodyId(record->second.JoltBodyId);
+		bodies.SetPositionAndRotation(id, ToJolt(position), ToJolt(rotation), JPH::EActivation::DontActivate);
+		bodies.AddBody(id, motionType == JPH::EMotionType::Static ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+
+		// Step 3: the saved velocities, a dynamic body's alone.
+		if (motionType == JPH::EMotionType::Dynamic)
+		{
+			bodies.SetLinearVelocity(id, ToJolt(record->second.SavedLinearVelocity));
+			bodies.SetAngularVelocity(id, ToJoltDegrees(record->second.SavedAngularVelocity));
+		}
+		record->second.InSimulation = true;
+	}
+
+	void PhysicsSystem::QueueTeleport(Entity entity)
+	{
+		const uint32_t key = EntityKey(entity);
+		if (!m_TeleportQueued.insert(key).second) return;
+		m_TeleportQueue.push_back(entity);
+	}
+
+	void PhysicsSystem::NotifyTransformChanged(Entity entity)
+	{
+		if (m_JoltSystem == nullptr || m_Scene == nullptr) return;
+		if (!entity.IsValid()) return;
+
+		// Section 7.4.1: the entity itself, then every descendant that has a
+		// Static body. Dynamic descendants are physics' to place and kinematic
+		// ones are driven every step, so neither is queued.
+		std::vector<Entity> subtree{ entity };
+		for (size_t i = 0; i < subtree.size(); ++i)
+		{
+			const RelationshipComponent* relation = subtree[i].TryGetComponent<RelationshipComponent>();
+			if (relation == nullptr) continue;
+			for (const UUID& childId : relation->Children)
+			{
+				const Entity child = m_Scene->FindEntityByUUID(childId);
+				if (child.IsValid()) subtree.push_back(child);
+			}
+		}
+
+		// The entity the write was for is queued whatever it has, so a body
+		// created later still sees the write; a descendant is queued only when it
+		// has a static body, which is the only kind a teleport moves.
+		QueueTeleport(entity);
+		for (size_t i = 1; i < subtree.size(); ++i)
+		{
+			const auto record = m_Bodies.find(EntityKey(subtree[i]));
+			if (record != m_Bodies.end() && record->second.MotionType == static_cast<uint8_t>(JPH::EMotionType::Static))
+			{
+				QueueTeleport(subtree[i]);
+			}
+		}
+	}
+
+	bool PhysicsSystem::ReportNonFiniteTransformOnce(Entity entity)
+	{
+		const uint32_t key = EntityKey(entity);
+		if (!m_NonFiniteReported.insert(key).second) return false;
+		BS_CORE_ERROR_TAG("Physics", "Non-finite transform on '{}'; physics teleport skipped", entity.GetName());
+		return true;
+	}
+
+	void PhysicsSystem::RecreateBody(Entity entity)
+	{
+		// Step 1: the velocity a dynamic body has is kept across the recreate.
+		glm::vec3 savedLinear{ 0.0f };
+		glm::vec3 savedAngular{ 0.0f };
+		bool wasDynamic = false;
+		const auto old = m_Bodies.find(EntityKey(entity));
+		if (old != m_Bodies.end() && old->second.MotionType == static_cast<uint8_t>(JPH::EMotionType::Dynamic) && old->second.InSimulation)
+		{
+			wasDynamic = true;
+			const JPH::BodyID id = ToJoltBodyId(old->second.JoltBodyId);
+			savedLinear = ToGlm(m_JoltSystem->GetBodyInterface().GetLinearVelocity(id));
+			savedAngular = ToGlm(m_JoltSystem->GetBodyInterface().GetAngularVelocity(id));
+		}
+
+		DestroyBody(entity);
+		CreateBody(entity);
+
+		const auto created = m_Bodies.find(EntityKey(entity));
+		if (!wasDynamic || created == m_Bodies.end()) return;
+		if (created->second.MotionType != static_cast<uint8_t>(JPH::EMotionType::Dynamic)) return;
+
+		// Step 4: both bodies dynamic, so the velocity survives the shape change.
+		const JPH::BodyID id = ToJoltBodyId(created->second.JoltBodyId);
+		m_JoltSystem->GetBodyInterface().SetLinearVelocity(id, ToJolt(savedLinear));
+		m_JoltSystem->GetBodyInterface().SetAngularVelocity(id, ToJoltDegrees(savedAngular));
+	}
+
+	void PhysicsSystem::ApplyProperties(Entity entity, const PhysicsBodyRecord& record)
+	{
+		JPH::BodyInterface& bodies = m_JoltSystem->GetBodyInterface();
+		const JPH::BodyID id = ToJoltBodyId(record.JoltBodyId);
+		const auto motionType = static_cast<JPH::EMotionType>(record.MotionType);
+		if (motionType == JPH::EMotionType::Static) return;
+
+		const RigidBodyComponent* body = entity.TryGetComponent<RigidBodyComponent>();
+		if (body != nullptr)
+		{
+			bodies.SetGravityFactor(id, body->GravityFactor);
+			bodies.SetObjectLayer(id, ObjectLayerFor(m_Settings, body->Layer, motionType, entity.GetName()));
+			bodies.SetMotionQuality(id, body->ContinuousDetection ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete);
+		}
+
+		// Section 7.3.6: a collider's friction and restitution are applied
+		// without a recreate, so they are read off the first collider in section
+		// 7.3.3's order -- the one that gave the body its material at creation.
+		const EntityColliders colliders = CollectColliders(entity);
+		if (const BoxColliderComponent* box = colliders.Box)
+		{
+			bodies.SetFriction(id, box->Friction);
+			bodies.SetRestitution(id, box->Restitution);
+		}
+		else if (const SphereColliderComponent* sphere = colliders.Sphere)
+		{
+			bodies.SetFriction(id, sphere->Friction);
+			bodies.SetRestitution(id, sphere->Restitution);
+		}
+		else if (const CapsuleColliderComponent* capsule = colliders.Capsule)
+		{
+			bodies.SetFriction(id, capsule->Friction);
+			bodies.SetRestitution(id, capsule->Restitution);
+		}
+		else if (const MeshColliderComponent* mesh = colliders.Mesh)
+		{
+			bodies.SetFriction(id, mesh->Friction);
+			bodies.SetRestitution(id, mesh->Restitution);
+		}
+
+		// The sensor flag, the kinematic rule that goes with it, the damping and
+		// the mass all need the write lock.
+		JPH::BodyLockWrite lock(m_JoltSystem->GetBodyLockInterface(), id);
+		if (!lock.Succeeded()) return;
+		JPH::Body& joltBody = lock.GetBody();
+		if (body != nullptr)
+		{
+			joltBody.SetIsSensor(body->IsTrigger);
+			joltBody.SetCollideKinematicVsNonDynamic(body->IsTrigger);
+		}
+		if (JPH::MotionProperties* properties = joltBody.GetMotionPropertiesUnchecked())
+		{
+			if (body != nullptr)
+			{
+				properties->SetLinearDamping(body->LinearDamping);
+				properties->SetAngularDamping(body->AngularDamping);
+				if (motionType == JPH::EMotionType::Dynamic) properties->ScaleToMass(body->Mass);
+			}
+		}
+	}
+
+	void PhysicsSystem::ApplyBodyChanges()
+	{
+		if (m_ChangeQueue.empty()) return;
+
+		// Section 7.4.2 step 1: the queue is processed in insertion order and
+		// emptied, so a change made while it is applied waits for the next step.
+		const auto queued = m_ChangeQueue;
+		m_ChangeQueue.clear();
+		for (const auto& [entity, flags] : queued)
+		{
+			const bool recreate = (flags & BodyChange::Recreate) != BodyChange::None;
+			if (recreate)
+			{
+				RecreateBody(entity);
+				continue;
+			}
+			if ((flags & BodyChange::Properties) == BodyChange::None) continue;
+			const auto record = m_Bodies.find(EntityKey(entity));
+			if (record == m_Bodies.end() || !record->second.InSimulation) continue;
+			ApplyProperties(entity, record->second);
+		}
+	}
+
+	void PhysicsSystem::ApplyTeleports()
+	{
+		if (m_TeleportQueue.empty()) return;
+
+		const auto queue = std::move(m_TeleportQueue);
+		m_TeleportQueue.clear();
+		m_TeleportQueued.clear();
+
+		JPH::BodyInterface& bodies = m_JoltSystem->GetBodyInterface();
+		for (const Entity entity : queue)
+		{
+			const auto record = m_Bodies.find(EntityKey(entity));
+			if (record == m_Bodies.end() || !record->second.InSimulation) continue;
+			// Step 3 moves a kinematic body; teleporting one would fight it.
+			if (record->second.MotionType == static_cast<uint8_t>(JPH::EMotionType::Kinematic)) continue;
+
+			const glm::mat4 world = m_Scene->GetWorldTransform(entity);
+			glm::vec3 position{ 0.0f };
+			glm::quat rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+			glm::vec3 scale{ 1.0f };
+			if (!Math::DecomposeTransform(world, position, rotation, scale)) continue;
+			if (!IsFinite(position) || !IsFinite(rotation))
+			{
+				ReportNonFiniteTransformOnce(entity);
+				continue;
+			}
+
+			// Step 2's last bullet: a world scale that changed cannot be applied
+			// to a shape that was already built, so the body is rebuilt now.
+			if (scale != record->second.BuiltScale)
+			{
+				RecreateBody(entity);
+				continue;
+			}
+
+			bodies.SetPositionAndRotation(
+				ToJoltBodyId(record->second.JoltBodyId), ToJolt(position), ToJolt(rotation), JPH::EActivation::Activate);
+		}
+	}
+
+	void PhysicsSystem::ApplyKinematicTargets(float fixedDeltaTime)
+	{
+		if (m_Scene == nullptr) return;
+
+		JPH::BodyInterface& bodies = m_JoltSystem->GetBodyInterface();
+		// Section 7.4.2 step 3: in creation order, so a platform that pushes
+		// another pushes them in the order the scene was built in.
+		for (const Entity entity : m_Scene->GetEntitiesInCreationOrder())
+		{
+			const auto record = m_Bodies.find(EntityKey(entity));
+			if (record == m_Bodies.end() || !record->second.InSimulation) continue;
+			if (record->second.MotionType != static_cast<uint8_t>(JPH::EMotionType::Kinematic)) continue;
+
+			// The pending targets, consumed; the entity's current pose otherwise.
+			glm::vec3 targetPosition{ 0.0f };
+			glm::quat targetRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+			const bool hasPosition = record->second.PendingMovePosition.has_value();
+			const bool hasRotation = record->second.PendingMoveRotation.has_value();
+			if (hasPosition) targetPosition = *record->second.PendingMovePosition;
+			if (hasRotation) targetRotation = *record->second.PendingMoveRotation;
+			record->second.PendingMovePosition.reset();
+			record->second.PendingMoveRotation.reset();
+
+			if (!hasPosition || !hasRotation)
+			{
+				const glm::mat4 world = m_Scene->GetWorldTransform(entity);
+				glm::vec3 position{ 0.0f };
+				glm::quat rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+				glm::vec3 scale{ 1.0f };
+				if (Math::DecomposeTransform(world, position, rotation, scale))
+				{
+					if (!hasPosition) targetPosition = position;
+					if (!hasRotation) targetRotation = rotation;
+				}
+			}
+
+			if (!IsFinite(targetPosition) || !IsFinite(targetRotation))
+			{
+				ReportNonFiniteTransformOnce(entity);
+				continue;
+			}
+
+			bodies.MoveKinematic(ToJoltBodyId(record->second.JoltBodyId), ToJolt(targetPosition), ToJolt(targetRotation), fixedDeltaTime);
+		}
+	}
+
+	void PhysicsSystem::StepPhysics(float fixedDeltaTime)
+	{
+		// Section 7.4.2 step 5: one collision step per fixed step.
+		const JPH::EPhysicsUpdateError error = m_JoltSystem->Update(fixedDeltaTime, 1, m_TempAllocator.get(), m_JobSystem.get());
+
+		for (const JPH::EPhysicsUpdateError flag : { JPH::EPhysicsUpdateError::ManifoldCacheFull,
+				 JPH::EPhysicsUpdateError::BodyPairCacheFull, JPH::EPhysicsUpdateError::ContactConstraintsFull })
+		{
+			if ((error & flag) == JPH::EPhysicsUpdateError::None) continue;
+			const uint8_t bit = static_cast<uint8_t>(1u << static_cast<uint32_t>(flag == JPH::EPhysicsUpdateError::ManifoldCacheFull ? 0
+															 : flag == JPH::EPhysicsUpdateError::BodyPairCacheFull                   ? 1
+																																	 : 2));
+			if ((m_CapacityReported & bit) != 0) continue;
+			m_CapacityReported = static_cast<uint8_t>(m_CapacityReported | bit);
+			BS_CORE_WARN_TAG(
+				"Physics", "Physics capacity exceeded: {}; increase Physics.{}", static_cast<uint32_t>(flag), CapacitySettingName(flag));
+		}
+	}
+
+	void PhysicsSystem::PullDynamicBodies()
+	{
+		if (m_Scene == nullptr) return;
+
+		// Section 7.4.2 step 6: only the bodies that moved. Jolt's active list is
+		// the one that says which are awake, and a sleeping body is already where
+		// the last pull left it.
+		JPH::BodyIDVector active;
+		m_JoltSystem->GetActiveBodies(JPH::EBodyType::RigidBody, active);
+		if (active.empty()) return;
+		std::unordered_set<uint32_t> activeBodies;
+		activeBodies.reserve(active.size());
+		for (const JPH::BodyID id : active)
+			activeBodies.insert(id.GetIndexAndSequenceNumber());
+
+		JPH::BodyInterface& bodies = m_JoltSystem->GetBodyInterface();
+
+		// The scene's creation order is the order section 7.4.2 step 6 asks for,
+		// and it is also the only way to get from a body back to an `Entity`:
+		// `Entity`'s constructor is `Scene`'s, so a body id alone cannot name the
+		// entity it belongs to.
+		for (const Entity entity : m_Scene->GetEntitiesInCreationOrder())
+		{
+			const auto record = m_Bodies.find(EntityKey(entity));
+			if (record == m_Bodies.end() || !record->second.InSimulation) continue;
+			// A dynamic body's pose belongs to physics; a static or kinematic one
+			// is where the scene put it.
+			if (record->second.MotionType != static_cast<uint8_t>(JPH::EMotionType::Dynamic)) continue;
+			if (activeBodies.count(record->second.JoltBodyId) == 0) continue;
+
+			JPH::RVec3 position{ 0.0, 0.0, 0.0 };
+			JPH::Quat rotation{ 0.0, 0.0, 0.0, 1.0 };
+			bodies.GetPositionAndRotation(ToJoltBodyId(record->second.JoltBodyId), position, rotation);
+
+			const glm::vec3 worldPosition = ToGlm(JPH::Vec3{ position });
+			const glm::quat worldRotation = ToGlm(rotation);
+
+			// Section 7.4.5: a dynamic body's entity may have a parent, and each
+			// pull rewrites the local transform against the parent's current
+			// world transform, so the body keeps its world pose while the parent
+			// moves. The scale the shape was built with is the entity's own world
+			// scale, which is the only scale the local matrix may carry.
+			glm::vec3 worldScale{ 1.0f };
+			glm::vec3 discardedPosition{ 0.0f };
+			glm::quat discardedRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+			if (!Math::DecomposeTransform(m_Scene->GetWorldTransform(entity), discardedPosition, discardedRotation, worldScale))
+			{
+				worldScale = record->second.BuiltScale;
+			}
+
+			glm::mat4 parentWorld{ 1.0f };
+			const RelationshipComponent* relation = entity.TryGetComponent<RelationshipComponent>();
+			if (relation != nullptr && relation->Parent.IsValid())
+			{
+				const Entity parent = m_Scene->FindEntityByUUID(relation->Parent);
+				if (parent.IsValid()) parentWorld = m_Scene->GetWorldTransform(parent);
+			}
+
+			// The TRS composition of section 5.3.1, which `TransformSystem` owns.
+			const TransformComponent pose{ worldPosition, worldRotation, worldScale };
+			const glm::mat4 bodyWorld = LocalMatrix(pose);
+			const glm::mat4 local = glm::inverse(parentWorld) * bodyWorld;
+
+			glm::vec3 translation{ 0.0f };
+			glm::quat localRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+			glm::vec3 unusedScale{ 1.0f };
+			if (!Math::DecomposeTransform(local, translation, localRotation, unusedScale)) continue;
+
+			// Written through the component directly: section 7.4.1's notify path
+			// is for writes that come from outside physics, and a pull that
+			// notified would teleport the body straight back. Local Scale is never
+			// written.
+			if (TransformComponent* transform = entity.TryGetComponent<TransformComponent>())
+			{
+				transform->Translation = translation;
+				transform->Rotation = localRotation;
+			}
+		}
+	}
+
+	// --- Body operations (07-Physics.md section 7.7) ---
+
+	float PhysicsSystem::MassOf(Entity entity) const
+	{
+		const auto record = m_Bodies.find(EntityKey(entity));
+		if (record == m_Bodies.end() || !record->second.InSimulation) return 0.0f;
+		// Section 7.7: a body's mass is read through a read lock, because
+		// `BodyInterface` hands out no `Body*`.
+		JPH::BodyLockRead lock(m_JoltSystem->GetBodyLockInterface(), ToJoltBodyId(record->second.JoltBodyId));
+		if (!lock.Succeeded()) return 0.0f;
+		const JPH::MotionProperties* properties = lock.GetBody().GetMotionPropertiesUnchecked();
+		if (properties == nullptr) return 0.0f;
+		const float inverseMass = properties->GetInverseMassUnchecked();
+		return inverseMass > 0.0f ? 1.0f / inverseMass : 0.0f;
+	}
+
+	Result<BodyId> PhysicsSystem::ResolveBody(Entity entity, std::initializer_list<uint8_t> motionTypes) const
+	{
+		// An invalid entity is a caller error, but a script can hand one over from
+		// a destroyed reference, and `GetName` asserts on it: answer instead.
+		if (!entity.IsValid())
+		{
+			return MakeError(ErrorCode::PhysicsNoBody, "an entity that does not exist has no physics body");
+		}
+		const auto record = m_Bodies.find(EntityKey(entity));
+		// Section 7.3.7's last bullet: an entity out of the simulation has no body
+		// as far as an operation is concerned.
+		if (record == m_Bodies.end() || !record->second.InSimulation)
+		{
+			return MakeError(ErrorCode::PhysicsNoBody, "'{}' has no physics body", entity.GetName());
+		}
+		// An empty list is "any motion type", which is what a reader asks for.
+		if (motionTypes.size() > 0)
+		{
+			bool allowed = false;
+			for (const uint8_t candidate : motionTypes)
+				allowed = allowed || candidate == record->second.MotionType;
+			if (!allowed)
+			{
+				return MakeError(ErrorCode::PhysicsWrongMotionType, "'{}' is not a body this operation applies to", entity.GetName());
+			}
+		}
+		return record->second.JoltBodyId;
+	}
+
+	Result<void> PhysicsSystem::AddForce(Entity entity, const glm::vec3& value, ForceMode mode)
+	{
+		if (m_JoltSystem == nullptr) return MakeError(ErrorCode::PhysicsInitFailed, "physics is not initialised");
+		// Section 7.7's `AddForce`: acceleration is a force per kilogram, and a
+		// velocity change is an impulse on a one kilogram body.
+		const Result<BodyId> body = ResolveBody(entity, { static_cast<uint8_t>(JPH::EMotionType::Dynamic) });
+		if (body.IsError()) return body.GetError();
+
+		JPH::BodyInterface& bodies = m_JoltSystem->GetBodyInterface();
+		const JPH::BodyID id = ToJoltBodyId(body.GetValue());
+		switch (mode)
+		{
+			case ForceMode::Force:
+				bodies.AddForce(id, ToJolt(value));
+				return {};
+			case ForceMode::Impulse:
+				bodies.AddImpulse(id, ToJolt(value));
+				return {};
+			case ForceMode::Acceleration:
+				bodies.AddForce(id, ToJolt(value * MassOf(entity)));
+				return {};
+			case ForceMode::VelocityChange:
+				bodies.AddLinearVelocity(id, ToJolt(value));
+				return {};
+		}
+		return {};
+	}
+
+	Result<void> PhysicsSystem::AddForceAtPosition(Entity entity, const glm::vec3& value, const glm::vec3& position, ForceMode mode)
+	{
+		if (m_JoltSystem == nullptr) return MakeError(ErrorCode::PhysicsInitFailed, "physics is not initialised");
+		const Result<BodyId> body = ResolveBody(entity, { static_cast<uint8_t>(JPH::EMotionType::Dynamic) });
+		if (body.IsError()) return body.GetError();
+
+		JPH::BodyInterface& bodies = m_JoltSystem->GetBodyInterface();
+		const JPH::BodyID id = ToJoltBodyId(body.GetValue());
+		const JPH::RVec3 point = ToJolt(position);
+		switch (mode)
+		{
+			case ForceMode::Force:
+				bodies.AddForce(id, ToJolt(value), point);
+				return {};
+			case ForceMode::Impulse:
+				bodies.AddImpulse(id, ToJolt(value), point);
+				return {};
+			case ForceMode::Acceleration:
+			case ForceMode::VelocityChange:
+			{
+				// Section 7.7: both are multiplied by the mass first, because the
+				// position variant can only take a force or an impulse.
+				const float mass = MassOf(entity);
+				const glm::vec3 scaled = value * mass;
+				if (mode == ForceMode::Acceleration)
+					bodies.AddForce(id, ToJolt(scaled), point);
+				else
+					bodies.AddImpulse(id, ToJolt(scaled), point);
+				return {};
+			}
+		}
+		return {};
+	}
+
+	Result<void> PhysicsSystem::AddTorque(Entity entity, const glm::vec3& value, ForceMode mode)
+	{
+		if (m_JoltSystem == nullptr) return MakeError(ErrorCode::PhysicsInitFailed, "physics is not initialised");
+		const Result<BodyId> body = ResolveBody(entity, { static_cast<uint8_t>(JPH::EMotionType::Dynamic) });
+		if (body.IsError()) return body.GetError();
+		// Section 7.7: a torque has no acceleration or velocity-change form.
+		if (mode != ForceMode::Force && mode != ForceMode::Impulse)
+		{
+			return MakeError(ErrorCode::InvalidArgument, "torque takes Force or Impulse only");
+		}
+
+		JPH::BodyInterface& bodies = m_JoltSystem->GetBodyInterface();
+		const JPH::BodyID id = ToJoltBodyId(body.GetValue());
+		const JPH::Vec3 torque = ToJoltDegrees(value);
+		if (mode == ForceMode::Force)
+			bodies.AddTorque(id, torque);
+		else
+			bodies.AddAngularImpulse(id, torque);
+		return {};
+	}
+
+	Result<glm::vec3> PhysicsSystem::GetLinearVelocity(Entity entity) const
+	{
+		if (m_JoltSystem == nullptr) return MakeError(ErrorCode::PhysicsInitFailed, "physics is not initialised");
+		const Result<BodyId> body = ResolveBody(entity, {});
+		if (body.IsError()) return body.GetError();
+		// Section 7.7: a static body reads (0, 0, 0), which is what Jolt answers.
+		return ToGlm(JPH::Vec3{ m_JoltSystem->GetBodyInterface().GetLinearVelocity(ToJoltBodyId(body.GetValue())) });
+	}
+
+	Result<void> PhysicsSystem::SetLinearVelocity(Entity entity, const glm::vec3& velocity)
+	{
+		if (m_JoltSystem == nullptr) return MakeError(ErrorCode::PhysicsInitFailed, "physics is not initialised");
+		const Result<BodyId> body = ResolveBody(entity, { static_cast<uint8_t>(JPH::EMotionType::Dynamic) });
+		if (body.IsError()) return body.GetError();
+		m_JoltSystem->GetBodyInterface().SetLinearVelocity(ToJoltBodyId(body.GetValue()), ToJolt(velocity));
+		return {};
+	}
+
+	Result<glm::vec3> PhysicsSystem::GetAngularVelocity(Entity entity) const
+	{
+		if (m_JoltSystem == nullptr) return MakeError(ErrorCode::PhysicsInitFailed, "physics is not initialised");
+		const Result<BodyId> body = ResolveBody(entity, {});
+		if (body.IsError()) return body.GetError();
+		return FromJoltDegrees(m_JoltSystem->GetBodyInterface().GetAngularVelocity(ToJoltBodyId(body.GetValue())));
+	}
+
+	Result<void> PhysicsSystem::SetAngularVelocity(Entity entity, const glm::vec3& velocity)
+	{
+		if (m_JoltSystem == nullptr) return MakeError(ErrorCode::PhysicsInitFailed, "physics is not initialised");
+		const Result<BodyId> body = ResolveBody(entity, { static_cast<uint8_t>(JPH::EMotionType::Dynamic) });
+		if (body.IsError()) return body.GetError();
+		m_JoltSystem->GetBodyInterface().SetAngularVelocity(ToJoltBodyId(body.GetValue()), ToJoltDegrees(velocity));
+		return {};
+	}
+
+	Result<void> PhysicsSystem::MovePosition(Entity entity, const glm::vec3& position)
+	{
+		const Result<BodyId> body = ResolveBody(entity, { static_cast<uint8_t>(JPH::EMotionType::Kinematic) });
+		if (body.IsError()) return body.GetError();
+		auto record = m_Bodies.find(EntityKey(entity));
+		// `ResolveBody` has just proved the record exists. The lookup is repeated
+		// rather than dereferenced blind because `Result` carries no record and a
+		// compiler cannot see through two calls to know the iterator is valid.
+		if (record == m_Bodies.end())
+		{
+			return MakeError(ErrorCode::PhysicsNoBody, "'{}' has no physics body", entity.GetName());
+		}
+		record->second.PendingMovePosition = position;
+		return {};
+	}
+
+	Result<void> PhysicsSystem::MoveRotation(Entity entity, const glm::quat& rotation)
+	{
+		const Result<BodyId> body = ResolveBody(entity, { static_cast<uint8_t>(JPH::EMotionType::Kinematic) });
+		if (body.IsError()) return body.GetError();
+		auto record = m_Bodies.find(EntityKey(entity));
+		if (record == m_Bodies.end())
+		{
+			return MakeError(ErrorCode::PhysicsNoBody, "'{}' has no physics body", entity.GetName());
+		}
+		record->second.PendingMoveRotation = rotation;
+		return {};
+	}
+
+	bool PhysicsSystem::IsSleeping(Entity entity) const
+	{
+		if (m_JoltSystem == nullptr) return true;
+		const Result<BodyId> body = ResolveBody(entity, {});
+		if (body.IsError()) return true;
+		return !m_JoltSystem->GetBodyInterface().IsActive(ToJoltBodyId(body.GetValue()));
+	}
+
+	Result<void> PhysicsSystem::WakeUp(Entity entity)
+	{
+		if (m_JoltSystem == nullptr) return MakeError(ErrorCode::PhysicsInitFailed, "physics is not initialised");
+		const Result<BodyId> body =
+			ResolveBody(entity, { static_cast<uint8_t>(JPH::EMotionType::Dynamic), static_cast<uint8_t>(JPH::EMotionType::Kinematic) });
+		if (body.IsError()) return body.GetError();
+		m_JoltSystem->GetBodyInterface().ActivateBody(ToJoltBodyId(body.GetValue()));
+		return {};
+	}
+
+	Result<void> PhysicsSystem::Sleep(Entity entity)
+	{
+		if (m_JoltSystem == nullptr) return MakeError(ErrorCode::PhysicsInitFailed, "physics is not initialised");
+		const Result<BodyId> body =
+			ResolveBody(entity, { static_cast<uint8_t>(JPH::EMotionType::Dynamic), static_cast<uint8_t>(JPH::EMotionType::Kinematic) });
+		if (body.IsError()) return body.GetError();
+		m_JoltSystem->GetBodyInterface().DeactivateBody(ToJoltBodyId(body.GetValue()));
+		return {};
+	}
+
+	Result<float> PhysicsSystem::GetMass(Entity entity) const
+	{
+		if (m_JoltSystem == nullptr) return MakeError(ErrorCode::PhysicsInitFailed, "physics is not initialised");
+		const Result<BodyId> body = ResolveBody(entity, { static_cast<uint8_t>(JPH::EMotionType::Dynamic) });
+		if (body.IsError()) return body.GetError();
+		const float mass = MassOf(entity);
+		return mass;
+	}
+
+	Result<void> PhysicsSystem::SetMass(Entity entity, float mass)
+	{
+		if (m_JoltSystem == nullptr) return MakeError(ErrorCode::PhysicsInitFailed, "physics is not initialised");
+		const Result<BodyId> body = ResolveBody(entity, { static_cast<uint8_t>(JPH::EMotionType::Dynamic) });
+		if (body.IsError()) return body.GetError();
+		if (!std::isfinite(mass) || mass < MinMass || mass > MaxMass)
+		{
+			return MakeError(ErrorCode::OutOfRange, "mass must be in [{}, {}] kg", MinMass, MaxMass);
+		}
+
+		{
+			JPH::BodyLockWrite lock(m_JoltSystem->GetBodyLockInterface(), ToJoltBodyId(body.GetValue()));
+			if (!lock.Succeeded()) return MakeError(ErrorCode::PhysicsNoBody, "'{}' has no physics body", entity.GetName());
+			JPH::MotionProperties* properties = lock.GetBody().GetMotionPropertiesUnchecked();
+			if (properties == nullptr) return MakeError(ErrorCode::PhysicsWrongMotionType, "'{}' has no mass", entity.GetName());
+			properties->ScaleToMass(mass);
+		}
+
+		// Section 7.7: the component is written too, so the inspector and the body
+		// agree afterwards.
+		if (RigidBodyComponent* component = entity.TryGetComponent<RigidBodyComponent>()) component->Mass = mass;
+		return {};
 	}
 } // namespace Basalt

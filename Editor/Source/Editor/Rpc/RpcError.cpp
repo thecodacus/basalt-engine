@@ -147,6 +147,8 @@ namespace Basalt
 			// a scene with no renderer answers a render call: the request is not
 			// valid for this scene right now.
 			case ErrorCode::PhysicsInitFailed:
+			case ErrorCode::PhysicsNoBody:
+			case ErrorCode::PhysicsWrongMotionType:
 				rpc = Rpc::InvalidState;
 				break;
 			case ErrorCode::UnsupportedFormat:

@@ -28,6 +28,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -65,8 +66,11 @@ namespace Basalt
 		// Index is the layer index; `[0]` is "Default" and `[1]` is "Static".
 		std::vector<std::string> Layers{ "Default", "Static" };
 		// Bit `j` of `CollisionMask[i]` is layer `i` colliding with layer `j`.
-		// Symmetric: if `i` lists `j` or `j` lists `i`, both bits are set.
-		std::array<uint16_t, 16> CollisionMask{};
+		// Symmetric: if `i` lists `j` or `j` lists `i`, both bits are set. The
+		// default is section 7.2.2's all-colliding matrix, so a `PhysicsSettings`
+		// built by hand rather than read from a project collides like one that
+		// says nothing about collisions.
+		std::array<uint16_t, 16> CollisionMask = MakeFullCollisionMask();
 		// [1024, 1048576].
 		uint32_t MaxBodies = 65536;
 		uint32_t MaxBodyPairs = 65536;
@@ -162,6 +166,60 @@ namespace Basalt
 		// scene (05 section 5.1.2), so they are handed over by the session.
 		void SetAssetManager(AssetManagerBase* assets) { m_Assets = assets; }
 
+		// --- Synchronisation (sections 7.3.7, 7.4) ---
+
+		// Section 7.4.2's seven steps in their order: changes, teleports,
+		// kinematic targets, characters, the step itself, the pull and the
+		// contacts. Characters and contacts belong to later milestones, so steps 4
+		// and 7 are empty until they arrive.
+		void FixedStep(float fixedDeltaTime);
+
+		// Section 7.4.1: a transform write from outside physics. Queues the
+		// entity and the static descendants of its subtree for the next step's
+		// teleports; dynamic and kinematic descendants are not queued.
+		void NotifyTransformChanged(Entity entity);
+
+		// Section 7.3.7: the entity's effective activity changed. Becoming
+		// inactive removes the body from the simulation and keeps it; becoming
+		// active adds it back with the velocities it was saved with, or creates a
+		// body that never existed.
+		void OnEntityActiveChanged(Entity entity, bool active);
+
+		// --- Body operations (section 7.7) ---
+		//
+		// Every one of these fails with `PhysicsNoBody` when the entity has no
+		// body and with `PhysicsWrongMotionType` when the operation does not apply
+		// to the body's motion type, which is what section 7.7's table says for
+		// each row. Angular velocity is degrees per second at this boundary and
+		// radians per second inside Jolt.
+
+		[[nodiscard]] Result<void> AddForce(Entity entity, const glm::vec3& value, ForceMode mode);
+		[[nodiscard]] Result<void> AddForceAtPosition(Entity entity, const glm::vec3& value, const glm::vec3& position, ForceMode mode);
+		// Torque takes `Force` and `Impulse` only (section 7.7).
+		[[nodiscard]] Result<void> AddTorque(Entity entity, const glm::vec3& value, ForceMode mode);
+
+		// A Static body reads (0, 0, 0); setting one on a Static body fails.
+		[[nodiscard]] Result<glm::vec3> GetLinearVelocity(Entity entity) const;
+		[[nodiscard]] Result<void> SetLinearVelocity(Entity entity, const glm::vec3& velocity);
+		// Degrees per second.
+		[[nodiscard]] Result<glm::vec3> GetAngularVelocity(Entity entity) const;
+		[[nodiscard]] Result<void> SetAngularVelocity(Entity entity, const glm::vec3& velocity);
+
+		// Kinematic only. Stored as the next fixed step's target and consumed by
+		// it (section 7.4.2 step 3).
+		[[nodiscard]] Result<void> MovePosition(Entity entity, const glm::vec3& position);
+		[[nodiscard]] Result<void> MoveRotation(Entity entity, const glm::quat& rotation);
+
+		// Section 7.7: `!IsActive`, so a Static body is always asleep.
+		[[nodiscard]] bool IsSleeping(Entity entity) const;
+		[[nodiscard]] Result<void> WakeUp(Entity entity);
+		[[nodiscard]] Result<void> Sleep(Entity entity);
+
+		// Kilograms. `SetMass` also writes `RigidBody.Mass`, so the inspector and
+		// the body agree afterwards.
+		[[nodiscard]] Result<float> GetMass(Entity entity) const;
+		[[nodiscard]] Result<void> SetMass(Entity entity, float mass);
+
 		// --- Layers and settings (sections 7.2.2, 7.2.4) ---
 
 		[[nodiscard]] const PhysicsSettings& GetSettings() const { return m_Settings; }
@@ -182,6 +240,40 @@ namespace Basalt
 		[[nodiscard]] bool HasBody(Entity entity) const;
 
 	private:
+		// Section 7.4.2's steps, in the order the section lists them.
+		void ApplyBodyChanges();
+		void ApplyTeleports();
+		void ApplyKinematicTargets(float fixedDeltaTime);
+		void StepPhysics(float fixedDeltaTime);
+		void PullDynamicBodies();
+
+		// Section 7.4.1's queue insert, deduplicated and in first-insertion
+		// order. Called for the entity and for each static descendant.
+		void QueueTeleport(Entity entity);
+
+		// Section 7.4.2 step 1's recreate, which step 2's scale change also
+		// needs: the body is destroyed and built again from the components, and a
+		// dynamic body's velocity is restored when both the old and the new body
+		// are dynamic.
+		void RecreateBody(Entity entity);
+
+		// Section 7.4.2 step 1's Properties branch.
+		void ApplyProperties(Entity entity, const PhysicsBodyRecord& record);
+
+		// Section 7.4.2 step 2's one `Error` per entity.
+		bool ReportNonFiniteTransformOnce(Entity entity);
+
+		// Section 7.7's mass, read through Jolt under a read lock. Zero when the
+		// body has none, which a force then scales to nothing.
+		[[nodiscard]] float MassOf(Entity entity) const;
+
+		// Section 7.7's first two rows: the packed body id of an entity whose
+		// body's motion type is one of `motionTypes` and that is in the simulation,
+		// or the code the table gives when it is not. An empty `motionTypes` means
+		// any motion type. Records with `InSimulation == false` answer
+		// `PhysicsNoBody`, which is what section 7.3.7's last bullet asks for.
+		[[nodiscard]] Result<BodyId> ResolveBody(Entity entity, std::initializer_list<uint8_t> motionTypes) const;
+
 		// The two pieces of process state section 7.2.1 asserts on: whether the
 		// globals are live, and how many instances are.
 		static inline bool s_GlobalInitialized = false;
@@ -195,10 +287,24 @@ namespace Basalt
 		// Jolt out of its headers and `entt::entity` has no `std::hash`.
 		std::unordered_map<uint32_t, PhysicsBodyRecord> m_Bodies;
 		std::unordered_map<uint32_t, uint32_t> m_BodyToEntity;
-		std::vector<std::pair<uint32_t, BodyChange>> m_ChangeQueue;
+		std::vector<std::pair<Entity, BodyChange>> m_ChangeQueue;
+		// Section 7.4.1's teleport queue, in first-insertion order, and the set
+		// that keeps it free of duplicates. Both queues hold entities rather than
+		// the entt handles the section's private state names, because
+		// `PhysicsSystem` cannot rebuild an `Entity` from a handle -- that
+		// constructor is `Scene`'s -- and the queues are consumed by code that has
+		// to hand the entity back to the scene.
+		std::vector<Entity> m_TeleportQueue;
+		std::unordered_set<uint32_t> m_TeleportQueued;
 		AssetManagerBase* m_Assets = nullptr;
 		// Section 7.3.4 step 5 reports the body limit once per session.
 		bool m_BodyLimitReported = false;
+		// Section 7.4.2 step 5's capacity `Warn`s, one bit per flag, also once per
+		// session.
+		uint8_t m_CapacityReported = 0;
+		// The entities whose non-finite transform has already been reported
+		// (section 7.4.2 step 2: once per entity, not once per write).
+		std::unordered_set<uint32_t> m_NonFiniteReported;
 
 		Scope<JPH::TempAllocatorImpl> m_TempAllocator;
 		Scope<JPH::JobSystemThreadPool> m_JobSystem;
