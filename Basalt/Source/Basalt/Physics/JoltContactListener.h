@@ -10,7 +10,6 @@
 #pragma once
 
 #include <Jolt/Jolt.h>
-
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/MotionProperties.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
@@ -94,7 +93,7 @@ namespace Basalt
 			const JPH::Vec3 offset1 = JPH::Vec3(contact.Point - inBody1.GetCenterOfMassPosition());
 			const JPH::Vec3 offset2 = JPH::Vec3(contact.Point - inBody2.GetCenterOfMassPosition());
 			contact.RelativeVelocity = inBody1.GetLinearVelocity() + inBody1.GetAngularVelocity().Cross(offset1) -
-									   (inBody2.GetLinearVelocity() + inBody2.GetAngularVelocity().Cross(offset2));
+				(inBody2.GetLinearVelocity() + inBody2.GetAngularVelocity().Cross(offset2));
 			contact.CombinedMass = sum > 0.0f ? 1.0f / sum : 0.0f;
 			contact.AnySensor = inBody1.IsSensor() || inBody2.IsSensor();
 

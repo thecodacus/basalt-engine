@@ -33,14 +33,17 @@ namespace Basalt::Testing
 
 	// A body's world position, which is what a pull writes back into the entity.
 	// A scene with no parents has local and world coincide.
-	inline glm::vec3 PositionOf(Basalt::Entity entity) { return entity.GetComponent<Basalt::TransformComponent>().Translation; }
+	inline glm::vec3 PositionOf(Basalt::Entity entity)
+	{
+		return entity.GetComponent<Basalt::TransformComponent>().Translation;
+	}
 
 	// A box body: `halfExtents` about the entity's origin, of the given motion
 	// type. The damping and the restitution are zeroed so that a fall is the free
 	// fall section 7.11 predicts and a landing is a landing rather than a bounce;
 	// the defaults of 0.05 1/s and 0.5 would answer a different question.
-	inline Basalt::Entity MakeBox(Basalt::Scene& scene, std::string_view name, glm::vec3 position, glm::vec3 halfExtents,
-		Basalt::BodyType type, float mass = 1.0f)
+	inline Basalt::Entity MakeBox(
+		Basalt::Scene& scene, std::string_view name, glm::vec3 position, glm::vec3 halfExtents, Basalt::BodyType type, float mass = 1.0f)
 	{
 		Basalt::Entity entity = scene.CreateEntity(name);
 		entity.GetComponent<Basalt::TransformComponent>().Translation = position;
@@ -70,12 +73,18 @@ namespace Basalt::Testing
 		return ground;
 	}
 
-	inline bool Within(float value, float target, float tolerance) { return std::fabs(value - target) <= tolerance; }
+	inline bool Within(float value, float target, float tolerance)
+	{
+		return std::fabs(value - target) <= tolerance;
+	}
 
 	inline bool Within(const glm::vec3& value, const glm::vec3& target, float tolerance)
 	{
 		return Within(value.x, target.x, tolerance) && Within(value.y, target.y, tolerance) && Within(value.z, target.z, tolerance);
 	}
 
-	inline bool CloseTo(float a, float b, float tolerance) { return std::fabs(a - b) <= tolerance; }
+	inline bool CloseTo(float a, float b, float tolerance)
+	{
+		return std::fabs(a - b) <= tolerance;
+	}
 } // namespace Basalt::Testing

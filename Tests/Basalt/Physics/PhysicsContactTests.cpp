@@ -22,8 +22,8 @@
 #include "doctest.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -43,8 +43,8 @@ namespace
 {
 	// Section 7.2's two events per contact, counted by what the event is addressed to
 	// and what it says.
-	size_t CountEvents(std::span<const Basalt::PhysicsContactEvent> events, const Basalt::UUID& entity,
-		Basalt::PhysicsContactEvent::EventType type)
+	size_t CountEvents(
+		std::span<const Basalt::PhysicsContactEvent> events, const Basalt::UUID& entity, Basalt::PhysicsContactEvent::EventType type)
 	{
 		size_t count = 0;
 		for (const Basalt::PhysicsContactEvent& event : events)
@@ -75,8 +75,7 @@ namespace
 		return count;
 	}
 
-	std::vector<std::string> ReadLog(
-		const Basalt::Scripting::ScriptEngine& engine, const Basalt::Entity& entity)
+	std::vector<std::string> ReadLog(const Basalt::Scripting::ScriptEngine& engine, const Basalt::Entity& entity)
 	{
 		return ReadScriptLog(Basalt::Testing::ScriptLogOf(engine, entity));
 	}
@@ -156,17 +155,17 @@ TEST_SUITE("Unit")
 		// naming the other. Section 13.3's `Physics: contact pairing` is about exactly
 		// this -- the pair, not the sub-shapes -- so the compound gets one enter even
 		// though two of its children are in contact with the ground.
-		CHECK_MESSAGE(CountEvents(entered, compound.GetUUID(), Basalt::PhysicsContactEvent::EventType::CollisionEnter) == 1, "the compound did not get exactly one collision enter");
-		CHECK_MESSAGE(CountEvents(entered, ground.GetUUID(), Basalt::PhysicsContactEvent::EventType::CollisionEnter) == 1, "the ground did not get exactly one collision enter");
+		CHECK_MESSAGE(CountEvents(entered, compound.GetUUID(), Basalt::PhysicsContactEvent::EventType::CollisionEnter) == 1,
+			"the compound did not get exactly one collision enter");
+		CHECK_MESSAGE(CountEvents(entered, ground.GetUUID(), Basalt::PhysicsContactEvent::EventType::CollisionEnter) == 1,
+			"the ground did not get exactly one collision enter");
 
-		const Basalt::PhysicsContactEvent forCompound =
-			*std::find_if(entered.begin(), entered.end(),
-				[&compound](const Basalt::PhysicsContactEvent& event) { return event.EntityA == compound.GetUUID(); });
+		const Basalt::PhysicsContactEvent forCompound = *std::find_if(entered.begin(), entered.end(),
+			[&compound](const Basalt::PhysicsContactEvent& event) { return event.EntityA == compound.GetUUID(); });
 		CHECK(forCompound.EntityB == ground.GetUUID());
 		// The normal points from the other body towards the receiver: the ground is
 		// under the compound, so it points up.
-		CHECK_MESSAGE(
-			CloseTo(forCompound.Normal.y, 1.0f, 1e-3f), "the enter normal does not point away from the ground it touched");
+		CHECK_MESSAGE(CloseTo(forCompound.Normal.y, 1.0f, 1e-3f), "the enter normal does not point away from the ground it touched");
 		CHECK_MESSAGE(forCompound.Impulse >= 0.0f, "the impulse estimate is negative");
 		// Section 7.4.4's point is the contact point on the ground's child that the
 		// manifold reported, which is under the compound and on the ground's top face.
@@ -174,9 +173,8 @@ TEST_SUITE("Unit")
 
 		// The point and the normal are the same for both events of a pair, up to the
 		// sign of the normal.
-		const Basalt::PhysicsContactEvent forGround =
-			*std::find_if(entered.begin(), entered.end(),
-				[&ground](const Basalt::PhysicsContactEvent& event) { return event.EntityA == ground.GetUUID(); });
+		const Basalt::PhysicsContactEvent forGround = *std::find_if(entered.begin(), entered.end(),
+			[&ground](const Basalt::PhysicsContactEvent& event) { return event.EntityA == ground.GetUUID(); });
 		CHECK(forGround.Normal == -forCompound.Normal);
 		CHECK(forGround.Impulse == forCompound.Impulse);
 
@@ -187,19 +185,21 @@ TEST_SUITE("Unit")
 		CHECK_MESSAGE(discarded.empty(), "the landing left events behind after the checks above");
 		physics.DestroyBody(compound);
 		const std::vector<Basalt::PhysicsContactEvent> exits = physics.ConsumeContactEvents();
-		CHECK_MESSAGE(
-			CountEvents(exits, ground.GetUUID(), Basalt::PhysicsContactEvent::EventType::CollisionExit) == 1, "destroying the compound did not report exactly one exit to the ground");
-		CHECK_MESSAGE(CountEvents(exits, compound.GetUUID(), Basalt::PhysicsContactEvent::EventType::CollisionExit) == 0, "the destroyed entity got an exit of its own");
+		CHECK_MESSAGE(CountEvents(exits, ground.GetUUID(), Basalt::PhysicsContactEvent::EventType::CollisionExit) == 1,
+			"destroying the compound did not report exactly one exit to the ground");
+		CHECK_MESSAGE(CountEvents(exits, compound.GetUUID(), Basalt::PhysicsContactEvent::EventType::CollisionExit) == 0,
+			"the destroyed entity got an exit of its own");
 		CHECK_MESSAGE(exits.size() == 1, "a destroyed body reported more than the one exit it owes");
-		CHECK_MESSAGE(exits.front().Type == Basalt::PhysicsContactEvent::EventType::CollisionExit, "the synthetic exit is not a collision exit");
+		CHECK_MESSAGE(
+			exits.front().Type == Basalt::PhysicsContactEvent::EventType::CollisionExit, "the synthetic exit is not a collision exit");
 
 		// Section 7.4.4 step 2: Jolt still reports the pairs of the body that was
 		// destroyed when the simulation next runs. The pair is gone from the counts,
 		// so nothing is reported a second time.
 		physics.FixedStep(kDt);
 		const std::vector<Basalt::PhysicsContactEvent> after = physics.ConsumeContactEvents();
-		CHECK_MESSAGE(
-			CountEvents(after, ground.GetUUID(), Basalt::PhysicsContactEvent::EventType::CollisionExit) == 0, "the destroyed body's pair was reported again after the destroy");
+		CHECK_MESSAGE(CountEvents(after, ground.GetUUID(), Basalt::PhysicsContactEvent::EventType::CollisionExit) == 0,
+			"the destroyed body's pair was reported again after the destroy");
 
 		// Section 7.2's contract: consuming empties the queue.
 		CHECK_MESSAGE(physics.ConsumeContactEvents().empty(), "consuming contact events did not empty the queue");
@@ -260,26 +260,18 @@ TEST_SUITE("Unit")
 		// does so for both bodies of the pair.
 		CHECK_MESSAGE(
 			CountType(events, Basalt::PhysicsContactEvent::EventType::CollisionEnter) == 0, "a sensor reported a collision event");
-		CHECK_MESSAGE(
-			CountFor(events, volume.GetUUID()) == 2, "the sensor itself did not get its trigger enter and trigger exit");
+		CHECK_MESSAGE(CountFor(events, volume.GetUUID()) == 2, "the sensor itself did not get its trigger enter and trigger exit");
 
 		// Section 7.4.4's enter carries the contact: the normal points from the
 		// volume towards the ball, which is above it on the way down and below it on
 		// the way out, so the two normals point away from each other.
-		const Basalt::PhysicsContactEvent enter =
-			*std::find_if(events.begin(), events.end(), [](const Basalt::PhysicsContactEvent& event)
-			{
-				return event.Type == Basalt::PhysicsContactEvent::EventType::TriggerEnter;
-			});
-		const Basalt::PhysicsContactEvent exit =
-			*std::find_if(events.begin(), events.end(), [](const Basalt::PhysicsContactEvent& event)
-			{
-				return event.Type == Basalt::PhysicsContactEvent::EventType::TriggerExit;
-			});
+		const Basalt::PhysicsContactEvent enter = *std::find_if(events.begin(), events.end(),
+			[](const Basalt::PhysicsContactEvent& event) { return event.Type == Basalt::PhysicsContactEvent::EventType::TriggerEnter; });
+		const Basalt::PhysicsContactEvent exit = *std::find_if(events.begin(), events.end(),
+			[](const Basalt::PhysicsContactEvent& event) { return event.Type == Basalt::PhysicsContactEvent::EventType::TriggerExit; });
 		CHECK_MESSAGE(enter.Impulse >= 0.0f, "the trigger enter's impulse estimate is negative");
 		// Section 7.4.4's exit carries no contact at all.
-		const bool noContact =
-			exit.Point == glm::vec3{ 0.0f } and exit.Normal == glm::vec3{ 0.0f } and exit.Impulse == 0.0f;
+		const bool noContact = exit.Point == glm::vec3{ 0.0f } and exit.Normal == glm::vec3{ 0.0f } and exit.Impulse == 0.0f;
 		CHECK_MESSAGE(noContact, "a trigger exit carried a contact with it");
 
 		// "The body's motion is unaffected": a sensor generates no impulse, so the
@@ -295,8 +287,8 @@ TEST_SUITE("Unit")
 		// happens when its top face passes the volume's bottom face -- which is where
 		// free fall has it by then. No offset is added.
 		const float expectedY = kStartY - freeFall;
-		CHECK_MESSAGE(CloseTo(ball.GetComponent<Basalt::TransformComponent>().Translation.y, expectedY, 0.2f),
-			"the sensor changed the ball's fall");
+		CHECK_MESSAGE(
+			CloseTo(ball.GetComponent<Basalt::TransformComponent>().Translation.y, expectedY, 0.2f), "the sensor changed the ball's fall");
 		const Basalt::Result<glm::vec3> velocity = physics.GetLinearVelocity(ball);
 		REQUIRE_MESSAGE(velocity.IsOk(), "the ball has no body");
 		CHECK_MESSAGE(velocity.GetValue().y < 0.0f, "the ball stopped falling inside the sensor");
@@ -394,17 +386,14 @@ TEST_SUITE("Unit")
 		const std::vector<std::string> rightLog = ReadLog(engine, right);
 		const std::string leftMessage = "Left never got its enter: " + Joined(leftLog);
 		const std::string rightMessage = "Right never got its enter: " + Joined(rightLog);
-		CHECK_MESSAGE(
-			std::count(leftLog.begin(), leftLog.end(), std::string{ "Left.OnCollisionEnter" }) == 1, leftMessage);
-		CHECK_MESSAGE(
-			std::count(rightLog.begin(), rightLog.end(), std::string{ "Right.OnCollisionEnter" }) == 1, rightMessage);
+		CHECK_MESSAGE(std::count(leftLog.begin(), leftLog.end(), std::string{ "Left.OnCollisionEnter" }) == 1, leftMessage);
+		CHECK_MESSAGE(std::count(rightLog.begin(), rightLog.end(), std::string{ "Right.OnCollisionEnter" }) == 1, rightMessage);
 
 		// The contact table section 9.3.4 hands an enter reached Lua whole: a point, a
 		// normal and an impulse estimate. `Left` sits to the left of `Victim`, so the
 		// normal that points from the other body towards it points in -x.
 		CHECK_MESSAGE(!std::isnan(ContactFieldOf(engine, left, "Contact.Impulse")), "the enter's contact table had no impulse");
-		CHECK_MESSAGE(
-			CloseTo(static_cast<float>(ContactFieldOf(engine, left, "Contact.Normal.x")), -1.0f, 1e-3f),
+		CHECK_MESSAGE(CloseTo(static_cast<float>(ContactFieldOf(engine, left, "Contact.Normal.x")), -1.0f, 1e-3f),
 			"the enter's contact normal does not point away from the victim");
 		CHECK_MESSAGE(!std::isnan(ContactFieldOf(engine, left, "Contact.Point.y")), "the enter's contact table had no point");
 	}
