@@ -71,6 +71,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Rpc/AgentActivityLog.cpp
 	Source/Editor/Rpc/RpcCoverage.cpp
 	Source/Editor/Rpc/AgentCommandsDoc.cpp
+	Source/Editor/Rpc/ScriptingApiDoc.cpp
 	Source/Editor/Rpc/BatchFile.cpp
 	Source/Editor/Rpc/Handlers/InputCommands.cpp
 	Source/Editor/Rpc/Handlers/PlayCommands.cpp
@@ -136,3 +137,14 @@ target_link_libraries(BasaltEditor PRIVATE BasaltEditorLib)
 # sections 2.2.6 and 2.2.7).
 bs_copy_runtime_files(BasaltEditor)
 bs_copy_editor_files(BasaltEditor)
+
+# 09-Scripting.md section 9.5.6: `cmake --build <preset> --target GenerateScriptDocs`
+# rewrites Docs/ScriptingAPI.md from the registry the built editor holds. It is not part
+# of the default build -- generating a file is not building -- and CI runs it to check the
+# committed copy against the engine that was just built.
+add_custom_target(GenerateScriptDocs
+	COMMAND $<TARGET_FILE:BasaltEditor> --headless --null-gpu --no-rpc --generate-script-docs "${CMAKE_SOURCE_DIR}/Docs"
+	DEPENDS BasaltEditor
+	WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+	COMMENT "Generating Docs/ScriptingAPI.md from the scripting API registry"
+	VERBATIM)

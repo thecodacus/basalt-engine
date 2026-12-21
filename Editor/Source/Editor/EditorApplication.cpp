@@ -82,15 +82,20 @@ namespace Basalt::Editor
 			return options;
 		}
 
-		// Section 10.1.4's `--generate-docs <dir>`. Unlike `--run-batch` there is
-		// nothing to read first: the only thing that can fail is the write, and that
-		// happens in the layer's first frame, once the registry exists.
+		// Section 10.1.4's `--generate-docs <dir>` and 09-Scripting.md section 9.5.6's
+		// `--generate-script-docs <dir>`. Unlike `--run-batch` there is nothing to read
+		// first: the only thing that can fail is the write, and that happens in the
+		// layer's first frame, once the registry exists.
 		EditorLayer::DocsOptions DocsOptionsFromCommandLine(const ParsedCommandLine& commandLine)
 		{
 			EditorLayer::DocsOptions options;
-			if (!commandLine.Has("generate-docs")) return options;
-			options.Requested = true;
-			options.OutputDirectory = commandLine.GetPath("generate-docs");
+			options.AgentRequested = commandLine.Has("generate-docs");
+			options.ScriptRequested = commandLine.Has("generate-script-docs");
+			if (options.AgentRequested)
+				options.OutputDirectory = commandLine.GetPath("generate-docs");
+			else if (options.ScriptRequested)
+				options.OutputDirectory = commandLine.GetPath("generate-script-docs");
+			options.Requested = options.AgentRequested || options.ScriptRequested;
 			return options;
 		}
 	} // namespace

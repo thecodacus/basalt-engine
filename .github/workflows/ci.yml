@@ -126,6 +126,15 @@ jobs:
           path: .ccache
           key: ccache-linux-gcc-${{ github.sha }}
 
+      - name: Generated scripting reference is up to date
+        # 09-Scripting.md section 9.5.6: the committed Docs/ScriptingAPI.md is
+        # regenerated from the built editor and compared, so a binding whose entry
+        # changed without the file being regenerated fails here rather than in a
+        # reader's face.
+        run: |
+          cmake --build --preset ci-linux-gcc --target GenerateScriptDocs
+          git diff --exit-code -- Docs/ScriptingAPI.md
+
       - name: CTest Unit
         run: ctest --test-dir build/ci-linux-gcc -L Unit -j 4 --output-on-failure
 

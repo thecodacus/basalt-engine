@@ -238,13 +238,18 @@ namespace Basalt::Editor
 
 		void SetBatchOptions(const BatchOptions& options);
 
-		// Section 10.1.4's `--generate-docs <dir>`: write the generated reference into
-		// `OutputDirectory` and exit. It needs no project, only the command registry,
-		// which is why it runs from the first frame rather than at start-up.
+		// Section 10.1.4's `--generate-docs <dir>` and 09-Scripting.md section 9.5.6's
+		// `--generate-script-docs <dir>`: write the generated references into
+		// `OutputDirectory` and exit. They need no project, only the registries, which
+		// is why they run from the first frame rather than at start-up.
 		struct DocsOptions
 		{
-			// `--generate-docs <dir>` was given.
+			// Either flag was given.
 			bool Requested = false;
+			// `--generate-docs`: the agent command reference.
+			bool AgentRequested = false;
+			// `--generate-script-docs`: the scripting reference.
+			bool ScriptRequested = false;
 			std::filesystem::path OutputDirectory;
 		};
 
@@ -354,7 +359,8 @@ namespace Basalt::Editor
 		void StartBatch();
 		void UpdateBatch();
 
-		// Section 10.1.4's `--generate-docs`: write once, then close.
+		// Section 10.1.4's `--generate-docs` and section 9.5.6's `--generate-script-docs`:
+		// write once, then close.
 		void UpdateDocs();
 		// Section 10.1.4's `--run-tests`, which waits for the project and then runs.
 		void UpdateTestRun();

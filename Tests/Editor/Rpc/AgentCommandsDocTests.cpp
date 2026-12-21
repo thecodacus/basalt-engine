@@ -14,6 +14,7 @@
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorLayer.h"
 #include "Editor/Rpc/CommandRegistry.h"
+#include "Editor/Rpc/ScriptingApiDoc.h"
 
 #include <doctest.h>
 
@@ -140,6 +141,7 @@ TEST_SUITE("Editor")
 
 		EditorLayer::DocsOptions options;
 		options.Requested = true;
+		options.AgentRequested = true;
 		options.OutputDirectory = directory;
 		fixture.GetEditorLayer().SetDocsOptions(options);
 
@@ -163,5 +165,50 @@ TEST_SUITE("Editor")
 		const uint64_t sizeBefore = SizeOf(target);
 		fixture.Tick(3);
 		CHECK(SizeOf(target) == sizeBefore);
+	}
+
+	TEST_CASE("Editor: generate-script-docs writes the scripting reference")
+	{
+		Basalt::Testing::HeadlessEditorFixture fixture;
+		fixture.Start();
+		REQUIRE_MESSAGE(fixture.IsRunning(), "the headless editor is running");
+
+		const std::filesystem::path directory = fixture.GetProjectDirectory() / "Generated";
+
+		// 09-Scripting.md section 9.5.6: the same shape as `--generate-docs` for the
+		// scripting reference, and the `GenerateScriptDocs` build target is what runs it.
+		EditorLayer::DocsOptions options;
+		options.Requested = true;
+		options.ScriptRequested = true;
+		options.OutputDirectory = directory;
+		fixture.GetEditorLayer().SetDocsOptions(options);
+
+		for (int frame = 0; frame < 300 && !fixture.GetEditorLayer().IsDocsComplete(); ++frame)
+			fixture.Tick(1);
+		CHECK_MESSAGE(fixture.GetEditorLayer().IsDocsComplete(), "the layer wrote the file");
+
+		const std::filesystem::path target = directory / FileSystem::FromUtf8(ScriptingApiFileName);
+		REQUIRE_MESSAGE(FileSystem::Exists(target), "ScriptingAPI.md is in the directory");
+
+		const Result<std::string> text = FileSystem::ReadText(target);
+		REQUIRE_MESSAGE(text.IsOk(), "the file reads back");
+		CHECK(Contains(text.GetValue(), "# Basalt scripting reference"));
+		// The whole registry, rendered from the entries the engine binds.
+		CHECK(Contains(text.GetValue(), "### Input.IsKeyDown"));
+		CHECK(Contains(text.GetValue(), "### Transform.SetWorldPosition"));
+
+		// The run exits when the file is written, so another frame must not write it again.
+		const uint64_t sizeBefore = SizeOf(target);
+		fixture.Tick(3);
+		CHECK(SizeOf(target) == sizeBefore);
+
+		// Section 9.5.6's other half: the same entries as LuaLS stubs, and the file a
+		// project gets when it opens.
+		const std::filesystem::path stubs =
+			fixture.GetProjectDirectory() / FileSystem::FromUtf8(".basalt/types") / FileSystem::FromUtf8(LuaLsStubFileName);
+		const Result<std::string> stubText = FileSystem::ReadText(stubs);
+		REQUIRE_MESSAGE(stubText.IsOk(), "opening the fixture's project wrote the stubs");
+		CHECK(Contains(stubText.GetValue(), "---@meta"));
+		CHECK(Contains(stubText.GetValue(), "Input.IsKeyDown"));
 	}
 }

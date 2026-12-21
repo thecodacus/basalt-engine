@@ -53,6 +53,7 @@
 #include "Rpc/Handlers/SelectionCommands.h"
 #include "Rpc/Handlers/TestCommands.h"
 #include "Rpc/Handlers/ViewportCommands.h"
+#include "Rpc/ScriptingApiDoc.h"
 
 #include <imgui.h>
 
@@ -141,6 +142,19 @@ namespace Basalt::Editor
 		m_Autosave = std::make_unique<AutosaveService>(
 			m_Context->GetThreadPool(), m_AutosaveClock != nullptr ? *m_AutosaveClock : IClock::GetSteadyClock());
 		CheckRecoverableAutosaves(projectDirectory);
+
+		// 09-Scripting.md section 9.5.6: the LuaLS stubs are written when a project
+		// opens, so a script opened in an editor that reads the annotations sees the
+		// engine's API without anyone generating anything by hand. A project directory
+		// that cannot be written is worth a warning and nothing more: the project is
+		// open, and the stubs are a convenience for whoever edits scripts in it.
+		const Result<void> stubs = WriteLuaLsStubs(projectDirectory);
+		if (stubs.IsError())
+		{
+			BS_CORE_WARN_TAG("Scripting", "could not write the LuaLS stubs to {}: {}",
+				FileSystem::ToUtf8(projectDirectory / FileSystem::FromUtf8(LuaLsTypesDirectory) / FileSystem::FromUtf8(LuaLsStubFileName)),
+				stubs.GetError().Message);
+		}
 
 		// Section 10.7.1: the editor's own preferences live in the project, so they
 		// are read when it opens and written when it closes.
@@ -1312,20 +1326,41 @@ namespace Basalt::Editor
 		m_DocsComplete = true;
 
 		// Section 10.1.4: `--generate-docs` needs no project, and the registry it
-		// renders exists whether or not one is open.
-		const Result<void> written = WriteAgentCommandsDoc(*m_Commands, Basalt::EngineVersionString, m_DocsOptions.OutputDirectory);
-		if (written.IsError())
+		// renders exists whether or not one is open. Section 9.5.6's
+		// `--generate-script-docs` is the same shape for the scripting reference.
+		if (m_DocsOptions.AgentRequested)
 		{
-			BS_CORE_ERROR_TAG("Docs", "could not write {}: {}",
-				FileSystem::ToUtf8(m_DocsOptions.OutputDirectory / FileSystem::FromUtf8(AgentCommandsFileName)),
-				written.GetError().Message);
-			Application::Get().SetExitCode(1);
-			Application::Get().Close();
-			return;
+			const Result<void> written = WriteAgentCommandsDoc(*m_Commands, Basalt::EngineVersionString, m_DocsOptions.OutputDirectory);
+			if (written.IsError())
+			{
+				BS_CORE_ERROR_TAG("Docs", "could not write {}: {}",
+					FileSystem::ToUtf8(m_DocsOptions.OutputDirectory / FileSystem::FromUtf8(AgentCommandsFileName)),
+					written.GetError().Message);
+				Application::Get().SetExitCode(1);
+				Application::Get().Close();
+				return;
+			}
+
+			BS_CORE_INFO_TAG(
+				"Docs", "wrote {} command reference(s) to {}", m_Commands->GetCount(), FileSystem::ToUtf8(m_DocsOptions.OutputDirectory));
 		}
 
-		BS_CORE_INFO_TAG(
-			"Docs", "wrote {} command reference(s) to {}", m_Commands->GetCount(), FileSystem::ToUtf8(m_DocsOptions.OutputDirectory));
+		if (m_DocsOptions.ScriptRequested)
+		{
+			const Result<void> written = WriteScriptingApiDoc(m_DocsOptions.OutputDirectory);
+			if (written.IsError())
+			{
+				BS_CORE_ERROR_TAG("Docs", "could not write {}: {}",
+					FileSystem::ToUtf8(m_DocsOptions.OutputDirectory / FileSystem::FromUtf8(ScriptingApiFileName)),
+					written.GetError().Message);
+				Application::Get().SetExitCode(1);
+				Application::Get().Close();
+				return;
+			}
+
+			BS_CORE_INFO_TAG("Docs", "wrote the scripting reference to {}", FileSystem::ToUtf8(m_DocsOptions.OutputDirectory));
+		}
+
 		Application::Get().SetExitCode(0);
 		Application::Get().Close();
 	}

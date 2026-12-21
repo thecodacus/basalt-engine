@@ -15,6 +15,7 @@
 #include "../../Project/Project.h"
 #include "../RpcError.h"
 #include "../SchemaBuilder.h"
+#include "../ScriptingApiDoc.h"
 #include "AssetRef.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/FileSystem.h"
@@ -23,8 +24,10 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Basalt::Editor
 {
@@ -297,6 +300,89 @@ namespace Basalt::Editor
 			result["Properties"] = schema.Errors.empty() ? PropertiesSchemaJson(schema.Properties) : Json::Document();
 			return RpcHandlerResult::Ok(std::move(result));
 		}
+
+		// Section 11.4.9's `script.apiReference` `Module` names: the module groups of
+		// 09-Scripting.md section 9.6, which are coarser than the module names the
+		// registry files entries under -- section 9.6.7's Components is every component's
+		// module, so it names many of them.
+		//
+		// NOTE (X683): a group the engine has not bound yet -- Physics, Audio, UI, Debug,
+		// Renderer, Application -- has no entry, so asking for one answers with the
+		// reference's header and nothing under it. That is what the registry holds, and
+		// saying so beats inventing an API that is not here.
+		constexpr std::string_view UnboundMarker = "(unbound)";
+
+		struct ModuleGroup
+		{
+			std::string_view Group;
+			std::vector<std::string_view> Modules;
+		};
+
+		const std::vector<ModuleGroup>& ModuleGroups()
+		{
+			static const std::vector<ModuleGroup> groups = {
+				// 09-Scripting.md section 9.6.1's global names that are not a group of
+				// their own: the value types, math and random.
+				{ "Globals",     { "Vec2", "Vec3", "Vec4", "Color", "Quat", "Math", "Random" } },
+				{ "Entity",      { "Entity" }												  },
+				// Section 9.6.7 documents every reflected component, so the group is the
+				// registry's component modules together.
+				{ "Components",
+                 { "Transform", "Name", "Tag", "Mesh", "Camera", "Text", "RigidBody", "BoxCollider", "SphereCollider", "CapsuleCollider",
+						"MeshCollider", "CharacterController", "AudioSource", "AudioListener", "DirectionalLight", "PointLight",
+						"SpotLight", "SkyLight", "PostProcess" }                               },
+				{ "Scene",       { "Scene" }												   },
+				// `Assets` is the module and `Asset` is the asset object's own members,
+				// both of which section 9.6.9 documents.
+				{ "Assets",      { "Assets", "Asset" }                                         },
+				{ "Physics",     { UnboundMarker }                                             },
+				{ "Audio",       { UnboundMarker }											 },
+				{ "Input",       { "Input" }												   },
+				{ "Time",        { "Time" }													},
+				{ "Coroutines",  { "Coroutines" }                                              },
+				{ "UI",          { UnboundMarker }											 },
+				{ "Debug",       { UnboundMarker }											 },
+				{ "Log",         { "Log" }													 },
+				{ "Renderer",    { UnboundMarker }                                             },
+				{ "Application", { UnboundMarker }                                             },
+				{ "Storage",     { "Storage" }												 },
+				{ "Test",        { "Test" }													},
+			};
+			return groups;
+		}
+
+		// The registry's module names a group is made of. A group with no entry gets a
+		// name no entry carries, because an empty list means "every module".
+		std::span<const std::string_view> ModulesOf(std::string_view group)
+		{
+			for (const ModuleGroup& candidate : ModuleGroups())
+			{
+				if (candidate.Group != group) continue;
+				return std::span<const std::string_view>{ candidate.Modules };
+			}
+			// The schema rejects a name that is not a group, so this is unreachable from
+			// a request; a caller that bypassed the schema gets nothing rather than
+			// everything.
+			static const std::vector<std::string_view> unbound{ UnboundMarker };
+			return unbound;
+		}
+
+		RpcHandlerResult ScriptApiReference(EditorContext& /*context*/, const Json::Document& params)
+		{
+			// Section 11.4.9: no flags, and it needs no project -- the registry describes
+			// the engine's bindings, not the open project's scripts.
+			Json::Document result = Json::Document::object();
+			if (!params.contains("Module"))
+			{
+				// No `Module` means every module, which is an empty selection rather than
+				// a group of none.
+				result["Markdown"] = BuildScriptingApiMarkdown();
+				return RpcHandlerResult::Ok(std::move(result));
+			}
+
+			result["Markdown"] = BuildScriptingApiMarkdown(ModulesOf(params.at("Module").get<std::string>()));
+			return RpcHandlerResult::Ok(std::move(result));
+		}
 	} // namespace
 
 	void RegisterScriptCommands(CommandRegistry& registry)
@@ -357,6 +443,22 @@ namespace Basalt::Editor
 		writeSchema["properties"]["Properties"] = Schema::Nullable(Schema::FreeFormObject());
 		info.ResultSchema = std::move(writeSchema);
 		registry.Register(info, [](EditorContext& context, const Json::Document& params) { return ScriptWrite(context, params); });
+
+		info = RpcCommandInfo{};
+		info.Method = "script.apiReference";
+		info.Description = "The generated scripting API reference, whole or for one module group.";
+		info.Flags = static_cast<RpcCommandFlags>(0);
+		info.ParamsSchema = ParamsSchemaBuilder()
+								.Enum("Module",
+									{ "Globals", "Entity", "Components", "Scene", "Assets", "Physics", "Audio", "Input", "Time",
+										"Coroutines", "UI", "Debug", "Log", "Renderer", "Application", "Storage", "Test" })
+								.Build();
+		info.Example = Json::Document::object();
+		info.Example["Module"] = "Input";
+		Json::Document apiSchema = Json::Document::object();
+		apiSchema["properties"]["Markdown"] = Schema::String();
+		info.ResultSchema = std::move(apiSchema);
+		registry.Register(info, [](EditorContext& context, const Json::Document& params) { return ScriptApiReference(context, params); });
 
 		info = RpcCommandInfo{};
 		info.Method = "script.validate";

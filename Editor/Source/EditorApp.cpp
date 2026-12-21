@@ -65,6 +65,8 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 	parser.AddOption(MakeOption("batch-output", Basalt::OptionKind::NewPath, "<file>", "write the batch result here (stdout by default)"));
 	parser.AddOption(
 		MakeOption("generate-docs", Basalt::OptionKind::NewPath, "<dir>", "write the generated agent command reference here, then exit"));
+	parser.AddOption(MakeOption(
+		"generate-script-docs", Basalt::OptionKind::NewPath, "<dir>", "write the generated scripting API reference here, then exit"));
 	parser.AddOption(MakeOption("run-tests", Basalt::OptionKind::Flag, "", "run the project's script tests, then exit"));
 	parser.AddOption(MakeOption("test-filter", Basalt::OptionKind::String, "<glob>", "run only the tests this glob or tag:<Tag> selects"));
 	Basalt::CommandLineOption testReport = MakeOption("test-report", Basalt::OptionKind::NewPath, "<file>", "write the JUnit XML here");

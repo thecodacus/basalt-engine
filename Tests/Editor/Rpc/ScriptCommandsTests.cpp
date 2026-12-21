@@ -43,6 +43,14 @@ namespace
 			fixture.Tick(1);
 	}
 
+	// Whether a generated document holds a line the caller expects. C++20 has no
+	// `std::string::contains`, and a failure that prints the whole reference back is not
+	// a useful one.
+	bool Holds(std::string_view text, std::string_view needle)
+	{
+		return text.find(needle) != std::string_view::npos;
+	}
+
 	// The file a script command wrote, and its sidecar. Section 4.1: the two move
 	// together, so a write that left one behind would be a bug worth naming here.
 	bool HasSourceAndMeta(const HeadlessEditorFixture& fixture, const std::filesystem::path& relative)
@@ -313,4 +321,69 @@ TEST_CASE("Rpc: script.validate rejects invalid params")
 	Json::Document unknown = Json::Document::object();
 	unknown["Asset"] = "Scripts/Nowhere.lua";
 	CHECK(fixture.Call("script.validate", &unknown).ErrorCode() == static_cast<int>(RpcErrorCode::NotFound));
+}
+
+TEST_CASE("Rpc: script.apiReference succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// Section 11.4.9: `Module` is optional and defaults to every module, so the whole
+	// reference comes back and the registry's own headings are in it.
+	Json::Document all = Json::Document::object();
+	const Basalt::Testing::RpcConnection::Reply whole = fixture.Call("script.apiReference", &all);
+	if (whole.Status != 200) CAPTURE(whole.Body);
+	REQUIRE(whole.Status == 200);
+	const std::string everyModule = whole.ResultJson().at("Markdown").get<std::string>();
+	CHECK(Holds(everyModule, "# Basalt scripting reference"));
+	CHECK(Holds(everyModule, "### Input.IsKeyDown"));
+	CHECK(Holds(everyModule, "### Transform.SetWorldPosition"));
+
+	// One group at a time: section 9.6.12's Input, and nothing else.
+	Json::Document inputParams = Json::Document::object();
+	inputParams["Module"] = "Input";
+	const std::string inputOnly = fixture.Call("script.apiReference", &inputParams).ResultJson().at("Markdown").get<std::string>();
+	CHECK(Holds(inputOnly, "### Input.IsKeyDown"));
+	CHECK_FALSE(Holds(inputOnly, "### Vec3."));
+
+	// Section 9.6.7 documents every reflected component, so the group is more than one
+	// of the registry's module names.
+	Json::Document componentsParams = Json::Document::object();
+	componentsParams["Module"] = "Components";
+	const std::string components = fixture.Call("script.apiReference", &componentsParams).ResultJson().at("Markdown").get<std::string>();
+	CHECK(Holds(components, "### Transform.SetWorldPosition"));
+	CHECK(Holds(components, "### Mesh."));
+	CHECK_FALSE(Holds(components, "### Input.IsKeyDown"));
+
+	// A group the engine has not bound yet -- 09-Scripting.md section 9.6.10's Physics --
+	// has no entry, and the reference says so by holding nothing under its header.
+	Json::Document physicsParams = Json::Document::object();
+	physicsParams["Module"] = "Physics";
+	const std::string physics = fixture.Call("script.apiReference", &physicsParams).ResultJson().at("Markdown").get<std::string>();
+	CHECK(Holds(physics, "# Basalt scripting reference"));
+	CHECK_FALSE(Holds(physics, "### "));
+}
+
+TEST_CASE("Rpc: script.apiReference rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// `Module` is a closed enum of section 9.6's groups: a name outside it is refused
+	// rather than answered with the whole reference, which is what an empty filter means.
+	Json::Document unknownModule = Json::Document::object();
+	unknownModule["Module"] = "NotAModule";
+	CHECK(fixture.Call("script.apiReference", &unknownModule).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document wrongType = Json::Document::object();
+	wrongType["Module"] = 3;
+	CHECK(fixture.Call("script.apiReference", &wrongType).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// An unknown parameter is one too many.
+	Json::Document extra = Json::Document::object();
+	extra["Module"] = "Input";
+	extra["Verbose"] = true;
+	CHECK(fixture.Call("script.apiReference", &extra).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
 }

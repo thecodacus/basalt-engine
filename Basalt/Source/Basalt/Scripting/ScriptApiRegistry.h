@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <map>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -104,6 +105,12 @@ namespace Basalt::Scripting
 		// Docs/ScriptingAPI.md and the RPC script.apiReference (section 9.5.6). An
 		// empty filter generates every module.
 		[[nodiscard]] std::string GenerateMarkdown(std::string_view moduleFilter = {}) const;
+
+		// The same, for a set of modules: the RPC's `Module` names the module groups of
+		// 09-Scripting.md section 9.6, and a group is more than one of the registry's
+		// module names (section 9.6.7's Components covers every component's module). An
+		// empty list generates every module, exactly like the single-name filter.
+		[[nodiscard]] std::string GenerateMarkdown(std::span<const std::string_view> modules) const;
 
 		// <Project>/.basalt/types/engine.d.lua (section 9.5.6).
 		[[nodiscard]] std::string GenerateLuaLSStubs() const;
