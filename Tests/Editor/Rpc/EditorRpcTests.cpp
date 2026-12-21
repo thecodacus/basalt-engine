@@ -3831,8 +3831,16 @@ TEST_CASE("Rpc: asset.thumbnail succeeds")
 	const std::string pngPath = reply.ResultJson()["PngPath"].get<std::string>();
 	CHECK(std::filesystem::exists(FileSystem::FromUtf8(pngPath)));
 	CHECK(pngPath.ends_with(".png"));
-	// Section 10.3.5's square, at the size the cache builds.
-	CHECK(reply.ResultJson()["PngPath"].get<std::string>().find("256") == std::string::npos);
+
+	// Section 10.3.5's square, at the size the cache builds: the answer is the
+	// cache's own file beside the derived data, never the source the project
+	// imported. The path is checked by where it is rather than by its text,
+	// because the fixture's temporary directory ends in a random suffix and a
+	// name can happen to contain any digits.
+	const std::filesystem::path produced = FileSystem::FromUtf8(pngPath);
+	const std::filesystem::path cacheDirectory = fixture.GetProjectDirectory() / "Cache" / "Thumbnails";
+	CHECK_MESSAGE(produced.parent_path() == cacheDirectory, "the thumbnail is not the cache's");
+	CHECK_MESSAGE(produced.filename() != std::filesystem::path("Checker.png"), "and it is the source file itself");
 }
 
 TEST_CASE("Rpc: asset.thumbnail rejects invalid params")
