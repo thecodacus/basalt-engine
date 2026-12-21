@@ -30,8 +30,15 @@
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Body/MotionProperties.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
+#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/ShapeFilter.h>
 #include <Jolt/Physics/EPhysicsUpdateError.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -1850,6 +1857,261 @@ namespace Basalt
 			BS_CORE_WARN_TAG(
 				"Physics", "Physics capacity exceeded: {}; increase Physics.{}", static_cast<uint32_t>(flag), CapacitySettingName(flag));
 		}
+	}
+
+	// --- Queries (section 7.6) ---
+
+	namespace
+	{
+		// Section 7.6: a zero-length direction is a caller error rather than a divide
+		// by zero, and a NaN direction is the same mistake wearing a hat.
+		bool IsUsableDirection(const glm::vec3& direction)
+		{
+			return std::isfinite(direction.x) && std::isfinite(direction.y) && std::isfinite(direction.z) && glm::length(direction) > 0.0f;
+		}
+
+		// Section 7.6's two filters. The object layer filter is the named-layer mask;
+		// the body filter is the trigger rule.
+		struct QueryFilters
+		{
+			LayerMaskObjectFilter Layers;
+			TriggerBodyFilter Triggers;
+
+			QueryFilters(uint32_t layerMask, bool includeTriggers) : Layers(layerMask), Triggers(includeTriggers) {}
+		};
+
+		// Section 7.6's ordering: by distance, then by the hit entity's creation index.
+		// An overlap has no distance, so it is ordered by creation index alone.
+		struct QueryHit
+		{
+			RaycastHit Hit;
+			uint64_t CreationIndex = 0;
+		};
+
+		bool ByDistanceThenCreation(const QueryHit& lhs, const QueryHit& rhs)
+		{
+			if (lhs.Hit.Distance != rhs.Hit.Distance) return lhs.Hit.Distance < rhs.Hit.Distance;
+			return lhs.CreationIndex < rhs.CreationIndex;
+		}
+
+		// The hit body's surface normal, or `fallback` when the body cannot be locked.
+		glm::vec3 SurfaceNormalOf(const JPH::BodyLockInterface& lockInterface, const JPH::BodyID& bodyId, const JPH::SubShapeID& subShapeId,
+			const JPH::Vec3& point, const glm::vec3& fallback)
+		{
+			JPH::BodyLockRead lock(lockInterface, bodyId);
+			if (!lock.Succeeded()) return fallback;
+			return ToGlm(lock.GetBody().GetWorldSpaceSurfaceNormal(subShapeId, point));
+		}
+
+		// Section 7.6's overlap: every body the shape touches, as unique entities in
+		// creation order. `owner` turns a body into the entity and its creation index,
+		// which only the physics system knows.
+		template<class Owner>
+		std::vector<Entity> CollectOverlap(const JPH::NarrowPhaseQuery& query, const JPH::Shape* shape, const JPH::RMat44& transform,
+			uint32_t layerMask, bool includeTriggers, Owner&& owner)
+		{
+			JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
+			const QueryFilters filters(layerMask, includeTriggers);
+			query.CollideShape(shape, JPH::Vec3::sOne(), transform, JPH::CollideShapeSettings{}, transform.GetTranslation(), collector,
+				JPH::BroadPhaseLayerFilter{}, filters.Layers, filters.Triggers);
+
+			std::unordered_set<uint32_t> seen;
+			std::vector<QueryHit> hits;
+			for (const JPH::CollideShapeResult& result : collector.mHits)
+			{
+				const uint32_t body = result.mBodyID2.GetIndexAndSequenceNumber();
+				if (!seen.insert(body).second) continue;
+				const auto pair = owner(body);
+				hits.push_back(QueryHit{ RaycastHit{ pair.first }, pair.second });
+			}
+			std::sort(hits.begin(), hits.end(), ByDistanceThenCreation);
+
+			std::vector<Entity> entities;
+			entities.reserve(hits.size());
+			for (const QueryHit& hit : hits)
+				entities.push_back(hit.Hit.HitEntity);
+			return entities;
+		}
+	} // namespace
+
+	// Section 7.6: the entity a hit body belongs to, through the record's UUID, which
+	// is how the engine refers to an entity across frames. A character's inner body
+	// answers with the character's entity, as the section requires.
+	Entity PhysicsSystem::EntityOfBody(BodyId bodyId) const
+	{
+		// Both maps are keyed by the entity, so the body is looked up first.
+		const auto owner = m_BodyToEntity.find(bodyId);
+		if (owner == m_BodyToEntity.end()) return {};
+
+		const UUID* uuid = nullptr;
+		if (const auto record = m_Bodies.find(owner->second); record != m_Bodies.end())
+			uuid = &record->second.Uuid;
+		else if (const auto character = m_Characters.find(owner->second); character != m_Characters.end())
+			uuid = &character->second->Uuid;
+
+		if (uuid == nullptr || !uuid->IsValid() || m_Scene == nullptr) return {};
+		return m_Scene->FindEntityByUUID(*uuid);
+	}
+
+	uint64_t PhysicsSystem::CreationIndexOfBody(BodyId bodyId) const
+	{
+		const auto owner = m_BodyToEntity.find(bodyId);
+		if (owner == m_BodyToEntity.end()) return 0;
+
+		if (const auto record = m_Bodies.find(owner->second); record != m_Bodies.end()) return record->second.CreationIndex;
+		if (const auto character = m_Characters.find(owner->second); character != m_Characters.end())
+			return character->second->CreationIndex;
+		return 0;
+	}
+
+	std::optional<RaycastHit> PhysicsSystem::Raycast(
+		const glm::vec3& origin, const glm::vec3& direction, float maxDistance, uint32_t layerMask, bool includeTriggers) const
+	{
+		if (m_JoltSystem == nullptr) return std::nullopt;
+		if (!IsUsableDirection(direction))
+		{
+			BS_CORE_ERROR_TAG("Physics", "Raycast with a zero-length direction");
+			return std::nullopt;
+		}
+
+		const glm::vec3 unit = direction / glm::length(direction);
+		const JPH::RVec3 start(ToJolt(origin));
+		// Jolt takes the direction *with its length*: a hit past it is not reported
+		// (section 7.6).
+		const JPH::Vec3 end(ToJolt(unit * maxDistance));
+
+		JPH::RayCastResult hit;
+		const QueryFilters filters(layerMask, includeTriggers);
+		const bool any = m_JoltSystem->GetNarrowPhaseQuery().CastRay(
+			JPH::RRayCast(start, end), hit, JPH::BroadPhaseLayerFilter{}, filters.Layers, filters.Triggers);
+		if (!any) return std::nullopt;
+
+		const JPH::Vec3 point = start + end * hit.mFraction;
+		RaycastHit result;
+		result.HitEntity = EntityOfBody(hit.mBodyID.GetIndexAndSequenceNumber());
+		result.Distance = maxDistance * hit.mFraction;
+		result.Point = ToGlm(point);
+		// A ray that starts inside a convex shape hits at distance 0, and the normal
+		// section 7.6 wants there is the direction back out of the shape.
+		result.Normal = result.Distance > 0.0f
+			? SurfaceNormalOf(m_JoltSystem->GetBodyLockInterface(), hit.mBodyID, hit.mSubShapeID2, point, -unit)
+			: -unit;
+		return result;
+	}
+
+	std::vector<RaycastHit> PhysicsSystem::RaycastAll(
+		const glm::vec3& origin, const glm::vec3& direction, float maxDistance, uint32_t layerMask, bool includeTriggers) const
+	{
+		std::vector<RaycastHit> hits;
+		if (m_JoltSystem == nullptr) return hits;
+		if (!IsUsableDirection(direction))
+		{
+			BS_CORE_ERROR_TAG("Physics", "RaycastAll with a zero-length direction");
+			return hits;
+		}
+
+		const glm::vec3 unit = direction / glm::length(direction);
+		const JPH::RVec3 start(ToJolt(origin));
+		const JPH::Vec3 end(ToJolt(unit * maxDistance));
+
+		// Section 7.6: a convex shape is solid, so a ray that starts inside one hits at
+		// distance 0 instead of leaving through the far face.
+		JPH::RayCastSettings settings;
+		settings.mBackFaceModeTriangles = JPH::EBackFaceMode::IgnoreBackFaces;
+		settings.mTreatConvexAsSolid = true;
+
+		JPH::AllHitCollisionCollector<JPH::CastRayCollector> collector;
+		const QueryFilters filters(layerMask, includeTriggers);
+		m_JoltSystem->GetNarrowPhaseQuery().CastRay(
+			JPH::RRayCast(start, end), settings, collector, JPH::BroadPhaseLayerFilter{}, filters.Layers, filters.Triggers);
+
+		// One hit per body, and the closest one of it.
+		std::vector<QueryHit> found;
+		std::unordered_map<uint32_t, size_t> closest;
+		for (const JPH::RayCastResult& result : collector.mHits)
+		{
+			const uint32_t body = result.mBodyID.GetIndexAndSequenceNumber();
+			const JPH::Vec3 point = start + end * result.mFraction;
+
+			QueryHit hit;
+			hit.CreationIndex = CreationIndexOfBody(body);
+			hit.Hit.HitEntity = EntityOfBody(body);
+			hit.Hit.Distance = maxDistance * result.mFraction;
+			hit.Hit.Point = ToGlm(point);
+			hit.Hit.Normal = result.mFraction > 0.0f
+				? SurfaceNormalOf(m_JoltSystem->GetBodyLockInterface(), result.mBodyID, result.mSubShapeID2, point, -unit)
+				: -unit;
+
+			const auto entry = closest.find(body);
+			if (entry == closest.end())
+			{
+				closest[body] = found.size();
+				found.push_back(hit);
+			}
+			else if (found[entry->second].Hit.Distance > hit.Hit.Distance)
+				found[entry->second] = hit;
+		}
+
+		std::sort(found.begin(), found.end(), ByDistanceThenCreation);
+		hits.reserve(found.size());
+		for (const QueryHit& queryHit : found)
+			hits.push_back(queryHit.Hit);
+		return hits;
+	}
+
+	std::optional<RaycastHit> PhysicsSystem::SphereCast(const glm::vec3& origin, float radius, const glm::vec3& direction,
+		float maxDistance, uint32_t layerMask, bool includeTriggers) const
+	{
+		if (m_JoltSystem == nullptr || radius <= 0.0f) return std::nullopt;
+		if (!IsUsableDirection(direction))
+		{
+			BS_CORE_ERROR_TAG("Physics", "SphereCast with a zero-length direction");
+			return std::nullopt;
+		}
+
+		const glm::vec3 unit = direction / glm::length(direction);
+		const JPH::RVec3 start(ToJolt(origin));
+		const JPH::Vec3 end(ToJolt(unit * maxDistance));
+
+		JPH::SphereShape sphere(radius);
+		const JPH::RShapeCast cast =
+			JPH::RShapeCast::sFromWorldTransform(&sphere, JPH::Vec3::sOne(), JPH::RMat44::sTranslation(start), end);
+
+		JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+		const QueryFilters filters(layerMask, includeTriggers);
+		m_JoltSystem->GetNarrowPhaseQuery().CastShape(
+			cast, JPH::ShapeCastSettings{}, start, collector, JPH::BroadPhaseLayerFilter{}, filters.Layers, filters.Triggers);
+		if (!collector.HadHit()) return std::nullopt;
+
+		const JPH::ShapeCastResult& result = collector.mHit;
+		RaycastHit hit;
+		hit.HitEntity = EntityOfBody(result.mBodyID2.GetIndexAndSequenceNumber());
+		hit.Distance = maxDistance * result.mFraction;
+		hit.Point = ToGlm(result.mContactPointOn2);
+		hit.Normal = result.mPenetrationDepth > 0.0f ? -ToGlm(result.mPenetrationAxis.Normalized()) : -unit;
+		return hit;
+	}
+
+	std::vector<Entity> PhysicsSystem::OverlapSphere(const glm::vec3& center, float radius, uint32_t layerMask, bool includeTriggers) const
+	{
+		if (m_JoltSystem == nullptr || radius <= 0.0f) return {};
+		JPH::SphereShape sphere(radius);
+		return CollectOverlap(m_JoltSystem->GetNarrowPhaseQuery(), &sphere, JPH::RMat44::sTranslation(ToJolt(center)), layerMask,
+			includeTriggers, [this](uint32_t body) { return std::pair{ EntityOfBody(body), CreationIndexOfBody(body) }; });
+	}
+
+	std::vector<Entity> PhysicsSystem::OverlapBox(
+		const glm::vec3& center, const glm::vec3& halfExtents, const glm::quat& rotation, uint32_t layerMask, bool includeTriggers) const
+	{
+		if (m_JoltSystem == nullptr) return {};
+		// A flat box has no volume to overlap with.
+		if (halfExtents.x <= 0.0f || halfExtents.y <= 0.0f || halfExtents.z <= 0.0f) return {};
+		const JPH::Vec3 half(ToJolt(halfExtents));
+		JPH::BoxShape box(half);
+		// Section 7.6's box overlap: the rotation is about the box's own centre.
+		const JPH::RMat44 transform = JPH::RMat44::sRotationTranslation(JPH::Quat(ToJolt(rotation)), JPH::RVec3(ToJolt(center)));
+		return CollectOverlap(m_JoltSystem->GetNarrowPhaseQuery(), &box, transform, layerMask, includeTriggers,
+			[this](uint32_t body) { return std::pair{ EntityOfBody(body), CreationIndexOfBody(body) }; });
 	}
 
 	// Section 7.4.2 step 6 and section 7.5.2 step 8's write-back: a pose physics

@@ -18,6 +18,8 @@
 #include "Basalt/Core/Base.h"
 
 #include <Jolt/Jolt.h>
+#include <Jolt/Physics/Body/Body.h>
+#include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h>
 #include <Jolt/Physics/Collision/ObjectLayer.h>
 
@@ -119,5 +121,19 @@ namespace Basalt
 
 	private:
 		uint32_t m_LayerMask;
+	};
+
+	// A query's body filter: a sensor is a trigger, and section 7.6 leaves a
+	// trigger out of a query unless the caller asked for it. `ShouldCollideLocked`
+	// is the override because only the locked `Body` knows whether it is a sensor.
+	class TriggerBodyFilter final : public JPH::BodyFilter
+	{
+	public:
+		explicit TriggerBodyFilter(bool inIncludeTriggers) : m_IncludeTriggers(inIncludeTriggers) {}
+
+		bool ShouldCollideLocked(const JPH::Body& inBody) const override { return m_IncludeTriggers || !inBody.IsSensor(); }
+
+	private:
+		bool m_IncludeTriggers;
 	};
 } // namespace Basalt

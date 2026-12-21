@@ -16,6 +16,7 @@
 #include "Basalt/Core/Result.h"
 #include "Basalt/Physics/PhysicsBody.h"
 #include "Basalt/Physics/PhysicsContacts.h"
+#include "Basalt/Physics/PhysicsQueries.h"
 #include "Basalt/Scene/Components.h"
 #include "glm/glm.hpp"
 #include "glm/gtc/quaternion.hpp"
@@ -234,6 +235,29 @@ namespace Basalt
 		[[nodiscard]] Result<glm::vec3> CharacterGetGroundNormal(Entity entity) const;
 		[[nodiscard]] Result<glm::vec3> CharacterGetVelocity(Entity entity) const;
 
+		// --- Queries (section 7.6) ---
+		//
+		// All of them run on the main thread against the state after the last
+		// completed step, and all of them see a character's inner body as the
+		// character's entity. `layerMask` is the OR of the named layers' bits and
+		// `includeTriggers` is false by default, which leaves a sensor out. A
+		// zero-length direction is a caller error: it logs `Error` and answers an
+		// empty result rather than dividing by the length.
+
+		[[nodiscard]] std::optional<RaycastHit> Raycast(const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
+			uint32_t layerMask = PhysicsAllLayers, bool includeTriggers = false) const;
+		// One hit per body, the closest per body, by distance and then by the
+		// hit entity's creation index.
+		[[nodiscard]] std::vector<RaycastHit> RaycastAll(const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
+			uint32_t layerMask = PhysicsAllLayers, bool includeTriggers = false) const;
+		[[nodiscard]] std::optional<RaycastHit> SphereCast(const glm::vec3& origin, float radius, const glm::vec3& direction,
+			float maxDistance, uint32_t layerMask = PhysicsAllLayers, bool includeTriggers = false) const;
+		// Unique entities, in creation order.
+		[[nodiscard]] std::vector<Entity> OverlapSphere(
+			const glm::vec3& center, float radius, uint32_t layerMask = PhysicsAllLayers, bool includeTriggers = false) const;
+		[[nodiscard]] std::vector<Entity> OverlapBox(const glm::vec3& center, const glm::vec3& halfExtents, const glm::quat& rotation,
+			uint32_t layerMask = PhysicsAllLayers, bool includeTriggers = false) const;
+
 		// Section 7.3.7: the entity's effective activity changed. Becoming
 		// inactive removes the body from the simulation and keeps it; becoming
 		// active adds it back with the velocities it was saved with, or creates a
@@ -310,6 +334,13 @@ namespace Basalt
 		// went inactive still answers: section 7.3.7 keeps it resolvable.
 		[[nodiscard]] const CharacterRecord* FindCharacter(Entity entity) const;
 		[[nodiscard]] CharacterRecord* FindCharacter(Entity entity);
+		// Section 7.6: the entity a hit body belongs to, invalid for a body with no
+		// record of its own. The record carries the entity's UUID, which is how the
+		// engine refers to an entity across frames.
+		[[nodiscard]] Entity EntityOfBody(BodyId bodyId) const;
+		// The same record's creation index, which is what section 7.6's two orderings
+		// sort by, and 0 for a body with no record.
+		[[nodiscard]] uint64_t CreationIndexOfBody(BodyId bodyId) const;
 		// The same record for the six public operations, or the error that says why
 		// there is none. An entity that does not exist is answered before `GetName`
 		// is called, because `GetName` asserts on it -- which is why this exists and
