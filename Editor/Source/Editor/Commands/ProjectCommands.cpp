@@ -3,9 +3,11 @@
 #include "../EditorContext.h"
 #include "Basalt/Core/Log.h"
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace Basalt::Editor
 {
@@ -102,6 +104,114 @@ namespace Basalt::Editor
 			}
 			current = &(*current)[component];
 			start = dot + 1;
+		}
+	}
+
+	std::vector<std::string> ReadLayerNames(const Json::Document& physics)
+	{
+		std::vector<std::string> names;
+		const Json::Document layers = GetJsonPath(physics, "Layers");
+		if (!layers.is_array()) return names;
+		for (const Json::Document& entry : layers)
+		{
+			if (entry.is_string()) names.push_back(entry.get<std::string>());
+		}
+		return names;
+	}
+
+	namespace
+	{
+		// The `Collisions` object of a `Settings.Physics` document, created when the
+		// document does not have one yet. A missing object means every layer
+		// collides with everything, which is also what an object with no entries
+		// in it means.
+		Json::Document& CollisionsOf(Json::Document& physics)
+		{
+			if (!physics.is_object()) return physics; // WithJsonPath asserted upstream
+			if (!physics.contains("Collisions") || !physics["Collisions"].is_object()) physics["Collisions"] = Json::Document::object();
+			return physics["Collisions"];
+		}
+
+		// One layer's entry: the list it names, or every other layer when it has no
+		// entry -- a layer missing from `Collisions` collides with everything
+		// (section 10.2.2), and a layer never collides with itself.
+		std::vector<std::string> EffectiveList(const Json::Document& collisions, const std::vector<std::string>& layers, size_t index)
+		{
+			const Json::Document entry = GetJsonPath(collisions, layers[index]);
+			if (!entry.is_array())
+			{
+				std::vector<std::string> everything;
+				for (size_t other = 0; other < layers.size(); ++other)
+				{
+					if (other != index) everything.push_back(layers[other]);
+				}
+				return everything;
+			}
+
+			std::vector<std::string> listed;
+			for (const Json::Document& name : entry)
+			{
+				if (name.is_string()) listed.push_back(name.get<std::string>());
+			}
+			return listed;
+		}
+
+		void WriteList(Json::Document& collisions, const std::string& layer, const std::vector<std::string>& names)
+		{
+			Json::Document list = Json::Document::array();
+			for (const std::string& name : names)
+				list.push_back(name);
+			collisions[layer] = std::move(list);
+		}
+	} // namespace
+
+	bool IsCollisionEnabled(const Json::Document& physics, const std::vector<std::string>& layers, size_t first, size_t second)
+	{
+		if (first >= layers.size() || second >= layers.size() || first == second) return false;
+
+		const Json::Document collisions = GetJsonPath(physics, "Collisions");
+		const Json::Document object = collisions.is_object() ? collisions : Json::Document::object();
+
+		// The loader symmetrises, so a pair collides when either side allows it:
+		// `Ghosts` listing only `Static` while `Static` has no entry at all still
+		// gives Static and Ghosts a collision (section 7.9).
+		const Json::Document forward = GetJsonPath(object, layers[first]);
+		const Json::Document backward = GetJsonPath(object, layers[second]);
+		const auto lists = [](const Json::Document& entry, const std::string& name)
+		{
+			if (!entry.is_array()) return true; // no entry: collides with everything
+			for (const Json::Document& other : entry)
+			{
+				if (other.is_string() && other.get<std::string>() == name) return true;
+			}
+			return false;
+		};
+
+		return lists(forward, layers[second]) || lists(backward, layers[first]);
+	}
+
+	void WithCollisionPair(Json::Document& physics, const std::vector<std::string>& layers, size_t first, size_t second, bool collides)
+	{
+		if (first >= layers.size() || second >= layers.size() || first == second) return;
+
+		const std::pair<size_t, size_t> pair{ std::min(first, second), std::max(first, second) };
+		Json::Document& collisions = CollisionsOf(physics);
+
+		for (size_t side = 0; side < 2; ++side)
+		{
+			const size_t index = side == 0 ? pair.first : pair.second;
+			const std::string& other = layers[side == 0 ? pair.second : pair.first];
+			std::vector<std::string> listed = EffectiveList(collisions, layers, index);
+
+			const bool has = std::find(listed.begin(), listed.end(), other) != listed.end();
+			if (collides == has) continue;
+
+			if (collides)
+				listed.push_back(other);
+			else
+				listed.erase(std::remove(listed.begin(), listed.end(), other), listed.end());
+
+			WriteList(collisions, layers[index], listed);
 		}
 	}
 

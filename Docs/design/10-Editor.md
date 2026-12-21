@@ -985,8 +985,17 @@ the project's scene assets with a warning when it is not one of `BuildScenes`, a
 (Title, Width, Height, Fullscreen, Resizable) and **Physics** (`Layers` with the first two fixed and an add field); every edit is one
 `SetProjectSettingsCommand`, and a change that leaves the document as it was pushes nothing. Input, Rendering and the rest of the groups stay
 as collapsed headers with a disabled line: the input actions of §3.6.4, the renderer's quality presets and the exporter do not exist yet, and
-a field with nothing to validate it against is worse than no field. The collision matrix and the live "apply" half follow the same subsystems
-(section 10.2.2's NOTE).
+a field with nothing to validate it against is worse than no field. The live "apply" half follows the same subsystems (section 10.2.2's NOTE).
+
+**Implementation notes (M12.8):** the **Physics** section now draws the whole of §10.2.2's `Settings.Physics` -- `Gravity` as a `DragFloat3`,
+`FixedRate`, `MaxFixedStepsPerFrame`, the four budget fields and `WorkerThreads` as `DragInt`s over the section's ranges -- plus the collision
+matrix as the lower triangle of a checkbox grid. Each cell is one `WithCollisionPair` (`Editor/Source/Editor/Commands/ProjectCommands.cpp`),
+which writes the pair on **both** sides: §7.9 symmetrises by union and a layer with no `Collisions` entry collides with everything, so a pair
+can only be excluded by naming it on both layers, and switching a pair off materialises the keyless layer's whole list first. A value the
+section's ranges refuse never reaches the file: the widget's range is the section's range and `SetProjectSettingsCommand` validates the merged
+document again. The project document still does not reach a running simulation -- `RuntimeContext::Settings` is a `ProjectSettings` that no
+milestone has defined yet, so `Scene::OnRuntimeStart` builds the engine's defaults with the scene's gravity override (§7.9's owner is the
+`ProjectSettings` struct, not this panel).
 
 ### 10.3.8 Render Stats
 

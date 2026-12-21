@@ -13,8 +13,10 @@
 #include "Basalt/Serialization/JsonUtils.h"
 #include "EditorCommand.h"
 
+#include <cstddef>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Basalt::Editor
 {
@@ -44,6 +46,31 @@ namespace Basalt::Editor
 	// programmer error -- every caller passes a path it owns -- so it asserts and
 	// leaves the document alone.
 	void WithJsonPath(Json::Document& document, std::string_view path, const Json::Document& value);
+
+	// Section 10.3.7's collision matrix, over the `Settings.Physics` object of
+	// section 10.2.2. `layers` is that object's `Layers` array and `first` and
+	// `second` two of its indices; the pair is one cell of the triangular grid.
+	//
+	// Section 7.9 stores which layers a layer collides with and symmetrises the
+	// result on load, so a cell is written on both sides: turning a pair on adds
+	// each name to the other's entry, and turning it off removes each from the
+	// other's entry and materialises both -- a layer with no entry collides with
+	// everything (section 10.2.2), so removing one pair has to write out what the
+	// rest of that layer's list is. Other layers keep their entries: their lists
+	// never named this pair.
+	void WithCollisionPair(Json::Document& physics, const std::vector<std::string>& layers, size_t first, size_t second, bool collides);
+
+	// Whether a pair of layers collides under `physics`, which is how a cell of the
+	// grid draws itself. A layer with no entry collides with everything, so a pair
+	// collides when either side does not restrict it -- the same rule the loader
+	// applies when it symmetrises.
+	[[nodiscard]] bool IsCollisionEnabled(
+		const Json::Document& physics, const std::vector<std::string>& layers, size_t first, size_t second);
+
+	// The names of a `Layers` array, skipping entries that are not strings. The
+	// panel draws both widgets from this, and the loader refuses the document
+	// anyway when an entry is malformed.
+	[[nodiscard]] std::vector<std::string> ReadLayerNames(const Json::Document& physics);
 
 	// Writes `changes` into the open project's file and rewrites the `.bsproj`.
 	// Undo writes and applies the old document.

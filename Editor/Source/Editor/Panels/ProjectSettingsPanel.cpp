@@ -68,6 +68,17 @@ namespace Basalt::Editor
 		}
 	} // namespace
 
+	namespace
+	{
+		// An integer field of section 10.2.2, with the default the document gets
+		// when it does not carry one yet.
+		int GetIntOr(const Basalt::Json::Document& document, const char* key, int fallback)
+		{
+			const Basalt::Json::Document value = Basalt::Editor::GetJsonPath(document, key);
+			return value.is_number_integer() ? value.get<int>() : fallback;
+		}
+	} // namespace
+
 	bool ProjectSettingsPanel::Commit(EditorContext& context, const Basalt::Json::Document& changes) const
 	{
 		Project* project = context.GetActiveProject();
@@ -83,6 +94,16 @@ namespace Basalt::Editor
 			return false;
 		}
 		return true;
+	}
+
+	void ProjectSettingsPanel::CommitInt(EditorContext& context, const ProjectFile& file, const char* path, int value) const
+	{
+		Basalt::Json::Document changes = MakeSettingsDocument(file);
+		const Basalt::Json::Document current = GetJsonPath(changes, path);
+		if (current.is_number_integer() && current.get<int>() == value) return;
+
+		WithJsonPath(changes, path, Basalt::Json::Document(value));
+		Commit(context, changes);
 	}
 
 	void ProjectSettingsPanel::DrawTextField(
@@ -245,19 +266,74 @@ namespace Basalt::Editor
 			}
 		}
 
-		// --- Physics layers ---
+		// --- Physics ---
 		if (ImGui::CollapsingHeader("Physics"))
 		{
-			ImGui::TextUnformatted("Layers");
-			const Basalt::Json::Document layers = GetJsonPath(file.Settings, "Settings.Physics.Layers");
-			std::vector<std::string> names;
-			if (layers.is_array())
+			const Basalt::Json::Document physics = GetJsonPath(file.Settings, "Settings.Physics");
+			const std::vector<std::string> names = ReadLayerNames(physics);
+
+			// The simulation's own numbers, section 10.2.2's ranges. The document is
+			// the state, so a field re-reads it every frame and the command refuses
+			// an out-of-range value rather than the widget clamping it.
+			const Basalt::Json::Document gravity = GetJsonPath(physics, "Gravity");
+			const auto gravityAt = [&gravity](size_t index, float fallback)
 			{
-				for (const auto& entry : layers)
-				{
-					if (entry.is_string()) names.push_back(entry.get<std::string>());
-				}
+				return gravity.is_array() && gravity.size() > index && gravity[index].is_number()
+					? static_cast<float>(gravity[index].get<double>())
+					: fallback;
+			};
+			float gx = gravityAt(0, 0.0F);
+			float gy = gravityAt(1, -9.81F);
+			float gz = gravityAt(2, 0.0F);
+			ImGui::SetNextItemWidth(220.0F);
+			if (ImGui::DragFloat3("##Gravity", &gx, 0.1F, -1000.0F, 1000.0F, "%.2f"))
+			{
+				Basalt::Json::Document changes = MakeSettingsDocument(file);
+				Basalt::Json::Document values = Basalt::Json::Document::array();
+				values.push_back(gx);
+				values.push_back(gy);
+				values.push_back(gz);
+				WithJsonPath(changes, "Settings.Physics.Gravity", values);
+				Commit(context, changes);
 			}
+
+			int fixedRate = GetIntOr(physics, "FixedRate", 60);
+			int maxSteps = GetIntOr(physics, "MaxFixedStepsPerFrame", 5);
+			ImGui::SetNextItemWidth(120.0F);
+			if (ImGui::DragInt("Fixed rate##Physics", &fixedRate, 1.0F, 30, 240))
+				CommitInt(context, file, "Settings.Physics.FixedRate", fixedRate);
+			ImGui::SameLine();
+			ImGui::SetNextItemWidth(120.0F);
+			if (ImGui::DragInt("Max steps##Physics", &maxSteps, 1.0F, 1, 16))
+				CommitInt(context, file, "Settings.Physics.MaxFixedStepsPerFrame", maxSteps);
+
+			int maxBodies = GetIntOr(physics, "MaxBodies", 65536);
+			int maxPairs = GetIntOr(physics, "MaxBodyPairs", 65536);
+			int maxContacts = GetIntOr(physics, "MaxContactConstraints", 10240);
+			ImGui::SetNextItemWidth(120.0F);
+			if (ImGui::DragInt("Max bodies##Physics", &maxBodies, 1.0F, 1024, 1048576))
+				CommitInt(context, file, "Settings.Physics.MaxBodies", maxBodies);
+			ImGui::SameLine();
+			ImGui::SetNextItemWidth(120.0F);
+			if (ImGui::DragInt("Max pairs##Physics", &maxPairs, 1.0F, 1024, 1048576))
+				CommitInt(context, file, "Settings.Physics.MaxBodyPairs", maxPairs);
+			ImGui::SameLine();
+			ImGui::SetNextItemWidth(120.0F);
+			if (ImGui::DragInt("Max contacts##Physics", &maxContacts, 1.0F, 1024, 1048576))
+				CommitInt(context, file, "Settings.Physics.MaxContactConstraints", maxContacts);
+
+			int allocatorMb = GetIntOr(physics, "TempAllocatorMB", 16);
+			int workers = GetIntOr(physics, "WorkerThreads", -1);
+			ImGui::SetNextItemWidth(120.0F);
+			if (ImGui::DragInt("Allocator MB##Physics", &allocatorMb, 1.0F, 4, 512))
+				CommitInt(context, file, "Settings.Physics.TempAllocatorMB", allocatorMb);
+			ImGui::SameLine();
+			ImGui::SetNextItemWidth(120.0F);
+			if (ImGui::DragInt("Worker threads##Physics", &workers, 1.0F, -1, 64))
+				CommitInt(context, file, "Settings.Physics.WorkerThreads", workers);
+
+			ImGui::Spacing();
+			ImGui::TextUnformatted("Layers");
 			for (size_t index = 0; index < names.size(); ++index)
 			{
 				ImGui::PushID(static_cast<int>(index));
@@ -294,10 +370,52 @@ namespace Basalt::Editor
 				if (Commit(context, changes)) m_NewLayer[0] = '\0';
 			}
 
-			// NOTE (M9.8): the collision matrix of section 10.2.2 and the rest of the
-			// physics settings wait for the physics subsystem, which does not exist
-			// yet; Gravity, FixedRate and the layer count are all it reads.
-			ImGui::TextDisabled("Gravity and the collision matrix follow the physics subsystem.");
+			// The collision matrix: one checkbox per pair, drawn as the lower
+			// triangle so a layer never meets itself and no pair appears twice
+			// (section 10.3.7).
+			if (names.size() > 1)
+			{
+				ImGui::Spacing();
+				ImGui::TextUnformatted("Collisions");
+				ImGui::Columns(static_cast<int>(names.size()) + 1, "collisions", false);
+				ImGui::SetColumnWidth(0, 110.0F);
+				ImGui::NextColumn();
+				for (const std::string& name : names)
+				{
+					ImGui::TextUnformatted(name.c_str());
+					ImGui::NextColumn();
+				}
+				ImGui::Separator();
+
+				for (size_t row = 0; row < names.size(); ++row)
+				{
+					ImGui::TextUnformatted(names[row].c_str());
+					ImGui::NextColumn();
+					for (size_t column = 0; column < names.size(); ++column)
+					{
+						// The upper triangle is the same pairs, so it stays empty.
+						if (column <= row)
+						{
+							if (column < row)
+							{
+								bool enabled = IsCollisionEnabled(physics, names, row, column);
+								ImGui::PushID(static_cast<int>(row * 100 + column));
+								if (ImGui::Checkbox("##cell", &enabled))
+								{
+									Basalt::Json::Document edited = physics;
+									WithCollisionPair(edited, names, row, column, enabled);
+									Basalt::Json::Document changes = MakeSettingsDocument(file);
+									WithJsonPath(changes, "Settings.Physics", edited);
+									Commit(context, changes);
+								}
+								ImGui::PopID();
+							}
+						}
+						ImGui::NextColumn();
+					}
+				}
+				ImGui::Columns(1);
+			}
 		}
 
 		// NOTE (M9.8): Input, Rendering, Audio, Scripting, Test and Export are the

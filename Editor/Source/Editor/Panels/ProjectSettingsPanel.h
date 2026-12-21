@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include "../Project/Project.h"
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Serialization/JsonUtils.h"
 #include "EditorPanel.h"
@@ -31,6 +32,10 @@ namespace Basalt::Editor
 		// settings document. A failure is logged where it happens, so the caller has
 		// nothing to do with the result.
 		bool Commit(EditorContext& context, const Basalt::Json::Document& changes) const;
+
+		// An integer field committed at `path`, skipped when the document already
+		// holds the value so dragging past it pushes one command and not forty.
+		void CommitInt(EditorContext& context, const ProjectFile& file, const char* path, int value) const;
 
 		// The text field `label` at `path`, committed when the user presses Enter or
 		// leaves the field. `buffer` is the field's storage and `capacity` its size.

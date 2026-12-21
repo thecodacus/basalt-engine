@@ -9,6 +9,52 @@
     "70881c9a7c465329"
   ],
   "Settings": {
+    "Physics": {
+      "Gravity": [
+        0,
+        -9.81,
+        0
+      ],
+      "FixedRate": 60,
+      "MaxFixedStepsPerFrame": 5,
+      "Layers": [
+        "Default",
+        "Static",
+        "Characters",
+        "Ghosts",
+        "Projectiles"
+      ],
+      "Collisions": {
+        "Default": [
+          "Default",
+          "Static",
+          "Characters",
+          "Projectiles"
+        ],
+        "Static": [
+          "Default",
+          "Static",
+          "Characters",
+          "Projectiles",
+          "Ghosts"
+        ],
+        "Characters": [
+          "Default",
+          "Static",
+          "Characters",
+          "Projectiles"
+        ],
+        "Projectiles": [
+          "Default",
+          "Static",
+          "Characters",
+          "Projectiles"
+        ],
+        "Ghosts": [
+          "Static"
+        ]
+      }
+    },
     "Input": {
       "Actions": [
         {

@@ -15,6 +15,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 using Basalt::Editor::ApplySettingsChanges;
 using Basalt::Editor::CommandSource;
@@ -46,8 +47,101 @@ namespace
 	}
 } // namespace
 
+namespace
+{
+	// Section 13.4.1's FeatureTest physics settings: five layers, and `Ghosts`
+	// listing only `Static` while every other layer has no entry at all.
+	Json::Document GhostPhysics()
+	{
+		Json::Document physics = Json::Document::object();
+		Json::Document layers = Json::Document::array();
+		for (const char* name : { "Default", "Static", "Characters", "Ghosts", "Projectiles" })
+			layers.push_back(name);
+		physics["Layers"] = std::move(layers);
+
+		Json::Document collisions = Json::Document::object();
+		collisions["Ghosts"] = Json::Document::array({ "Static" });
+		physics["Collisions"] = std::move(collisions);
+		return physics;
+	}
+
+	const std::vector<std::string>& Layers()
+	{
+		static const std::vector<std::string> names{ "Default", "Static", "Characters", "Ghosts", "Projectiles" };
+		return names;
+	}
+
+	bool Lists(const Json::Document& physics, const std::string& layer, const std::string& other)
+	{
+		const Json::Document entry = Basalt::Editor::GetJsonPath(physics, "Collisions." + layer);
+		if (!entry.is_array()) return false;
+		for (const Json::Document& name : entry)
+		{
+			if (name.is_string() && name.get<std::string>() == other) return true;
+		}
+		return false;
+	}
+} // namespace
+
 TEST_SUITE("Editor")
 {
+	TEST_CASE("Editor: the physics collision matrix is written on both sides")
+	{
+		// --- A document with no `Collisions` collides everywhere ---
+		Json::Document physics = GhostPhysics();
+		physics.erase("Collisions");
+		const std::vector<std::string>& names = Layers();
+		CHECK(Basalt::Editor::ReadLayerNames(physics).size() == 5);
+		for (size_t a = 0; a < names.size(); ++a)
+			for (size_t b = a + 1; b < names.size(); ++b)
+				CHECK_MESSAGE(Basalt::Editor::IsCollisionEnabled(physics, names, a, b), "a layer with no entry stopped colliding");
+
+		// --- One side listing the other is enough, which is what the loader does.
+		// Section 7.9 symmetrises by union, so a layer with no entry collides with
+		// everything and `Ghosts` alone cannot exclude it: section 13.4.1's
+		// FeatureTest settings spell all five layers out, and so does every edit
+		// this panel makes. ---
+		physics = GhostPhysics();
+		CHECK(Basalt::Editor::IsCollisionEnabled(physics, names, 1, 3));
+		CHECK_MESSAGE(Basalt::Editor::IsCollisionEnabled(physics, names, 0, 3), "a layer with no entry stopped colliding");
+		CHECK_MESSAGE(Basalt::Editor::IsCollisionEnabled(physics, names, 0, 1), "and so did the rest");
+
+		// --- Turning a pair off writes both entries out in full ---
+		Basalt::Editor::WithCollisionPair(physics, names, 3, 0, false);
+		CHECK_MESSAGE(!Lists(physics, "Ghosts", "Default"), "Ghosts still lists Default");
+		CHECK_MESSAGE(!Lists(physics, "Default", "Ghosts"), "Default still lists Ghosts");
+		// `Ghosts` had an entry, so it keeps the one name it had; `Default` had
+		// none, so materialising it writes out all four of its other layers.
+		CHECK_MESSAGE(Lists(physics, "Ghosts", "Static"), "the layer's own entry lost a name it did not have");
+		CHECK_MESSAGE(!Lists(physics, "Ghosts", "Characters"), "and gained one it should not have");
+		CHECK_MESSAGE(Lists(physics, "Default", "Static"), "the untouched pairs are still listed");
+		CHECK_MESSAGE(Lists(physics, "Default", "Projectiles"), "and so are the ones a keyless layer had to write out");
+		CHECK_MESSAGE(!Lists(physics, "Default", "Characters") == false, "a keyless layer lost a layer");
+		CHECK_MESSAGE(!Basalt::Editor::IsCollisionEnabled(physics, names, 0, 3), "the pair is still on");
+
+		// --- And turning it back on restores both sides ---
+		Basalt::Editor::WithCollisionPair(physics, names, 0, 3, true);
+		const bool bothSides = Lists(physics, "Ghosts", "Default") && Lists(physics, "Default", "Ghosts");
+		CHECK_MESSAGE(bothSides, "the pair did not come back");
+		CHECK_MESSAGE(Basalt::Editor::IsCollisionEnabled(physics, names, 0, 3), "and it still does not collide");
+
+		// --- A layer that was never keyed keeps colliding with everything else ---
+		Json::Document bare = Json::Document::object();
+		bare["Layers"] = Json::Document::array({ "Default", "Static" });
+		const std::vector<std::string> two{ "Default", "Static" };
+		Basalt::Editor::WithCollisionPair(bare, two, 0, 1, false);
+		CHECK_MESSAGE(!Basalt::Editor::IsCollisionEnabled(bare, two, 0, 1), "the pair is still on");
+		CHECK_MESSAGE(!Basalt::Editor::IsCollisionEnabled(bare, two, 0, 0), "a layer never collides with itself");
+		const bool oneSideStillLists = Lists(bare, "Default", "Static") || Lists(bare, "Static", "Default");
+		CHECK_MESSAGE(!oneSideStillLists, "one side still lists the other");
+
+		// --- An index outside the layer list changes nothing ---
+		const Json::Document before = physics;
+		Basalt::Editor::WithCollisionPair(physics, names, 3, 99, false);
+		CHECK_MESSAGE(physics == before, "an out-of-range index wrote the document");
+		CHECK_MESSAGE(!Basalt::Editor::IsCollisionEnabled(physics, names, 99, 0), "and it reads as no collision");
+	}
+
 	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: project settings are written, undone and validated")
 	{
 		Start({});
