@@ -20,6 +20,7 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <regex>
 
 namespace Basalt::Scripting
 {
@@ -388,15 +389,39 @@ namespace Basalt::Scripting
 		// "Any script error in any instance": the count is the engine's and the record
 		// it produced carries the message and the place. A Vulkan validation error is
 		// an Error record like any other, which is why this is a query and not a hook.
+		// A record the case declared with `Test.ExpectLogError` is not one of them; the
+		// first declaration that has not reached its count claims it, as the C++
+		// harness claims one (13-Testing.md section 13.2.1 check 1).
 		const LogQueryResult records = Log::Query(m_StartSequence, LogLevel::Error, 50);
-		if (!records.Records.empty())
+		for (const LogRecord& record : records.Records)
 		{
-			const LogRecord& record = records.Records.front();
+			const std::string combined = std::string{ record.Tag } + ": " + record.Message;
+			bool expected = false;
+			for (ExpectedLogError& declaration : m_Run->ExpectedErrors)
+			{
+				if (declaration.Matched >= declaration.Count) continue;
+				if (!std::regex_search(combined, declaration.Regex)) continue;
+				++declaration.Matched;
+				expected = true;
+				break;
+			}
+			if (expected) continue;
 			m_Result.File = record.File;
 			m_Result.Line = record.Line;
 			Fail(record.Message);
 			return;
 		}
+		// A declaration that never saw its records is a failure of its own: the case
+		// asked for an error that never came, which is the same lie in the other
+		// direction.
+		for (const ExpectedLogError& declaration : m_Run->ExpectedErrors)
+		{
+			if (declaration.Matched >= declaration.Count) continue;
+			Fail(
+				fmt::format("expected {} error log(s) matching /{}/, saw {}", declaration.Count, declaration.Pattern, declaration.Matched));
+			return;
+		}
+
 		if (m_Engine->GetErrorCount() != m_StartErrorCount) Fail("a script error was logged with no record");
 	}
 
@@ -648,6 +673,14 @@ namespace Basalt::Scripting
 	{
 		if (m_Finished) return;
 		m_Finished = true;
+		// The expectations this case pushed are popped with it: the next case in the
+		// same session declares its own, and a pattern left behind would excuse an
+		// error nobody asked for.
+		if (m_Run != nullptr)
+		{
+			for (std::size_t index = 0; index < m_Run->ExpectedErrors.size(); ++index)
+				Log::PopExpectedError();
+		}
 		m_Result.Status = status;
 		m_Result.Message = std::move(message);
 		m_Result.DurationSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_StartedAt).count();

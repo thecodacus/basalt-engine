@@ -5,6 +5,7 @@
 
 #include "Basalt/Core/Input.h"
 #include "Basalt/Core/KeyCodes.h"
+#include "Basalt/Core/Log.h"
 #include "Basalt/Scripting/ScriptApiBinding.h"
 #include "Basalt/Scripting/ScriptInput.h"
 #include "Basalt/Scripting/ScriptValueTypes.h"
@@ -17,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <regex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -637,6 +639,64 @@ namespace Basalt::Scripting
 			return 0;
 		}
 
+		int LuaExpectLogError(lua_State* state)
+		{
+			const std::string_view function = "Test.ExpectLogError";
+			TestRun* const run = RequireRun(state);
+			if (run == nullptr) return 0;
+
+			if (lua_type(state, 1) != LUA_TSTRING)
+			{
+				const std::string type = ScriptTypeName(state, 1);
+				ScriptRaise(state, "%.*s: expects a tag, got %s", static_cast<int>(function.size()), function.data(), type.c_str());
+			}
+			if (lua_type(state, 2) != LUA_TSTRING)
+			{
+				const std::string type = ScriptTypeName(state, 2);
+				ScriptRaise(
+					state, "%.*s: expects a message pattern, got %s", static_cast<int>(function.size()), function.data(), type.c_str());
+			}
+			std::size_t length = 0;
+			const char* const tagText = lua_tolstring(state, 1, &length);
+			const std::string tag(tagText != nullptr ? tagText : "", length);
+			const char* const patternText = lua_tolstring(state, 2, &length);
+			const std::string pattern(patternText != nullptr ? patternText : "", length);
+
+			std::int64_t count = 1;
+			if (lua_gettop(state) >= 3)
+			{
+				if (lua_type(state, 3) != LUA_TNUMBER)
+				{
+					const std::string type = ScriptTypeName(state, 3);
+					ScriptRaise(state, "%.*s: expects a count, got %s", static_cast<int>(function.size()), function.data(), type.c_str());
+				}
+				count = static_cast<std::int64_t>(lua_tointeger(state, 3));
+				if (count < 0)
+					ScriptRaise(state, "%.*s: expects a count of at least 0, got %lld", static_cast<int>(function.size()), function.data(),
+						static_cast<long long>(count));
+			}
+
+			// The same combined pattern the C++ harness pushes (13-Testing.md section
+			// 13.2.1), so an error the engine's counter would have called unexpected is
+			// not counted twice over: once here and once as a script error.
+			const std::string combined = tag == "*" ? std::string{ ".*: " } + pattern : tag + ": " + pattern;
+			std::regex regex;
+			try
+			{
+				regex.assign(combined, std::regex::ECMAScript);
+			}
+			catch (const std::regex_error&)
+			{
+				ScriptRaise(
+					state, "%.*s: '%s' is not a valid pattern", static_cast<int>(function.size()), function.data(), pattern.c_str());
+				return 0;
+			}
+
+			Log::PushExpectedError(combined);
+			run->ExpectedErrors.push_back(ExpectedLogError{ .Pattern = combined, .Regex = std::move(regex), .Count = count });
+			return 0;
+		}
+
 		// Installs one entry, counted when there is a registry to count against and plainly
 		// when there is not, as ScriptCoroutine.cpp does.
 		void SetFunction(lua_State* state, int tableIndex, std::string_view name, ScriptFunction function)
@@ -683,6 +743,19 @@ namespace Basalt::Scripting
 				"Fails the test when two numbers, or two value types of the same name, are further apart than `epsilon` in every "
 				"component. Anything else cannot be compared and fails.",
 			.Example = "Test.AssertNear(entity.Transform.Translation.y, 0.0, 1e-4)",
+			.CallCount = 0 });
+		registry.Register({ .ID = 0,
+			.Module = "Test",
+			.Name = "ExpectLogError",
+			.Kind = ScriptApiKind::Function,
+			.Signature = "Test.ExpectLogError(tag, messagePattern, [count = 1])",
+			.Description =
+				"Declares that exactly `count` `Error`/`Critical` records whose tag is `tag` -- or any tag, when it is the single "
+				"asterisk -- and whose "
+				"message matches the ECMAScript pattern `messagePattern` will be logged by this test. Section 9.8.2 step 5 fails a case on "
+				"an error record it did not expect, so a case that means to log one declares it first. Must be called before the records "
+				"are logged; the test fails when a declaration saw fewer records than its count.",
+			.Example = "Test.ExpectLogError(\"Script\", \"save file is corrupt\")",
 			.CallCount = 0 });
 		registry.Register({ .ID = 0,
 			.Module = "Test",
@@ -877,11 +950,12 @@ namespace Basalt::Scripting
 		g_Run = run;
 		g_Registry = registry;
 
-		lua_createtable(state, 0, 16);
+		lua_createtable(state, 0, 17);
 		const int table = lua_absindex(state, -1);
 		SetFunction(state, table, "Assert", &LuaAssert);
 		SetFunction(state, table, "AssertEqual", &LuaAssertEqual);
 		SetFunction(state, table, "AssertNear", &LuaAssertNear);
+		SetFunction(state, table, "ExpectLogError", &LuaExpectLogError);
 		SetFunction(state, table, "Fail", &LuaFail);
 		SetFunction(state, table, "Pass", &LuaPass);
 		SetFunction(state, table, "Log", &LuaLog);

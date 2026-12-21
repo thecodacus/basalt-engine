@@ -1194,6 +1194,7 @@ Functions marked *yields* may only be called from the test's `Run` coroutine. Th
 | `Test.Fail(message)` | fails immediately |
 | `Test.Pass()` | ends the test as passed immediately |
 | `Test.Log(message)` | appears in the test report |
+| `Test.ExpectLogError(tag, messagePattern, [count = 1])` | declares that this test produces `count` `Error` records from `tag` whose message matches the Lua pattern (section 9.8.2 fails a case on any record the case did not expect; `tag` `"*"` accepts any tag) |
 | `Test.WaitFrames(n)` *yields* | `n ≥ 1` |
 | `Test.WaitSeconds(s)` *yields* | simulated (scaled) seconds |
 | `Test.WaitUntil(predicate, [timeoutFrames = 600])` *yields* | fails the test on timeout |
@@ -1214,7 +1215,7 @@ Functions marked *yields* may only be called from the test's `Run` coroutine. Th
   before a runner exists, so it cannot be the other way round.
 - **`Test` is a global of every session, not only a test run's.** The section requires the message
   `"Test API is only available in test runs"`, which a missing global cannot produce, so each of the
-  sixteen functions raises it when the session has no run to write to. The module is described in
+  seventeen functions raises it when the session has no run to write to. The module is described in
   `ScriptApiRegistry` either way, so the coverage gate and `script.apiReference` see it.
 - **A failure is recorded and then raised.** `Test.Assert`, `Test.AssertEqual`, `Test.AssertNear`,
   `Test.Fail` and `Test.Pass` all end the test's function with an error, which is the only way a C
@@ -1310,7 +1311,10 @@ Instead of `Run`, a file may define `Tests = { CaseName = function() … end, ..
    - an assertion fails;
    - `Test.Fail`;
    - any script error in any instance;
-   - any `Error`/`Critical` log record (including Vulkan validation);
+   - any `Error`/`Critical` log record (including Vulkan validation) that the case did not declare
+     with `Test.ExpectLogError` -- a case that means to produce an error says so first, with the tag,
+     the message pattern and the count, and a declaration that saw fewer records than it asked for is
+     itself a failure;
    - `TimeoutFrames` frames elapse.
 6. Stop the session. Results:
    - JUnit XML at `<Project>/.basalt/test-results/junit.xml`;

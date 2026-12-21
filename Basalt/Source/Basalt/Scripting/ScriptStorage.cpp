@@ -374,7 +374,7 @@ namespace Basalt::Scripting
 				}
 				BS_CORE_WARN_TAG("Script", "'{}' is not a Storage object; starting with an empty store", FileSystem::ToUtf8(path));
 			}
-			else if (parsed.GetError().Code == ErrorCode::NotFound)
+			else if (parsed.GetError().Code == ErrorCode::FileNotFound)
 			{
 				return; // the first run
 			}

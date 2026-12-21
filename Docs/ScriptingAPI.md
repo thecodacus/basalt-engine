@@ -4429,6 +4429,30 @@ e.Name = 'Player'
 
 ## Entity
 
+### Entity.Name
+
+`Name: string`
+
+The entity's name. Reading a destroyed entity gives nil.
+
+```lua
+e.Name = 'Player'
+```
+
+## Entity
+
+### Entity.Tag
+
+`Tag: string`
+
+The entity's tag, for a script to group entities by. Empty unless set.
+
+```lua
+if e.Tag == 'Enemy' then ... end
+```
+
+## Entity
+
 ### Entity.Tag
 
 `Tag: string`
@@ -5001,6 +5025,18 @@ Fails the test when two numbers, or two value types of the same name, are furthe
 
 ```lua
 Test.AssertNear(entity.Transform.Translation.y, 0.0, 1e-4)
+```
+
+## Test
+
+### Test.ExpectLogError
+
+`Test.ExpectLogError(tag, messagePattern, [count = 1])`
+
+Declares that exactly `count` `Error`/`Critical` records whose tag is `tag` -- or any tag, when it is the single asterisk -- and whose message matches the ECMAScript pattern `messagePattern` will be logged by this test. Section 9.8.2 step 5 fails a case on an error record it did not expect, so a case that means to log one declares it first. Must be called before the records are logged; the test fails when a declaration saw fewer records than its count.
+
+```lua
+Test.ExpectLogError("Script", "save file is corrupt")
 ```
 
 ## Test

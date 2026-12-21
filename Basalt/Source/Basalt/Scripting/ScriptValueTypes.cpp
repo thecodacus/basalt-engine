@@ -409,6 +409,16 @@ namespace Basalt::Scripting
 			ScriptPushFunction(state, function, id, *g_BoundRegistry);
 		}
 
+		// Section 9.5.3 step 5 counts a hit against the entry DescribeType writes
+		// from the same table, so a component read, a constant and a construction are
+		// all counted the way a method call is. A session bound without a registry --
+		// the schema scratch state -- counts nothing.
+		void HitAccess(std::string_view module, std::string_view name, ScriptApiKind kind)
+		{
+			if (g_BoundRegistry == nullptr) return;
+			g_BoundRegistry->Hit(g_BoundRegistry->FindID(module, name, kind));
+		}
+
 		// __index and __newindex for every type: the self is a userdata of that
 		// type and the key one of its component names or one of its methods.
 		int IndexField(lua_State* state)
@@ -420,6 +430,7 @@ namespace Basalt::Scripting
 			for (std::size_t component = 0; component < info->Components.size(); ++component)
 			{
 				if (info->Components[component] != key) continue;
+				HitAccess(info->Name, key, ScriptApiKind::PropertyRead);
 				lua_pushnumber(state, static_cast<double>(*reinterpret_cast<const float*>(data + info->Offsets[component])));
 				return 1;
 			}
@@ -442,6 +453,7 @@ namespace Basalt::Scripting
 			for (std::size_t component = 0; component < info->Components.size(); ++component)
 			{
 				if (info->Components[component] != key) continue;
+				HitAccess(info->Name, key, ScriptApiKind::PropertyWrite);
 				*reinterpret_cast<float*>(data + info->Offsets[component]) = static_cast<float>(luaL_checknumber(state, 3));
 				return 0;
 			}
@@ -485,6 +497,7 @@ namespace Basalt::Scripting
 			for (const Constant& constant : info.Constants)
 			{
 				if (constant.Name != key) continue;
+				HitAccess(info.Name, key, ScriptApiKind::Constant);
 				PushComponents(state, info, std::span<const float>{ constant.Components.data(), info.Components.size() });
 				return 1;
 			}
@@ -498,6 +511,7 @@ namespace Basalt::Scripting
 		// section 9.6.2, and no argument is the zero vector.
 		int ConstructValue(lua_State* state, std::size_t typeIndex)
 		{
+			HitAccess(TypeAt(typeIndex).Name, TypeAt(typeIndex).Name, ScriptApiKind::Function);
 			const ValueTypeInfo& info = TypeAt(typeIndex);
 			if (lua_gettop(state) == 2 && TypeOf(state, 2) != nullptr && TypeOf(state, 2)->Name == info.Name)
 			{

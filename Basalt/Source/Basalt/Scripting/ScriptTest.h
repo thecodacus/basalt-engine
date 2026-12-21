@@ -34,6 +34,7 @@
 #include "Basalt/Scripting/ScriptApiRegistry.h"
 
 #include <cstdint>
+#include <regex>
 #include <string>
 #include <vector>
 
@@ -57,6 +58,21 @@ namespace Basalt::Scripting
 	// What one test run holds. The runner owns one for the length of a run and
 	// reads it afterwards; `Status` is decided by the first failure and never
 	// changes again (section 9.8.2 step 5).
+	// One `Test.ExpectLogError` declaration of section 9.8.2 step 5's "any Error/
+	// Critical log record": the records a case said it would produce. The pattern is
+	// matched against "<Tag>: <Message>" the way the C++ harness matches one, and the
+	// regex is compiled when the declaration is made so a bad pattern is a script
+	// error at the call rather than an exception at the end of the test.
+	struct ExpectedLogError
+	{
+		std::string Pattern;
+		std::regex Regex;
+		// How many records the case declared. The test fails when fewer arrived.
+		std::int64_t Count = 1;
+		// How many of the run's records the declaration has claimed so far.
+		std::int64_t Matched = 0;
+	};
+
 	struct TestRun
 	{
 		TestStatus Status = TestStatus::Running;
@@ -67,6 +83,11 @@ namespace Basalt::Scripting
 		// The names `Test.Screenshot` asked for since the runner last drained them,
 		// which it does at the end of every frame (section 9.6.20).
 		std::vector<std::string> Screenshots;
+		// The error records the case declared with `Test.ExpectLogError`, in declaration
+		// order. A record that matches the first declaration that has not reached its
+		// count is expected; one that matches none fails the case, and so does a
+		// declaration that never saw its records.
+		std::vector<ExpectedLogError> ExpectedErrors;
 	};
 
 	// What a test coroutine yielded: what section 9.6.20's six suspending calls

@@ -461,14 +461,31 @@ namespace Basalt::Scripting
 			lua_setfield(state, tableIndex, key.c_str());
 		}
 
-		// A constant is a plain number on the table, which is what the value types
-		// do with Vec3.Zero: reading it is not a call, so there is nothing to count
-		// and no closure to build.
-		void InstallConstant(lua_State* state, int tableIndex, const Constant& constant)
+		// A constant lives in a side table and a metamethod hands it out, so that
+		// reading one counts: 13-Testing.md section 13.6.1 counts a Constant entry
+		// like any other, and a plain field on the table could not be. The
+		// metamethod is the constants table as its upvalue.
+		int MathIndex(lua_State* state)
+		{
+			const std::string key = luaL_checkstring(state, 2);
+			lua_pushvalue(state, lua_upvalueindex(1));
+			lua_getfield(state, -1, key.c_str());
+			if (lua_isnil(state, -1))
+			{
+				// A name the module does not have, the way a value type answers one.
+				lua_pop(state, 1);
+				lua_pushnil(state);
+				return 1;
+			}
+			if (g_Registry != nullptr) g_Registry->Hit(g_Registry->FindID("Math", key, ScriptApiKind::Constant));
+			return 1;
+		}
+
+		void InstallConstant(lua_State* state, int constantsIndex, const Constant& constant)
 		{
 			const std::string key{ constant.Name };
 			lua_pushnumber(state, constant.Value);
-			lua_setfield(state, tableIndex, key.c_str());
+			lua_setfield(state, constantsIndex, key.c_str());
 		}
 	} // namespace
 
@@ -501,14 +518,31 @@ namespace Basalt::Scripting
 	void BindScriptMath(lua_State* state, const ScriptApiRegistry* registry)
 	{
 		g_Registry = registry;
+
+		// The constants first, in their own table: a metamethod serves them, so the
+		// functions stay fields the table answers directly.
+		lua_createtable(state, 0, static_cast<int>(std::size(MathConstants)));
+		const int constants = lua_absindex(state, -1);
+		for (const Constant& constant : MathConstants)
+			InstallConstant(state, constants, constant);
+
 		lua_createtable(state, 0, 10);
-		// The table's absolute index, not -1: Install pushes a function first, which
+		// The table's absolute index, not -1: the closures below push first, which
 		// moves the table down one.
 		const int table = lua_absindex(state, -1);
 		for (const Function& function : MathFunctions)
 			Install(state, table, "Math", function);
-		for (const Constant& constant : MathConstants)
-			InstallConstant(state, table, constant);
+
+		// A metamethod lives in a metatable, not in the table: a field named
+		// `__index` on `Math` would be a field nobody consults.
+		if (luaL_newmetatable(state, "Basalt.Math") != 0)
+		{
+			lua_pushvalue(state, constants);
+			lua_pushcclosure(state, &MathIndex, 1);
+			lua_setfield(state, -2, "__index");
+		}
+		lua_getmetatable(state, -1);
+		lua_setmetatable(state, -2);
 		lua_setglobal(state, "Math");
 	}
 

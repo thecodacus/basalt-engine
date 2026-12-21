@@ -440,6 +440,23 @@ namespace Basalt::Scripting
 			return ResolveEntity(state, 1);
 		}
 
+		// The proxy of a component method's receiver. A method belongs to one
+		// component and is reachable only through that component's proxy, so a call
+		// on anything else -- `transform.Translate(delta)` where the method wants
+		// `transform:Translate(delta)` -- is a script error and says so, rather than
+		// dereferencing nothing.
+		const ComponentProxy& RequireProxy(lua_State* state, std::string_view method)
+		{
+			const ComponentProxy* const proxy = ProxyAt(state, 1);
+			if (proxy == nullptr || proxy->Descriptor == nullptr)
+			{
+				ScriptRaise(state, "%.*s: must be called on a component, as in entity.Transform:%.*s(...); got a %s",
+					static_cast<int>(method.size()), method.data(), static_cast<int>(method.size()), method.data(),
+					luaL_typename(state, 1));
+			}
+			return *proxy;
+		}
+
 		// The component behind the proxy, or the raise of section 9.5.3 step 2.
 		// A proxy resolves its owner itself: the value at `index` is the proxy
 		// userdata, whose metatable is not the entity's.
@@ -560,13 +577,20 @@ namespace Basalt::Scripting
 				case FieldType::Color4:
 				{
 					// A colour always reads as four components, so a Color3 field
-					// reports the opaque alpha the type table gives it.
-					const glm::vec3 held = std::get<glm::vec3>(value);
-					std::vector<float> components{ held.x, held.y, held.z, 1.0f };
+					// reports the opaque alpha the type table gives it. The field's
+					// type picks the alternative first: a Color4 field holds a
+					// glm::vec4, and asking the variant for a glm::vec3 it does not
+					// carry throws rather than returning anything.
+					std::vector<float> components;
 					if (field.Type == FieldType::Color4)
 					{
 						const glm::vec4 wide = std::get<glm::vec4>(value);
 						components = { wide.x, wide.y, wide.z, wide.w };
+					}
+					else
+					{
+						const glm::vec3 held = std::get<glm::vec3>(value);
+						components = { held.x, held.y, held.z, 1.0f };
 					}
 					PushScriptValue(state, "Color", components);
 					return;
@@ -1047,7 +1071,7 @@ namespace Basalt::Scripting
 
 		int TransformEulerAnglesRead(lua_State* state)
 		{
-			TransformComponent* const transform = RequireTransform(state, *ProxyAt(state, 1));
+			TransformComponent* const transform = RequireTransform(state, RequireProxy(state, "EulerAngles"));
 			if (transform == nullptr) return 0;
 			PushVec3(state, EulerDegreesFromQuat(transform->Rotation));
 			return 1;
@@ -1055,19 +1079,18 @@ namespace Basalt::Scripting
 
 		int TransformEulerAnglesWrite(lua_State* state)
 		{
-			const ComponentProxy* const proxy = ProxyAt(state, 1);
-			TransformComponent* const transform = RequireTransform(state, *proxy);
+			TransformComponent* const transform = RequireTransform(state, RequireProxy(state, "EulerAngles"));
 			if (transform == nullptr) return 0;
 			glm::vec3 degrees;
 			if (!ReadVec3(state, 3, "EulerAngles", degrees)) return 0;
 			transform->Rotation = QuatFromEulerDegrees(degrees);
-			CommitTransform(ResolveOwner(state, *proxy));
+			CommitTransform(ResolveOwner(state, RequireProxy(state, "EulerAngles")));
 			return 0;
 		}
 
 		int GetWorldPosition(lua_State* state)
 		{
-			const Entity owner = ResolveOwner(state, *ProxyAt(state, 1));
+			const Entity owner = ResolveOwner(state, RequireProxy(state, "world transform"));
 			if (!owner.IsValid()) return 0;
 			PushVec3(state, glm::vec3{ owner.GetScene()->GetWorldTransform(owner)[3] });
 			return 1;
@@ -1075,7 +1098,7 @@ namespace Basalt::Scripting
 
 		int GetWorldRotation(lua_State* state)
 		{
-			const Entity owner = ResolveOwner(state, *ProxyAt(state, 1));
+			const Entity owner = ResolveOwner(state, RequireProxy(state, "world transform"));
 			if (!owner.IsValid()) return 0;
 			PushQuat(state, DecomposeWorld(owner.GetScene()->GetWorldTransform(owner)).Rotation);
 			return 1;
@@ -1083,7 +1106,7 @@ namespace Basalt::Scripting
 
 		int GetWorldScale(lua_State* state)
 		{
-			const Entity owner = ResolveOwner(state, *ProxyAt(state, 1));
+			const Entity owner = ResolveOwner(state, RequireProxy(state, "world transform"));
 			if (!owner.IsValid()) return 0;
 			PushVec3(state, DecomposeWorld(owner.GetScene()->GetWorldTransform(owner)).Scale);
 			return 1;
@@ -1091,12 +1114,11 @@ namespace Basalt::Scripting
 
 		int SetWorldPosition(lua_State* state)
 		{
-			const ComponentProxy* const proxy = ProxyAt(state, 1);
-			TransformComponent* const transform = RequireTransform(state, *proxy);
+			TransformComponent* const transform = RequireTransform(state, RequireProxy(state, "SetWorldPosition"));
 			if (transform == nullptr) return 0;
 			glm::vec3 target;
 			if (!ReadVec3(state, 2, "SetWorldPosition", target)) return 0;
-			const Entity owner = ResolveOwner(state, *proxy);
+			const Entity owner = ResolveOwner(state, RequireProxy(state, "SetWorldPosition"));
 			// The parent's inverse takes a world point into the parent's frame, which
 			// is the frame Translation is written in (5.3.1).
 			transform->Translation = glm::vec3{
@@ -1108,12 +1130,11 @@ namespace Basalt::Scripting
 
 		int SetWorldRotation(lua_State* state)
 		{
-			const ComponentProxy* const proxy = ProxyAt(state, 1);
-			TransformComponent* const transform = RequireTransform(state, *proxy);
+			TransformComponent* const transform = RequireTransform(state, RequireProxy(state, "SetWorldRotation"));
 			if (transform == nullptr) return 0;
 			glm::quat target;
 			if (!ReadQuat(state, 2, "SetWorldRotation", target)) return 0;
-			const Entity owner = ResolveOwner(state, *proxy);
+			const Entity owner = ResolveOwner(state, RequireProxy(state, "SetWorldRotation"));
 			const glm::quat parentRotation = DecomposeWorld(ParentWorldMatrix(owner)).Rotation;
 			transform->Rotation = glm::normalize(glm::inverse(parentRotation) * target);
 			CommitTransform(owner);
@@ -1126,7 +1147,7 @@ namespace Basalt::Scripting
 		// answer -- section 9.6.7 promises unit length.
 		void PushWorldAxis(lua_State* state, const glm::vec3& axis)
 		{
-			const Entity owner = ResolveOwner(state, *ProxyAt(state, 1));
+			const Entity owner = ResolveOwner(state, RequireProxy(state, "world transform"));
 			if (!owner.IsValid())
 			{
 				lua_pushnil(state);
@@ -1157,15 +1178,14 @@ namespace Basalt::Scripting
 
 		int LookAt(lua_State* state)
 		{
-			const ComponentProxy* const proxy = ProxyAt(state, 1);
-			TransformComponent* const transform = RequireTransform(state, *proxy);
+			TransformComponent* const transform = RequireTransform(state, RequireProxy(state, "LookAt"));
 			if (transform == nullptr) return 0;
 			glm::vec3 target;
 			if (!ReadLookAtTarget(state, 2, target)) return 0;
 			glm::vec3 up{ 0.0f, 1.0f, 0.0f };
 			if (!lua_isnoneornil(state, 3) && !ReadVec3(state, 3, "LookAt", up)) return 0;
 
-			const Entity owner = ResolveOwner(state, *proxy);
+			const Entity owner = ResolveOwner(state, RequireProxy(state, "LookAt"));
 			const glm::vec3 eye{ owner.GetScene()->GetWorldTransform(owner)[3] };
 			const glm::vec3 direction = target - eye;
 			// Section 9.6.7: nothing to do when the target is where the entity
@@ -1192,8 +1212,7 @@ namespace Basalt::Scripting
 
 		int Translate(lua_State* state)
 		{
-			const ComponentProxy* const proxy = ProxyAt(state, 1);
-			TransformComponent* const transform = RequireTransform(state, *proxy);
+			TransformComponent* const transform = RequireTransform(state, RequireProxy(state, "Translate"));
 			if (transform == nullptr) return 0;
 			glm::vec3 delta;
 			if (!ReadVec3(state, 2, "Translate", delta)) return 0;
@@ -1208,14 +1227,13 @@ namespace Basalt::Scripting
 				// the parent's frame, which is the frame Translation is written in.
 				transform->Translation += transform->Rotation * delta;
 			}
-			CommitTransform(ResolveOwner(state, *proxy));
+			CommitTransform(ResolveOwner(state, RequireProxy(state, "Translate")));
 			return 0;
 		}
 
 		int Rotate(lua_State* state)
 		{
-			const ComponentProxy* const proxy = ProxyAt(state, 1);
-			TransformComponent* const transform = RequireTransform(state, *proxy);
+			TransformComponent* const transform = RequireTransform(state, RequireProxy(state, "Rotate"));
 			if (transform == nullptr) return 0;
 			glm::vec3 degrees;
 			if (!ReadVec3(state, 2, "Rotate", degrees)) return 0;
@@ -1226,7 +1244,7 @@ namespace Basalt::Scripting
 				// Section 9.6.7: worldRot = step * worldRot. The local rotation is
 				// the world one with the parent's taken off, so the parent's rotation
 				// moves between the two: local' = parent^-1 * step * parent * local.
-				const Entity owner = ResolveOwner(state, *proxy);
+				const Entity owner = ResolveOwner(state, RequireProxy(state, "Rotate"));
 				const glm::quat parentRotation = DecomposeWorld(ParentWorldMatrix(owner)).Rotation;
 				transform->Rotation = glm::normalize(glm::inverse(parentRotation) * step * parentRotation * transform->Rotation);
 			}
@@ -1234,7 +1252,7 @@ namespace Basalt::Scripting
 			{
 				transform->Rotation = glm::normalize(transform->Rotation * step);
 			}
-			CommitTransform(ResolveOwner(state, *proxy));
+			CommitTransform(ResolveOwner(state, RequireProxy(state, "Rotate")));
 			return 0;
 		}
 
@@ -1243,11 +1261,10 @@ namespace Basalt::Scripting
 		// share the resolving and the reading, and nothing else.
 		[[nodiscard]] bool Convert(lua_State* state, std::string_view method, bool inverse, bool point)
 		{
-			const ComponentProxy* const proxy = ProxyAt(state, 1);
-			if (RequireTransform(state, *proxy) == nullptr) return false;
+			if (RequireTransform(state, RequireProxy(state, method)) == nullptr) return false;
 			glm::vec3 value;
 			if (!ReadVec3(state, 2, method, value)) return false;
-			const Entity owner = ResolveOwner(state, *proxy);
+			const Entity owner = ResolveOwner(state, RequireProxy(state, method));
 			const glm::mat4 world = owner.GetScene()->GetWorldTransform(owner);
 			if (point)
 			{
@@ -1333,6 +1350,27 @@ namespace Basalt::Scripting
 			return nullptr;
 		}
 
+		// Section 9.5.3 step 5 counts a hit against the (Entity, Name, Function)
+		// entry DescribeScriptEntity writes from the same table, so the callable is
+		// the instrumented one and the hit is the call's rather than the lookup's.
+		void PushEntityMember(lua_State* state, const EntityMember& member)
+		{
+			if (g_Registry == nullptr)
+			{
+				lua_pushcfunction(state, member.Function);
+				return;
+			}
+			ScriptPushFunction(state, member.Function, g_Registry->FindID("Entity", member.Name, ScriptApiKind::Function), *g_Registry);
+		}
+
+		// The entity's three own properties are not reflected fields, so they are
+		// counted here rather than by HitFieldAccess.
+		void HitEntityProperty(std::string_view name, ScriptApiKind kind)
+		{
+			if (g_Registry == nullptr) return;
+			g_Registry->Hit(g_Registry->FindID("Entity", name, kind));
+		}
+
 		int EntityIndex(lua_State* state)
 		{
 			ScriptEntity* const self = EntityAt(state, 1);
@@ -1348,6 +1386,7 @@ namespace Basalt::Scripting
 			{
 				// The cached UUID, not the entity's: it is the one thing that stays
 				// true of a destroyed entity.
+				HitEntityProperty("ID", ScriptApiKind::PropertyRead);
 				lua_pushstring(state, self->ID.ToString().c_str());
 				return 1;
 			}
@@ -1358,12 +1397,13 @@ namespace Basalt::Scripting
 					lua_pushnil(state);
 					return 1;
 				}
+				HitEntityProperty(key, ScriptApiKind::PropertyRead);
 				lua_pushstring(state, (key == "Name" ? entity.GetName() : entity.GetTag()).c_str());
 				return 1;
 			}
 			if (const EntityMember* const member = FindEntityMember(key); member != nullptr)
 			{
-				lua_pushcfunction(state, member->Function);
+				PushEntityMember(state, *member);
 				return 1;
 			}
 			// Section 9.5.3: `e.<Component>` is the proxy, and nil is "not on it".
@@ -1384,6 +1424,7 @@ namespace Basalt::Scripting
 			if (key == "Name" || key == "Tag")
 			{
 				const std::string_view value = luaL_checkstring(state, 3);
+				HitEntityProperty(key, ScriptApiKind::PropertyWrite);
 				if (key == "Name")
 				{
 					entity.SetName(value);
@@ -1749,16 +1790,23 @@ namespace Basalt::Scripting
 		// The Entity API, which no reflection table describes.
 		DescribeComponentFields(registry);
 		DescribeComponentMembers(registry);
+		// A writable property is described in both directions, the way a reflected
+		// field is: reading `e.Name` is as much an access as writing one, and the
+		// coverage of section 9.5.3 step 5 counts each separately.
 		for (const EntityProperty& property : EntityProperties)
 		{
-			ScriptApiEntry entry;
-			entry.Module = "Entity";
-			entry.Name = std::string(property.Name);
-			entry.Kind = property.Writable ? ScriptApiKind::PropertyWrite : ScriptApiKind::PropertyRead;
-			entry.Signature = std::string(property.Signature);
-			entry.Description = std::string(property.Description);
-			entry.Example = std::string(property.Example);
-			registry.Register(std::move(entry));
+			for (ScriptApiKind kind : { ScriptApiKind::PropertyRead, ScriptApiKind::PropertyWrite })
+			{
+				if (kind == ScriptApiKind::PropertyWrite && !property.Writable) continue;
+				ScriptApiEntry entry;
+				entry.Module = "Entity";
+				entry.Name = std::string(property.Name);
+				entry.Kind = kind;
+				entry.Signature = std::string(property.Signature);
+				entry.Description = std::string(property.Description);
+				entry.Example = std::string(property.Example);
+				registry.Register(std::move(entry));
+			}
 		}
 
 		for (const EntityMember& member : EntityApi)
