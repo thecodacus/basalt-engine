@@ -45,8 +45,11 @@ namespace Basalt
 	{
 	public:
 		// Constructed on the main thread: registers with the engine and inits the
-		// sound from the component. `assets` resolves the component's clip handle.
-		AudioSourceInstance(AudioEngine& engine, AssetManagerBase& assets, const AudioSourceComponent& component);
+		// sound from the component. `assets` resolves the component's clip handle and
+		// `entityName` names the source in the one warnings it can log (08 section
+		// 8.3.2 step 2's "AudioSource on '<name>' has no playable clip").
+		AudioSourceInstance(
+			AudioEngine& engine, AssetManagerBase& assets, const AudioSourceComponent& component, const std::string& entityName);
 		~AudioSourceInstance();
 
 		AudioSourceInstance(const AudioSourceInstance&) = delete;
@@ -78,6 +81,15 @@ namespace Basalt
 		// The component the instance was last built from, for the scene's bookkeeping.
 		[[nodiscard]] const AudioSourceComponent& GetComponent() const { return m_Component; }
 
+		// The entity's name, for the instance's warnings.
+		[[nodiscard]] const std::string& GetEntityName() const { return m_EntityName; }
+
+		// The world transform the scene last wrote (08 section 8.4 step 2). The sound
+		// holds the same values; the copies exist so a test can see what the scene
+		// wrote without asking miniaudio back.
+		[[nodiscard]] const glm::vec3& GetWorldPosition() const { return m_WorldPosition; }
+		[[nodiscard]] const glm::vec3& GetWorldForward() const { return m_WorldForward; }
+
 	private:
 		// (Re)creates m_Sound from the component (08 section 8.3.2).
 		[[nodiscard]] Result<void> InitSound(const AudioSourceComponent& component);
@@ -89,6 +101,9 @@ namespace Basalt
 		[[nodiscard]] bool ResolveClip(const AudioSourceComponent& component, std::string& outPath, bool& outStreamed) const;
 		// Applies one field to the live sound (08 section 8.3.2's table).
 		void ApplyField(const AudioSourceComponent& component, AudioSourceChange change);
+		// The table's MaxDistance rule (08 section 8.3.2): a value at or below the
+		// MinDistance becomes MinDistance + 0.01, warned about once per instance.
+		float EnforceMaxDistance(const AudioSourceComponent& component);
 
 		AudioEngine& m_Engine;
 		AssetManagerBase& m_Assets;
@@ -105,7 +120,17 @@ namespace Basalt
 		std::string m_ClipPath;
 		AudioGroup m_Group = AudioGroup::SFX;
 		AudioSourceComponent m_Component;
-		// Warn-once flag for "no playable clip" (08 section 8.3.2 step 2).
-		bool m_WarnedNoClip = false;
+		// The entity's name, for the warnings below.
+		std::string m_EntityName;
+		// The last world transform SetWorldTransform received.
+		glm::vec3 m_WorldPosition = glm::vec3(0.0f);
+		glm::vec3 m_WorldForward = glm::vec3(0.0f, 0.0f, -1.0f);
+		// True when the component resolved to no playable clip (08 section 8.3.2
+		// step 2); Play() warns once per instance in that case.
+		bool m_NoPlayableClip = false;
+		bool m_NoClipWarned = false;
+		// True once the instance has warned that MaxDistance sat at or below
+		// MinDistance (08 section 8.3.2's table).
+		bool m_WarnedDistances = false;
 	};
 } // namespace Basalt

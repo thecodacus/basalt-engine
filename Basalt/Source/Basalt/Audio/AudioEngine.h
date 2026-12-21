@@ -141,6 +141,8 @@ namespace Basalt
 		[[nodiscard]] uint32_t GetSpecificationSampleRate() const { return m_Specification.SampleRate; }
 
 	private:
+		// 08 section 8.5 step 1's warning, once per clip handle.
+		void WarnUnplayableOneShotClip(const Ref<AudioClip>& clip);
 		// One slot of the one-shot pool (08 section 8.1.2's OneShotVoice).
 		struct OneShotVoice
 		{
@@ -171,6 +173,10 @@ namespace Basalt
 		std::vector<OneShotVoice> m_Voices;
 		std::vector<class AudioSourceInstance*> m_Sources;
 		uint64_t m_NextSerial = 1;
+		// The clip handles PlayOneShot has already warned about (08 section 8.5
+		// step 1's warn-once), plus the null-clip case.
+		std::vector<AssetHandle> m_WarnedOneShotClips;
+		bool m_NullOneShotClipWarned = false;
 		// The headless scratch buffer, reused across Update calls.
 		std::vector<float> m_HeadlessMix;
 		bool m_Initialized = false;

@@ -25,6 +25,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace Basalt
@@ -34,6 +35,10 @@ namespace Basalt
 	// OnRuntimeStart and destroys it in OnRuntimeStop. Nothing outside the scene
 	// owns one, which is why it is only declared here.
 	class PhysicsSystem;
+	// Owned by a running scene (08-Audio.md section 8.4): one per entity that had
+	// an AudioSourceComponent at runtime start. Declared here, defined under
+	// Basalt/Source/Basalt/Audio/.
+	class AudioSourceInstance;
 
 	// The per-scene values of section 5.1.2, saved in the scene file's `Settings`
 	// object (section 5.5.1). A null `FixedDeltaTime` means the project's
@@ -263,6 +268,11 @@ namespace Basalt
 		// wants to ask physics something tests for this first.
 		[[nodiscard]] PhysicsSystem* GetPhysics() const { return m_Physics.get(); }
 
+		// The running scene's audio source for an entity (08-Audio.md section 8.4
+		// step 2), or null when the scene is not running or the entity has no source.
+		// The component's OnChanged hook applies live edits through it.
+		[[nodiscard]] AudioSourceInstance* GetAudioSource(Entity entity) const;
+
 		SceneState GetState() const;
 		bool IsRunning() const;
 
@@ -404,12 +414,20 @@ namespace Basalt
 		// fixed step for FixedUpdate; the script stages pass it on.
 		void RunEntityStage(RuntimeStage stage, float deltaTime = 0.0f);
 
+		// 08-Audio.md section 8.4: the listener and every source follow the scene
+		// once per frame, after the Audio stage's scripts have run.
+		void UpdateAudio();
+
 		SceneState m_State = SceneState::Edit;
 		RuntimeContext m_RuntimeContext;
 		// Section 7.2.2: created in OnRuntimeStart, shut down and destroyed in
 		// OnRuntimeStop once the scripts have had OnDestroy. Unique because the scene
 		// is the only owner and play mode copies the whole scene.
 		std::unique_ptr<PhysicsSystem> m_Physics;
+		// One per AudioSource entity that existed at runtime start, in creation
+		// order (08-Audio.md section 8.4 step 2). The scene owns them for the length
+		// of the run and destroys them in OnRuntimeStop (08 section 8.1.4 step 3).
+		std::vector<std::pair<Entity, std::unique_ptr<AudioSourceInstance>>> m_AudioSources;
 		TimeState m_Time;
 		float m_FixedStepAccumulator = 0.0f; // seconds (section 5.8.1 step 3)
 		// Section 6.4.4 step 1 warns about a missing camera once per scene, not

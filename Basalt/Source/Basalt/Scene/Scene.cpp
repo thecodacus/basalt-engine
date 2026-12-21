@@ -2,6 +2,7 @@
 
 #include "Basalt/Scene/Scene.h"
 
+#include "Basalt/Audio/AudioSourceInstance.h"
 #include "Basalt/Core/Assert.h"
 #include "Basalt/Core/Clock.h"
 #include "Basalt/Core/Log.h"
@@ -886,8 +887,26 @@ namespace Basalt
 		}
 
 		// Step 4: one audio source instance per AudioSource entity, each
-		// PlayOnStart one already playing.
-		// NOTE (M13): AudioEngine does not exist yet.
+		// PlayOnStart one already playing (08-Audio.md section 8.3.2). The scene
+		// borrows the engine and the asset manager from the context; without an
+		// audio engine the scene simply runs without sources.
+		if (m_RuntimeContext.Audio != nullptr && m_RuntimeContext.Assets != nullptr)
+		{
+			for (Entity& entity : GetEntitiesInCreationOrder())
+			{
+				if (!entity.IsValid() || !entity.IsActive())
+				{
+					continue;
+				}
+				const AudioSourceComponent* component = entity.TryGetComponent<AudioSourceComponent>();
+				if (component == nullptr)
+				{
+					continue;
+				}
+				m_AudioSources.emplace_back(entity,
+					std::make_unique<AudioSourceInstance>(*m_RuntimeContext.Audio, *m_RuntimeContext.Assets, *component, entity.GetName()));
+			}
+		}
 
 		// Step 5: the scene is running from here on, and its clock starts at
 		// zero with a clean accumulator. The fixed rate is the project's
@@ -931,9 +950,10 @@ namespace Basalt
 		// NOTE (M11.4): Scripts->OnSceneStop, in reverse creation order, once there
 		// is an order to reverse; for now every instance is dropped.
 		if (m_RuntimeContext.Scripts != nullptr) m_RuntimeContext.Scripts->OnSceneStop();
-		// NOTE (M13): every audio source instance is stopped and destroyed.
-		// Section 7.2.5, once the scripts above have had OnDestroy: a script that
-		// queries physics from its own OnDestroy still sees the world.
+		// Every audio source instance is stopped and destroyed here (08-Audio.md
+		// section 8.1.4 step 3), after the scripts above have had OnDestroy: a script
+		// that stops a source from its own OnDestroy still has a live source to stop.
+		m_AudioSources.clear();
 
 		// Step 4: entities the destroy queue still holds never see a callback;
 		// they are removed as they would be with every stage empty.
@@ -991,6 +1011,7 @@ namespace Basalt
 			RunEntityStage(RuntimeStage::Destroy);
 			ReconcileInstances();
 			RunEntityStage(RuntimeStage::Audio);
+			UpdateAudio();
 			RunEntityStage(RuntimeStage::Overlay);
 			return;
 		}
@@ -1028,7 +1049,70 @@ namespace Basalt
 		// instances created get their first OnUpdate in the next frame.
 		ReconcileInstances();
 		RunEntityStage(RuntimeStage::Audio);
+		UpdateAudio();
 		RunEntityStage(RuntimeStage::Overlay);
+	}
+
+	AudioSourceInstance* Scene::GetAudioSource(Entity entity) const
+	{
+		// The list is short (one per AudioSource entity) and the only caller is a
+		// component edit, so the linear search is the cheap answer.
+		for (const auto& [owner, source] : m_AudioSources)
+		{
+			if (owner == entity)
+			{
+				return source.get();
+			}
+		}
+		return nullptr;
+	}
+
+	void Scene::UpdateAudio()
+	{
+		AudioEngine* audio = m_RuntimeContext.Audio;
+		if (audio == nullptr)
+		{
+			return;
+		}
+
+		// Step 1: the listener is the first active entity with an active
+		// AudioListenerComponent; without one it is the scene's primary camera; with
+		// neither the engine keeps its origin, -Z default (08 section 8.3.2).
+		Entity listener;
+		for (Entity& entity : GetEntitiesInCreationOrder())
+		{
+			if (!entity.IsValid() || !entity.IsActive())
+			{
+				continue;
+			}
+			const AudioListenerComponent* component = entity.TryGetComponent<AudioListenerComponent>();
+			if (component != nullptr && component->Active)
+			{
+				listener = entity;
+				break;
+			}
+		}
+		if (!listener.IsValid())
+		{
+			listener = FindPrimaryCamera();
+		}
+		if (listener.IsValid())
+		{
+			const glm::mat4 world = GetWorldTransform(listener);
+			audio->SetListener(glm::vec3(world[3]), -glm::vec3(world[2]), glm::vec3(world[1]));
+		}
+
+		// Step 2: every source follows its entity's world transform, position and
+		// forward together (08 section 8.4 step 2).
+		for (auto& [entity, source] : m_AudioSources)
+		{
+			if (!entity.IsValid() || !entity.IsActive())
+			{
+				continue;
+			}
+			const glm::mat4 world = GetWorldTransform(entity);
+			source->SetWorldTransform(glm::vec3(world[3]), -glm::vec3(world[2]));
+		}
 	}
 
 	void Scene::ReconcileInstances()

@@ -24,10 +24,12 @@ namespace Basalt
 		constexpr const char* Tag = "Audio";
 	}
 
-	AudioSourceInstance::AudioSourceInstance(AudioEngine& engine, AssetManagerBase& assets, const AudioSourceComponent& component)
+	AudioSourceInstance::AudioSourceInstance(
+		AudioEngine& engine, AssetManagerBase& assets, const AudioSourceComponent& component, const std::string& entityName)
 		: m_Engine(engine),
 		  m_Assets(assets),
-		  m_Component(component)
+		  m_Component(component),
+		  m_EntityName(entityName)
 	{
 		m_Engine.RegisterSource(this);
 		// Init the sound from the component (08 section 8.3.2). A source that starts
@@ -48,21 +50,18 @@ namespace Basalt
 		m_Component = component;
 		m_Group = component.Group;
 		m_ClipHandle = component.Clip;
-		m_WarnedNoClip = false;
 
 		bool streamed = false;
 		if (!ResolveClip(component, m_ClipPath, streamed))
 		{
-			// No playable clip: a silent placeholder, one Warn (08 section 8.3.2 step 2).
+			// No playable clip: the instance is silent and Play() warns once per
+			// instance (08 section 8.3.2 step 2). The warning is Play()'s, not
+			// InitSound's: a source that is never played never complains.
 			m_ClipPath.clear();
-			if (!m_WarnedNoClip && !component.Clip.IsValid() && component.PlayOnStart)
-			{
-				BS_CORE_WARN_TAG(Tag, "Audio source has no clip assigned; it will play silence");
-				m_WarnedNoClip = true;
-			}
-			// Still init a silent sound so Play/Pause/IsPlaying behave (no audio output).
+			m_NoPlayableClip = true;
 			return {};
 		}
+		m_NoPlayableClip = false;
 
 		// Step 1: the flags. A streamed clip streams (and never decodes); the engine's
 		// import-time decision (AudioClip::GetMode) wins.
@@ -88,15 +87,19 @@ namespace Basalt
 		{
 			ma_sound_set_spatialization_enabled(&m_Sound, MA_TRUE);
 			ma_sound_set_min_distance(&m_Sound, component.MinDistance);
-			ma_sound_set_max_distance(&m_Sound, component.MaxDistance);
+			ma_sound_set_max_distance(&m_Sound, EnforceMaxDistance(component));
 			ma_sound_set_rolloff(&m_Sound, component.Rolloff);
-			ma_sound_set_attenuation_model(&m_Sound, ma_attenuation_model_inverse);
-			ma_sound_set_doppler_factor(&m_Sound, 0.0f);
 		}
 		else
 		{
 			ma_sound_set_spatialization_enabled(&m_Sound, MA_FALSE);
 		}
+
+		// Step 5's three settings apply to every source, spatial or not: an inverse
+		// falloff, no doppler shift, and absolute positioning (08 section 8.3.2).
+		ma_sound_set_attenuation_model(&m_Sound, ma_attenuation_model_inverse);
+		ma_sound_set_doppler_factor(&m_Sound, 0.0f);
+		ma_sound_set_positioning(&m_Sound, ma_positioning_absolute);
 
 		// Step 7: a source with PlayOnStart starts now unless paused by any reason.
 		if (component.PlayOnStart && !m_Paused && !m_PausedByEngine && !m_PausedByInactive)
@@ -104,6 +107,23 @@ namespace Basalt
 			ma_sound_start(&m_Sound);
 		}
 		return {};
+	}
+
+	float AudioSourceInstance::EnforceMaxDistance(const AudioSourceComponent& component)
+	{
+		// 08 section 8.3.2's table: a MaxDistance at or below the MinDistance would
+		// make the inverse-falloff band empty, so it becomes MinDistance + 0.01 and
+		// the instance says so once.
+		if (component.MaxDistance > component.MinDistance)
+		{
+			return component.MaxDistance;
+		}
+		if (!m_WarnedDistances)
+		{
+			m_WarnedDistances = true;
+			BS_CORE_WARN_TAG(Tag, "AudioSource on '{}' has MaxDistance <= MinDistance; using MinDistance + 0.01 m", m_EntityName);
+		}
+		return component.MinDistance + 0.01f;
 	}
 
 	void AudioSourceInstance::UninitSound()
@@ -169,9 +189,8 @@ namespace Basalt
 				{
 					ma_sound_set_spatialization_enabled(&m_Sound, MA_TRUE);
 					ma_sound_set_min_distance(&m_Sound, component.MinDistance);
-					ma_sound_set_max_distance(&m_Sound, component.MaxDistance);
+					ma_sound_set_max_distance(&m_Sound, EnforceMaxDistance(component));
 					ma_sound_set_rolloff(&m_Sound, component.Rolloff);
-					ma_sound_set_attenuation_model(&m_Sound, ma_attenuation_model_inverse);
 				}
 				else
 				{
@@ -180,9 +199,12 @@ namespace Basalt
 				break;
 			case AudioSourceChange::MinDistance:
 				ma_sound_set_min_distance(&m_Sound, component.MinDistance);
+				// A narrower MinDistance can push MaxDistance under it; re-apply the
+				// pair together so the band never empties (08 section 8.3.2's table).
+				ma_sound_set_max_distance(&m_Sound, EnforceMaxDistance(component));
 				break;
 			case AudioSourceChange::MaxDistance:
-				ma_sound_set_max_distance(&m_Sound, component.MaxDistance);
+				ma_sound_set_max_distance(&m_Sound, EnforceMaxDistance(component));
 				break;
 			case AudioSourceChange::Rolloff:
 				ma_sound_set_rolloff(&m_Sound, component.Rolloff);
@@ -227,6 +249,13 @@ namespace Basalt
 	{
 		if (!m_SoundInitialized)
 		{
+			// 08 section 8.3.2 step 2: the warning lives here, once per instance, so
+			// a source nobody plays never logs and a source played twice logs once.
+			if (m_NoPlayableClip && !m_NoClipWarned)
+			{
+				m_NoClipWarned = true;
+				BS_CORE_WARN_TAG(Tag, "AudioSource on '{}' has no playable clip", m_EntityName);
+			}
 			return;
 		}
 		// A sound only starts when no pause reason is active (08 section 8.6).
@@ -325,14 +354,19 @@ namespace Basalt
 		return rate > 0 ? static_cast<float>(length) / static_cast<float>(rate) : 0.0f;
 	}
 
-	void AudioSourceInstance::SetWorldTransform(const glm::vec3& position, const glm::vec3& /*forward*/)
+	void AudioSourceInstance::SetWorldTransform(const glm::vec3& position, const glm::vec3& forward)
 	{
 		if (!m_SoundInitialized)
 		{
 			return;
 		}
+		m_WorldPosition = position;
+		m_WorldForward = forward;
 		// Only meaningful for a spatial sound; 2D sources ignore it.
 		ma_sound_set_position(&m_Sound, position.x, position.y, position.z);
+		// 08 section 8.4 step 2: the direction goes with the position, or miniaudio
+		// keeps the last one and a turning source points the wrong way.
+		ma_sound_set_direction(&m_Sound, forward.x, forward.y, forward.z);
 	}
 
 	void AudioSourceInstance::SetEnginePaused(bool paused)

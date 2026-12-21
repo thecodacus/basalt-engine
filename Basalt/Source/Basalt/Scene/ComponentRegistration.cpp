@@ -11,6 +11,7 @@
 
 #include "Basalt/Scene/ComponentRegistration.h"
 
+#include "Basalt/Audio/AudioSourceInstance.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/Scene.h"
@@ -30,6 +31,51 @@ namespace Basalt
 		void TransformChanged(Scene& scene, Entity entity, [[maybe_unused]] std::span<const std::string> changedFields)
 		{
 			scene.NotifyTransformChanged(entity);
+		}
+
+		// AudioSource's OnChanged (05-ECS-Scene.md section 5.2.7, 08-Audio.md
+		// section 8.3.2): a running scene applies the edit to the live sound, one bit
+		// per changed field. Without a running scene the component edit is all there
+		// is and the hook has nothing to do.
+		void AudioSourceChanged(Scene& scene, Entity entity, std::span<const std::string> changedFields)
+		{
+			AudioSourceInstance* instance = scene.GetAudioSource(entity);
+			if (instance == nullptr)
+			{
+				return;
+			}
+			const AudioSourceComponent* component = entity.TryGetComponent<AudioSourceComponent>();
+			if (component == nullptr)
+			{
+				return;
+			}
+			uint32_t change = 0;
+			for (const std::string& field : changedFields)
+			{
+				if (field == "Clip")
+					change |= static_cast<uint32_t>(AudioSourceChange::Clip);
+				else if (field == "Volume")
+					change |= static_cast<uint32_t>(AudioSourceChange::Volume);
+				else if (field == "Pitch")
+					change |= static_cast<uint32_t>(AudioSourceChange::Pitch);
+				else if (field == "Loop")
+					change |= static_cast<uint32_t>(AudioSourceChange::Loop);
+				else if (field == "Spatial")
+					change |= static_cast<uint32_t>(AudioSourceChange::Spatial);
+				else if (field == "MinDistance")
+					change |= static_cast<uint32_t>(AudioSourceChange::MinDistance);
+				else if (field == "MaxDistance")
+					change |= static_cast<uint32_t>(AudioSourceChange::MaxDistance);
+				else if (field == "Rolloff")
+					change |= static_cast<uint32_t>(AudioSourceChange::Rolloff);
+				else if (field == "Group")
+					change |= static_cast<uint32_t>(AudioSourceChange::Group);
+			}
+			if (change == 0)
+			{
+				return;
+			}
+			instance->ApplyComponent(*component, static_cast<AudioSourceChange>(change));
 		}
 
 		// The Custom field callbacks of ScriptComponent.Properties; they take the
@@ -379,14 +425,15 @@ namespace Basalt
 		// NOTE (M3.3/M3.8/M11/M12/M13): the descriptor hooks of 05-ECS-Scene.md
 		// section 5.2.7 are not set here yet:
 		// - CanAdd on RigidBody and CharacterController (the mutual-exclusion rule);
-		// - OnAdded, OnRemoved and OnChanged for the physics components, Script and
-		//   AudioSource;
-		// - the dependent-range OnChanged fix-ups for Camera, SpotLight,
-		//   CharacterController and AudioSource (FarClip > NearClip,
-		//   InnerAngle <= OuterAngle - 0.5, MaxDistance > MinDistance, Height > 2 x
-		//   Radius, the Transform.Scale magnitude rule).
+		// - OnAdded, OnRemoved and OnChanged for the physics components and Script;
+		// - the dependent-range OnChanged fix-ups for Camera, SpotLight and
+		//   CharacterController (FarClip > NearClip, InnerAngle <= OuterAngle - 0.5,
+		//   Height > 2 x Radius, the Transform.Scale magnitude rule).
 		// Transform's OnChanged is installed above: it is the Scene::
 		// NotifyTransformChanged call of section 5.3.5, and physics could not see a
-		// script's write without it. The rest land with their own milestones.
+		// script's write without it. AudioSource's is installed below: a running
+		// scene applies a field edit to the live sound (08-Audio.md section 8.3.2),
+		// and its MaxDistance rule is enforced inside AudioSourceInstance itself.
+		ComponentRegistry::SetOnChanged<AudioSourceComponent>(&AudioSourceChanged);
 	}
 }

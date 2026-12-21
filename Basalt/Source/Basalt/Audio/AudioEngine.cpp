@@ -270,11 +270,39 @@ namespace Basalt
 		ma_engine_listener_set_world_up(&m_Engine, 0, up.x, up.y, up.z);
 	}
 
+	void AudioEngine::WarnUnplayableOneShotClip(const Ref<AudioClip>& clip)
+	{
+		// Once per clip handle (08 section 8.5 step 1): an agent firing the same
+		// broken clip every frame hears about it once, not sixty times a second.
+		if (clip == nullptr)
+		{
+			if (m_NullOneShotClipWarned)
+			{
+				return;
+			}
+			m_NullOneShotClipWarned = true;
+			BS_CORE_WARN_TAG(Tag, "PlayOneShot: no clip; the voice was not played");
+			return;
+		}
+		for (const AssetHandle& warned : m_WarnedOneShotClips)
+		{
+			if (warned == clip->GetHandle())
+			{
+				return;
+			}
+		}
+		m_WarnedOneShotClips.push_back(clip->GetHandle());
+		BS_CORE_WARN_TAG(Tag, "PlayOneShot: clip {} has no playable audio; the voice was not played",
+			clip->GetVfsPath().empty() ? std::string("<empty>") : clip->GetVfsPath());
+	}
+
 	VoiceHandle AudioEngine::PlayOneShot(const Ref<AudioClip>& clip, const OneShotParams& params)
 	{
-		// Step 1: a disabled engine, a null clip or a clip in error plays nothing.
-		if (!m_Initialized || clip == nullptr || clip->GetVfsPath().empty())
+		// Step 1: a disabled engine, a null clip or a clip in error plays nothing,
+		// warned about once per clip handle (08 section 8.5 step 1).
+		if (!m_Initialized || clip == nullptr || clip->HasFlag(AssetFlags::Error) || clip->GetVfsPath().empty())
 		{
+			WarnUnplayableOneShotClip(clip);
 			return VoiceHandle{};
 		}
 

@@ -13,8 +13,11 @@
 #include "Basalt/Asset/RuntimeAssetManager.h"
 #include "Basalt/Audio/AudioSourceInstance.h"
 #include "Basalt/Core/Log.h"
+#include "Basalt/Core/Time.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Scene/Components.h"
+#include "Basalt/Scene/Scene.h"
+#include "Common/TestEnvironment.h"
 
 #include <doctest.h>
 
@@ -22,6 +25,8 @@
 #include <filesystem>
 #include <format>
 #include <memory>
+#include <string>
+#include <vector>
 
 using namespace Basalt;
 
@@ -38,13 +43,14 @@ namespace
 	public:
 		using RuntimeAssetManager::RuntimeAssetManager;
 
-		AssetHandle RegisterClip(const Ref<AudioClip>& clip, const std::string& path, AssetHandle handle)
+		AssetHandle RegisterClip(
+			const Ref<AudioClip>& clip, const std::string& path, AssetHandle handle, AssetFlags flags = AssetFlags::None)
 		{
 			AssetMetadata metadata;
 			metadata.Handle = handle;
 			metadata.Type = AssetType::AudioClip;
 			metadata.Path = path;
-			RegisterAsset(clip, metadata);
+			RegisterAsset(clip, metadata, flags);
 			return handle;
 		}
 	};
@@ -155,7 +161,7 @@ TEST_SUITE("Unit")
 			component.Volume = 1.0f;
 			component.PlayOnStart = true;
 
-			AudioSourceInstance source(engine, assets, component);
+			AudioSourceInstance source(engine, assets, component, "VolumeGroups");
 			CHECK(source.IsPlaying());
 
 			// Full volume: the mix is audible (RMS > 0).
@@ -186,7 +192,7 @@ TEST_SUITE("Unit")
 			musicComponent.Group = AudioGroup::Music;
 			musicComponent.Spatial = false;
 			musicComponent.PlayOnStart = true;
-			AudioSourceInstance musicSource(engine, assets, musicComponent);
+			AudioSourceInstance musicSource(engine, assets, musicComponent, "MusicGroup");
 			CHECK(musicSource.IsPlaying());
 
 			// The Music source is audible on its own.
@@ -202,6 +208,330 @@ TEST_SUITE("Unit")
 
 		// The sources are destroyed here, before the engine shuts down (08 section
 		// 8.1.4 step 3: every source must already be destroyed).
+		engine.Shutdown();
+	}
+
+	// 13-Testing.md "Audio: play produces signal".
+	TEST_CASE("Audio: play produces signal")
+	{
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountTestData(fileSystem));
+
+		TestAssetManager assets(nullptr);
+		const AssetHandle sineHandle(0x000000000000A002ULL);
+		RegisterSineClip(assets, sineHandle);
+
+		AudioEngine engine;
+		REQUIRE(engine.Initialize(HeadlessSpec(fileSystem)).IsOk());
+
+		AudioSourceComponent component;
+		component.Clip = sineHandle;
+		component.Spatial = false;
+		component.Volume = 1.0f;
+		component.PlayOnStart = true;
+
+		{
+			AudioSourceInstance source(engine, assets, component, "SignalSource");
+			CHECK(source.IsPlaying());
+
+			// 0.1 s at 48 kHz is 4800 frames, stereo interleaved (08 section 8.4 step 3).
+			engine.Update(0.1f);
+			CHECK(engine.GetLastHeadlessMix().size() == 9600u);
+			// The sine is amplitude 0.5, so its RMS sits near 0.5 / sqrt(2).
+			CHECK(MixRms(engine.GetLastHeadlessMix()) > 0.1f);
+
+			// Stopped: the next window is silence.
+			source.Stop();
+			engine.Update(0.1f);
+			CHECK(MixRms(engine.GetLastHeadlessMix()) == doctest::Approx(0.0f).epsilon(0.001f));
+		}
+
+		engine.Shutdown();
+	}
+
+	// 13-Testing.md "Audio: pause/resume".
+	TEST_CASE("Audio: pause/resume")
+	{
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountTestData(fileSystem));
+
+		TestAssetManager assets(nullptr);
+		const AssetHandle sineHandle(0x000000000000A003ULL);
+		RegisterSineClip(assets, sineHandle);
+
+		AudioEngine engine;
+		REQUIRE(engine.Initialize(HeadlessSpec(fileSystem)).IsOk());
+
+		AudioSourceComponent component;
+		component.Clip = sineHandle;
+		component.Spatial = false;
+		component.PlayOnStart = true;
+
+		{
+			AudioSourceInstance source(engine, assets, component, "PauseSource");
+			engine.Update(0.05f);
+			const float played = source.GetPlaybackPosition();
+			CHECK(played > 0.01f);
+
+			// Paused: the cursor does not move while the engine keeps pulling frames.
+			source.Pause();
+			CHECK_FALSE(source.IsPlaying());
+			CHECK(source.IsPaused());
+			engine.Update(0.1f);
+			engine.Update(0.1f);
+			engine.Update(0.1f);
+			CHECK(source.GetPlaybackPosition() == doctest::Approx(played).epsilon(0.0001f));
+
+			// Resumed: playback continues from the paused position, not from zero.
+			source.Resume();
+			CHECK(source.IsPlaying());
+			engine.Update(0.05f);
+			const float resumed = source.GetPlaybackPosition();
+			CHECK(resumed > played);
+			CHECK(resumed == doctest::Approx(played + 0.05f).epsilon(0.2f));
+		}
+
+		engine.Shutdown();
+	}
+
+	// 13-Testing.md "Audio: spatial attenuation".
+	TEST_CASE("Audio: spatial attenuation")
+	{
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountTestData(fileSystem));
+
+		TestAssetManager assets(nullptr);
+		const AssetHandle sineHandle(0x000000000000A004ULL);
+		RegisterSineClip(assets, sineHandle);
+
+		AudioEngine engine;
+		REQUIRE(engine.Initialize(HeadlessSpec(fileSystem)).IsOk());
+
+		// The listener keeps its default: the origin facing -Z (08 section 8.3.2).
+		AudioSourceComponent component;
+		component.Clip = sineHandle;
+		component.Spatial = true;
+		component.MinDistance = 1.0f;
+		component.MaxDistance = 50.0f;
+		component.Rolloff = 1.0f;
+
+		{
+			// The near source: two metres out, inverse falloff over a 1-50 m band.
+			AudioSourceInstance nearSource(engine, assets, component, "NearSource");
+			nearSource.SetWorldTransform(glm::vec3(2.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+			nearSource.Play();
+			engine.Update(0.1f);
+			const float nearRms = MixRms(engine.GetLastHeadlessMix());
+			CHECK(nearRms > 0.0f);
+			nearSource.Stop();
+
+			// The far source, alone: twenty metres out on the same settings.
+			AudioSourceInstance farSource(engine, assets, component, "FarSource");
+			farSource.SetWorldTransform(glm::vec3(20.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+			farSource.Play();
+			engine.Update(0.1f);
+			CHECK_MESSAGE(nearRms > MixRms(engine.GetLastHeadlessMix()), "20 m is not quieter than 2 m");
+		}
+
+		engine.Shutdown();
+	}
+
+	// 13-Testing.md "Audio: formats": every supported container, in both load modes.
+	TEST_CASE("Audio: formats")
+	{
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountTestData(fileSystem));
+
+		TestAssetManager assets(nullptr);
+		AudioEngine engine;
+		REQUIRE(engine.Initialize(HeadlessSpec(fileSystem)).IsOk());
+
+		uint64_t handleValue = 0x000000000000A010ULL;
+		for (const char* const extension : { "wav", "flac", "mp3", "ogg" })
+		{
+			for (const AudioClip::LoadMode mode : { AudioClip::LoadMode::Decompress, AudioClip::LoadMode::Stream })
+			{
+				const std::string path = std::format("assets://Audio/Sine440_1s.{}", extension);
+				auto clip = std::make_shared<AudioClip>();
+				clip->SetData(path, mode, 1.0f, 1, 44100);
+				const AssetHandle handle(handleValue++);
+				assets.RegisterClip(clip, path, handle);
+
+				AudioSourceComponent component;
+				component.Clip = handle;
+				component.Spatial = false;
+				component.PlayOnStart = true;
+
+				const std::string label = std::string(extension) + (mode == AudioClip::LoadMode::Stream ? " stream" : " decode");
+				{
+					AudioSourceInstance source(engine, assets, component, "FormatSource");
+					engine.Update(0.1f);
+					CHECK_MESSAGE(MixRms(engine.GetLastHeadlessMix()) > 0.0f, (label + " does not decode"));
+				}
+			}
+		}
+
+		engine.Shutdown();
+	}
+
+	// 13-Testing.md "Audio: missing clip": a silent instance that complains once.
+	TEST_CASE("Audio: missing clip")
+	{
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountTestData(fileSystem));
+
+		TestAssetManager assets(nullptr);
+
+		// The environment records the engine's log so the case can count warnings.
+		Basalt::Testing::TestEnvironment environment;
+
+		AudioEngine engine;
+		REQUIRE(engine.Initialize(HeadlessSpec(fileSystem)).IsOk());
+
+		AudioSourceComponent component;
+		component.Spatial = false;
+		component.PlayOnStart = true;
+
+		{
+			// Clip stays invalid: the instance is silent and never starts.
+			AudioSourceInstance source(engine, assets, component, "CliplessSource");
+			CHECK_FALSE(source.IsPlaying());
+			source.Play();
+			source.Play();
+
+			engine.Update(0.1f);
+			CHECK(MixRms(engine.GetLastHeadlessMix()) == doctest::Approx(0.0f).epsilon(0.001f));
+		}
+
+		std::size_t warnings = 0;
+		for (const Basalt::LogRecord& record : environment.GetLogRecords(Basalt::LogLevel::Warn))
+		{
+			if (record.Message.find("CliplessSource") != std::string::npos)
+			{
+				++warnings;
+			}
+		}
+		CHECK_MESSAGE(warnings == 1, (std::string("two Play() calls logged ") + std::to_string(warnings) + " warnings, not one"));
+
+		engine.Shutdown();
+	}
+
+	// The scene wiring of 08-Audio.md section 8.4: the running scene owns the
+	// sources, moves them with their entities and destroys them with the run.
+	TEST_CASE("Audio: the scene owns and updates sources")
+	{
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountTestData(fileSystem));
+
+		TestAssetManager assets(nullptr);
+		const AssetHandle sineHandle(0x000000000000A005ULL);
+		RegisterSineClip(assets, sineHandle);
+
+		AudioEngine engine;
+		REQUIRE(engine.Initialize(HeadlessSpec(fileSystem)).IsOk());
+
+		Scene scene("AudioScene");
+		// CreateEntity always adds the Transform (05-ECS-Scene.md section 5.7.1).
+		Entity emitter = scene.CreateEntity("Emitter");
+		{
+			AudioSourceComponent& component = emitter.AddComponent<AudioSourceComponent>();
+			component.Clip = sineHandle;
+			component.Spatial = true;
+			component.PlayOnStart = true;
+		}
+		Entity listener = scene.CreateEntity("Listener");
+		listener.AddComponent<AudioListenerComponent>();
+
+		RuntimeContext context;
+		context.Audio = &engine;
+		context.Assets = &assets;
+		REQUIRE(scene.OnRuntimeStart(context).IsOk());
+
+		AudioSourceInstance* source = scene.GetAudioSource(emitter);
+		REQUIRE(source != nullptr);
+		CHECK_MESSAGE(source->IsPlaying(), "PlayOnStart did not start the source");
+
+		// A frame with the emitter moved: the source follows its entity, position
+		// and forward together (08 section 8.4 step 2).
+		emitter.GetComponent<TransformComponent>().Translation = glm::vec3(5.0f, 0.0f, 0.0f);
+		scene.OnUpdateRuntime(Timestep(0.05f));
+		CHECK(source->GetWorldPosition().x == doctest::Approx(5.0f));
+		CHECK(source->GetWorldPosition().y == doctest::Approx(0.0f));
+		CHECK(source->GetWorldPosition().z == doctest::Approx(0.0f));
+
+		// Turned a quarter turn about +Y, the forward follows with it (08 section
+		// 8.4 step 2): -Z becomes -X.
+		emitter.GetComponent<TransformComponent>().Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		scene.OnUpdateRuntime(Timestep(0.05f));
+		CHECK(source->GetWorldForward().x == doctest::Approx(-1.0f));
+		CHECK(source->GetWorldForward().y == doctest::Approx(0.0f));
+		CHECK(source->GetWorldForward().z == doctest::Approx(0.0f));
+
+		// Stopping the run destroys every source (08 section 8.1.4 step 3).
+		scene.OnRuntimeStop();
+		CHECK(scene.GetAudioSource(emitter) == nullptr);
+
+		engine.Shutdown();
+	}
+
+	// The warn-once rules of 08-Audio.md sections 8.3.2 and 8.5: a broken one-shot
+	// clip and an empty distance band each complain once, not every call.
+	TEST_CASE("Audio: unplayable clips warn once per handle")
+	{
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountTestData(fileSystem));
+
+		TestAssetManager assets(nullptr);
+		// A clip in the error state plays nothing either (08 section 8.3.1).
+		auto broken = std::make_shared<AudioClip>();
+		broken->SetData("assets://Audio/Sine440_1s.wav", AudioClip::LoadMode::Decompress, 1.0f, 1, 44100);
+		const AssetHandle brokenHandle(0x000000000000A006ULL);
+		assets.RegisterClip(broken, "assets://Audio/Sine440_1s.wav", brokenHandle, AssetFlags::Error);
+
+		Basalt::Testing::TestEnvironment environment;
+
+		AudioEngine engine;
+		REQUIRE(engine.Initialize(HeadlessSpec(fileSystem)).IsOk());
+
+		// One-shots: the null clip warns once and the broken clip warns once.
+		CHECK_FALSE(engine.PlayOneShot(nullptr, {}).IsValid());
+		CHECK_FALSE(engine.PlayOneShot(nullptr, {}).IsValid());
+		CHECK_FALSE(engine.PlayOneShot(assets.GetAsset<AudioClip>(brokenHandle), {}).IsValid());
+		CHECK_FALSE(engine.PlayOneShot(assets.GetAsset<AudioClip>(brokenHandle), {}).IsValid());
+
+		// Distances: a MaxDistance at or below the MinDistance warns once per
+		// instance, at init and on every later edit alike.
+		const AssetHandle sineHandle(0x000000000000A007ULL);
+		RegisterSineClip(assets, sineHandle);
+		AudioSourceComponent component;
+		component.Clip = sineHandle;
+		component.Spatial = true;
+		component.MinDistance = 2.0f;
+		component.MaxDistance = 1.0f;
+		{
+			AudioSourceInstance source(engine, assets, component, "NarrowBand");
+			source.ApplyComponent(component, AudioSourceChange::MaxDistance);
+			source.ApplyComponent(component, AudioSourceChange::MaxDistance);
+		}
+
+		std::size_t oneShotWarnings = 0;
+		std::size_t bandWarnings = 0;
+		for (const Basalt::LogRecord& record : environment.GetLogRecords(Basalt::LogLevel::Warn))
+		{
+			if (record.Message.find("PlayOneShot:") != std::string::npos)
+			{
+				++oneShotWarnings;
+			}
+			if (record.Message.find("NarrowBand") != std::string::npos)
+			{
+				++bandWarnings;
+			}
+		}
+		CHECK_MESSAGE(
+			oneShotWarnings == 2, (std::string("four bad one-shots logged ") + std::to_string(oneShotWarnings) + " warnings, not two"));
+		CHECK_MESSAGE(
+			bandWarnings == 1, (std::string("three edits to one source logged ") + std::to_string(bandWarnings) + " warnings, not one"));
+
 		engine.Shutdown();
 	}
 }
