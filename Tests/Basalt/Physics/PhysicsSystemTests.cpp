@@ -10,7 +10,11 @@
 #include "Basalt/Core/Result.h"
 #include "Basalt/Physics/JoltLayers.h"
 #include "Basalt/Physics/PhysicsSettingsJson.h"
+#include "Basalt/Scene/Components.h"
+#include "Basalt/Scene/RuntimeContext.h"
+#include "Basalt/Scene/Scene.h"
 #include "Basalt/Serialization/JsonUtils.h"
+#include "Common/PhysicsTestHelpers.h"
 #include "Common/TestEnvironment.h"
 
 #include <doctest.h>
@@ -158,6 +162,42 @@ TEST_SUITE("Unit")
 		system.Shutdown();
 		// Shutting down twice is the idempotence section 7.2.5 asks for.
 		system.Shutdown();
+	}
+
+	// 07-Physics.md section 7.2.1 hands Jolt's process globals to `Application`,
+	// and a ctest run has no Application: every case is its own process, and the
+	// Scene cases start a runtime that owns a `PhysicsSystem`. A system that
+	// assumed somebody else had run `InitializeGlobal` dereferences a null factory
+	// pointer, which reads as a segfault in a scene test with no physics in it --
+	// so `PhysicsSystem::Initialize` brings the globals up itself, and this case,
+	// which deliberately has no `JoltGlobals` guard, is what holds that.
+	TEST_CASE("Physics: a scene runs physics without an application")
+	{
+		Basalt::Testing::TestEnvironment env;
+
+		Basalt::Scene scene("NoApplicationScene");
+		Basalt::Testing::MakeGround(scene);
+		const Basalt::Entity box =
+			Basalt::Testing::MakeBox(scene, "Box", { 0.0f, 5.0f, 0.0f }, { 0.5f, 0.5f, 0.5f }, Basalt::BodyType::Dynamic, 1.0f);
+
+		const Basalt::Result<void> started = scene.OnRuntimeStart({});
+		REQUIRE_MESSAGE(started.IsOk(), "the scene did not start: " << started.GetError().Message);
+		REQUIRE_MESSAGE(scene.GetPhysics() != nullptr, "the scene owns no physics system");
+
+		// A second of frames at 60 Hz: the box falls under gravity and lands on
+		// the ground whose top face is at y = 0, so its centre comes to rest on
+		// the box's own half-height rather than passing through it.
+		for (int frame = 0; frame < 60; ++frame)
+			scene.OnUpdateRuntime(Basalt::Timestep(Basalt::Testing::kDt));
+
+		const float height = box.GetComponent<Basalt::TransformComponent>().Translation.y;
+		CHECK_MESSAGE(height < 5.0f, "the box did not fall: y = " << height);
+		CHECK_MESSAGE(Basalt::Testing::Within(height, 0.5f, 0.05f), "the box did not come to rest on the ground: y = " << height);
+
+		// Stopping the scene is what takes Jolt's simulation down with it: the
+		// system is shut down and released, so the next start builds a new one.
+		scene.OnRuntimeStop();
+		CHECK_MESSAGE(scene.GetPhysics() == nullptr, "the physics system survived the stop");
 	}
 
 	TEST_CASE("Physics: settings are clamped with one warning each")

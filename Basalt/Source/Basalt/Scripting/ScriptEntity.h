@@ -55,6 +55,12 @@ namespace Basalt::Scripting
 	// Puts a component on the stack as its proxy.
 	void PushComponentProxy(lua_State* state, const ComponentProxy& proxy);
 
+	// The proxy argument a component method was called on, or null when slot
+	// `index` holds anything else. A binding of a method listed in the component
+	// member table needs it to reach the entity again, since a proxy names its
+	// entity rather than holding it (section 9.5.3).
+	const ComponentProxy* ScriptProxyAt(lua_State* state, int index);
+
 	// The entity behind the `Entity` value at `index`, and nil if there is none.
 	// Section 9.5.3's Entity is a userdata, so a value of any other type is the
 	// wrong type: `name` names the function in the message that is raised. The

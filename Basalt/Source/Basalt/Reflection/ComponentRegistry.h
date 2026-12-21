@@ -159,6 +159,16 @@ namespace Basalt
 		// field (03 section 3.10.3 rules).
 		static nlohmann::ordered_json GetTestValues(const ComponentDescriptor& descriptor);
 
+		// Installs one descriptor hook that is not the component type's own: the
+		// behaviour hooks of 05-ECS-Scene.md section 5.2.7's list, which live in
+		// Scene/ because they need `Entity` and `Scene` to be complete.
+		// `ComponentHooks::Wire` cannot set them -- this header only
+		// forward-declares both types, and a function pointer to a lambda over an
+		// incomplete type is ill-formed -- so the registration does it here, where
+		// the descriptor is still reachable for writing.
+		template<typename T>
+		static void SetOnChanged(void (*hook)(Scene&, Entity, std::span<const std::string>));
+
 	private:
 		// Implementation detail of the Register/Get class templates.
 		static inline std::vector<ComponentDescriptor> s_Descriptors;
@@ -182,6 +192,19 @@ namespace Basalt
 		s_Types.push_back(std::type_index(typeid(T)));
 		s_Descriptors.push_back(std::move(descriptor));
 		return static_cast<ComponentTypeId>(s_Descriptors.size() - 1);
+	}
+
+	template<typename T>
+	void ComponentRegistry::SetOnChanged(void (*hook)(Scene&, Entity, std::span<const std::string>))
+	{
+		const std::type_index type(typeid(T));
+		for (size_t index = 0; index < s_Types.size(); ++index)
+		{
+			if (s_Types[index] != type) continue;
+			s_Descriptors[index].OnChanged = hook;
+			return;
+		}
+		BS_CORE_ASSERT(false, "component type {} is not registered", typeid(T).name());
 	}
 
 	template<typename T>

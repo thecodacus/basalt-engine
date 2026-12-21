@@ -489,6 +489,7 @@ The scene-level goldens listed in [06-Renderer.md §6.18](06-Renderer.md) (`Cam_
 | `Physics: character` | a character with `StepHeight` 0.3 and `MaxSlopeAngle` 45 | it walks into a 0.25 m step, a 0.4 m step and a 60° slope, and jumps on and off the ground | it climbs 0.25 m but not 0.4 m; it slides on 60°; `Jump` works only when grounded |
 | `Physics: queries` | boxes on several layers and a trigger | raycasts with and without a layer mask, and `RaycastAll`, are cast | distance and normal on the box face are exact; the mask excludes layers; triggers are excluded by default; `RaycastAll` results are sorted by distance |
 | `Physics: settings clamp` | out-of-range physics settings | they are applied | each is clamped with a warning |
+| `Physics: a scene runs physics without an application` | a scene with a ground and a dynamic box, no `Application` and no `PhysicsSystem::InitializeGlobal` guard | the scene starts, runs a second of frames and stops | the start succeeds, the box falls and comes to rest on the ground, and the stop releases the physics system. Runs in its own process under CTest, which is the point: the case is only meaningful when Jolt's process globals are genuinely down |
 
 The following tests are added by this chapter:
 

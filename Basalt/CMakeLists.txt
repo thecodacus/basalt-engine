@@ -87,6 +87,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Scripting/ScriptLog.cpp
 	Source/Basalt/Scripting/ScriptInput.cpp
 	Source/Basalt/Scripting/ScriptMath.cpp
+	Source/Basalt/Scripting/ScriptPhysics.cpp
 	Source/Basalt/Scripting/ScriptTime.cpp
 	Source/Basalt/Scripting/ScriptProperties.cpp
 	Source/Basalt/Scripting/ScriptRequire.cpp

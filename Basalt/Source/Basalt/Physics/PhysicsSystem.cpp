@@ -151,9 +151,19 @@ namespace Basalt
 
 	void PhysicsSystem::InitializeGlobal()
 	{
-		BS_CORE_ASSERT(!s_GlobalInitialized, "PhysicsSystem::InitializeGlobal was called twice");
-		BS_CORE_ASSERT(s_LiveInstances == 0, "physics globals are initialised while {} PhysicsSystem instances are alive", s_LiveInstances);
 		BS_CORE_ASSERT(Application::IsMainThread(), "physics globals are process-wide and main-thread only");
+
+		// Idempotent, the way ScriptEngine::InitializeGlobal is (9.5.1): a scene
+		// started by a harness with no Application brings the globals up itself, and
+		// the first Application -- or the next case's guard -- to ask again is told
+		// nothing new. Jolt's state is process-wide, so the second call has nothing
+		// to do and doing it again would register the types twice.
+		if (s_GlobalInitialized) return;
+
+		// No live-instance assertion here, although section 7.2.1 asks for one on
+		// the way down: the instance that reaches this line is the one bringing the
+		// globals up, and a `PhysicsSystem` built before an Application exists has
+		// nobody else to ask.
 
 		JPH::RegisterDefaultAllocator();
 		JPH::Trace = JoltTraceCallback;
@@ -174,7 +184,11 @@ namespace Basalt
 
 	void PhysicsSystem::ShutdownGlobal()
 	{
-		BS_CORE_ASSERT(s_GlobalInitialized, "PhysicsSystem::ShutdownGlobal was called without InitializeGlobal");
+		// Nothing to reverse when InitializeGlobal never ran: a harness may have
+		// started a scene and stopped it without an Application ever bracketing the
+		// process, and the second shutdown is then a no-op rather than a bug.
+		if (!s_GlobalInitialized) return;
+
 		BS_CORE_ASSERT(s_LiveInstances == 0, "physics globals are shut down while {} PhysicsSystem instances are alive", s_LiveInstances);
 
 		JPH::UnregisterTypes();
@@ -200,6 +214,15 @@ namespace Basalt
 		if (m_JoltSystem != nullptr) return {};
 
 		BS_CORE_ASSERT(Application::IsMainThread(), "PhysicsSystem is main-thread only");
+
+		// Section 7.2.1 hands the process globals to `Application`, which is the
+		// owner in a game. A harness that drives the engine library directly has no
+		// Application -- the reason `Application::IsMainThread` answers yes for one
+		// -- and Jolt's factory is a global pointer `RegisterTypes` writes through, so
+		// a system that assumed someone else had set it up would dereference a null
+		// factory. Ensuring them here costs one branch and makes a bare `Scene` a
+		// complete owner of its own physics.
+		InitializeGlobal();
 
 		try
 		{
@@ -1405,6 +1428,20 @@ namespace Basalt
 		return record == m_Bodies.end() ? nullptr : &record->second;
 	}
 
+	bool PhysicsSystem::IsAsleep(const PhysicsBodyRecord& record) const
+	{
+		if (m_JoltSystem == nullptr) return false;
+		// A static body never joins the active list, so asking Jolt would call every
+		// static body asleep and swallow every exit that names one.
+		if (static_cast<JPH::EMotionType>(record.MotionType) == JPH::EMotionType::Static) return false;
+		const JPH::BodyID id = ToJoltBodyId(record.JoltBodyId);
+		// The record is the caller's proof that the body exists, so the id is current
+		// and its sequence number matches; a body destroyed this frame has no record
+		// left to ask about.
+		if (id.IsInvalid()) return false;
+		return !m_JoltSystem->GetBodyInterface().IsActive(id);
+	}
+
 	void PhysicsSystem::AppendExitEvent(const PhysicsBodyRecord& receiver, const PhysicsBodyRecord& other)
 	{
 		// Section 7.4.4 step 3: a sensor on either side of the pair makes the event
@@ -1451,6 +1488,9 @@ namespace Basalt
 			// reported when that body went. The exit is addressed to the *other*
 			// entity -- the one that survived -- and names the body that went.
 			if (other != nullptr) AppendExitEvent(*other, record->second);
+			// A held-back pair goes with the body: its mark would otherwise survive a
+			// body id Jolt hands to somebody else.
+			m_SleptPairs.erase(pair->first);
 			pair = m_PairRefCounts.erase(pair);
 		}
 	}
@@ -1475,6 +1515,11 @@ namespace Basalt
 			const BodyPairKey key = MakeBodyPairKey(firstId, secondId);
 			if (contact.Type == RawContact::Kind::Added)
 			{
+				// A pair Jolt took to sleep and then woke is the same touch as before,
+				// not a new one: the exit was held back when the body slept, so the
+				// count stays where it was and no second Enter is reported.
+				if (m_SleptPairs.erase(key) > 0) continue;
+
 				const uint32_t count = ++m_PairRefCounts[key];
 				// A pair touching through two compound children is one Enter: the
 				// first sub-shape contact opens it and the rest do not.
@@ -1538,6 +1583,21 @@ namespace Basalt
 				--count->second;
 				continue;
 			}
+			// Section 7.4.4 step 2's exception. Jolt puts a body that has come to rest
+			// out of the active list, and a body that left it has its contacts dropped,
+			// so `OnContactRemoved` arrives for a pair that is still touching. That is
+			// not a separation: the pair keeps its count. Waking the body makes Jolt
+			// add the contacts again, which the mark above turns into the same touch
+			// rather than a second Enter.
+			if (IsAsleep(*first) || IsAsleep(*second))
+			{
+				m_SleptPairs.insert(key);
+				continue;
+			}
+
+			// A separation while both bodies are awake ends the touch for good, so a
+			// mark an earlier sleep left behind goes with it.
+			m_SleptPairs.erase(key);
 			m_PairRefCounts.erase(count);
 			AppendExitEvent(*first, *second);
 			AppendExitEvent(*second, *first);

@@ -1,0 +1,243 @@
+{
+  "Format": "Scene",
+  "Version": 1,
+  "Name": "Physics",
+  "Settings": {},
+  "Entities": [
+    {
+      "ID": "0000000000000301",
+      "Name": "Floor",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "RigidBody": {
+          "Type": "Static",
+          "Layer": "Default"
+        },
+        "BoxCollider": {
+          "HalfExtents": [
+            50.0,
+            0.5,
+            50.0
+          ]
+        }
+      }
+    },
+    {
+      "ID": "0000000000000302",
+      "Name": "Dynamic Box",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -5.0,
+            6.0,
+            -5.0
+          ]
+        },
+        "RigidBody": {
+          "Mass": 2.0,
+          "LinearDamping": 0.0,
+          "AngularDamping": 0.0,
+          "Layer": "Default"
+        },
+        "BoxCollider": {
+          "HalfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
+      }
+    },
+    {
+      "ID": "0000000000000303",
+      "Name": "Static Slab",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            10.0,
+            2.0,
+            0.0
+          ]
+        },
+        "RigidBody": {
+          "Type": "Static",
+          "Layer": "Static"
+        },
+        "BoxCollider": {
+          "HalfExtents": [
+            2.0,
+            0.25,
+            2.0
+          ]
+        }
+      }
+    },
+    {
+      "ID": "0000000000000304",
+      "Name": "Sensor",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            12.0,
+            0.0
+          ]
+        },
+        "RigidBody": {
+          "Type": "Static",
+          "IsTrigger": true,
+          "Layer": "Default"
+        },
+        "BoxCollider": {
+          "HalfExtents": [
+            2.0,
+            0.25,
+            2.0
+          ]
+        }
+      }
+    },
+    {
+      "ID": "0000000000000305",
+      "Name": "Kinematic",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -10.0,
+            1.0,
+            0.0
+          ]
+        },
+        "RigidBody": {
+          "Type": "Kinematic",
+          "Layer": "Default"
+        },
+        "BoxCollider": {
+          "HalfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
+      }
+    },
+    {
+      "ID": "0000000000000306",
+      "Name": "Character",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            20.0,
+            1.0,
+            0.0
+          ]
+        },
+        "CharacterController": {
+          "Height": 2.0,
+          "Radius": 0.35,
+          "Layer": "Default"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000307",
+      "Name": "Contact Probe",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -20.0,
+            6.0,
+            0.0
+          ]
+        },
+        "RigidBody": {
+          "Mass": 1.0,
+          "LinearDamping": 0.0,
+          "Layer": "Default"
+        },
+        "Script": {
+          "Script": "5b1e7c94a2d63f80"
+        },
+        "BoxCollider": {
+          "HalfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
+      }
+    },
+    {
+      "ID": "0000000000000308",
+      "Name": "Contact Target",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -20.0,
+            3.0,
+            0.0
+          ]
+        },
+        "RigidBody": {
+          "Type": "Static",
+          "Layer": "Default"
+        },
+        "BoxCollider": {
+          "HalfExtents": [
+            3.0,
+            0.5,
+            3.0
+          ]
+        }
+      }
+    },
+    {
+      "ID": "0000000000000309",
+      "Name": "Bodyless",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            30.0,
+            1.0,
+            0.0
+          ]
+        },
+        "RigidBody": {
+          "Layer": "Default"
+        }
+      }
+    },
+    {
+      "ID": "000000000000030a",
+      "Name": "Kinematic Cargo",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -8.9,
+            1.0,
+            0.0
+          ]
+        },
+        "RigidBody": {
+          "Mass": 1.0,
+          "LinearDamping": 0.0,
+          "AngularDamping": 0.0,
+          "Layer": "Default"
+        },
+        "BoxCollider": {
+          "HalfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -137,8 +138,11 @@ namespace Basalt
 	{
 	public:
 		// Section 7.2.1: Jolt's global state. `Application` calls these once per
-		// process; the first asserts if called twice and the second asserts if a
-		// `PhysicsSystem` is still alive.
+		// process, and `PhysicsSystem::Initialize` brings them up itself when nobody
+		// has -- a harness with no Application still gets a working simulation, the
+		// way `Application::IsMainThread` answers yes for it. Both are idempotent, so
+		// a second `InitializeGlobal` and a `ShutdownGlobal` after the state is gone
+		// do nothing; the shutdown asserts if a `PhysicsSystem` is still alive.
 		static void InitializeGlobal();
 		static void ShutdownGlobal();
 
@@ -381,6 +385,12 @@ namespace Basalt
 		// body id, so this is how a raw contact reaches an entity.
 		[[nodiscard]] const PhysicsBodyRecord* RecordOfBody(BodyId bodyId) const;
 
+		// Whether Jolt has taken a body out of the active list, which is what it does
+		// to a body that has come to rest (section 7.4.4 step 2's exception). A body
+		// that left the active list has its contacts dropped, and that is not the pair
+		// separating.
+		[[nodiscard]] bool IsAsleep(const PhysicsBodyRecord& record) const;
+
 		// Section 7.3.5 step 2's one Exit, addressed to the surviving entity.
 		void AppendExitEvent(const PhysicsBodyRecord& receiver, const PhysicsBodyRecord& other);
 
@@ -452,6 +462,11 @@ namespace Basalt
 		// `std::map` because the events are dispatched in a fixed order and
 		// unordered iteration must never produce one (05-ECS-Scene.md 5.8.2).
 		std::map<BodyPairKey, uint32_t> m_PairRefCounts;
+		// The pairs whose Exit was held back because Jolt put one of their bodies to
+		// sleep rather than the bodies separating (section 7.4.4 step 2). Their count
+		// still stands, and the next Added for the pair reopens the touch instead of
+		// counting it a second time.
+		std::set<BodyPairKey> m_SleptPairs;
 		// Section 7.4.2 step 7's output, moved out by `ConsumeContactEvents`.
 		std::vector<PhysicsContactEvent> m_PendingEvents;
 		// The order keys of `m_PendingEvents`, one per event, appended by the same

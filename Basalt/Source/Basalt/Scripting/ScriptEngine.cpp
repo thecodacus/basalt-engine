@@ -15,6 +15,7 @@
 #include "ScriptInput.h"
 #include "ScriptLog.h"
 #include "ScriptMath.h"
+#include "ScriptPhysics.h"
 #include "ScriptScene.h"
 #include "ScriptStorage.h"
 #include "ScriptTest.h"
@@ -341,6 +342,10 @@ namespace Basalt::Scripting
 		// scene, which is not here yet, so every call asks the engine.
 		BindScriptAssets(state, &GetApiRegistry(), this);
 		BindScriptScene(state, &GetApiRegistry(), this);
+		// Section 9.6.10's `Physics`: like `Assets` it reads the running scene, which
+		// is not here yet either, so every call asks the engine -- and one that is not
+		// playing raises the message the section names.
+		BindScriptPhysics(state, &GetApiRegistry(), this);
 		// Section 9.3.2 step 9 loads the store as the session starts. A session with
 		// no storage path gets no `Storage` at all (ScriptStorage.h).
 		BindScriptStorage(state, &GetApiRegistry(), settings.StoragePath);

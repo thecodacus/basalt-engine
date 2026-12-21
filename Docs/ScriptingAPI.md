@@ -4403,6 +4403,246 @@ A world direction in the entity's local space
 e.Transform:InverseTransformDirection(velocity)
 ```
 
+## RigidBody
+
+### RigidBody.AddForce
+
+`AddForce(force: Vec3, mode?: string): void`
+
+A force in newtons. `mode` is 'Force' (the default), 'Impulse', 'VelocityChange' or 'Acceleration'
+
+```lua
+e.RigidBody:AddForce(Vec3(0, 50, 0), 'Impulse')
+```
+
+## RigidBody
+
+### RigidBody.AddForceAtPosition
+
+`AddForceAtPosition(force: Vec3, worldPosition: Vec3, mode?: string): void`
+
+A force at a world point, so the body gains torque as well
+
+```lua
+e.RigidBody:AddForceAtPosition(Vec3(0, 50, 0), Vec3(1, 2, 3))
+```
+
+## RigidBody
+
+### RigidBody.AddTorque
+
+`AddTorque(torque: Vec3, mode?: string): void`
+
+A torque. Only 'Force' and 'Impulse' are meaningful here; either of the other two raises
+
+```lua
+e.RigidBody:AddTorque(Vec3(0, 10, 0))
+```
+
+## RigidBody
+
+### RigidBody.GetLinearVelocity
+
+`GetLinearVelocity(): Vec3`
+
+The body's velocity in m/s, taken from the simulation
+
+```lua
+local v = e.RigidBody:GetLinearVelocity()
+```
+
+## RigidBody
+
+### RigidBody.SetLinearVelocity
+
+`SetLinearVelocity(velocity: Vec3): void`
+
+Sets the velocity outright, keeping the body dynamic. Raises on a body that is not dynamic
+
+```lua
+e.RigidBody:SetLinearVelocity(Vec3(0, 0, 5))
+```
+
+## RigidBody
+
+### RigidBody.GetAngularVelocity
+
+`GetAngularVelocity(): Vec3`
+
+The body's spin in degrees per second
+
+```lua
+local spin = e.RigidBody:GetAngularVelocity()
+```
+
+## RigidBody
+
+### RigidBody.SetAngularVelocity
+
+`SetAngularVelocity(velocity: Vec3): void`
+
+Sets the spin in degrees per second, keeping the body dynamic
+
+```lua
+e.RigidBody:SetAngularVelocity(Vec3(0, 90, 0))
+```
+
+## RigidBody
+
+### RigidBody.MovePosition
+
+`MovePosition(position: Vec3): void`
+
+Asks for a position for the next step. The body travels there under physics rather than being teleported, which is what keeps contacts correct
+
+```lua
+e.RigidBody:MovePosition(Vec3(0, 1, 0))
+```
+
+## RigidBody
+
+### RigidBody.MoveRotation
+
+`MoveRotation(rotation: Quat): void`
+
+Asks for a rotation for the next step, the way MovePosition does for a position
+
+```lua
+e.RigidBody:MoveRotation(Quat(0, 0, 0, 1))
+```
+
+## RigidBody
+
+### RigidBody.IsSleeping
+
+`IsSleeping(): boolean`
+
+Whether the body has come to rest and stopped being simulated
+
+```lua
+if e.RigidBody:IsSleeping() then
+```
+
+## RigidBody
+
+### RigidBody.WakeUp
+
+`WakeUp(): void`
+
+Takes a sleeping body out of sleep so it simulates again
+
+```lua
+e.RigidBody:WakeUp()
+```
+
+## RigidBody
+
+### RigidBody.Sleep
+
+`Sleep(): void`
+
+Puts the body to rest now, whatever its velocity
+
+```lua
+e.RigidBody:Sleep()
+```
+
+## RigidBody
+
+### RigidBody.GetMass
+
+`GetMass(): number`
+
+The body's mass in kilograms
+
+```lua
+local kg = e.RigidBody:GetMass()
+```
+
+## RigidBody
+
+### RigidBody.SetMass
+
+`SetMass(mass: number): void`
+
+Sets the mass in kilograms, in [0.001, 1000000]. A mass outside it raises
+
+```lua
+e.RigidBody:SetMass(2.5)
+```
+
+## CharacterController
+
+### CharacterController.Move
+
+`Move(velocity: Vec3): void`
+
+Asks for a movement for the next fixed step. The vertical component is ignored: gravity is the character's own
+
+```lua
+e.CharacterController:Move(Vec3(0, 0, 5))
+```
+
+## CharacterController
+
+### CharacterController.Jump
+
+`Jump(speed: number): boolean`
+
+Asks to jump at `speed` m/s. The answer is whether the character was grounded when it was asked, not whether it jumped
+
+```lua
+if e.CharacterController:Jump(6.0) then
+```
+
+## CharacterController
+
+### CharacterController.SetVelocity
+
+`SetVelocity(velocity: Vec3): void`
+
+Sets the velocity the character moves under from the next step on, in m/s
+
+```lua
+e.CharacterController:SetVelocity(Vec3(0, 0, 4))
+```
+
+## CharacterController
+
+### CharacterController.IsGrounded
+
+`IsGrounded(): boolean`
+
+Whether the character is standing on something
+
+```lua
+if e.CharacterController:IsGrounded() then
+```
+
+## CharacterController
+
+### CharacterController.GetGroundNormal
+
+`GetGroundNormal(): Vec3`
+
+The normal of what it stands on, or a zero vector when it is not grounded
+
+```lua
+local n = e.CharacterController:GetGroundNormal()
+```
+
+## CharacterController
+
+### CharacterController.GetVelocity
+
+`GetVelocity(): Vec3`
+
+The character's current velocity in m/s, gravity included
+
+```lua
+local v = e.CharacterController:GetVelocity()
+```
+
 ## Entity
 
 ### Entity.ID
@@ -4989,6 +5229,102 @@ Whether the scene is paused. False when it is running, and false before it has s
 
 ```lua
 if not Scene.IsPaused() then
+```
+
+## Physics
+
+### Physics.Raycast
+
+`Raycast(origin: Vec3, direction: Vec3, maxDistance: number, layerMask?: integer, includeTriggers?: boolean): Hit|nil`
+
+The first body the ray meets, or `nil`. `direction` is normalised internally and must not be zero; `layerMask` defaults to every layer and `includeTriggers` to false, which leaves a sensor out. A hit is `{ Entity, Point, Normal, Distance }`.
+
+```lua
+local hit = Physics.Raycast(Vec3(0, 1, -10), Vec3(0, 0, 1), 50)
+```
+
+## Physics
+
+### Physics.RaycastAll
+
+`RaycastAll(origin: Vec3, direction: Vec3, maxDistance: number, layerMask?: integer, includeTriggers?: boolean): {Hit}`
+
+Every body the ray meets, one hit each, sorted by distance and then by creation order.
+
+```lua
+for _, hit in ipairs(Physics.RaycastAll(o, d, 50)) do
+```
+
+## Physics
+
+### Physics.SphereCast
+
+`SphereCast(origin: Vec3, radius: number, direction: Vec3, maxDistance: number, layerMask?: integer, includeTriggers?: boolean): Hit|nil`
+
+The first body a sphere of `radius` meets as it travels `direction`, or `nil`.
+
+```lua
+local hit = Physics.SphereCast(o, 0.5, d, 50)
+```
+
+## Physics
+
+### Physics.OverlapSphere
+
+`OverlapSphere(center: Vec3, radius: number, layerMask?: integer, includeTriggers?: boolean): {Entity}`
+
+Every entity whose body the sphere touches, in creation order.
+
+```lua
+local near = Physics.OverlapSphere(e.Transform.Translation, 2.0)
+```
+
+## Physics
+
+### Physics.OverlapBox
+
+`OverlapBox(center: Vec3, halfExtents: Vec3, rotation?: Quat, layerMask?: integer, includeTriggers?: boolean): {Entity}`
+
+Every entity whose body the box touches, in creation order. `rotation` defaults to the identity, which is an axis-aligned box.
+
+```lua
+local near = Physics.OverlapBox(c, Vec3(1, 0.5, 1))
+```
+
+## Physics
+
+### Physics.GetGravity
+
+`GetGravity(): Vec3`
+
+The gravity bodies fall under, in m/s^2.
+
+```lua
+local g = Physics.GetGravity()
+```
+
+## Physics
+
+### Physics.SetGravity
+
+`SetGravity(gravity: Vec3): void`
+
+Sets the gravity of the running scene, each component in [-1000, 1000] m/s^2 and clamped to it.
+
+```lua
+Physics.SetGravity(Vec3(0, -1.62, 0)) -- the Moon
+```
+
+## Physics
+
+### Physics.LayerMask
+
+`LayerMask(...names: string): integer`
+
+The OR of the named layers' bits, for the `layerMask` of a query. An unknown name raises.
+
+```lua
+local mask = Physics.LayerMask('Static', 'Default')
 ```
 
 ## Test

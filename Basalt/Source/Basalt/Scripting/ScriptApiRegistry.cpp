@@ -11,6 +11,7 @@
 #include "Basalt/Scripting/ScriptInput.h"
 #include "Basalt/Scripting/ScriptLog.h"
 #include "Basalt/Scripting/ScriptMath.h"
+#include "Basalt/Scripting/ScriptPhysics.h"
 #include "Basalt/Scripting/ScriptScene.h"
 #include "Basalt/Scripting/ScriptStorage.h"
 #include "Basalt/Scripting/ScriptTest.h"
@@ -252,6 +253,7 @@ namespace Basalt::Scripting
 		DescribeScriptStorage(registry);
 		DescribeScriptAssets(registry);
 		DescribeScriptScene(registry);
+		DescribeScriptPhysics(registry);
 		DescribeScriptTest(registry);
 	}
 	ScriptApiRegistry& GetGlobalApiRegistry()

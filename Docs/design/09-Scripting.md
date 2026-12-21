@@ -926,7 +926,11 @@ All `RigidBody` methods raise `"RigidBody:<Method>: '<name>' has no physics body
 
 **Prefab** (read-only): `p.Prefab` → `Asset`, `p.SourceEntity` → `string`, `p.Overrides` → `{string}`.
 
-**Implementation status (M11.5).** The reflected fields of every component are installed generically from reflection (§9.5.3). The **methods** in the tables above are not: they arrive per component, each from the module that owns it, because most of them need a subsystem that does not exist yet. `RigidBody` and `CharacterController` need the physics system, `AudioSource` the audio source handle, `Mesh` and `MaterialInstance` the material runtime, `Camera` the projection of a live view. Until then a method name is simply a key the component does not have, and `__index` raises the §9.5.3 step 3 message rather than returning nil — which is the documented behaviour for a key a component does not have, so nothing here is silently missing.
+**Implementation status (M12.7).** The reflected fields of every component are installed generically from reflection (§9.5.3). The **methods** arrive per component, each from the module that owns it, because most of them need a subsystem that does not exist yet. **The `RigidBody` and `CharacterController` methods in the tables above are implemented** (§9.6.10, `Scripting/ScriptPhysics.cpp`); `AudioSource`, `Mesh`, `MaterialInstance` and `Camera` are not. A method name that is not there is simply a key the component does not have, and `__index` raises the §9.5.3 step 3 message rather than returning nil — which is the documented behaviour for a key a component does not have, so nothing here is silently missing.
+
+**A method is called with a colon.** `entity.RigidBody:GetMass()` passes the component proxy as `self` (§9.5.3 step 1); `entity.RigidBody.GetMass()` passes nothing, and the binding raises `"…; got no self at all"`. A method's owner is checked in two domains: a proxy of another component gets §9.5.3's message naming the type it got, and a dead entity gets `"Entity '<name>#<uuid>' has been destroyed"`.
+
+**A physics method that the body cannot serve raises the engine's own error**, with the call named in front of it: `"RigidBody:SetLinearVelocity: 'Player' is not a body this operation applies to"`. §9.6.7's wording is a `Result` the script never sees; a Lua method has nowhere to put one but an error, and the engine's text is more useful than a paraphrase of it.
 
 ### 9.6.8 Scene
 
@@ -999,6 +1003,10 @@ Implementation notes (M11.6):
 | `Physics.OverlapBox(center, halfExtents, [rotation = Quat.Identity], [layerMask], [includeTriggers = false])` | `{Entity}` | |
 | `Physics.GetGravity()` / `Physics.SetGravity(v)` | `Vec3` / — | m/s², each component [−1000, 1000] |
 | `Physics.LayerMask(name, ...)` | `integer` | OR of the named layers' bits; unknown name raises |
+
+**Implementation status (M12.7).** Implemented, with three notes. `Physics.LayerMask` raises with no name at all as well as with an unknown one, because §9.6.10's variadic signature has no other reading of "OR of the named layers". A non-positive `maxDistance`, `radius` or `speed`, and a zero-length or non-finite `direction`, raise rather than returning nothing. `Physics.SetGravity` clamps each component to ±1000 and warns, which is the §9.6.12 rule for a value out of range rather than a raise: gravity is a setting a script writes on a timer.
+
+The overlap functions report a sensor only when `includeTriggers` is true, which is what the flag says and what Jolt's `CollideShape` does with a body filter; a sensor is otherwise invisible to an overlap.
 
 ### 9.6.11 Audio
 

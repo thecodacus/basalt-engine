@@ -15,10 +15,23 @@
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/Scene.h"
 
+#include <span>
+#include <string>
+
 namespace Basalt
 {
 	namespace
 	{
+		// Section 5.3.5: every write to a transform, from any path -- a script, the
+		// inspector, an RPC, a prefab -- goes through the component's OnChanged hook,
+		// and the hook is the one thing that tells the scene. `Scene::
+		// NotifyTransformChanged` does nothing in Edit and queues a teleport when the
+		// scene is running, so a hook on a component that has no body costs nothing.
+		void TransformChanged(Scene& scene, Entity entity, [[maybe_unused]] std::span<const std::string> changedFields)
+		{
+			scene.NotifyTransformChanged(entity);
+		}
+
 		// The Custom field callbacks of ScriptComponent.Properties; they take the
 		// member's address (03-CoreSystems.md section 3.10.4). The map is serialized as
 		// a JSON object, so the member never leaves the engine as a fixed type.
@@ -336,6 +349,11 @@ namespace Basalt
 		ComponentRegistry::Register<NameComponent>();
 		ComponentRegistry::Register<TagComponent>();
 		ComponentRegistry::Register<TransformComponent>();
+		// Section 5.2.7's hook list: a transform write of any kind tells the scene,
+		// which forwards it to the physics system. Without it a script that moves a
+		// dynamic body is overwritten by the next pull, because the body never heard
+		// about the write (section 7.4.2 step 2).
+		ComponentRegistry::SetOnChanged<TransformComponent>(&TransformChanged);
 		ComponentRegistry::Register<RelationshipComponent>();
 		ComponentRegistry::Register<InactiveTag>();
 		ComponentRegistry::Register<WorldTransformComponent>();
@@ -363,13 +381,12 @@ namespace Basalt
 		// - CanAdd on RigidBody and CharacterController (the mutual-exclusion rule);
 		// - OnAdded, OnRemoved and OnChanged for the physics components, Script and
 		//   AudioSource;
-		// - the OnChanged fix-ups for Transform (including the
-		//   Scene::NotifyTransformChanged call), Camera, SpotLight, CharacterController
-		//   and AudioSource, and the dependent-range rules (FarClip > NearClip,
+		// - the dependent-range OnChanged fix-ups for Camera, SpotLight,
+		//   CharacterController and AudioSource (FarClip > NearClip,
 		//   InnerAngle <= OuterAngle - 0.5, MaxDistance > MinDistance, Height > 2 x
 		//   Radius, the Transform.Scale magnitude rule).
-		// The hooks fire "only while Running or Paused" (section 5.7.1), a gate that
-		// does not exist until the scene state machine (M3.8); setting them now would
-		// plant a bug instead of fixing one. Each hook lands with its owning milestone.
+		// Transform's OnChanged is installed above: it is the Scene::
+		// NotifyTransformChanged call of section 5.3.5, and physics could not see a
+		// script's write without it. The rest land with their own milestones.
 	}
 }

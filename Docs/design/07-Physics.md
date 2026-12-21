@@ -53,7 +53,11 @@ Reference: Jolt Physics documentation and samples, https://jrouwe.github.io/Jolt
 
 ### 7.2.1 Process-level initialisation (once per process)
 
-Jolt's global state is owned by two static functions of `PhysicsSystem`. `Application` calls `PhysicsSystem::InitializeGlobal()` as step 14 of its startup sequence, and `PhysicsSystem::ShutdownGlobal()` as step 6 of its shutdown sequence, after every scene has stopped, so no `PhysicsSystem` instance can still exist ([01-Architecture.md](01-Architecture.md)). Both are main-thread only. `InitializeGlobal` asserts if called twice; `ShutdownGlobal` asserts if any `PhysicsSystem` instance is still alive (a static live-instance counter).
+Jolt's global state is owned by two static functions of `PhysicsSystem`. `Application` calls `PhysicsSystem::InitializeGlobal()` as step 14 of its startup sequence, and `PhysicsSystem::ShutdownGlobal()` as step 6 of its shutdown sequence, after every scene has stopped, so no `PhysicsSystem` instance can still exist ([01-Architecture.md](01-Architecture.md)). Both are main-thread only.
+
+**`PhysicsSystem::Initialize()` calls `InitializeGlobal()` itself**, before it touches Jolt. `Application` is the owner in a game, but a test harness that drives the engine library directly has no `Application` -- the same gap that makes `Application::IsMainThread` answer yes for one (§12.2.1) -- and step 4's factory is a global pointer that step 5 writes through, so a scene started by such a harness would dereference a null factory. Jolt's state is process-wide either way, so the second caller is simply told nothing new.
+
+Both functions are therefore **idempotent**, the way `ScriptEngine::InitializeGlobal` is (09-Scripting.md §9.5.1): a second `InitializeGlobal` returns without doing anything, and a `ShutdownGlobal` after the state is gone does nothing either. `InitializeGlobal` keeps no live-instance assertion, because the instance that reaches it first is the one bringing the state up; `ShutdownGlobal` still asserts that no `PhysicsSystem` instance is alive, which is what §7.2.5's ordering has to guarantee.
 
 `PhysicsSystem::InitializeGlobal()` performs exactly these steps:
 
@@ -552,10 +556,14 @@ Private state: `m_Mutex` (`std::mutex`) and `m_Queue` (`std::vector<RawContact>`
 1. `raw = Drain()`. Sort `raw` by `(Body1, Body2, SubShape1, SubShape2, Kind)`. The ordering removes thread-timing nondeterminism.
 2. For each record, the key is `BodyPairKey{ Body1.GetIndexAndSequenceNumber(), Body2.GetIndexAndSequenceNumber() }`.
    - Records whose bodies are no longer in `m_BodyToEntity` (destroyed this frame) are skipped.
-   - **Added:** `count = ++m_PairRefCounts[key]`. If `count == 1` → an Enter event.
-   - **Removed:** if the key is absent → ignore (already synthesised by `DestroyBody`). Otherwise `count = --m_PairRefCounts[key]`; if `count == 0` → erase the key and produce an Exit event.
+   - **Added:** if the key is in `m_SleptPairs` → the pair is the touch it already was (see the exception below): erase the mark, keep the count, report nothing. Otherwise `count = ++m_PairRefCounts[key]`. If `count == 1` → an Enter event.
+   - **Removed:** if the key is absent → ignore (already synthesised by `DestroyBody`). Otherwise, if either body is **out of Jolt's active list** (see the exception below) → insert the key into `m_SleptPairs`, keep the count, report nothing. Otherwise erase the key and `m_SleptPairs`, and when `count == 0` produce an Exit event.
 
    The counter is per *sub-shape contact pair*, so a body pair touching through several compound children produces one Enter and one Exit.
+
+   **The sleeping exception.** Jolt takes a body out of the active list when it has come to rest, and a body that left the list has its contacts dropped — so `OnContactRemoved` arrives for a pair that is *still touching*. A body at rest has not left its surface, so that record is not a separation: the pair keeps its count, no Exit is produced, and the pair is marked. Waking the body makes Jolt add the contacts again, and the mark turns that into the same touch instead of a second Enter. A removal that arrives while both bodies are awake is a real separation and ends the touch, mark or no mark.
+
+   "Out of the active list" is `!BodyInterface::IsActive(id)` for a non-static body; a static body is never in the list, so it is never treated as asleep. The known cost: if a body is asleep and something *else* moves away from it, the pair's Exit is held back and never produced, because Jolt has no contact left to remove.
 3. Each Enter or Exit produces **two** `PhysicsContactEvent`s, one per entity (A = the receiver): one with A = entity of Body1, one with A = entity of Body2.
    - Type is `Trigger*` if either body is a sensor (`AnySensor` for an Added record; either `PhysicsBodyRecord.IsSensor` for a Removed record), else `Collision*`.
    - `RawContact.Normal` points from Body1 to Body2. For the receiver = Body1 it is negated; for the receiver = Body2 it is used as is. The event normal therefore always points from B towards the receiver A.
