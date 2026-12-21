@@ -1528,11 +1528,10 @@ namespace Basalt
 				// Section 7.4.4 step 3's impulse estimate. Jolt does not expose the
 				// solved impulse when the contact is added, so the closing speed
 				// along the normal times the reduced mass is what the game gets.
-				const glm::vec3 normal = ToGlm(contact.Normal);
+				const glm::vec3 normal = contact.Normal;
 				const float restitution = std::max(first->Restitution, second->Restitution);
-				const float impulse =
-					std::abs(glm::dot(ToGlm(contact.RelativeVelocity), normal)) * contact.CombinedMass * (1.0f + restitution);
-				const glm::vec3 point = ToGlm(contact.Point);
+				const float impulse = std::abs(glm::dot(contact.RelativeVelocity, normal)) * contact.CombinedMass * (1.0f + restitution);
+				const glm::vec3 point = contact.Point;
 
 				// Two events, one per entity, each with the normal pointing from the
 				// other one towards the receiver. Section 7.4.4's `RawContact`

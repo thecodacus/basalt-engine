@@ -9,10 +9,13 @@
 
 #pragma once
 
+#include "JoltUtils.h"
+
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/MotionProperties.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
+#include <glm/glm.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -37,13 +40,17 @@ namespace Basalt
 		JPH::BodyID Second{};
 		JPH::SubShapeID FirstSubShape{};
 		JPH::SubShapeID SecondSubShape{};
-		// Added only.
-		JPH::RVec3 Point{ 0.0, 0.0, 0.0 };
+		// Added only. The three vectors are the engine's rather than Jolt's: a
+		// `JPH::Vec3` is aligned to 16 bytes on every platform Jolt builds with
+		// SIMD, which makes this record over-aligned and MSVC refuses to sort a
+		// vector of over-aligned elements (its `stable_sort` allocates a temporary
+		// buffer of `aligned_storage`, and `max_align_t` is 8 bytes there).
+		glm::vec3 Point{};
 		// Added only: from the first body towards the second, after the swap.
-		JPH::Vec3 Normal = JPH::Vec3::sZero();
+		glm::vec3 Normal{};
 		float PenetrationDepth = 0.0f;
 		// Added only: v1 - v2 at the contact point, in metres per second.
-		JPH::Vec3 RelativeVelocity = JPH::Vec3::sZero();
+		glm::vec3 RelativeVelocity{};
 		// Added only: the reduced mass, 1 / (invM1 + invM2); 0 when both bodies
 		// have infinite mass.
 		float CombinedMass = 0.0f;
@@ -51,6 +58,14 @@ namespace Basalt
 		// the drain step reads the sensor state from the two records instead.
 		bool AnySensor = false;
 	};
+
+	// Section 7.4.4 step 5 sorts the drained records, and MSVC's `stable_sort`
+	// allocates its temporary buffer through `std::aligned_storage`, which
+	// static_asserts on an element it cannot lay out: `max_align_t` is 8 bytes
+	// there. A `JPH::Vec3` is aligned to 16, so the record above carries the
+	// engine's vectors instead -- and this is what keeps a future field from
+	// quietly breaking the Windows build again.
+	static_assert(alignof(RawContact) <= 8, "RawContact must not be over-aligned: std::stable_sort refuses one on MSVC");
 
 	// Section 7.4.4's listener. `final`: nothing derives from it and the virtual
 	// calls come from another library's threads.
@@ -85,15 +100,17 @@ namespace Basalt
 			contact.Second = second;
 			contact.FirstSubShape = firstSubShape;
 			contact.SecondSubShape = secondSubShape;
-			contact.Point = inManifold.GetWorldSpaceContactPointOn1(0);
-			contact.Normal = normal;
+			contact.Normal = ToGlm(normal);
 			contact.PenetrationDepth = inManifold.mPenetrationDepth;
 			// The velocity at the contact point of each body: linear velocity plus
 			// omega cross the offset from the centre of mass.
-			const JPH::Vec3 offset1 = JPH::Vec3(contact.Point - inBody1.GetCenterOfMassPosition());
-			const JPH::Vec3 offset2 = JPH::Vec3(contact.Point - inBody2.GetCenterOfMassPosition());
-			contact.RelativeVelocity = inBody1.GetLinearVelocity() + inBody1.GetAngularVelocity().Cross(offset1) -
+			const JPH::Vec3 point = inManifold.GetWorldSpaceContactPointOn1(0);
+			contact.Point = ToGlm(point);
+			const JPH::Vec3 offset1 = JPH::Vec3(point - inBody1.GetCenterOfMassPosition());
+			const JPH::Vec3 offset2 = JPH::Vec3(point - inBody2.GetCenterOfMassPosition());
+			const JPH::Vec3 relative = inBody1.GetLinearVelocity() + inBody1.GetAngularVelocity().Cross(offset1) -
 				(inBody2.GetLinearVelocity() + inBody2.GetAngularVelocity().Cross(offset2));
+			contact.RelativeVelocity = ToGlm(relative);
 			contact.CombinedMass = sum > 0.0f ? 1.0f / sum : 0.0f;
 			contact.AnySensor = inBody1.IsSensor() || inBody2.IsSensor();
 
