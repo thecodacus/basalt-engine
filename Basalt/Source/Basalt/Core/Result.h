@@ -49,6 +49,7 @@ namespace Basalt
 		ImportFailed,
 		ScriptError,
 		CorruptAsset,
+		PhysicsInitFailed,
 	};
 
 	// The exact enumerator name of the code, e.g. "NotFound" (03 section
@@ -105,6 +106,8 @@ namespace Basalt
 				return "ScriptError";
 			case ErrorCode::CorruptAsset:
 				return "CorruptAsset";
+			case ErrorCode::PhysicsInitFailed:
+				return "PhysicsInitFailed";
 		}
 		// Only a value outside the enumeration falls out of the switch. The
 		// check does not end the function: MSVC reports the statements after a

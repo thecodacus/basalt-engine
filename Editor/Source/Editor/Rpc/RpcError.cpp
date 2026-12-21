@@ -143,6 +143,10 @@ namespace Basalt
 			case ErrorCode::Unsupported:
 			case ErrorCode::InvalidState:
 			case ErrorCode::GraphicsUnavailable:
+			// A scene with no physics system answers every physics call the same way
+			// a scene with no renderer answers a render call: the request is not
+			// valid for this scene right now.
+			case ErrorCode::PhysicsInitFailed:
 				rpc = Rpc::InvalidState;
 				break;
 			case ErrorCode::UnsupportedFormat:

@@ -24,6 +24,8 @@ add_library(Basalt STATIC
 	Source/Basalt/Asset/EnvironmentMapBlob.cpp
 	Source/Basalt/Asset/RuntimeAssetManager.cpp
 	Source/Basalt/Audio/AudioProbe.cpp
+	Source/Basalt/Physics/PhysicsSettingsJson.cpp
+	Source/Basalt/Physics/PhysicsSystem.cpp
 	Source/Basalt/Core/Application.cpp
 	Source/Basalt/Core/Assert.cpp
 	Source/Basalt/Core/Clock.cpp

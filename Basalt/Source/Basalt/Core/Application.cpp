@@ -11,6 +11,7 @@
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/Time.h"
 #include "Basalt/Core/Version.h"
+#include "Basalt/Physics/PhysicsSystem.h"
 #include "Basalt/Platform/CrashHandler.h"
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
@@ -86,9 +87,15 @@ namespace Basalt
 		// forwards to the window it was given here.
 		Input::SetWindow(m_Window.get());
 
+		// 01 section 1.6.1 step 14 and 07-Physics.md section 7.2.1: Jolt's
+		// allocator, type factory and assert hook are process globals, so they are
+		// set up once here whatever the platform does with rendering. Physics has no
+		// GPU dependency, which is why `--null-gpu` and `--headless` reach this too.
+		PhysicsSystem::InitializeGlobal();
+
 		// NOTE (M2): steps 11 and 12 (GraphicsDevice, Renderer), NOTE (M8):
-		// step 13 (AudioEngine), NOTE (M7): step 14 (PhysicsSystem) and
-		// NOTE (M3): step 15 (BuiltinAssets) arrive with their milestones.
+		// step 13 (AudioEngine) and NOTE (M3): step 15 (BuiltinAssets) arrive with
+		// their milestones.
 
 		m_FrameRateLimit = specification.FrameRateLimit;
 		if (m_FrameRateLimit <= 0.0f && specification.Headless) m_FrameRateLimit = 60.0f; // 01 section 1.6.3
@@ -113,6 +120,11 @@ namespace Basalt
 			BS_CORE_ASSERT(popped != nullptr, "layer stack corruption");
 			popped->OnDetach();
 		}
+
+		// 01 section 1.6.2 step 6 and 07-Physics.md section 7.2.1: after every layer
+		// has been detached, so no `PhysicsSystem` instance can still exist -- the
+		// call asserts on exactly that.
+		PhysicsSystem::ShutdownGlobal();
 
 		// NOTE: the rest of the shutdown order (steps 2-12: thread pool,
 		// graphics, asset manager, audio, renderer, window, VFS, scripting)
@@ -381,6 +393,10 @@ namespace Basalt
 
 	bool Application::IsMainThread()
 	{
+		// Before the first Application exists nothing has claimed the main thread,
+		// and a process that has not started one is on it: a test harness that
+		// drives an engine library directly is the main thread by definition.
+		if (s_MainThreadId == std::thread::id{}) return true;
 		return std::this_thread::get_id() == s_MainThreadId;
 	}
 }
