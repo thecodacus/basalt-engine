@@ -131,7 +131,15 @@ jobs:
         # regenerated from the built editor and compared, so a binding whose entry
         # changed without the file being regenerated fails here rather than in a
         # reader's face.
+        #
+        # Pinned to the workspace and printed first: a run of this failed with git
+        # reporting "not a git repository", which is what a working directory above
+        # the checkout looks like from here, and the two lines say where the step
+        # actually stood if it ever does again.
+        working-directory: ${{ github.workspace }}
         run: |
+          pwd
+          git rev-parse --show-toplevel
           cmake --build --preset ci-linux-gcc --target GenerateScriptDocs
           git diff --exit-code -- Docs/ScriptingAPI.md
 
