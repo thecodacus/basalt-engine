@@ -16,6 +16,7 @@
 
 #include <limits>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -69,6 +70,20 @@ namespace Basalt::Testing
 			updateBody +
 			"\nend\n"
 			"function Class:OnLateUpdate(dt) Record(self, \"OnLateUpdate\") end\n"
+			// 07 section 7.4.4's four contact callbacks. The contact table is kept
+			// beside the log as named fields rather than recorded in it, for the
+			// reason `FixedDelta` is: `ReadScriptLog` walks the array part.
+			"local function RecordContact(self, name, contact)\n"
+			"	Record(self, name)\n"
+			"	local trace = Trace()\n"
+			"	if contact ~= nil then\n"
+			"		trace.Contact = contact\n"
+			"	end\n"
+			"end\n"
+			"function Class:OnCollisionEnter(other, contact) RecordContact(self, \"OnCollisionEnter\", contact) end\n"
+			"function Class:OnCollisionExit(other) Record(self, \"OnCollisionExit\") end\n"
+			"function Class:OnTriggerEnter(other, contact) RecordContact(self, \"OnTriggerEnter\", contact) end\n"
+			"function Class:OnTriggerExit(other) Record(self, \"OnTriggerExit\") end\n"
 			"function Class:OnDestroy() Record(self, \"OnDestroy\") end\n"
 			"return Class\n";
 
@@ -129,6 +144,75 @@ namespace Basalt::Testing
 	// Read with the C API for the same reason ReadScriptLog is: a sol2 index of a
 	// table returns a proxy, and turning one into a value is ambiguous for some
 	// compilers.
+	// The dotted segments of a path like `"Contact.Normal.y"`.
+	inline std::vector<std::string_view> SplitPath(std::string_view path)
+	{
+		std::vector<std::string_view> keys;
+		size_t start = 0;
+		while (true)
+		{
+			const size_t dot = path.find('.', start);
+			keys.push_back(path.substr(start, dot == std::string_view::npos ? std::string_view::npos : dot - start));
+			if (dot == std::string_view::npos) break;
+			start = dot + 1;
+		}
+		return keys;
+	}
+
+	inline double LogNumberOf(const Scripting::ScriptEngine& engine, const Entity& entity, std::string_view key)
+	{
+		const sol::table log = ScriptLogOf(engine, entity);
+		if (!log.valid()) return std::numeric_limits<double>::quiet_NaN();
+
+		lua_State* const state = log.lua_state();
+		const int base = lua_gettop(state);
+		sol::stack::push(state, log);
+		lua_pushlstring(state, key.data(), key.size());
+		lua_gettable(state, -2);
+		const double value = lua_tonumber(state, -1);
+		const bool present = !lua_isnoneornil(state, -1);
+		lua_settop(state, base);
+		BS_CORE_ASSERT(lua_gettop(state) == base, "reading a recording left the stack behind");
+		return present ? value : std::numeric_limits<double>::quiet_NaN();
+	}
+
+	// A number in the last table an instance received, by dotted path:
+	// `"Contact.Impulse"`, `"Contact.Normal.y"` and so on. A NaN when the instance
+	// has no such number. The contact tables of 07 section 7.2 are the only place a
+	// script sees the point, the normal and the impulse of a contact.
+	inline double ContactFieldOf(const Scripting::ScriptEngine& engine, const Entity& entity, std::string_view path)
+	{
+		const sol::table log = ScriptLogOf(engine, entity);
+		if (!log.valid()) return std::numeric_limits<double>::quiet_NaN();
+
+		lua_State* const state = log.lua_state();
+		const int base = lua_gettop(state);
+		sol::stack::push(state, log);
+
+		// Every segment but the last has to be a table; the last one names the value
+		// itself, which is the number this returns.
+		const std::vector<std::string_view> keys = SplitPath(path);
+		bool reached = !keys.empty();
+		for (size_t index = 0; reached && index < keys.size(); ++index)
+		{
+			// With an explicit length rather than `key.data()`: a segment of a path is
+			// a window into the caller's string and is not terminated where the segment
+			// ends, so a C API call that reads it as a C string would read on past it.
+			lua_pushlstring(state, keys[index].data(), keys[index].size());
+			lua_gettable(state, -2);
+			if (index + 1 < keys.size() && !lua_istable(state, -1))
+			{
+				reached = false;
+				break;
+			}
+		}
+		const double value = reached ? lua_tonumber(state, -1) : std::numeric_limits<double>::quiet_NaN();
+		const bool present = reached && !lua_isnoneornil(state, -1);
+		lua_settop(state, base);
+		BS_CORE_ASSERT(lua_gettop(state) == base, "reading a recording left the stack behind");
+		return present ? value : std::numeric_limits<double>::quiet_NaN();
+	}
+
 	inline double FixedDeltaOf(const Scripting::ScriptEngine& engine, const Entity& entity)
 	{
 		const sol::table log = ScriptLogOf(engine, entity);

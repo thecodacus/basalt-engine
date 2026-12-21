@@ -13,6 +13,7 @@
 
 #include "Basalt/Core/Result.h"
 #include "Basalt/Core/Time.h"
+#include "Basalt/Physics/PhysicsContacts.h"
 #include "Basalt/Scene/Entity.h"
 #include "Basalt/Scripting/ScriptApiRegistry.h"
 #include "Basalt/Scripting/ScriptClass.h"
@@ -123,6 +124,19 @@ namespace Basalt::Scripting
 		void Update(float deltaTime);
 		void LateUpdate(float deltaTime);
 
+		// Section 9.3.4's four contact callbacks, in the order
+		// 07-Physics.md section 7.4.4 step 5 gave them: for every event the entity it
+		// is addressed to gets `OnCollisionEnter`, `OnCollisionExit`,
+		// `OnTriggerEnter` or `OnTriggerExit` with the other entity and, for an enter,
+		// the contact's point, normal and impulse.
+		//
+		// An event addressed to an entity that does not exist is dropped: an entity
+		// destroyed while the physics step ran is already invalid here, and its
+		// instance is gone before the scene's next update. The *other* entity may be
+		// destroyed as well; that one is still passed to the script, because
+		// section 9.3.4 has the script ask `other:IsValid()` itself.
+		void DispatchContactEvents(std::span<const PhysicsContactEvent> events);
+
 		// nullptr for an entity with no instance.
 		[[nodiscard]] ScriptInstance* GetInstance(const Entity& entity) const;
 		// The instance of the entity with this UUID, or nullptr. 09-Scripting.md
@@ -207,6 +221,19 @@ namespace Basalt::Scripting
 		// argument. Returns whether the class defines it and it ran to completion;
 		// an error is reported by section 9.3.7's rules and faults the instance.
 		bool Call(ScriptInstance& instance, ScriptCallback callback, CallbackPolicy policy, std::optional<float> argument);
+		// Whether `callback` may run on `instance` right now: section 9.3.4's active,
+		// faulted, enabled and declared rules. `Call` and `CallContact` share it so
+		// that a contact callback obeys the same gates as an update.
+		[[nodiscard]] bool CanCall(const ScriptInstance& instance, ScriptCallback callback, CallbackPolicy policy) const;
+		// Section 9.3.4's contact callbacks, which take the other entity and -- for an
+		// Enter -- the contact table rather than a number. The guards, the protected
+		// call and section 9.3.7's error handling are the ones `Call` uses; only the
+		// arguments differ. Returns whether the class defines it and it ran.
+		bool CallContact(ScriptInstance& instance, ScriptCallback callback, const PhysicsContactEvent& event);
+		// Looks the callback up on the class table and calls it with whatever is
+		// already on the stack after `self` (at base + 1). `base` is restored either
+		// way, and an error is reported by section 9.3.7's rules.
+		bool CallPrepared(lua_State* state, int base, ScriptInstance* instance, std::string_view callbackName);
 		// Section 9.3.7 steps 1 and 2 and 4: count, log with the file and the line,
 		// fault. Step 3's `ScriptError` event is the editor's and arrives with the
 		// RPC surface.

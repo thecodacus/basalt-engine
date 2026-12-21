@@ -11,6 +11,7 @@
 #pragma once
 
 #include "Basalt/Core/Base.h"
+#include "Basalt/Core/UUID.h"
 #include "glm/glm.hpp"
 #include "glm/gtc/quaternion.hpp"
 
@@ -50,6 +51,16 @@ namespace Basalt
 		// Section 7.2: a sensor's contacts report events only, and the trigger
 		// path reads this instead of asking Jolt.
 		bool IsSensor = false;
+		// The entity's UUID. Section 7.2's record does not list it and neither does
+		// the entity key: a contact event is addressed by UUID (section 7.2's
+		// `PhysicsContactEvent`), and the pair the events are built from is keyed by
+		// body id, so the UUID has to travel with the record rather than be looked
+		// up through an `Entity` this folder cannot rebuild from a key.
+		UUID Uuid{};
+		// The first collider's restitution, for the impulse estimate of section
+		// 7.4.4 step 3. Jolt keeps the body's own copy, but the listener that reads
+		// it runs on a worker thread where the record is not reachable.
+		float Restitution = 0.0f;
 		// Section 7.3.1: an inactive entity's body leaves the simulation without
 		// being destroyed, so it stays resolvable and `InSimulation` says which.
 		bool InSimulation = true;

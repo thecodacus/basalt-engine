@@ -951,23 +951,7 @@ namespace Basalt::Scripting
 	bool ScriptEngine::Call(
 		ScriptInstance& instance, const ScriptCallback callback, const CallbackPolicy policy, const std::optional<float> argument)
 	{
-		if (!m_Impl->Active || instance.m_Destroyed) return false;
-
-		// Section 9.3.4: a faulted instance is called no more, except that OnDisable
-		// and OnDestroy are still attempted on it while it is destroyed.
-		const bool teardown = callback == ScriptCallback::OnDisable || callback == ScriptCallback::OnDestroy;
-		if (instance.m_Faulted && !(policy == CallbackPolicy::Destruction && teardown)) return false;
-		// The three per-frame callbacks belong to an enabled instance. OnCreate runs
-		// before the enabled flag is known and OnDisable and OnDestroy after it is
-		// cleared, so neither of those is gated on it.
-		if (!instance.m_Enabled &&
-			(callback == ScriptCallback::OnUpdate || callback == ScriptCallback::OnFixedUpdate || callback == ScriptCallback::OnLateUpdate))
-		{
-			return false;
-		}
-
-		const ScriptClass* const scriptClass = instance.m_Class;
-		if (scriptClass == nullptr || !scriptClass->Callbacks.test(static_cast<std::size_t>(callback))) return false;
+		if (!CanCall(instance, callback, policy)) return false;
 
 		// The function goes on the stack next to its arguments, which is what
 		// `lua_pcall` counts (section 9.3.4's "the callback is looked up on the
@@ -983,7 +967,37 @@ namespace Basalt::Scripting
 		if (argument.has_value()) lua_pushnumber(state, static_cast<double>(*argument));
 		// An absolute index: the instance sits at base + 1 whether or not the
 		// argument went on after it.
-		lua_getfield(state, base + 1, ScriptCallbackNames[static_cast<std::size_t>(callback)].data());
+		return CallPrepared(state, base, &instance, ScriptCallbackNames[static_cast<std::size_t>(callback)].data());
+	}
+
+	bool ScriptEngine::CanCall(const ScriptInstance& instance, const ScriptCallback callback, const CallbackPolicy policy) const
+	{
+		if (!m_Impl->Active || instance.m_Destroyed) return false;
+
+		// Section 9.3.4: a faulted instance is called no more, except that OnDisable
+		// and OnDestroy are still attempted on it while it is destroyed.
+		const bool teardown = callback == ScriptCallback::OnDisable || callback == ScriptCallback::OnDestroy;
+		if (instance.m_Faulted && !(policy == CallbackPolicy::Destruction && teardown)) return false;
+		// The three per-frame callbacks belong to an enabled instance. OnCreate runs
+		// before the enabled flag is known and OnDisable and OnDestroy after it is
+		// cleared, so neither of those is gated on it. The four contact callbacks are
+		// per-frame callbacks too: they arrive between updates.
+		if (!instance.m_Enabled &&
+			(callback == ScriptCallback::OnUpdate || callback == ScriptCallback::OnFixedUpdate ||
+				callback == ScriptCallback::OnLateUpdate || callback == ScriptCallback::OnCollisionEnter ||
+				callback == ScriptCallback::OnCollisionExit || callback == ScriptCallback::OnTriggerEnter ||
+				callback == ScriptCallback::OnTriggerExit))
+		{
+			return false;
+		}
+
+		const ScriptClass* const scriptClass = instance.m_Class;
+		return scriptClass != nullptr && scriptClass->Callbacks.test(static_cast<std::size_t>(callback));
+	}
+
+	bool ScriptEngine::CallPrepared(lua_State* state, const int base, ScriptInstance* instance, const std::string_view callbackName)
+	{
+		lua_getfield(state, base + 1, callbackName.data());
 		if (!lua_isfunction(state, -1))
 		{
 			// The class says it declares the callback and the table says otherwise,
@@ -1015,7 +1029,7 @@ namespace Basalt::Scripting
 			// A protected call has already popped the function and the arguments, so
 			// the error message is the only thing this frame added.
 			lua_settop(state, base);
-			ReportScriptError(&instance, text);
+			ReportScriptError(instance, text);
 			return true;
 		}
 		// Read before the assert rather than inside it: a condition with a side
@@ -1194,6 +1208,94 @@ namespace Basalt::Scripting
 		// waits, after every `OnUpdate` of the frame -- and a paused scene reaches it
 		// too, where only the classes that set `PausedUpdate` run at all.
 		ScriptCoroutines::ResumeFrame(*this, std::chrono::milliseconds{ m_Impl->Settings.TimeBudgetMs });
+	}
+
+	namespace
+	{
+		// Section 9.3.4's four contact callbacks.
+		ScriptCallback ContactCallbackOf(const PhysicsContactEvent::EventType type)
+		{
+			switch (type)
+			{
+				case PhysicsContactEvent::EventType::CollisionEnter:
+					return ScriptCallback::OnCollisionEnter;
+				case PhysicsContactEvent::EventType::CollisionExit:
+					return ScriptCallback::OnCollisionExit;
+				case PhysicsContactEvent::EventType::TriggerEnter:
+					return ScriptCallback::OnTriggerEnter;
+				case PhysicsContactEvent::EventType::TriggerExit:
+					return ScriptCallback::OnTriggerExit;
+			}
+			return ScriptCallback::OnCollisionEnter;
+		}
+
+		bool IsContactEnter(const PhysicsContactEvent::EventType type)
+		{
+			return type == PhysicsContactEvent::EventType::CollisionEnter || type == PhysicsContactEvent::EventType::TriggerEnter;
+		}
+
+		// Section 9.3.4's `contact` table: the point of the contact, the normal that
+		// points from the other body towards `self`, and the impulse estimate. An
+		// Exit gets no table at all -- there is no contact left to describe.
+		void PushContactTable(lua_State* state, const PhysicsContactEvent& event)
+		{
+			const auto pushVector = [state](std::string_view name, const glm::vec3& value)
+			{
+				lua_newtable(state);
+				lua_pushnumber(state, static_cast<double>(value.x));
+				lua_setfield(state, -2, "x");
+				lua_pushnumber(state, static_cast<double>(value.y));
+				lua_setfield(state, -2, "y");
+				lua_pushnumber(state, static_cast<double>(value.z));
+				lua_setfield(state, -2, "z");
+				lua_setfield(state, -2, name.data());
+			};
+			lua_newtable(state);
+			pushVector("Point", event.Point);
+			pushVector("Normal", event.Normal);
+			lua_pushnumber(state, static_cast<double>(event.Impulse));
+			lua_setfield(state, -2, "Impulse");
+		}
+	} // namespace
+
+	bool ScriptEngine::CallContact(ScriptInstance& instance, const ScriptCallback callback, const PhysicsContactEvent& event)
+	{
+		if (!CanCall(instance, callback, CallbackPolicy::Normal)) return false;
+
+		// The other entity goes on the stack as an `Entity`, resolved by UUID because
+		// that is section 9.5.3's rule for a script-visible reference. It may be one
+		// the scene is about to destroy -- section 9.3.4 has the script ask
+		// `other:IsValid()` -- and such an entity still has a handle to pass on. Its
+		// name is already gone, so the script gets an empty one rather than a
+		// destroyed entity raising from `GetName`.
+		const Entity other = m_Impl->ActiveScene == nullptr ? Entity{} : m_Impl->ActiveScene->FindEntityByUUID(event.EntityB);
+		const std::string otherName = other.IsValid() ? other.GetName() : std::string{};
+
+		lua_State* const state = m_Impl->State();
+		const int base = lua_gettop(state);
+		sol::stack::push(state, instance.m_Self);
+		PushEntity(state, m_Impl->ActiveScene, other.GetHandle(), event.EntityB, otherName);
+		if (IsContactEnter(event.Type)) PushContactTable(state, event);
+		return CallPrepared(state, base, &instance, ScriptCallbackNames[static_cast<std::size_t>(callback)].data());
+	}
+
+	void ScriptEngine::DispatchContactEvents(std::span<const PhysicsContactEvent> events)
+	{
+		if (events.empty()) return;
+
+		// Section 9.3.4's callback runs on the entity the event is addressed to, which
+		// is `EntityA`. An entity destroyed while the physics step ran is invalid here,
+		// and its events are dropped rather than delivered to an instance that is on
+		// its way out.
+		for (const PhysicsContactEvent& event : events)
+		{
+			if (m_Impl->ActiveScene == nullptr) return;
+			const Entity receiver = m_Impl->ActiveScene->FindEntityByUUID(event.EntityA);
+			if (!receiver.IsValid()) continue;
+			ScriptInstance* const instance = GetInstance(receiver);
+			if (instance == nullptr) continue;
+			CallContact(*instance, ContactCallbackOf(event.Type), event);
+		}
 	}
 
 	void ScriptEngine::LateUpdate(const float deltaTime)

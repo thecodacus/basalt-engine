@@ -9,6 +9,7 @@
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scene/TransformSystem.h"
+#include "JoltContactListener.h"
 #include "JoltLayers.h"
 #include "JoltUtils.h"
 #include "PhysicsSettingsJson.h"
@@ -27,7 +28,6 @@
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Body/MotionProperties.h>
-#include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/EPhysicsUpdateError.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
@@ -38,6 +38,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <new>
+#include <numeric>
 #include <thread>
 
 namespace Basalt
@@ -190,7 +191,7 @@ namespace Basalt
 
 			// Steps 6 and 7: gravity and the contact listener.
 			m_JoltSystem->SetGravity(ToJolt(m_Settings.Gravity));
-			m_ContactListener = CreateScope<JPH::ContactListener>();
+			m_ContactListener = CreateScope<JoltContactListener>();
 			m_JoltSystem->SetContactListener(m_ContactListener.get());
 		}
 		catch (const std::bad_alloc&)
@@ -482,6 +483,8 @@ namespace Basalt
 
 			pending.Record.MotionType = static_cast<uint8_t>(motionType);
 			pending.Record.IsSensor = body.IsTrigger;
+			pending.Record.Uuid = entity.GetUUID();
+			pending.Record.Restitution = first.Restitution;
 			pending.Record.InSimulation = true;
 			pending.Record.BuiltScale = worldScale;
 			if (const IDComponent* id = entity.TryGetComponent<IDComponent>()) pending.Record.CreationIndex = id->CreationIndex;
@@ -654,6 +657,11 @@ namespace Basalt
 		if (record == m_Bodies.end()) return;
 		const uint32_t bodyId = record->second.JoltBodyId;
 
+		// Section 7.3.5 step 2: the pairs this body takes part in end here, and
+		// they are reported before the record is erased, because the events are
+		// addressed by the UUID the record carries.
+		AppendPairExitEvents(entity);
+
 		if (m_JoltSystem != nullptr)
 		{
 			JPH::BodyInterface& bodies = m_JoltSystem->GetBodyInterface();
@@ -699,6 +707,11 @@ namespace Basalt
 		// The two halves Jolt's own id is made of -- the index and the sequence
 		// number above it -- so a log line can be read back into a `BodyID`.
 		return std::to_string(bodyId & 0x7FFFFFu) + ":" + std::to_string(bodyId >> 23);
+	}
+
+	BodyPairKey MakeBodyPairKey(BodyId first, BodyId second)
+	{
+		return first <= second ? BodyPairKey{ first, second } : BodyPairKey{ second, first };
 	}
 
 	uint32_t PhysicsSystem::GetBodyCount() const
@@ -771,9 +784,10 @@ namespace Basalt
 		ApplyTeleports();
 		ApplyKinematicTargets(fixedDeltaTime);
 		// Section 7.4.2 step 4 -- characters -- arrives with the character
-		// milestone; step 7 -- contacts -- with the contact milestone.
+		// milestone.
 		StepPhysics(fixedDeltaTime);
 		PullDynamicBodies();
+		DispatchContacts();
 	}
 
 	void PhysicsSystem::OnEntityActiveChanged(Entity entity, bool active)
@@ -788,8 +802,9 @@ namespace Basalt
 		{
 			if (record == m_Bodies.end() || !record->second.InSimulation) return;
 
-			// Step 1's Exit events for the other entity of every pair arrive with
-			// the contact milestone, which is also what knows the pairs.
+			// Step 1: the pairs this body takes part in end here, and Jolt is never
+			// asked -- `RemoveBody` reports nothing.
+			AppendPairExitEvents(entity);
 
 			// Step 2: a body that goes out of the simulation keeps the velocity it
 			// had, so coming back does not restart it from rest.
@@ -845,6 +860,221 @@ namespace Basalt
 			bodies.SetAngularVelocity(id, ToJoltDegrees(record->second.SavedAngularVelocity));
 		}
 		record->second.InSimulation = true;
+	}
+
+	// Section 7.4.4 step 1's order: the raw queue is folded in a fixed order, so
+	// two runs of the same scene pair the same bodies in the same sequence no
+	// matter which worker thread reported what.
+	bool RawContactBefore(const RawContact& left, const RawContact& right)
+	{
+		const uint32_t leftFirst = left.First.GetIndexAndSequenceNumber();
+		const uint32_t rightFirst = right.First.GetIndexAndSequenceNumber();
+		if (leftFirst != rightFirst) return leftFirst < rightFirst;
+		const uint32_t leftSecond = left.Second.GetIndexAndSequenceNumber();
+		const uint32_t rightSecond = right.Second.GetIndexAndSequenceNumber();
+		if (leftSecond != rightSecond) return leftSecond < rightSecond;
+		if (left.FirstSubShape.GetValue() != right.FirstSubShape.GetValue())
+		{
+			return left.FirstSubShape.GetValue() < right.FirstSubShape.GetValue();
+		}
+		if (left.SecondSubShape.GetValue() != right.SecondSubShape.GetValue())
+		{
+			return left.SecondSubShape.GetValue() < right.SecondSubShape.GetValue();
+		}
+		return static_cast<uint8_t>(left.Type) < static_cast<uint8_t>(right.Type);
+	}
+
+	// Section 7.4.4 step 5's order.
+	bool ContactEventOrderBefore(const ContactEventOrder& left, const ContactEventOrder& right)
+	{
+		if (left.PairFirst != right.PairFirst) return left.PairFirst < right.PairFirst;
+		if (left.PairSecond != right.PairSecond) return left.PairSecond < right.PairSecond;
+		if (left.EnterFirst != right.EnterFirst) return left.EnterFirst < right.EnterFirst;
+		return left.Receiver < right.Receiver;
+	}
+
+	void PhysicsSystem::AppendContactEvent(const PhysicsContactEvent& event, const ContactEventOrder& order)
+	{
+		m_PendingEvents.push_back(event);
+		m_PendingEventOrders.push_back(order);
+	}
+
+	const PhysicsBodyRecord* PhysicsSystem::RecordOfBody(BodyId bodyId) const
+	{
+		const auto owner = m_BodyToEntity.find(bodyId);
+		if (owner == m_BodyToEntity.end()) return nullptr;
+		const auto record = m_Bodies.find(owner->second);
+		return record == m_Bodies.end() ? nullptr : &record->second;
+	}
+
+	void PhysicsSystem::AppendExitEvent(const PhysicsBodyRecord& receiver, const PhysicsBodyRecord& other)
+	{
+		// Section 7.4.4 step 3: a sensor on either side of the pair makes the event
+		// a trigger event. An Exit carries no point, normal or impulse.
+		PhysicsContactEvent event;
+		event.Type = receiver.IsSensor || other.IsSensor ? PhysicsContactEvent::EventType::TriggerExit
+														 : PhysicsContactEvent::EventType::CollisionExit;
+		event.EntityA = receiver.Uuid;
+		event.EntityB = other.Uuid;
+
+		ContactEventOrder order{ std::min(receiver.CreationIndex, other.CreationIndex),
+			std::max(receiver.CreationIndex, other.CreationIndex), 1, receiver.CreationIndex };
+		AppendContactEvent(event, order);
+	}
+
+	void PhysicsSystem::AppendPairExitEvents(Entity entity)
+	{
+		const auto record = m_Bodies.find(EntityKey(entity));
+		if (record == m_Bodies.end()) return;
+		const BodyId bodyId = record->second.JoltBodyId;
+
+		for (auto pair = m_PairRefCounts.begin(); pair != m_PairRefCounts.end();)
+		{
+			BodyId otherId = 0;
+			bool isPair = false;
+			if (pair->first.First == bodyId)
+			{
+				otherId = pair->first.Second;
+				isPair = true;
+			}
+			else if (pair->first.Second == bodyId)
+			{
+				otherId = pair->first.First;
+				isPair = true;
+			}
+			if (!isPair)
+			{
+				++pair;
+				continue;
+			}
+
+			const PhysicsBodyRecord* other = RecordOfBody(otherId);
+			// Section 7.4.4 step 2: a pair whose other body is already gone was
+			// reported when that body went. The exit is addressed to the *other*
+			// entity -- the one that survived -- and names the body that went.
+			if (other != nullptr) AppendExitEvent(*other, record->second);
+			pair = m_PairRefCounts.erase(pair);
+		}
+	}
+
+	void PhysicsSystem::DispatchContacts()
+	{
+		if (m_ContactListener == nullptr) return;
+		std::vector<RawContact> raw = m_ContactListener->Drain();
+		std::stable_sort(raw.begin(), raw.end(), RawContactBefore);
+
+		for (const RawContact& contact : raw)
+		{
+			const BodyId firstId = contact.First.GetIndexAndSequenceNumber();
+			const BodyId secondId = contact.Second.GetIndexAndSequenceNumber();
+			const PhysicsBodyRecord* first = RecordOfBody(firstId);
+			const PhysicsBodyRecord* second = RecordOfBody(secondId);
+			// Section 7.4.4 step 2: a body destroyed this frame is not reported on.
+			// `OnContactRemoved` still arrives for its pairs; the pair was already
+			// erased when the body went, so the record is simply gone.
+			if (first == nullptr || second == nullptr) continue;
+
+			const BodyPairKey key = MakeBodyPairKey(firstId, secondId);
+			if (contact.Type == RawContact::Kind::Added)
+			{
+				const uint32_t count = ++m_PairRefCounts[key];
+				// A pair touching through two compound children is one Enter: the
+				// first sub-shape contact opens it and the rest do not.
+				if (count != 1) continue;
+
+				// Section 7.4.4 step 3's impulse estimate. Jolt does not expose the
+				// solved impulse when the contact is added, so the closing speed
+				// along the normal times the reduced mass is what the game gets.
+				const glm::vec3 normal = ToGlm(contact.Normal);
+				const float restitution = std::max(first->Restitution, second->Restitution);
+				const float impulse =
+					std::abs(glm::dot(ToGlm(contact.RelativeVelocity), normal)) * contact.CombinedMass * (1.0f + restitution);
+				const glm::vec3 point = ToGlm(contact.Point);
+
+				// Two events, one per entity, each with the normal pointing from the
+				// other one towards the receiver. Section 7.4.4's `RawContact`
+				// carries one point -- the manifold's first point on body 1 -- so
+				// both events name it, which for the second receiver is the point on
+				// the body it is touching rather than on itself.
+				const auto typeFor = [sensor = contact.AnySensor](bool entering)
+				{
+					return sensor
+						? (entering ? PhysicsContactEvent::EventType::TriggerEnter : PhysicsContactEvent::EventType::TriggerExit)
+						: (entering ? PhysicsContactEvent::EventType::CollisionEnter : PhysicsContactEvent::EventType::CollisionExit);
+				};
+
+				// Step 5's key: the younger entity's creation index, then the elder's,
+				// then -- by the receiver set below -- the elder first.
+				const uint64_t firstIndex = first->CreationIndex;
+				const uint64_t secondIndex = second->CreationIndex;
+				ContactEventOrder order{ std::min(firstIndex, secondIndex), std::max(firstIndex, secondIndex), 0, 0 };
+
+				PhysicsContactEvent forFirst;
+				forFirst.Type = typeFor(true);
+				forFirst.EntityA = first->Uuid;
+				forFirst.EntityB = second->Uuid;
+				forFirst.Point = point;
+				forFirst.Normal = -normal;
+				forFirst.Impulse = impulse;
+				order.Receiver = firstIndex;
+				AppendContactEvent(forFirst, order);
+
+				PhysicsContactEvent forSecond;
+				forSecond.Type = typeFor(true);
+				forSecond.EntityA = second->Uuid;
+				forSecond.EntityB = first->Uuid;
+				forSecond.Point = point;
+				forSecond.Normal = normal;
+				forSecond.Impulse = impulse;
+				order.Receiver = secondIndex;
+				AppendContactEvent(forSecond, order);
+				continue;
+			}
+
+			const auto count = m_PairRefCounts.find(key);
+			// Section 7.4.4 step 2: an absent key means `DestroyBody` or the
+			// deactivation already reported this pair's exit.
+			if (count == m_PairRefCounts.end()) continue;
+			if (count->second > 1)
+			{
+				--count->second;
+				continue;
+			}
+			m_PairRefCounts.erase(count);
+			AppendExitEvent(*first, *second);
+			AppendExitEvent(*second, *first);
+		}
+
+		// Section 7.4.4 step 5: the events are dispatched in the fixed order, and
+		// the exits `DestroyBody` and the deactivation synthesised since the last
+		// drain are part of the same list.
+		std::vector<PhysicsContactEvent> events;
+		events.swap(m_PendingEvents);
+		std::vector<ContactEventOrder> orders;
+		orders.swap(m_PendingEventOrders);
+
+		// The two lists are one list seen twice, so a permutation of the indices sorts
+		// both at once and a stable sort keeps the order of two events with the same
+		// key -- which is what makes a run reproducible.
+		std::vector<size_t> sorted(orders.size());
+		std::iota(sorted.begin(), sorted.end(), size_t{ 0 });
+		std::stable_sort(sorted.begin(), sorted.end(),
+			[&orders](size_t left, size_t right) { return ContactEventOrderBefore(orders[left], orders[right]); });
+
+		m_PendingEvents.reserve(sorted.size());
+		for (const size_t index : sorted)
+			m_PendingEvents.push_back(std::move(events[index]));
+		m_PendingEventOrders.reserve(sorted.size());
+		for (const size_t index : sorted)
+			m_PendingEventOrders.push_back(std::move(orders[index]));
+	}
+
+	std::vector<PhysicsContactEvent> PhysicsSystem::ConsumeContactEvents()
+	{
+		std::vector<PhysicsContactEvent> events;
+		events.swap(m_PendingEvents);
+		std::vector<ContactEventOrder>().swap(m_PendingEventOrders);
+		return events;
 	}
 
 	void PhysicsSystem::QueueTeleport(Entity entity)

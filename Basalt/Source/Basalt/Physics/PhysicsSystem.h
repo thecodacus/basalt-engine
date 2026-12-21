@@ -15,6 +15,7 @@
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Physics/PhysicsBody.h"
+#include "Basalt/Physics/PhysicsContacts.h"
 #include "Basalt/Scene/Components.h"
 #include "glm/glm.hpp"
 #include "glm/gtc/quaternion.hpp"
@@ -23,6 +24,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -41,7 +43,6 @@ namespace JPH
 	class PhysicsSystem;
 	class TempAllocatorImpl;
 	class JobSystemThreadPool;
-	class ContactListener;
 	class BroadPhaseLayerInterface;
 	class ObjectVsBroadPhaseLayerFilter;
 	class ObjectLayerPairFilter;
@@ -51,6 +52,25 @@ namespace Basalt
 {
 	class Scene;
 	class AssetManagerBase;
+	// Section 7.4.4's listener. Declared here and defined in the implementation's
+	// own header, so a header the rest of the engine sees names no Jolt type.
+	class JoltContactListener;
+
+	// Section 7.4.4 step 5's sort key of one pending contact event.
+	struct ContactEventOrder
+	{
+		// `min(creationIndexA, creationIndexB)`, then `max(...)`.
+		uint64_t PairFirst = 0;
+		uint64_t PairSecond = 0;
+		// 0 for an Enter and 1 for an Exit, so an Enter precedes an Exit of the
+		// same pair whatever the event type.
+		uint8_t EnterFirst = 0;
+		// The receiver's creation index, so the event addressed to the entity
+		// created first is delivered first.
+		uint64_t Receiver = 0;
+
+		auto operator<=>(const ContactEventOrder&) const = default;
+	};
 
 	// The clamped, scene-ready settings of section 7.2.2. Built from the
 	// project's `Settings.Physics` (section 7.9) with the scene's own overrides
@@ -170,9 +190,12 @@ namespace Basalt
 
 		// Section 7.4.2's seven steps in their order: changes, teleports,
 		// kinematic targets, characters, the step itself, the pull and the
-		// contacts. Characters and contacts belong to later milestones, so steps 4
-		// and 7 are empty until they arrive.
+		// contacts. Characters (step 4) arrive with the character milestone.
 		void FixedStep(float fixedDeltaTime);
+
+		// Section 7.2.2: the events of the last `FixedStep`, moved out. An empty
+		// list is what a step that produced nothing answers.
+		[[nodiscard]] std::vector<PhysicsContactEvent> ConsumeContactEvents();
 
 		// Section 7.4.1: a transform write from outside physics. Queues the
 		// entity and the static descendants of its subtree for the next step's
@@ -251,6 +274,26 @@ namespace Basalt
 		// order. Called for the entity and for each static descendant.
 		void QueueTeleport(Entity entity);
 
+		// Section 7.4.2 step 7: drain the listener, fold the raw contacts through
+		// the pair reference counts and build the events.
+		void DispatchContacts();
+
+		// One event and its order key, appended together.
+		void AppendContactEvent(const PhysicsContactEvent& event, const ContactEventOrder& order);
+
+		// The record of a body, or null when the body is gone. Contacts are keyed by
+		// body id, so this is how a raw contact reaches an entity.
+		[[nodiscard]] const PhysicsBodyRecord* RecordOfBody(BodyId bodyId) const;
+
+		// Section 7.3.5 step 2's one Exit, addressed to the surviving entity.
+		void AppendExitEvent(const PhysicsBodyRecord& receiver, const PhysicsBodyRecord& other);
+
+		// Section 7.3.5 step 2 and 7.3.7: the Exit events of every pair this
+		// body takes part in, for the *other* entity only, and the pairs erased.
+		// Called by `DestroyBody` and by deactivation, both of which end a contact
+		// without Jolt reporting it.
+		void AppendPairExitEvents(Entity entity);
+
 		// Section 7.4.2 step 1's recreate, which step 2's scale change also
 		// needs: the body is destroyed and built again from the components, and a
 		// dynamic body's velocity is restored when both the old and the new body
@@ -305,13 +348,26 @@ namespace Basalt
 		// The entities whose non-finite transform has already been reported
 		// (section 7.4.2 step 2: once per entity, not once per write).
 		std::unordered_set<uint32_t> m_NonFiniteReported;
+		// Section 7.4.4: how many sub-shape contacts each body pair has, so a pair
+		// touching through two compound children is one Enter and one Exit. A
+		// `std::map` because the events are dispatched in a fixed order and
+		// unordered iteration must never produce one (05-ECS-Scene.md 5.8.2).
+		std::map<BodyPairKey, uint32_t> m_PairRefCounts;
+		// Section 7.4.2 step 7's output, moved out by `ConsumeContactEvents`.
+		std::vector<PhysicsContactEvent> m_PendingEvents;
+		// The order keys of `m_PendingEvents`, one per event, appended by the same
+		// helper that appends the event so the two cannot drift apart. Section
+		// 7.4.4 step 5's sort needs the creation indices of both entities of a
+		// pair, and by dispatch time the record of a destroyed one is gone -- the
+		// event itself carries UUIDs, which say nothing about order.
+		std::vector<ContactEventOrder> m_PendingEventOrders;
 
 		Scope<JPH::TempAllocatorImpl> m_TempAllocator;
 		Scope<JPH::JobSystemThreadPool> m_JobSystem;
 		Scope<JPH::BroadPhaseLayerInterface> m_BroadPhaseLayers;
 		Scope<JPH::ObjectVsBroadPhaseLayerFilter> m_ObjectVsBroadPhaseFilter;
 		Scope<JPH::ObjectLayerPairFilter> m_ObjectLayerPairFilter;
-		Scope<JPH::ContactListener> m_ContactListener;
+		Scope<JoltContactListener> m_ContactListener;
 		Scope<JPH::PhysicsSystem> m_JoltSystem;
 	};
 } // namespace Basalt
