@@ -13,6 +13,7 @@
 
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Result.h"
+#include "Basalt/Renderer/DebugRenderer.h"
 #include "Basalt/Renderer/MaterialRenderData.h"
 #include "Basalt/Renderer/PipelineCache.h"
 
@@ -164,6 +165,16 @@ namespace Basalt
 		// the material only. It resolves a material's texture handles, which needs
 		// an asset registry, and the caller has one.
 		static MaterialRenderData* PrepareMaterial(GraphicsDevice& device, const Material& material, AssetManagerBase& assets);
+
+		// The debug renderer of the frame's scene renderer (06-Renderer.md section
+		// 6.6.8 and 09-Scripting.md section 9.6.17). The Lua `Debug` module draws
+		// through it, but the module lives in Scripting and the renderer it draws on
+		// is owned by a view layer, so the layer that creates a SceneRenderer
+		// registers its debug renderer here and the module reaches it without the
+		// engine depending on the view. Non-owning; null when no scene renderer is
+		// registered, and every `Debug.Draw*` is then a no-op.
+		static void SetDebugRenderer(DebugRenderer* debug);
+		[[nodiscard]] static DebugRenderer* GetDebugRenderer();
 
 	private:
 		struct Impl;

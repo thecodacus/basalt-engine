@@ -17,6 +17,7 @@ namespace Basalt
 	// pointer stays null until those milestones fill it in.
 	class AssetManagerBase;
 	class AudioEngine;
+	struct PhysicsSettings;
 	struct ProjectSettings;
 
 	// ScriptEngine lives in Basalt::Scripting like the rest of section 9.3.
@@ -31,6 +32,13 @@ namespace Basalt
 		AudioEngine* Audio = nullptr;
 		Scripting::ScriptEngine* Scripts = nullptr;
 		const ProjectSettings* Settings = nullptr;
+		// The project's `Settings.Physics`, already read into the engine's typed
+		// struct (7.9). A scene starts its physics system from this and then applies
+		// its own `Settings.Gravity` over it (5.1.2), so a project gravity reaches a
+		// running simulation and a scene still overrides it. Null means "engine
+		// defaults with the scene's gravity", the shape a scene started without a
+		// project runs with.
+		const PhysicsSettings* Physics = nullptr;
 
 		// Section 5.8.2: in deterministic mode every frame's DeltaTime is the
 		// fixed delta time, so N frames always simulate N fixed steps.

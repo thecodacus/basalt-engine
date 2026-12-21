@@ -16,6 +16,7 @@
 #pragma once
 
 #include "Basalt/Renderer/Cascades.h"
+#include "Basalt/Renderer/DebugRenderer.h"
 #include "Basalt/Renderer/FrameResources.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Renderer/PointShadows.h"
@@ -208,6 +209,12 @@ namespace Basalt
 		// The quality the frame resources were last built at, which is the preset the
 		// last Render used.
 		[[nodiscard]] FrameQuality GetQuality() const;
+
+		// Section 6.6.8's debug renderer, which this owns (section 6.14.1): Lua's
+		// `Debug` module and the editor's collider and light wireframes draw through it,
+		// and the two debug passes of the frame (section 6.6.1 passes 8 and 13) record
+		// from it. A Dist runtime turns it off (section 6.6.8's `IsEnabled`).
+		[[nodiscard]] DebugRenderer& GetDebug() { return m_Debug; }
 
 		// The D32 depth target, at the internal resolution. Null until the first
 		// successful Render.
@@ -791,6 +798,9 @@ namespace Basalt
 		// is the one the renderer itself uses, and it is never the stats' cleared
 		// value. Neutral until the first read-back.
 		float m_Exposure = 1.0f;
+		// Section 6.6.8's debug renderer, owned per section 6.14.1. It records the two
+		// debug passes from the vertices its `Draw*` calls collected this frame.
+		DebugRenderer m_Debug;
 		// The last internal size the frame textures were built for, so a resize
 		// is detected without asking FrameResources.
 		uint32_t m_DesiredInternalWidth = 0;

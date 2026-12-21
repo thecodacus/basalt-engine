@@ -859,14 +859,20 @@ namespace Basalt
 		// NOTE (M4): the asset manager does not exist yet.
 
 		// Step 3: physics comes up before a script sees the scene, so the first
-		// OnCreate can already query it. The settings are the engine's defaults
-		// with the scene's gravity override (section 5.1.2); the project's
-		// `Settings.Physics` object belongs to ProjectSettings, which has no
-		// definition yet (13-Testing.md section 13.4.1's gap, recorded in the
-		// M12.7 plan row).
+		// OnCreate can already query it. The settings start from the project's
+		// `Settings.Physics` when the session handed one over (section 7.9, so a
+		// project's gravity, fixed rate, layers and collision matrix reach the
+		// running simulation), and the scene's own `Settings.Gravity` overrides the
+		// project's gravity on top (section 5.1.2). A scene with no project runs with
+		// the engine defaults plus its gravity override.
 		{
-			PhysicsSettings settings;
-			settings.Gravity = m_Settings.Gravity;
+			PhysicsSettings settings = context.Physics != nullptr ? *context.Physics : PhysicsSettings{};
+			// A scene's own gravity overrides the project's (section 5.1.2); with no
+			// scene gravity the project's gravity applies.
+			if (m_Settings.Gravity.has_value())
+			{
+				settings.Gravity = *m_Settings.Gravity;
+			}
 			m_Physics = std::make_unique<PhysicsSystem>(this, settings);
 			// Section 7.3.3's mesh collider reads a mesh through the session's
 			// asset manager, which the context hands over.
@@ -884,8 +890,18 @@ namespace Basalt
 		// NOTE (M13): AudioEngine does not exist yet.
 
 		// Step 5: the scene is running from here on, and its clock starts at
-		// zero with a clean accumulator.
+		// zero with a clean accumulator. The fixed rate is the project's
+		// `Settings.Physics.FixedRate` (section 7.9) unless the scene overrides its
+		// own `Settings.FixedDeltaTime` (section 5.1.2), which wins.
 		m_Time = TimeState{};
+		if (m_Physics != nullptr)
+		{
+			m_Time.FixedDeltaTime = 1.0F / static_cast<float>(m_Physics->GetSettings().FixedRate);
+		}
+		if (m_Settings.FixedDeltaTime.has_value())
+		{
+			m_Time.FixedDeltaTime = *m_Settings.FixedDeltaTime;
+		}
 		m_Time.Deterministic = context.Deterministic;
 		m_FixedStepAccumulator = 0.0f;
 		m_LastBehindWarning = 0.0;
@@ -980,9 +996,12 @@ namespace Basalt
 		}
 
 		// Step 3: the fixed-step loop, the same shape as the physics loop of
-		// 07-Physics.md section 7.4.3.
+		// 07-Physics.md section 7.4.3. The ceiling is the project's
+		// Settings.Physics.MaxFixedStepsPerFrame (section 7.9) when a physics system
+		// is up, and the engine default otherwise.
 		const float fixedDt = m_Time.FixedDeltaTime;
-		const float maxSteps = static_cast<float>(MaxFixedStepsPerFrame) * fixedDt;
+		const uint32_t maxFixedSteps = m_Physics != nullptr ? m_Physics->GetSettings().MaxFixedStepsPerFrame : MaxFixedStepsPerFrame;
+		const float maxSteps = static_cast<float>(maxFixedSteps) * fixedDt;
 		if (deltaTime > maxSteps)
 		{
 			const double now = IClock::GetSteadyClock().Now();
@@ -1221,13 +1240,19 @@ namespace Basalt
 	{
 		// `int`, because glm indexes a vector with an int and a uint32_t here would
 		// narrow on every use.
+		if (settings.Gravity.has_value())
+		{
+			for (int axis = 0; axis < 3; ++axis)
+			{
+				const float value = (*settings.Gravity)[axis];
+				if (value < -1000.0f || value > 1000.0f)
+				{
+					return MakeError(ErrorCode::ValidationFailed, "/Settings/Gravity: {} is outside [-1000, 1000]", value);
+				}
+			}
+		}
 		for (int axis = 0; axis < 3; ++axis)
 		{
-			const float value = settings.Gravity[axis];
-			if (value < -1000.0f || value > 1000.0f)
-			{
-				return MakeError(ErrorCode::ValidationFailed, "/Settings/Gravity: {} is outside [-1000, 1000]", value);
-			}
 			const float ambient = settings.AmbientColor[axis];
 			if (ambient < 0.0f || ambient > 100.0f)
 			{
@@ -1302,9 +1327,9 @@ namespace Basalt
 		Json::Document document = Json::Document::object();
 		// Section 5.5.1: a key that is not there is a value at the default, so only
 		// the overrides are written.
-		if (settings.Gravity != glm::vec3(0.0f, -9.81f, 0.0f))
+		if (settings.Gravity.has_value())
 		{
-			document["Gravity"] = Json::FromVec3(settings.Gravity);
+			document["Gravity"] = Json::FromVec3(*settings.Gravity);
 		}
 		if (settings.AmbientColor != glm::vec3(0.0f, 0.0f, 0.0f))
 		{

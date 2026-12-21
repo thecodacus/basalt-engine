@@ -52,6 +52,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Reflection/ComponentRegistry.cpp
 	Source/Basalt/Reflection/FieldDescriptor.cpp
 	Source/Basalt/Renderer/Cascades.cpp
+	Source/Basalt/Renderer/DebugRenderer.cpp
 	Source/Basalt/Renderer/PointShadows.cpp
 	Source/Basalt/Renderer/SpotShadows.cpp
 	Source/Basalt/Renderer/CubeReadback.cpp
@@ -84,6 +85,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Scripting/ScriptCoroutine.cpp
 	Source/Basalt/Scripting/ScriptEngine.cpp
 	Source/Basalt/Scripting/ScriptEntity.cpp
+	Source/Basalt/Scripting/ScriptDebug.cpp
 	Source/Basalt/Scripting/ScriptLog.cpp
 	Source/Basalt/Scripting/ScriptInput.cpp
 	Source/Basalt/Scripting/ScriptMath.cpp

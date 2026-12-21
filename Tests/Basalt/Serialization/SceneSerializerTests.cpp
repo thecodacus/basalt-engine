@@ -240,12 +240,12 @@ TEST_SUITE("Unit")
 		// This test loads a document it wrote itself, so a failure here would log an
 		// unexpected error (13-Testing.md section 13.2.1).
 		REQUIRE_MESSAGE(loaded, loaded.GetError().Message);
-		CHECK(glm::all(glm::equal(scene->GetSettings().Gravity, reload->GetSettings().Gravity)));
+		CHECK(glm::all(glm::equal(*scene->GetSettings().Gravity, *reload->GetSettings().Gravity)));
 		CHECK(reload->GetSettings().FixedDeltaTime.has_value());
 		CHECK(reload->GetSettings().FixedDeltaTime.value_or(0.0f) == doctest::Approx(1.0f / 60.0f));
 		// Section 5.4.1 step 1: a copy carries the settings, or the running scene
 		// would simulate under different values than the edit scene it came from.
-		CHECK(glm::all(glm::equal(scene->GetSettings().Gravity, Basalt::Scene::Copy(reload)->GetSettings().Gravity)));
+		CHECK(glm::all(glm::equal(*scene->GetSettings().Gravity, *Basalt::Scene::Copy(reload)->GetSettings().Gravity)));
 
 		// A null FixedDeltaTime is the project's rate, the same as absent.
 		Json::Document explicitNull = written;

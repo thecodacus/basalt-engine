@@ -11,6 +11,7 @@
 
 #include "Basalt/Asset/RuntimeAssetManager.h"
 #include "Basalt/Asset/SceneAsset.h"
+#include "Basalt/Physics/PhysicsSystem.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/SceneSerializer.h"
@@ -18,6 +19,7 @@
 #include "Common/TestEnvironment.h"
 
 #include <doctest.h>
+#include <glm/glm.hpp>
 
 #include <memory>
 #include <string>
@@ -152,6 +154,83 @@ TEST_SUITE("Unit")
 		// begins anew -- which is what tells a reloaded scene from one the session kept.
 		const std::vector<std::string> Loaded{ "Second.OnCreate", "Second.OnEnable" };
 		CHECK_MESSAGE(afterLoad == Loaded, "the loaded scene's class records from the beginning");
+
+		session.Stop();
+	}
+
+	// Section 7.9 through 5.1.2: the project's `Settings.Physics` reaches the running
+	// simulation. A play session hands the project's physics settings to the scene, and
+	// the scene starts its physics system from them, so a project's gravity and layer
+	// names drive the bodies rather than the engine defaults. A scene's own gravity
+	// override still wins (section 5.1.2).
+	TEST_CASE("Scene: the project physics settings reach the running simulation")
+	{
+		Basalt::Testing::TestEnvironment env;
+		Basalt::ComponentRegistry::Initialize();
+
+		// A project physics settings whose gravity and layer list differ from the
+		// defaults, so a scene that ignored them would show the default gravity.
+		Basalt::PhysicsSettings project;
+		project.Gravity = glm::vec3{ 0.0F, -50.0F, 0.0F };
+		project.FixedRate = 120;
+		project.MaxFixedStepsPerFrame = 8;
+		project.Layers = { "Default", "Static", "Characters", "Ghosts" };
+
+		// The scene: one dynamic body on the Characters layer and one ghost on the
+		// Ghosts layer. Both layers exist in the project's list, so neither warns about
+		// an unknown layer.
+		auto editScene = std::make_shared<Basalt::Scene>("PhysicsProject");
+		Basalt::Entity box = editScene->CreateEntity("Box");
+		box.AddComponent<Basalt::RigidBodyComponent>().Layer = "Characters";
+		box.AddComponent<Basalt::BoxColliderComponent>();
+
+		Basalt::RuntimeSessionOptions options;
+		options.Physics = project;
+		Basalt::RuntimeSession session(options);
+		REQUIRE_MESSAGE(session.Start(Basalt::Scene::Copy(editScene)).IsOk(), "the session starts");
+
+		Basalt::Scene& running = *session.GetScene();
+		Basalt::PhysicsSystem* physics = running.GetPhysics();
+		REQUIRE(physics != nullptr);
+
+		// The project's gravity, fixed rate and layers are the scene's physics settings.
+		CHECK(glm::all(glm::epsilonEqual(physics->GetGravity(), glm::vec3{ 0.0F, -50.0F, 0.0F }, 0.001F)));
+		CHECK(physics->GetSettings().FixedRate == 120);
+		CHECK(physics->GetSettings().MaxFixedStepsPerFrame == 8);
+		CHECK(physics->GetSettings().Layers.size() == 4);
+
+		// The scene's clock runs at the project's fixed rate: 1/120 s a step, and two
+		// steps fit in a frame of 1/60 s.
+		CHECK(glm::epsilonEqual(running.GetTime().FixedDeltaTime, 1.0F / 120.0F, 0.000001F));
+
+		session.Stop();
+	}
+
+	// Section 5.1.2 over 7.9: a scene's own `Settings.Gravity` overrides the project's,
+	// so a scene that sets a gravity runs with it even when the project set one.
+	TEST_CASE("Scene: a scene gravity overrides the project physics gravity")
+	{
+		Basalt::Testing::TestEnvironment env;
+		Basalt::ComponentRegistry::Initialize();
+
+		Basalt::PhysicsSettings project;
+		project.Gravity = glm::vec3{ 0.0F, -50.0F, 0.0F };
+
+		auto editScene = std::make_shared<Basalt::Scene>("OverrideScene");
+		editScene->CreateEntity("Box");
+		// The scene's gravity override (section 5.1.2).
+		Basalt::SceneSettings sceneSettings = editScene->GetSettings();
+		sceneSettings.Gravity = glm::vec3{ 0.0F, -1.0F, 0.0F };
+		editScene->SetSettings(sceneSettings);
+
+		Basalt::RuntimeSessionOptions options;
+		options.Physics = project;
+		Basalt::RuntimeSession session(options);
+		REQUIRE_MESSAGE(session.Start(Basalt::Scene::Copy(editScene)).IsOk(), "the session starts");
+
+		Basalt::PhysicsSystem* physics = session.GetScene()->GetPhysics();
+		REQUIRE(physics != nullptr);
+		CHECK(glm::all(glm::epsilonEqual(physics->GetGravity(), glm::vec3{ 0.0F, -1.0F, 0.0F }, 0.001F)));
 
 		session.Stop();
 	}

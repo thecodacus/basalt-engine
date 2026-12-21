@@ -29,6 +29,7 @@ namespace Basalt
 		context.Assets = m_Options.Assets;
 		context.Audio = m_Options.Audio;
 		context.Settings = m_Options.Settings;
+		context.Physics = &m_Options.Physics;
 		context.Scripts = m_Engine.get();
 		// Section 5.8.2: the session and the scene agree on determinism, so the scene's
 		// fixed step and the VM's PRNG seeding come from one flag.

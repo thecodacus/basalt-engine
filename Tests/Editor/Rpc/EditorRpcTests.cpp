@@ -1977,7 +1977,7 @@ TEST_CASE("Rpc: scene.info succeeds")
 
 	const Basalt::Testing::RpcConnection::Reply after = fixture.Call("scene.info", nullptr, 200, 2);
 	REQUIRE(after.ResultJson()["Settings"]["Gravity"][1].get<float>() == doctest::Approx(-20.0f));
-	CHECK(context.GetEditScene()->GetSettings().Gravity.y == doctest::Approx(-20.0f));
+	CHECK(context.GetEditScene()->GetSettings().Gravity->y == doctest::Approx(-20.0f));
 }
 
 TEST_CASE("Rpc: scene.info rejects invalid params")
@@ -2018,7 +2018,7 @@ TEST_CASE("Rpc: scene.setSettings succeeds")
 
 	// The scene holds what was asked for, and the write went through the undo stack.
 	const SceneSettings& settings = context.GetEditScene()->GetSettings();
-	CHECK(settings.Gravity.y == doctest::Approx(-20.0f));
+	CHECK(settings.Gravity->y == doctest::Approx(-20.0f));
 	REQUIRE(settings.FixedDeltaTime.has_value());
 	CHECK(settings.FixedDeltaTime.value() == doctest::Approx(1.0f / 30.0f));
 	CHECK(context.GetUndoStack().IsDirty());
@@ -2029,7 +2029,7 @@ TEST_CASE("Rpc: scene.setSettings succeeds")
 	ambient["AmbientColor"] = Json::Document({ 10.0f, 10.0f, 10.0f });
 	again["Patch"] = ambient;
 	REQUIRE(fixture.Call("scene.setSettings", &again, 200, 2).Status == 200);
-	CHECK(context.GetEditScene()->GetSettings().Gravity.y == doctest::Approx(-20.0f));
+	CHECK(context.GetEditScene()->GetSettings().Gravity->y == doctest::Approx(-20.0f));
 	CHECK(context.GetEditScene()->GetSettings().AmbientColor.x == doctest::Approx(10.0f));
 
 	// A null clears the override, and one undo takes the whole thing back.
@@ -2060,7 +2060,7 @@ TEST_CASE("Rpc: scene.setSettings rejects invalid params")
 	outOfRange["Patch"] = patch;
 	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("scene.setSettings", &outOfRange);
 	CHECK(reply.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
-	CHECK(context.GetEditScene()->GetSettings().Gravity.y == doctest::Approx(before.Gravity.y));
+	CHECK(context.GetEditScene()->GetSettings().Gravity->y == doctest::Approx(before.Gravity->y));
 
 	// A fixed step outside [1/240, 1/20].
 	Json::Document tooSlow = Json::Document::object();

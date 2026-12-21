@@ -120,6 +120,10 @@ namespace Basalt::Editor
 	class ViewportPanel final : public EditorPanel
 	{
 	public:
+		// Clears the Renderer facade's debug renderer on the way out, so a `Debug.Draw*`
+		// after the panel is gone cannot reach the freed SceneRenderer it pointed into.
+		~ViewportPanel() override;
+
 		[[nodiscard]] const char* GetName() const override { return "Viewport"; }
 
 		void OnImGuiRender(EditorContext& context) override;

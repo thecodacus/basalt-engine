@@ -757,6 +757,23 @@ namespace Basalt
 		return s_Impl != nullptr ? s_Impl->BrdfLut : nvrhi::TextureHandle{};
 	}
 
+	namespace
+	{
+		// The frame's debug renderer, registered by the view layer that owns the
+		// SceneRenderer (06-Renderer.md section 6.6.8). Non-owning.
+		DebugRenderer* g_DebugRenderer = nullptr;
+	} // namespace
+
+	void Renderer::SetDebugRenderer(DebugRenderer* debug)
+	{
+		g_DebugRenderer = debug;
+	}
+
+	DebugRenderer* Renderer::GetDebugRenderer()
+	{
+		return g_DebugRenderer;
+	}
+
 	ShaderLibrary* Renderer::GetShaderLibrary()
 	{
 		return s_Impl != nullptr ? s_Impl->Shaders.get() : nullptr;

@@ -119,6 +119,13 @@ namespace Basalt::Editor
 		}
 	} // namespace
 
+	ViewportPanel::~ViewportPanel()
+	{
+		// The Renderer facade's debug renderer points into m_Renderer, which is about to
+		// be destroyed with the panel, so clear it first.
+		Basalt::Renderer::SetDebugRenderer(nullptr);
+	}
+
 	bool ViewportPanel::EnsureRenderer(EditorContext& context)
 	{
 		if (m_Renderer != nullptr) return true;
@@ -171,6 +178,11 @@ namespace Basalt::Editor
 		}
 		m_Outline = static_cast<SelectionOutlinePass*>(
 			m_Renderer->AddPassHook(Basalt::PassHookPoint::AfterTonemap, std::make_unique<SelectionOutlinePass>()));
+		// The Lua `Debug` module (09-Scripting.md section 9.6.17) draws through the
+		// frame's debug renderer, which the Renderer facade exposes so the module can
+		// reach it without the engine depending on the view. Register it for as long as
+		// this viewport lives; the next viewport to initialise replaces it.
+		Basalt::Renderer::SetDebugRenderer(&m_Renderer->GetDebug());
 		return true;
 	}
 

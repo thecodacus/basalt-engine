@@ -316,6 +316,9 @@ namespace Basalt
 		  m_Assets(&assets),
 		  m_Specification(specification)
 	{
+		// Section 6.6.8: the debug renderer draws through the device, which the
+		// SceneRenderer owns for its lifetime.
+		m_Debug.SetDevice(device.GetDevice());
 	}
 
 	SceneRenderer::~SceneRenderer()
@@ -4166,6 +4169,12 @@ namespace Basalt
 			static_cast<void>(RenderWireframe(commandList));
 		}
 
+		// Section 6.6.8's debug geometry pass (pass 8), depth-tested into SceneColor.
+		// The debug renderer ages its timed primitives here, once per frame, and records
+		// the depth-tested half. The overlay half is recorded at pass 13, below.
+		m_Debug.Update(scene.DeltaTime);
+		m_Debug.Render(commandList, m_Resources, m_ViewBindingSet.Get(), false);
+
 		// Pass 9: the bloom chain (section 6.10.2). It reads SceneColor, which the
 		// transparent pass has just finished writing.
 		RenderBloom(commandList, scene);
@@ -4182,6 +4191,11 @@ namespace Basalt
 		// Section 6.6.10's third hook point, over the finished Output: the editor's
 		// grid, icons and selection outline composite here.
 		RunPassHooks(PassHookPoint::AfterTonemap, commandList, scene);
+
+		// Pass 13 (section 6.6.1): the overlay debug lines, over the finished Output and
+		// with no depth. The overlay renderer of M14.4 adds the screen text and UI here;
+		// until then this is the debug renderer's overlay half alone.
+		m_Debug.Render(commandList, m_Resources, m_ViewBindingSet.Get(), true);
 
 		// Pass 14 exists only in the runtime (section 6.6.1).
 		if (m_Specification.PresentToBackbuffer)

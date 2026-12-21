@@ -17,6 +17,7 @@
 #include "Basalt/Core/Result.h"
 #include "Basalt/Core/Time.h"
 #include "Basalt/Core/UUID.h"
+#include "Basalt/Physics/PhysicsSystem.h"
 #include "Basalt/Scene/RuntimeContext.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scripting/ScriptEval.h"
@@ -41,6 +42,11 @@ namespace Basalt
 		AssetManagerBase* Assets = nullptr;
 		AudioEngine* Audio = nullptr;
 		const ProjectSettings* Settings = nullptr;
+		// The project's `Settings.Physics`, read into the engine's typed struct
+		// (§7.9) by the caller that owns the project. Handed to the scene through
+		// RuntimeContext::Physics so a running simulation uses the project's gravity,
+		// fixed rate, layer names and collision matrix. Default-built when unset.
+		PhysicsSettings Physics = {};
 		// Section 9.3.1's `ScriptSessionSettings`. A play-in-editor session sets
 		// `EditorSession`; a script test run sets `TestMode` and the file's
 		// `Deterministic` and seed (§9.8.2 step 1).

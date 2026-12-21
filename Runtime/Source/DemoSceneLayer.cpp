@@ -6,6 +6,7 @@
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/Window.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
+#include "Basalt/Renderer/Renderer.h"
 #include "Basalt/Renderer/SceneRenderer.h"
 #include "Basalt/Scene/Components.h"
 
@@ -70,6 +71,10 @@ namespace Basalt
 		// swapchain, which is what makes the frame visible at all.
 		specification.PresentToBackbuffer = true;
 		m_Renderer = std::make_unique<SceneRenderer>(*m_Device, *m_Assets, specification);
+		// The Lua `Debug` module (09-Scripting.md section 9.6.17) draws through the
+		// frame's debug renderer, which the Renderer facade exposes so the module can
+		// reach it without the engine depending on the view.
+		Basalt::Renderer::SetDebugRenderer(&m_Renderer->GetDebug());
 
 		BuildScene();
 
@@ -79,6 +84,9 @@ namespace Basalt
 	void DemoSceneLayer::OnDetach()
 	{
 		BS_CORE_INFO_TAG("Runtime", "the demo scene rendered {} frames", m_Frames);
+		// Clear the facade's debug renderer before the scene renderer it points into is
+		// destroyed, so a late `Debug.Draw*` cannot reach a freed renderer.
+		Basalt::Renderer::SetDebugRenderer(nullptr);
 		m_Renderer.reset();
 		m_Assets.reset();
 	}

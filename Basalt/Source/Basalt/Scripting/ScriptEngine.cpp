@@ -11,6 +11,7 @@
 #include "Basalt/Scene/Scene.h"
 #include "ScriptAssets.h"
 #include "ScriptCoroutine.h"
+#include "ScriptDebug.h"
 #include "ScriptEntity.h"
 #include "ScriptInput.h"
 #include "ScriptLog.h"
@@ -346,6 +347,10 @@ namespace Basalt::Scripting
 		// is not here yet either, so every call asks the engine -- and one that is not
 		// playing raises the message the section names.
 		BindScriptPhysics(state, &GetApiRegistry(), this);
+		// Section 9.6.17's `Debug`: the four draw calls reach the frame's debug
+		// renderer through the Renderer facade, so the module holds no engine and is a
+		// no-op when none is registered.
+		BindScriptDebug(state, &GetApiRegistry());
 		// Section 9.3.2 step 9 loads the store as the session starts. A session with
 		// no storage path gets no `Storage` at all (ScriptStorage.h).
 		BindScriptStorage(state, &GetApiRegistry(), settings.StoragePath);

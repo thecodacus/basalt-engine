@@ -46,8 +46,10 @@ namespace Basalt
 	struct SceneSettings
 	{
 		// m/s^2, each component [-1000, 1000]. Overrides the project's gravity while
-		// the scene runs.
-		glm::vec3 Gravity{ 0.0f, -9.81f, 0.0f };
+		// the scene runs; a null gravity lets the project's `Settings.Physics.Gravity`
+		// (section 7.9) apply, the same way a null `FixedDeltaTime` lets the project's
+		// fixed rate apply.
+		std::optional<glm::vec3> Gravity;
 		// Linear RGB, each [0, 100]. The constant ambient used when the scene has no
 		// SkyLight.
 		glm::vec3 AmbientColor{ 0.0f, 0.0f, 0.0f };
@@ -58,7 +60,7 @@ namespace Basalt
 		// leaves the `Settings` object out (section 5.5.1: omitted keys are defaults).
 		[[nodiscard]] bool IsDefault() const
 		{
-			return Gravity == glm::vec3(0.0f, -9.81f, 0.0f) && AmbientColor == glm::vec3(0.0f, 0.0f, 0.0f) && !FixedDeltaTime.has_value();
+			return !Gravity.has_value() && AmbientColor == glm::vec3(0.0f, 0.0f, 0.0f) && !FixedDeltaTime.has_value();
 		}
 	};
 

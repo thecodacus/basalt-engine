@@ -10,6 +10,7 @@
 #include "Basalt/Core/ThreadPool.h"
 #include "Basalt/Core/Version.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/Physics/PhysicsSettingsJson.h"
 #include "Basalt/Platform/FileWatcher.h"
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Renderer/FrustumCuller.h"
@@ -1505,6 +1506,14 @@ namespace Basalt::Editor
 		{
 			sessionOptions.Scripts.StoragePath = project->GetDirectory() / ".basalt" / "Storage.json";
 			sessionOptions.Scripts.Vfs = context.GetFileSystem();
+			// Section 7.9: the project's `Settings.Physics` reaches the running
+			// simulation through the session's context. A project with no physics
+			// section keeps the engine defaults, which is what a hand-built
+			// PhysicsSettings already is.
+			if (const auto physics = project->GetFile().Settings.find("Physics"); physics != project->GetFile().Settings.end())
+			{
+				(void)ReadPhysicsSettings(*physics, sessionOptions.Physics);
+			}
 		}
 
 		auto session = std::make_unique<RuntimeSession>(std::move(sessionOptions));

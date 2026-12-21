@@ -7,6 +7,7 @@
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scripting/ScriptAssets.h"
 #include "Basalt/Scripting/ScriptCoroutine.h"
+#include "Basalt/Scripting/ScriptDebug.h"
 #include "Basalt/Scripting/ScriptEntity.h"
 #include "Basalt/Scripting/ScriptInput.h"
 #include "Basalt/Scripting/ScriptLog.h"
@@ -254,6 +255,7 @@ namespace Basalt::Scripting
 		DescribeScriptAssets(registry);
 		DescribeScriptScene(registry);
 		DescribeScriptPhysics(registry);
+		DescribeScriptDebug(registry);
 		DescribeScriptTest(registry);
 	}
 	ScriptApiRegistry& GetGlobalApiRegistry()

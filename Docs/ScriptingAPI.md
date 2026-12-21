@@ -5327,6 +5327,54 @@ The OR of the named layers' bits, for the `layerMask` of a query. An unknown nam
 local mask = Physics.LayerMask('Static', 'Default')
 ```
 
+## Debug
+
+### Debug.DrawLine
+
+`DrawLine(from: Vec3, to: Vec3, color?: Color, duration?: number)`
+
+A line between two world points. `color` defaults to white, `duration` to 0 (this frame only).
+
+```lua
+Debug.DrawLine(Vec3(0, 0, 0), Vec3(1, 1, 1))
+```
+
+## Debug
+
+### Debug.DrawRay
+
+`DrawRay(origin: Vec3, direction: Vec3, color?: Color, duration?: number)`
+
+A line from `origin` to `origin + direction`; the length is the length of `direction`.
+
+```lua
+Debug.DrawRay(Vec3(0, 1, 0), Vec3(0, 0, -1))
+```
+
+## Debug
+
+### Debug.DrawBox
+
+`DrawBox(center: Vec3, halfExtents: Vec3, rotation?: Quat, color?: Color, duration?: number)`
+
+A wireframe oriented box. `rotation` defaults to the identity quaternion.
+
+```lua
+Debug.DrawBox(Vec3(0, 1, 0), Vec3(0.5, 0.5, 0.5))
+```
+
+## Debug
+
+### Debug.DrawSphere
+
+`DrawSphere(center: Vec3, radius: number, color?: Color, duration?: number)`
+
+A wireframe sphere of the given radius.
+
+```lua
+Debug.DrawSphere(Vec3(0, 1, 0), 0.5)
+```
+
 ## Test
 
 ### Test.Assert
