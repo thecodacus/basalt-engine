@@ -104,23 +104,29 @@ fi
 
 # 5. Project tests.
 FEATURE_TEST="build/${PRESET}/bin/BasaltEditor"
-# These steps need the --run-tests batch mode of 10-Editor.md section 10.1.4,
-# which arrives with M9.8. Until then BasaltEditor rejects the option as a usage
-# error, so the step asks the editor whether it has the mode instead of failing
-# for a reason the step cannot fix; it starts running again by itself the moment
-# the option exists.
+FEATURE_TEST_PROJECT="Tests/Projects/FeatureTest/FeatureTest.bsproj"
+# These steps need the --run-tests batch mode of 10-Editor.md section 10.1.4, which
+# arrived with M11.8, and they need the every-feature project of
+# 13-Testing.md section 13.2.1, which is M11.10's. The step asks the editor whether
+# it has the mode and the tree whether the project is there instead of failing for
+# either reason the step cannot fix; each half starts running by itself the moment
+# the thing it needs exists.
 EDITOR_HAS_BATCH_MODE=0
 if [[ -x "${FEATURE_TEST}" ]] && "${FEATURE_TEST}" --help 2>/dev/null | grep -q -- '--run-tests'; then
 	EDITOR_HAS_BATCH_MODE=1
 fi
 if [[ ${SKIP_GPU} == 1 || ! -x "${FEATURE_TEST}" || ${EDITOR_HAS_BATCH_MODE} == 0 ]]; then
-	[[ ${EDITOR_HAS_BATCH_MODE} == 0 ]] && echo "note: BasaltEditor has no --run-tests yet (M9.8); project tests are skipped"
+	[[ ${EDITOR_HAS_BATCH_MODE} == 0 ]] && echo "note: BasaltEditor has no --run-tests yet; project tests are skipped"
+	skip_step "FeatureTest"
+	skip_step "Sample projects"
+elif [[ ! -e "${FEATURE_TEST_PROJECT}" ]]; then
+	echo "note: ${FEATURE_TEST_PROJECT} does not exist yet (M11.10); project tests are skipped"
 	skip_step "FeatureTest"
 	skip_step "Sample projects"
 else
 	run_step "FeatureTest" \
 		"${FEATURE_TEST}" --headless \
-		--project Tests/Projects/FeatureTest/FeatureTest.bsproj --run-tests --coverage \
+		--project "${FEATURE_TEST_PROJECT}" --run-tests --coverage \
 		--test-report "build/${PRESET}/test-results/junit-featuretest.xml" \
 		--coverage-report "build/${PRESET}/test-results/script-coverage.json"
 	SAMPLES=(Tests/Projects/Samples/*/*.bsproj)

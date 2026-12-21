@@ -55,6 +55,7 @@
 #include <imgui.h>
 
 #include <chrono>
+#include <cstdio>
 #include <thread>
 
 namespace Basalt::Editor
@@ -1160,6 +1161,71 @@ namespace Basalt::Editor
 		m_DocsOptions = options;
 	}
 
+	void EditorLayer::SetTestRunOptions(const TestRunOptions& options)
+	{
+		m_TestRunOptions = options;
+	}
+
+	void EditorLayer::UpdateTestRun()
+	{
+		if (!m_TestRunOptions.Requested || m_TestRunComplete) return;
+		// EditorApplication opens the project after the layer is pushed, so the first
+		// frame or two of a windowed run have nothing to test yet.
+		if (!m_Context->IsProjectOpen()) return;
+		m_TestRunComplete = true;
+
+		const Project* project = m_Context->GetActiveProject();
+		TestBatchOptions options = m_TestRunOptions.Batch;
+		// Section 9.8.2 step 6: the report goes to the project's own directory unless
+		// --test-report said otherwise. RunScriptTests writes no file when the path is
+		// empty; only this command line default fills that in, because a caller that
+		// asked for no report should get none.
+		if (options.ReportPath.empty() && project != nullptr)
+			options.ReportPath = project->GetDirectory() / ".basalt" / "test-results" / "junit.xml";
+
+		const Result<TestBatchSummary> summary = RunScriptTests(*this, options);
+		if (summary.IsError())
+		{
+			BS_CORE_ERROR_TAG("Tests", "{}", summary.GetError().Message);
+			std::fprintf(stderr, "error: %s\n", summary.GetError().Message.c_str());
+			Application::Get().SetExitCode(1);
+			Application::Get().Close();
+			return;
+		}
+
+		// 13-Testing.md section 13.4.4's four lines, on stdout: this is the machine-facing
+		// half of the run, and a CI job reads these.
+		for (const Scripting::ScriptTestResult& result : summary.GetValue().Results)
+			std::printf("%s\n", FormatTestLine(result).c_str());
+		std::fflush(stdout);
+		std::printf("%u of %u test(s) passed\n", summary.GetValue().Passed(), summary.GetValue().Total());
+		std::fflush(stdout);
+
+		// Section 13.6.1's report is written whatever the run decided, so a gate that
+		// fails still leaves the numbers behind.
+		if (!m_TestRunOptions.CoverageReportPath.empty())
+		{
+			const CoverageReport coverage = CollectCoverageReport();
+			if (const Result<void> written = WriteCoverageReport(m_TestRunOptions.CoverageReportPath, coverage); written.IsError())
+				BS_CORE_ERROR_TAG(
+					"Tests", "could not write {}: {}", FileSystem::ToUtf8(m_TestRunOptions.CoverageReportPath), written.GetError().Message);
+		}
+		bool allPassed = summary.GetValue().AllPassed();
+		if (options.Coverage)
+		{
+			const std::string gate = FormatCoverageGate(CollectCoverageReport());
+			if (!gate.empty())
+			{
+				allPassed = false;
+				std::printf("%s\n", gate.c_str());
+				std::fflush(stdout);
+			}
+		}
+
+		Application::Get().SetExitCode(allPassed ? 0 : 1);
+		Application::Get().Close();
+	}
+
 	void EditorLayer::UpdateDocs()
 	{
 		if (!m_DocsOptions.Requested || m_DocsComplete || m_Commands == nullptr) return;
@@ -1219,6 +1285,7 @@ namespace Basalt::Editor
 		// picked up here, before anything else that could change the state it saw.
 		UpdateBatch();
 		UpdateDocs();
+		UpdateTestRun();
 		UpdateAgentActivityPanel();
 
 		UpdateAssetImports();
@@ -1279,6 +1346,7 @@ namespace Basalt::Editor
 		sessionOptions.Assets = context.GetAssetManager();
 		sessionOptions.Scripts.EditorSession = true;
 		sessionOptions.Scripts.Deterministic = options.Deterministic;
+		sessionOptions.Scripts.TestMode = options.TestMode;
 		// Section 5.8.2 rule 3: the PRNG of a deterministic session is seeded from the
 		// project, not from the clock. NOTE (M11.9): the typed `Settings` of section
 		// 9.9 arrive with their own milestone, so the one value the session needs is

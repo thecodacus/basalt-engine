@@ -163,4 +163,37 @@ TEST_SUITE("Unit")
 		CHECK_MESSAGE(
 			ScriptEngine::GetApiRegistry().GetEntries().size() == describedAtStart, "the registry did not come back the same size");
 	}
+
+	TEST_CASE("Scripting: API coverage gate")
+	{
+		// 13-Testing.md section 13.6.1's gate over a hand-built registry: what was
+		// called leaves the uncovered set and what was not stays in it, and a callback is
+		// never in it because the engine calls those and a game never does.
+		ScriptApiRegistry registry;
+		const std::uint32_t raycast = registry.Register(Describe("Physics", "Raycast", ScriptApiKind::Function));
+		const std::uint32_t addForce = registry.Register(Describe("RigidBody", "AddForce", ScriptApiKind::Method));
+		registry.Register(Describe("ScriptBase", "Awake", ScriptApiKind::Callback));
+		registry.SetCoverageEnabled(true);
+		registry.Hit(raycast);
+
+		bool raycastReported = false;
+		bool addForceReported = false;
+		bool awakeReported = false;
+		for (const ScriptApiEntry* entry : registry.GetUncovered())
+		{
+			if (entry->Name == "Raycast") raycastReported = true;
+			if (entry->Name == "AddForce") addForceReported = true;
+			if (entry->Name == "Awake") awakeReported = true;
+		}
+		CHECK_FALSE_MESSAGE(raycastReported, "an entry that was called is reported as uncovered");
+		CHECK_MESSAGE(addForceReported, "an entry nothing called is not reported");
+		CHECK_FALSE_MESSAGE(awakeReported, "a callback is reported as uncovered");
+		CHECK_MESSAGE(registry.GetEntries()[addForce].CallCount == 0, "an entry nothing called was counted");
+
+		// Counting off means nothing is counted, so everything stays uncovered: the gate
+		// only means something while `--coverage` is on.
+		registry.ResetCounts();
+		registry.SetCoverageEnabled(false);
+		CHECK_MESSAGE(registry.GetUncovered().size() == 2, "a registry with counting off reports something other than its two calls");
+	}
 }

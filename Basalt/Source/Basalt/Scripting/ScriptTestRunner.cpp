@@ -44,15 +44,6 @@ namespace Basalt::Scripting
 			return ScriptError{ 0, std::move(message) };
 		}
 
-		// A path as UTF-8 bytes. `u8string` is UTF-8 by definition and a `std::string`
-		// holds the same bytes, so the two are the same text, while `string()` would go
-		// through the locale instead (14-CodeStyle.md section 14.3.2).
-		std::string PathToUtf8(const std::filesystem::path& path)
-		{
-			const std::u8string utf8 = path.u8string();
-			return std::string(reinterpret_cast<const char*>(utf8.data()), utf8.size());
-		}
-
 		std::string ReadString(lua_State* state, int index)
 		{
 			std::size_t length = 0;
@@ -96,7 +87,7 @@ namespace Basalt::Scripting
 		for (const DirectoryEntry& entry : listing.GetValue())
 		{
 			if (entry.IsDirectory) continue;
-			const std::string name = PathToUtf8(entry.Path.filename());
+			const std::string name = FileSystem::ToUtf8(entry.Path.filename());
 			if (name.size() <= TestExtension.size() || !std::equal(TestExtension.rbegin(), TestExtension.rend(), name.rbegin()))
 			{
 				continue;
@@ -233,7 +224,10 @@ namespace Basalt::Scripting
 	ScriptTestRunner::ScriptTestRunner(ScriptEngine& engine, const ScriptTestRunOptions& options)
 		: m_Engine(&engine),
 		  m_Run(nullptr),
-		  m_Options(options)
+		  m_Options(options),
+		  // Both are registry references and neither is taken until Begin takes one.
+		  m_ThreadRef(LUA_NOREF),
+		  m_PredicateRef(LUA_NOREF)
 	{
 		m_Result.Name = options.Name;
 		m_Result.Path = options.Path;
@@ -360,6 +354,7 @@ namespace Basalt::Scripting
 		if (m_Result.Frames >= m_Options.TimeoutFrames)
 		{
 			Fail(fmt::format("timed out after {} frames", m_Options.TimeoutFrames));
+			m_Result.TimedOut = true;
 			return;
 		}
 

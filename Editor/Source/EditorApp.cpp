@@ -8,8 +8,10 @@
 // --no-rpc, --rpc-port and --rpc-info-file (11-AgentControl.md section 11.2.2), and
 // M10.10 adds --run-batch, --batch-output (10-Editor.md section 10.1.4.2) and
 // --generate-docs (section 10.1.4).
+// M11.8 adds --run-tests with --test-filter, --test-report, --coverage and
+// --coverage-report (09-Scripting.md section 9.8, 13-Testing.md section 13.4.4).
 // NOTE (M10.10): the batch modes of 10 section 10.1.4 other than these
-// (--run-tests, --export, --generate-script-docs, --benchmark) and the rest of 01
+// (--export, --generate-script-docs, --benchmark) and the rest of 01
 // section 1.9.1's list (--gpu, --log-file, --log-level, --renderdoc, --fullscreen)
 // arrive with their milestones.
 
@@ -63,6 +65,13 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 	parser.AddOption(MakeOption("batch-output", Basalt::OptionKind::NewPath, "<file>", "write the batch result here (stdout by default)"));
 	parser.AddOption(
 		MakeOption("generate-docs", Basalt::OptionKind::NewPath, "<dir>", "write the generated agent command reference here, then exit"));
+	parser.AddOption(MakeOption("run-tests", Basalt::OptionKind::Flag, "", "run the project's script tests, then exit"));
+	parser.AddOption(MakeOption("test-filter", Basalt::OptionKind::String, "<glob>", "run only the tests this glob or tag:<Tag> selects"));
+	Basalt::CommandLineOption testReport = MakeOption("test-report", Basalt::OptionKind::NewPath, "<file>", "write the JUnit XML here");
+	parser.AddOption(std::move(testReport));
+	parser.AddOption(MakeOption("coverage", Basalt::OptionKind::Flag, "", "count script API calls and gate on full coverage"));
+	parser.AddOption(MakeOption(
+		"coverage-report", Basalt::OptionKind::NewPath, "<file>", "write the script API coverage report here (needs --coverage)"));
 	parser.AddOption(MakeOption("help", Basalt::OptionKind::Flag, "", "print usage"));
 	parser.AddOption(MakeOption("version", Basalt::OptionKind::Flag, "", "print version"));
 
@@ -139,7 +148,7 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 	// Section 10.1.4's rule: the batch modes are mutually exclusive. Only the two this
 	// milestone implements are named here; each one that arrives joins the list.
 	{
-		const char* const batchModes[] = { "run-batch", "generate-docs" };
+		const char* const batchModes[] = { "run-batch", "generate-docs", "run-tests" };
 		for (size_t index = 0; index < std::size(batchModes); ++index)
 		{
 			for (size_t other = index + 1; other < std::size(batchModes); ++other)
@@ -150,6 +159,33 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 				return nullptr;
 			}
 		}
+	}
+
+	// 13-Testing.md section 13.4.4's two rules: the test flags belong to a test run, and
+	// the coverage report only means something while counting is on.
+	if (specification.CommandLine.Has("test-filter") && !specification.CommandLine.Has("run-tests"))
+	{
+		std::fputs("error: --test-filter requires --run-tests\n", stderr);
+		outExitCode = 2;
+		return nullptr;
+	}
+	if (specification.CommandLine.Has("test-report") && !specification.CommandLine.Has("run-tests"))
+	{
+		std::fputs("error: --test-report requires --run-tests\n", stderr);
+		outExitCode = 2;
+		return nullptr;
+	}
+	if (specification.CommandLine.Has("coverage") && !specification.CommandLine.Has("run-tests"))
+	{
+		std::fputs("error: --coverage requires --run-tests\n", stderr);
+		outExitCode = 2;
+		return nullptr;
+	}
+	if (specification.CommandLine.Has("coverage-report") && !specification.CommandLine.Has("coverage"))
+	{
+		std::fputs("error: --coverage-report requires --coverage\n", stderr);
+		outExitCode = 2;
+		return nullptr;
 	}
 
 	// Section 10.1.4's rule: --batch-output belongs to --run-batch alone. The file is

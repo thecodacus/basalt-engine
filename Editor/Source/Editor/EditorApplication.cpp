@@ -61,8 +61,24 @@ namespace Basalt::Editor
 
 			options.Requested = true;
 			options.SourcePath = source;
-			options.Specification = std::move(specification).GetValue();
+			options.Specification = specification.GetValue();
 			if (commandLine.Has("batch-output")) options.OutputPath = commandLine.GetPath("batch-output");
+			return options;
+		}
+
+		// 09-Scripting.md section 9.8 with 13-Testing.md section 13.4.4's `--run-tests`.
+		// The run itself happens in the layer's first frame with a project open, so the
+		// only thing to decide here is what it was asked for. The filter default is `*`:
+		// a project that is asked to test itself tests all of it.
+		EditorLayer::TestRunOptions TestRunOptionsFromCommandLine(const ParsedCommandLine& commandLine)
+		{
+			EditorLayer::TestRunOptions options;
+			if (!commandLine.Has("run-tests")) return options;
+			options.Requested = true;
+			options.Batch.Filter = commandLine.Has("test-filter") ? commandLine.GetString("test-filter") : std::string{ "*" };
+			options.Batch.Coverage = commandLine.Has("coverage");
+			if (commandLine.Has("test-report")) options.Batch.ReportPath = commandLine.GetPath("test-report");
+			if (commandLine.Has("coverage-report")) options.CoverageReportPath = commandLine.GetPath("coverage-report");
 			return options;
 		}
 
@@ -141,6 +157,7 @@ namespace Basalt::Editor
 		layer->SetRpcOptions(RpcOptionsFromCommandLine(GetSpecification().CommandLine));
 		layer->SetBatchOptions(BatchOptionsFromCommandLine(GetSpecification().CommandLine));
 		layer->SetDocsOptions(DocsOptionsFromCommandLine(GetSpecification().CommandLine));
+		layer->SetTestRunOptions(TestRunOptionsFromCommandLine(GetSpecification().CommandLine));
 
 		// The layer stack keeps the only owner afterwards; m_EditorLayer only
 		// observes it so the destructor can pop the layer.

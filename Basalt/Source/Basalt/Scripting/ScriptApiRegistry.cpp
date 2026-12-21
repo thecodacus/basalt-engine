@@ -4,6 +4,7 @@
 #include "Basalt/Scripting/ScriptApiRegistry.h"
 
 #include "Basalt/Core/Assert.h"
+#include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scripting/ScriptAssets.h"
 #include "Basalt/Scripting/ScriptCoroutine.h"
 #include "Basalt/Scripting/ScriptEntity.h"
@@ -17,11 +18,15 @@
 #include "Basalt/Scripting/ScriptValueTypes.h"
 
 #include <algorithm>
+#include <memory>
 
 namespace Basalt::Scripting
 {
 	namespace
 	{
+		// The registry, built on first use. Nothing outside this file owns it: section
+		// 9.5.1's registry holds no VM, so it is not a part of any session's life.
+		std::unique_ptr<ScriptApiRegistry> g_GlobalRegistry;
 		// Puts every line of `text` behind `prefix`, for the block comments the
 		// LuaLS stubs are made of. An empty line becomes a bare prefix rather than
 		// a line of trailing whitespace.
@@ -240,4 +245,24 @@ namespace Basalt::Scripting
 		DescribeScriptScene(registry);
 		DescribeScriptTest(registry);
 	}
+	ScriptApiRegistry& GetGlobalApiRegistry()
+	{
+		// Idempotent: an application that asks twice keeps the first registry rather
+		// than describing every module into it a second time, which Register would
+		// reject.
+		if (g_GlobalRegistry != nullptr) return *g_GlobalRegistry;
+		// Section 9.5.3 step 5 describes a component field from reflection, so the
+		// component registry has to hold the engine components before anything is
+		// described into the API registry.
+		ComponentRegistry::Initialize();
+		g_GlobalRegistry = std::make_unique<ScriptApiRegistry>();
+		DescribeAllModules(*g_GlobalRegistry);
+		return *g_GlobalRegistry;
+	}
+
+	void ShutdownGlobalApiRegistry()
+	{
+		g_GlobalRegistry.reset();
+	}
+
 } // namespace Basalt::Scripting

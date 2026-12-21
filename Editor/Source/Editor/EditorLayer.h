@@ -30,6 +30,7 @@
 #include "Rpc/RpcServer.h"
 #include "Rpc/SchemaValidator.h"
 #include "SceneTemplate.h"
+#include "Testing/ScriptTestBatch.h"
 
 #include <cstdint>
 #include <deque>
@@ -234,6 +235,28 @@ namespace Basalt::Editor
 
 		void SetDocsOptions(const DocsOptions& options);
 
+		// Section 10.1.4's `--run-tests`: run the project's script tests and exit. The
+		// layer waits for the project to be open -- EditorApplication opens it after the
+		// layer exists -- and then runs the whole selection in one frame and closes.
+		struct TestRunOptions
+		{
+			// `--run-tests` was given.
+			bool Requested = false;
+			// What the run itself was asked for. 09-Scripting.md section 9.8.
+			TestBatchOptions Batch;
+			// `--test-report <file>`, which lands in Batch.ReportPath. Empty takes
+			// section 9.8.2 step 6's default, `<Project>/.basalt/test-results/junit.xml`.
+			// `--coverage-report <file>`, which 13-Testing.md section 13.4.4 only allows
+			// together with `--coverage`.
+			std::filesystem::path CoverageReportPath;
+		};
+
+		void SetTestRunOptions(const TestRunOptions& options);
+
+		// True once the run has printed its lines, written its report and applied the
+		// gate, whatever the outcome. A test ticks until this and then reads the files.
+		[[nodiscard]] bool IsTestRunComplete() const { return m_TestRunComplete; }
+
 		// True once the run has written its file, whatever the outcome. A test ticks
 		// until this and then reads the file.
 		[[nodiscard]] bool IsDocsComplete() const { return m_DocsComplete; }
@@ -310,6 +333,8 @@ namespace Basalt::Editor
 
 		// Section 10.1.4's `--generate-docs`: write once, then close.
 		void UpdateDocs();
+		// Section 10.1.4's `--run-tests`, which waits for the project and then runs.
+		void UpdateTestRun();
 
 		// Section 10.3's "opens on the first RPC request of a session".
 		void UpdateAgentActivityPanel();
@@ -439,6 +464,8 @@ namespace Basalt::Editor
 
 		DocsOptions m_DocsOptions;
 		bool m_DocsComplete = false;
+		TestRunOptions m_TestRunOptions;
+		bool m_TestRunComplete = false;
 
 		// What Start returned, so the application can turn it into an exit code.
 		Error m_RpcStartError;

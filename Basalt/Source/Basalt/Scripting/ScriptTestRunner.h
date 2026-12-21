@@ -33,14 +33,18 @@
 #include "Basalt/Core/Time.h"
 #include "Basalt/Scripting/ScriptTest.h"
 
-#include <lauxlib.h>
-
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
 #include <vector>
+
+// The VM this runner drives. Forward declared rather than included because
+// 09-Scripting.md section 9.3.1 keeps the Lua types inside Scripting/: the runner is
+// driven by the editor's test batch, which drives a test but never the machine it runs
+// on, and it has no Lua on its include path at all.
+struct lua_State;
 
 namespace Basalt::Scripting
 {
@@ -113,6 +117,11 @@ namespace Basalt::Scripting
 		// and the line of the log record or of the raise that ended the test.
 		std::string File;
 		std::uint32_t Line = 0;
+		// §9.8.2 step 5's last rule ran out: the outcome is `Failed` and the message says
+		// how many frames the test used, but a caller printing a result has to tell a test
+		// that ran out of frames from one that failed an assertion (13-Testing.md
+		// section 13.4.4's separate `TIME` line), and the message is not how it asks.
+		bool TimedOut = false;
 		// The names `Test.Screenshot` asked for, in order.
 		std::vector<std::string> Screenshots;
 		// The last 50 log records of a test that did not pass, failures only.
@@ -241,9 +250,11 @@ namespace Basalt::Scripting
 
 		// The test's coroutine, held as an index into the VM's registry rather than a
 		// `sol::thread`: the state outlives the runner only as long as the session,
-		// and an index cannot dangle with it. `LUA_NOREF` when there is none.
+		// and an index cannot dangle with it. No reference when there is none, which
+		// the constructor spells with Lua's own `LUA_NOREF` -- this header does not
+		// include it.
 		lua_State* m_State = nullptr;
-		int m_ThreadRef = LUA_NOREF;
+		int m_ThreadRef;
 		bool m_Finished = false;
 		bool m_Beginned = false;
 
@@ -268,8 +279,8 @@ namespace Basalt::Scripting
 		// gives the predicate a timeout of its own, 600 frames by default).
 		std::int64_t m_UntilTimeout = 600;
 		// The `Test.WaitUntil` predicate, in the registry for the same reason as the
-		// coroutine. `LUA_NOREF` when it is not waiting on one.
-		int m_PredicateRef = LUA_NOREF;
+		// coroutine. No reference when it is not waiting on one.
+		int m_PredicateRef;
 		std::chrono::steady_clock::time_point m_StartedAt{};
 		std::uint32_t m_StartErrorCount = 0;
 		std::uint64_t m_StartSequence = 0;

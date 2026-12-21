@@ -115,6 +115,23 @@ namespace Basalt::Scripting
 		bool m_CoverageEnabled = false;
 	};
 
+	// The process-wide registry, 09-Scripting.md section 9.5.1.
+	//
+	// Built on first use and described once. That the registry holds no VM is the point:
+	// a caller may ask for it before any session exists, which is what 13-Testing.md
+	// section 13.6.1 needs -- coverage counting is switched on before the first VM is
+	// created, and the report is written after the last one ends.
+	//
+	// A function rather than a static of `ScriptEngine` because a caller outside
+	// Scripting/ has to reach the registry and may not include `ScriptEngine.h`, which
+	// holds sol2 types and section 9.3.1 keeps inside Scripting/. The editor's script
+	// test batch is such a caller.
+	[[nodiscard]] ScriptApiRegistry& GetGlobalApiRegistry();
+
+	// Releases it. `ScriptEngine::ShutdownGlobal` calls this, and the next
+	// `GetGlobalApiRegistry` builds a fresh one.
+	void ShutdownGlobalApiRegistry();
+
 	// Wraps `callable` so that calling it counts one hit against `id` and forwards
 	// every argument and the return value unchanged. The parameters and the return
 	// type are exactly `callable`'s, so the binding installed in Lua has the same

@@ -58,5 +58,9 @@ namespace Basalt::Editor
 		bool Simulate = false;
 		// Enter Paused straight after the scene has started.
 		bool StartPaused = false;
+		// Section 9.8.2 step 1: the session runs a script test, so its VM binds the
+		// `Test` module and counts script-API coverage. The session a play button starts
+		// never sets this.
+		bool TestMode = false;
 	};
 } // namespace Basalt::Editor

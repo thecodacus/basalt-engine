@@ -25,8 +25,8 @@ namespace
 {
 	using Basalt::DirectoryEntry;
 	using Basalt::FileSystem;
-	using Basalt::Input;
 	using Basalt::InjectedEvent;
+	using Basalt::Input;
 	using Basalt::KeyCode;
 	using Basalt::LogLevel;
 	using Basalt::Scripting::ReadScriptTestFiles;
@@ -231,6 +231,7 @@ TEST_SUITE("Unit")
 			REQUIRE(raised.Begin("return { Scene = 'x', Run = function() error('boom') end }", "@test").IsOk());
 			CHECK(raised.GetResult().Status == ScriptTestResult::Outcome::Failed);
 			CHECK_MESSAGE(raised.GetResult().Message.find("boom") != std::string::npos, "the raise's own message");
+			CHECK_FALSE(raised.GetResult().TimedOut);
 		}
 
 		SUBCASE("an engine error during the frame fails the test")
@@ -275,6 +276,9 @@ TEST_SUITE("Unit")
 			CHECK(runner.GetResult().Status == ScriptTestResult::Outcome::Failed);
 			CHECK_MESSAGE(runner.GetResult().Message == "timed out after 3 frames", "the message names the budget");
 			CHECK(runner.GetResult().Frames == 3);
+			// 13-Testing.md section 13.4.4 prints a run that used its frames on its own
+			// line, so the result says which of the two failures it is.
+			CHECK(runner.GetResult().TimedOut);
 		}
 
 		SUBCASE("each wait costs the frames section 9.6.20 gives it")

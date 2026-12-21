@@ -38,11 +38,6 @@ namespace Basalt::Scripting
 {
 	namespace
 	{
-		// The registry of 09-Scripting.md section 9.5.1. A pointer rather than an
-		// object so that ShutdownGlobal really releases it and GetApiRegistry has
-		// something to assert on afterwards.
-		std::unique_ptr<ScriptApiRegistry> g_ApiRegistry;
-
 		// How deep a returned table is copied, 09-Scripting.md section 9.7.3.
 		constexpr int MaxEvaluateDepth = 16;
 
@@ -1223,28 +1218,19 @@ namespace Basalt::Scripting
 
 	void ScriptEngine::InitializeGlobal()
 	{
-		// Idempotent: an application that initialises twice keeps the first
-		// registry rather than describing every module into it a second time,
-		// which Register would reject.
-		if (g_ApiRegistry != nullptr) return;
-		// Section 9.5.3 step 5 describes a component field from reflection, so the
-		// component registry has to hold the engine components before anything is
-		// described into the API registry. Application::Initialize already does this
-		// first; calling it here is what makes the order a guarantee rather than an
-		// accident of a test that builds a ScriptEngine without an Application.
-		ComponentRegistry::Initialize();
-		g_ApiRegistry = std::make_unique<ScriptApiRegistry>();
-		DescribeAllModules(*g_ApiRegistry);
+		// The registry is built and described by the function that owns it, so a session
+		// and a caller that never makes one -- the editor's script test batch -- ask the
+		// same question and get the same answer.
+		(void)GetGlobalApiRegistry();
 	}
 
 	void ScriptEngine::ShutdownGlobal()
 	{
-		g_ApiRegistry.reset();
+		ShutdownGlobalApiRegistry();
 	}
 
 	ScriptApiRegistry& ScriptEngine::GetApiRegistry()
 	{
-		BS_CORE_ASSERT(g_ApiRegistry != nullptr, "ScriptEngine::InitializeGlobal did not run");
-		return *g_ApiRegistry;
+		return GetGlobalApiRegistry();
 	}
 } // namespace Basalt::Scripting
