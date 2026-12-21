@@ -25,9 +25,14 @@
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Body/MotionProperties.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/ShapeFilter.h>
 #include <Jolt/Physics/EPhysicsUpdateError.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
@@ -39,6 +44,7 @@
 #include <cstdlib>
 #include <new>
 #include <numeric>
+#include <set>
 #include <thread>
 
 namespace Basalt
@@ -49,6 +55,28 @@ namespace Basalt
 		mask.fill(0xFFFF);
 		return mask;
 	}
+
+	// Section 7.5.1's record. Defined here rather than in `PhysicsSystem.h`
+	// because it holds a Jolt type, which no header outside this folder may name.
+	struct CharacterRecord
+	{
+		explicit CharacterRecord(JPH::Ref<JPH::CharacterVirtual> character) : Character(std::move(character)) {}
+
+		JPH::Ref<JPH::CharacterVirtual> Character;
+		// Section 7.5.1's table, field for field.
+		glm::vec3 DesiredHorizontalVelocity{ 0.0f };
+		std::optional<float> PendingJumpSpeed;
+		std::optional<glm::vec3> PendingSetVelocity;
+		std::set<uint32_t> PreviousContacts;
+		uint64_t CreationIndex = 0;
+		// Three more the table does not list. Section 7.5.2 step 9 addresses an
+		// event by the entity's UUID, the update's filters are built from the
+		// object layer its named layer maps to, and section 7.3.7 has to know
+		// whether the inner body is in the simulation at all.
+		UUID Uuid{};
+		JPH::ObjectLayer ObjectLayer = 0;
+		bool InSimulation = true;
+	};
 
 	namespace
 	{
@@ -93,6 +121,24 @@ namespace Basalt
 			const float clamped = std::clamp(value, -1000.0f, 1000.0f);
 			BS_CORE_WARN_TAG("Physics", "Physics setting 'Gravity.{}' out of range, clamped to {}", axis, clamped);
 			return clamped;
+		}
+
+		// Jolt's packed id, which is the `BodyId` every record holds.
+		uint32_t BodyIdOf(const JPH::BodyID& id)
+		{
+			return id.GetIndexAndSequenceNumber();
+		}
+
+		// Section 7.4.2 step 2: a transform with a NaN or an infinity in it has no
+		// pose to teleport to.
+		bool IsFinite(const glm::vec3& value)
+		{
+			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+		}
+
+		bool IsFinite(const glm::quat& value)
+		{
+			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z) && std::isfinite(value.w);
 		}
 	} // namespace
 
@@ -207,8 +253,27 @@ namespace Basalt
 
 	void PhysicsSystem::Shutdown()
 	{
-		// Section 7.2.5, in its order. Bodies do not exist until section 7.3, so
-		// there is nothing to remove from the simulation yet.
+		// Section 7.2.5 step 1: the characters go first, in reverse creation
+		// order, and before the physics system -- a `CharacterVirtual` removes and
+		// destroys its inner body through the system it was made with.
+		std::vector<std::pair<uint64_t, uint32_t>> byCreation;
+		byCreation.reserve(m_Characters.size());
+		for (const auto& entry : m_Characters)
+			byCreation.emplace_back(entry.second->CreationIndex, entry.first);
+		std::stable_sort(
+			byCreation.begin(), byCreation.end(), [](const auto& left, const auto& right) { return left.first > right.first; });
+		for (const auto& entry : byCreation)
+		{
+			const auto character = m_Characters.find(entry.second);
+			if (character == m_Characters.end()) continue;
+			const BodyId innerBody = BodyIdOf(character->second->Character->GetInnerBodyID());
+			character->second.reset();
+			m_BodyToEntity.erase(innerBody);
+		}
+		m_Characters.clear();
+
+		// The rest of section 7.2.5, in its order. Bodies do not exist until
+		// section 7.3, so there is nothing to remove from the simulation yet.
 		m_JoltSystem.reset();
 		m_ContactListener.reset();
 		m_ObjectLayerPairFilter.reset();
@@ -343,11 +408,6 @@ namespace Basalt
 		uint32_t EntityKey(Entity entity)
 		{
 			return static_cast<uint32_t>(entity.GetHandle());
-		}
-
-		uint32_t BodyIdOf(const JPH::BodyID& id)
-		{
-			return id.GetIndexAndSequenceNumber();
 		}
 
 		JPH::BodyID ToJoltBodyId(BodyId bodyId)
@@ -556,6 +616,15 @@ namespace Basalt
 	void PhysicsSystem::CreateBody(Entity entity)
 	{
 		if (m_JoltSystem == nullptr || m_Scene == nullptr) return;
+		if (!entity.IsValid()) return;
+
+		// Section 7.3.1: a character is section 7.5's and never a body, so the two
+		// never share an entity's slot.
+		if (entity.HasComponent<CharacterControllerComponent>())
+		{
+			CreateCharacter(entity);
+			return;
+		}
 
 		// Section 7.3.1: an inactive entity has no body until it becomes active,
 		// and becoming active is §7.3.7's business, not this one's.
@@ -649,10 +718,27 @@ namespace Basalt
 			m_Bodies[keys[i]] = std::move(pending[i].Record);
 			m_BodyToEntity[pending[i].Record.JoltBodyId] = keys[i];
 		}
+
+		// Section 7.5.1: the characters come after the bodies, in creation order.
+		// They are made one at a time because each one makes its own inner body.
+		for (const Entity entity : m_Scene->GetEntitiesInCreationOrder())
+		{
+			if (!entity.HasComponent<CharacterControllerComponent>()) continue;
+			CreateCharacter(entity);
+		}
 	}
 
 	void PhysicsSystem::DestroyBody(Entity entity)
 	{
+		// Section 7.3.1: a character takes the place a body would, so it is
+		// destroyed the same way -- section 7.4.2 step 1 recreates both through
+		// these two.
+		if (entity.IsValid() && entity.HasComponent<CharacterControllerComponent>())
+		{
+			DestroyCharacter(entity);
+			return;
+		}
+
 		const auto record = m_Bodies.find(EntityKey(entity));
 		if (record == m_Bodies.end()) return;
 		const uint32_t bodyId = record->second.JoltBodyId;
@@ -724,22 +810,392 @@ namespace Basalt
 		return m_Bodies.count(EntityKey(entity)) != 0;
 	}
 
+	// --- Characters (07-Physics.md section 7.5) ---
+
+	namespace
+	{
+		// Section 7.5.1 step 4: a character never tilts, so the rotation Jolt
+		// gets is the entity's yaw alone. Looking straight up or down leaves the
+		// yaw undefined, and then the character keeps facing +Z.
+		JPH::Quat YawOnlyOf(const glm::quat& worldRotation)
+		{
+			const glm::vec3 forward = worldRotation * glm::vec3(0.0f, 0.0f, 1.0f);
+			const glm::vec3 flat(forward.x, 0.0f, forward.z);
+			if (glm::length(flat) < 1.0e-4f) return JPH::Quat::sIdentity();
+			return ToJolt(glm::angleAxis(std::atan2(flat.x, flat.z), glm::vec3(0.0f, 1.0f, 0.0f)));
+		}
+
+	} // namespace
+
+	const CharacterRecord* PhysicsSystem::FindCharacter(Entity entity) const
+	{
+		if (!entity.IsValid()) return nullptr;
+		const auto record = m_Characters.find(static_cast<uint32_t>(entity.GetHandle()));
+		return record == m_Characters.end() ? nullptr : record->second.get();
+	}
+
+	CharacterRecord* PhysicsSystem::FindCharacter(Entity entity)
+	{
+		if (!entity.IsValid()) return nullptr;
+		const auto record = m_Characters.find(static_cast<uint32_t>(entity.GetHandle()));
+		return record == m_Characters.end() ? nullptr : record->second.get();
+	}
+
+	Result<CharacterRecord*> PhysicsSystem::FindCharacterRecord(Entity entity)
+	{
+		if (!entity.IsValid()) return MakeError(ErrorCode::PhysicsNoBody, "an entity that does not exist has no character");
+		CharacterRecord* record = FindCharacter(entity);
+		if (record == nullptr) return MakeError(ErrorCode::PhysicsNoBody, "'{}' has no character controller", entity.GetName());
+		return record;
+	}
+
+	Result<const CharacterRecord*> PhysicsSystem::FindCharacterRecord(Entity entity) const
+	{
+		if (!entity.IsValid()) return MakeError(ErrorCode::PhysicsNoBody, "an entity that does not exist has no character");
+		const CharacterRecord* record = FindCharacter(entity);
+		if (record == nullptr) return MakeError(ErrorCode::PhysicsNoBody, "'{}' has no character controller", entity.GetName());
+		return record;
+	}
+
+	void PhysicsSystem::CreateCharacter(Entity entity)
+	{
+		if (!entity.IsValid() || m_JoltSystem == nullptr || m_Scene == nullptr) return;
+		const CharacterControllerComponent* controller = entity.TryGetComponent<CharacterControllerComponent>();
+		if (controller == nullptr) return;
+		// Section 7.3.1: an inactive entity has nothing until it becomes active,
+		// and becoming active is section 7.3.7's business.
+		if (!entity.IsActive()) return;
+
+		const std::string name = entity.GetName();
+		const uint32_t key = EntityKey(entity);
+		// A recreate (section 7.4.2 step 1) comes through here with the old
+		// character still in the map.
+		DestroyCharacter(entity);
+
+		float height = controller->Height;
+		const float radius = controller->Radius;
+		if (height < 2.0f * radius)
+		{
+			BS_CORE_WARN_TAG("Physics", "Character on '{}' is shorter than its diameter; Height raised to {}", name, 2.0f * radius);
+			height = 2.0f * radius;
+		}
+
+		glm::vec3 position{ 0.0f };
+		glm::quat rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+		glm::vec3 worldScale{ 1.0f };
+		if (!Math::DecomposeTransform(m_Scene->GetWorldTransform(entity), position, rotation, worldScale))
+		{
+			BS_CORE_WARN_TAG("Physics", "'{}' has a collapsed world transform; the character keeps its measured axis lengths", name);
+		}
+		// Section 7.5.1 step 2: the scale is ignored, but a silent one is a bug in
+		// the scene rather than a feature, so it is said.
+		if (worldScale != glm::vec3(1.0f))
+		{
+			BS_CORE_WARN_TAG("Physics", "Character on '{}' has a world scale of {}, {}, {}; it is built unscaled", name, worldScale.x,
+				worldScale.y, worldScale.z);
+		}
+
+		// Section 7.5.1 step 2's shape, centred on the entity's origin: the feet
+		// are half a height below it. A height of exactly two radii is a sphere.
+		const float halfHeightCyl = 0.5f * height - radius;
+		JPH::CapsuleShapeSettings capsule(halfHeightCyl, radius);
+		JPH::SphereShapeSettings sphere(radius);
+		const JPH::ShapeSettings* shapeSettings =
+			halfHeightCyl > 0.0f ? static_cast<const JPH::ShapeSettings*>(&capsule) : static_cast<const JPH::ShapeSettings*>(&sphere);
+		const JPH::ShapeSettings::ShapeResult built = shapeSettings->Create();
+		if (built.HasError())
+		{
+			BS_CORE_ERROR_TAG("Physics", "Failed to create the character shape on '{}': {}", name, built.GetError().c_str());
+			return;
+		}
+
+		JPH::CharacterVirtualSettings settings;
+		settings.mShape = built.Get();
+		settings.mUp = JPH::Vec3::sAxisY();
+		settings.mMaxSlopeAngle = glm::radians(controller->MaxSlopeAngle);
+		settings.mMaxStrength = 100.0f;
+		settings.mCharacterPadding = 0.02f;
+		settings.mPenetrationRecoverySpeed = 1.0f;
+		settings.mPredictiveContactDistance = 0.1f;
+		// The plane through the centre of the bottom hemisphere: a contact below
+		// it is not support.
+		settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), halfHeightCyl);
+		settings.mEnhancedInternalEdgeRemoval = true;
+		settings.mInnerBodyShape = built.Get();
+		// Section 7.2.4: a character moves, so its inner body is on the moving
+		// object layer of the named layer.
+		settings.mInnerBodyLayer = ObjectLayerFor(m_Settings, controller->Layer, JPH::EMotionType::Kinematic, name);
+
+		// Section 7.5.1 step 4. Jolt's intrusive reference count deletes the
+		// character when the last `Ref` goes; the constructor copies what it needs
+		// out of `settings`, which is why this one is a local.
+		JPH::Ref<JPH::CharacterVirtual> character = new JPH::CharacterVirtual(
+			&settings, JPH::RVec3{ position.x, position.y, position.z }, YawOnlyOf(rotation), key, m_JoltSystem.get());
+
+		Scope<CharacterRecord> record = CreateScope<CharacterRecord>(std::move(character));
+
+		// Section 7.5.1 step 5: the inner body is what queries and contacts find.
+		// It is read before the record is moved into the map, because moving a
+		// `Scope` leaves the local holding nothing.
+		const BodyId innerBody = BodyIdOf(record->Character->GetInnerBodyID());
+
+		if (const IDComponent* id = entity.TryGetComponent<IDComponent>())
+		{
+			record->CreationIndex = id->CreationIndex;
+			record->Uuid = id->ID;
+		}
+		record->ObjectLayer = settings.mInnerBodyLayer;
+		m_Characters[key] = std::move(record);
+		m_BodyToEntity[innerBody] = key;
+	}
+
+	void PhysicsSystem::DestroyCharacter(Entity entity)
+	{
+		if (!entity.IsValid()) return;
+		const auto record = m_Characters.find(EntityKey(entity));
+		if (record == m_Characters.end()) return;
+
+		// The destructor removes and destroys the inner body itself, so the id has
+		// to be read before it runs.
+		const BodyId innerBody = BodyIdOf(record->second->Character->GetInnerBodyID());
+		record->second.reset();
+		m_Characters.erase(record);
+		m_BodyToEntity.erase(innerBody);
+	}
+
+	Result<void> PhysicsSystem::CharacterMove(Entity entity, const glm::vec3& horizontalVelocity)
+	{
+		const Result<CharacterRecord*> found = FindCharacterRecord(entity);
+		if (found.IsError()) return found.GetError();
+		CharacterRecord* const record = found.GetValue();
+		// Section 7.5.1: y is ignored -- a character's vertical speed is the
+		// simulation's, not the caller's.
+		record->DesiredHorizontalVelocity = glm::vec3(horizontalVelocity.x, 0.0f, horizontalVelocity.z);
+		return {};
+	}
+
+	Result<bool> PhysicsSystem::CharacterJump(Entity entity, const float speed)
+	{
+		if (!std::isfinite(speed))
+			return MakeError(ErrorCode::InvalidArgument, "the jump speed of '{}' is not a finite number", entity.GetName());
+		const Result<CharacterRecord*> found = FindCharacterRecord(entity);
+		if (found.IsError()) return found.GetError();
+		CharacterRecord* const record = found.GetValue();
+
+		// Section 7.7: the answer is whether the character is grounded *now*; the
+		// jump itself waits for the next fixed step and is dropped if it is not.
+		record->PendingJumpSpeed = speed;
+		return record->Character->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+	}
+
+	Result<void> PhysicsSystem::CharacterSetVelocity(Entity entity, const glm::vec3& velocity)
+	{
+		if (!IsFinite(velocity))
+		{
+			return MakeError(ErrorCode::InvalidArgument, "the velocity of '{}' is not finite", entity.GetName());
+		}
+		const Result<CharacterRecord*> found = FindCharacterRecord(entity);
+		if (found.IsError()) return found.GetError();
+		CharacterRecord* const record = found.GetValue();
+		record->PendingSetVelocity = velocity;
+		return {};
+	}
+
+	Result<bool> PhysicsSystem::CharacterIsGrounded(Entity entity) const
+	{
+		const Result<const CharacterRecord*> found = FindCharacterRecord(entity);
+		if (found.IsError()) return found.GetError();
+		return found.GetValue()->Character->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+	}
+
+	Result<glm::vec3> PhysicsSystem::CharacterGetGroundNormal(Entity entity) const
+	{
+		const Result<const CharacterRecord*> found = FindCharacterRecord(entity);
+		if (found.IsError()) return found.GetError();
+		// Section 7.5.2: a zero vector when the character is not supported.
+		const JPH::Ref<JPH::CharacterVirtual>& character = found.GetValue()->Character;
+		const JPH::Vec3 normal = character->IsSupported() ? character->GetGroundNormal() : JPH::Vec3::sZero();
+		return ToGlm(normal);
+	}
+
+	Result<glm::vec3> PhysicsSystem::CharacterGetVelocity(Entity entity) const
+	{
+		const Result<const CharacterRecord*> found = FindCharacterRecord(entity);
+		if (found.IsError()) return found.GetError();
+		return ToGlm(found.GetValue()->Character->GetLinearVelocity());
+	}
+
+	// Section 7.5.2 step 9's one event of a character contact. A character is
+	// always the receiver: Jolt's character collision reports what the character
+	// touched, and the entity on the other side is named rather than addressed.
+	void PhysicsSystem::AppendCharacterContactEvent(Entity entity, CharacterRecord& record, const BodyId otherBodyId, const bool enter)
+	{
+		const PhysicsBodyRecord* other = RecordOfBody(otherBodyId);
+		// Section 7.4.4 step 2's rule: a body that is already gone is not reported
+		// on. For a character that is also every body without a record of its own,
+		// which is another character's inner body.
+		if (other == nullptr) return;
+
+		PhysicsContactEvent event;
+		// A sensor on the other side makes it a trigger contact. Section 7.5.2 step 9
+		// reads the contact's `mIsSensorB` for an Enter and the record's `IsSensor`
+		// for an Exit; the two always agree, and only the record is reachable from a
+		// body id.
+		if (other->IsSensor)
+		{
+			event.Type = enter ? PhysicsContactEvent::EventType::TriggerEnter : PhysicsContactEvent::EventType::TriggerExit;
+		}
+		else
+		{
+			event.Type = enter ? PhysicsContactEvent::EventType::CollisionEnter : PhysicsContactEvent::EventType::CollisionExit;
+		}
+		event.EntityA = record.Uuid;
+		event.EntityB = other->Uuid;
+		// No impulse: section 7.4.4 step 3's estimate is built from a mass, and a
+		// `CharacterVirtual` has none -- its own mass is how hard it pushes other
+		// bodies, not something it can be pushed by.
+
+		ContactEventOrder order{ std::min(record.CreationIndex, other->CreationIndex), std::max(record.CreationIndex, other->CreationIndex),
+			enter ? static_cast<uint8_t>(0) : static_cast<uint8_t>(1), record.CreationIndex };
+		AppendContactEvent(event, order);
+	}
+
+	// Section 7.5.2, one character. Kept beside `UpdateCharacters` because the
+	// two are one algorithm: the loop is the creation order and this is the body.
+	void PhysicsSystem::UpdateCharacter(Entity entity, CharacterRecord& record, const float fixedDeltaTime)
+	{
+		JPH::CharacterVirtual& character = *record.Character;
+
+		// The character's own gravity, which is the project's scaled by the
+		// component's factor (section 7.3.6: a factor change needs no recreate).
+		const float gravityFactor =
+			entity.HasComponent<CharacterControllerComponent>() ? entity.GetComponent<CharacterControllerComponent>().GravityFactor : 1.0f;
+		const JPH::Vec3 gravity = ToJolt(m_Settings.Gravity * gravityFactor);
+
+		glm::vec3 position{ 0.0f };
+		glm::quat rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+		glm::vec3 worldScale{ 1.0f };
+		const glm::mat4 world = m_Scene->GetWorldTransform(entity);
+		const bool hasTransform = Math::DecomposeTransform(world, position, rotation, worldScale);
+		if (hasTransform && (!IsFinite(position) || !IsFinite(rotation)))
+		{
+			ReportNonFiniteTransformOnce(entity);
+			return;
+		}
+
+		// Step 1: what the last update left.
+		const JPH::Vec3 groundVelocity = character.GetGroundVelocity();
+		const bool onGround = character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+
+		JPH::Vec3 velocity;
+		if (record.PendingSetVelocity.has_value())
+		{
+			// Step 2: a knockback replaces the whole velocity, once.
+			velocity = ToJolt(*record.PendingSetVelocity);
+			record.PendingSetVelocity.reset();
+			record.PendingJumpSpeed.reset();
+		}
+		else
+		{
+			float vertical = character.GetLinearVelocity().GetY();
+			// Step 3: standing on the ground, the vertical speed is the ground's,
+			// so a moving platform carries the character rather than detaching it.
+			if (onGround && vertical <= 0.0f)
+			{
+				vertical = groundVelocity.GetY();
+			}
+			else
+			{
+				vertical += gravity.GetY() * fixedDeltaTime;
+			}
+
+			// Step 4: the jump, which only a grounded character gets.
+			if (record.PendingJumpSpeed.has_value())
+			{
+				if (onGround) vertical = *record.PendingJumpSpeed;
+				record.PendingJumpSpeed.reset();
+			}
+
+			// Step 5: the horizontal speed is the desired one, plus the ground's
+			// own movement on the XZ plane.
+			glm::vec3 horizontal = record.DesiredHorizontalVelocity;
+			if (onGround) horizontal += glm::vec3(groundVelocity.GetX(), 0.0f, groundVelocity.GetZ());
+			velocity = ToJolt(horizontal) + JPH::Vec3{ 0.0f, vertical, 0.0f };
+		}
+
+		// Step 6.
+		character.SetLinearVelocity(velocity);
+		if (hasTransform) character.SetRotation(YawOnlyOf(rotation));
+
+		// Step 7: Jolt's own step-up, stick-to-floor and stair walk.
+		const float stepHeight =
+			entity.HasComponent<CharacterControllerComponent>() ? entity.GetComponent<CharacterControllerComponent>().StepHeight : 0.0f;
+		JPH::CharacterVirtual::ExtendedUpdateSettings updateSettings;
+		updateSettings.mStickToFloorStepDown = JPH::Vec3{ 0.0f, -0.5f, 0.0f };
+		updateSettings.mWalkStairsStepUp = JPH::Vec3{ 0.0f, stepHeight, 0.0f };
+		updateSettings.mWalkStairsMinStepForward = 0.02f;
+		updateSettings.mWalkStairsStepForwardTest = 0.15f;
+		updateSettings.mWalkStairsCosAngleForwardContact = std::cos(glm::radians(75.0f));
+		updateSettings.mWalkStairsStepDownExtra = JPH::Vec3::sZero();
+
+		JPH::DefaultBroadPhaseLayerFilter broadPhaseFilter(m_JoltSystem->GetDefaultBroadPhaseLayerFilter(record.ObjectLayer));
+		JPH::DefaultObjectLayerFilter objectLayerFilter(m_JoltSystem->GetDefaultLayerFilter(record.ObjectLayer));
+		JPH::IgnoreSingleBodyFilter innerBodyFilter(character.GetInnerBodyID());
+		JPH::ShapeFilter shapeFilter;
+		character.ExtendedUpdate(
+			fixedDeltaTime, gravity, updateSettings, broadPhaseFilter, objectLayerFilter, innerBodyFilter, shapeFilter, *m_TempAllocator);
+		// Step 8: the pose belongs to the character now.
+		const JPH::RVec3 characterPosition = character.GetPosition();
+		WriteWorldPoseToEntity(entity, glm::vec3(characterPosition.GetX(), characterPosition.GetY(), characterPosition.GetZ()),
+			hasTransform ? rotation : glm::quat{ 1.0f, 0.0f, 0.0f, 0.0f }, worldScale);
+
+		// Step 9: what the character touched this step, against what it touched
+		// the last one.
+		std::set<uint32_t> current;
+		for (const JPH::CharacterContact& contact : character.GetActiveContacts())
+		{
+			// A predictive contact that never became one is not a contact.
+			if (!contact.mHadCollision) continue;
+			current.insert(contact.mBodyB.GetIndexAndSequenceNumber());
+		}
+
+		// Section 7.4.4 step 5's order asks for the Enter before the Exit of one
+		// pair, so the two sets are appended in that order rather than as they are
+		// discovered. Both are already ascending: a `std::set` iterates in order.
+		for (const uint32_t bodyId : current)
+		{
+			if (record.PreviousContacts.count(bodyId) != 0) continue;
+			AppendCharacterContactEvent(entity, record, bodyId, true);
+		}
+		for (const uint32_t bodyId : record.PreviousContacts)
+		{
+			if (current.count(bodyId) != 0) continue;
+			AppendCharacterContactEvent(entity, record, bodyId, false);
+		}
+		record.PreviousContacts = std::move(current);
+	}
+
+	void PhysicsSystem::UpdateCharacters(float fixedDeltaTime)
+	{
+		if (m_Scene == nullptr || m_Characters.empty()) return;
+
+		// Section 7.4.2 step 4: in creation order, which is the order the scene
+		// hands its entities out in and the only way back from a record to the
+		// `Entity` it belongs to.
+		for (const Entity entity : m_Scene->GetEntitiesInCreationOrder())
+		{
+			const auto record = m_Characters.find(EntityKey(entity));
+			// Section 7.3.7: a character whose entity is inactive is skipped, its
+			// inner body already out of the simulation.
+			if (record == m_Characters.end() || !record->second->InSimulation) continue;
+			UpdateCharacter(entity, *record->second, fixedDeltaTime);
+		}
+	}
+
 	// --- Synchronisation (07-Physics.md sections 7.3.7, 7.4) ---
 
 	namespace
 	{
-		// Section 7.4.2 step 2: a transform with a NaN or an infinity in it has no
-		// pose to teleport to.
-		bool IsFinite(const glm::vec3& value)
-		{
-			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
-		}
-
-		bool IsFinite(const glm::quat& value)
-		{
-			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z) && std::isfinite(value.w);
-		}
-
 		// Section 7.7's mass range, which is `RigidBody.Mass`'s own.
 		constexpr float MinMass = 0.001f;
 		constexpr float MaxMass = 1000000.0f;
@@ -783,8 +1239,8 @@ namespace Basalt
 		ApplyBodyChanges();
 		ApplyTeleports();
 		ApplyKinematicTargets(fixedDeltaTime);
-		// Section 7.4.2 step 4 -- characters -- arrives with the character
-		// milestone.
+		// Section 7.4.2 step 4: section 7.5.2.
+		UpdateCharacters(fixedDeltaTime);
 		StepPhysics(fixedDeltaTime);
 		PullDynamicBodies();
 		DispatchContacts();
@@ -794,6 +1250,40 @@ namespace Basalt
 	{
 		if (m_JoltSystem == nullptr || m_Scene == nullptr) return;
 		JPH::BodyInterface& bodies = m_JoltSystem->GetBodyInterface();
+
+		// Section 7.3.7's character rule: the inner body leaves the simulation and
+		// the character is skipped by section 7.5.2 while the entity is inactive.
+		// What the character did while it was out is dropped rather than reported,
+		// so its contacts start empty.
+		const auto character = m_Characters.find(EntityKey(entity));
+		if (character != m_Characters.end())
+		{
+			// Already in the state that was asked for.
+			if (character->second->InSimulation == active) return;
+			JPH::CharacterVirtual& virtualCharacter = *character->second->Character;
+			const JPH::BodyID innerBody = virtualCharacter.GetInnerBodyID();
+			if (!active)
+			{
+				bodies.RemoveBody(innerBody);
+				character->second->PreviousContacts.clear();
+				character->second->InSimulation = false;
+				return;
+			}
+			// Becoming active puts the character where the entity is now: the
+			// entity may well have moved while nothing moved it.
+			glm::vec3 position{ 0.0f };
+			glm::quat rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+			glm::vec3 scale{ 1.0f };
+			if (Math::DecomposeTransform(m_Scene->GetWorldTransform(entity), position, rotation, scale))
+			{
+				virtualCharacter.SetPosition(ToJolt(position));
+				virtualCharacter.SetRotation(YawOnlyOf(rotation));
+			}
+			bodies.AddBody(innerBody, JPH::EActivation::Activate);
+			character->second->InSimulation = true;
+			return;
+		}
+
 		const auto record = m_Bodies.find(EntityKey(entity));
 		const auto motionType =
 			record == m_Bodies.end() ? JPH::EMotionType::Static : static_cast<JPH::EMotionType>(record->second.MotionType);
@@ -1249,6 +1739,25 @@ namespace Basalt
 		JPH::BodyInterface& bodies = m_JoltSystem->GetBodyInterface();
 		for (const Entity entity : queue)
 		{
+			// Section 7.5.1: a character is moved by its position alone -- its
+			// rotation comes from the entity every step and its shape ignores the
+			// scale.
+			const auto character = m_Characters.find(EntityKey(entity));
+			if (character != m_Characters.end())
+			{
+				glm::vec3 teleported{ 0.0f };
+				glm::quat teleportRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+				glm::vec3 teleportScale{ 1.0f };
+				if (!Math::DecomposeTransform(m_Scene->GetWorldTransform(entity), teleported, teleportRotation, teleportScale)) continue;
+				if (!IsFinite(teleported))
+				{
+					ReportNonFiniteTransformOnce(entity);
+					continue;
+				}
+				if (character->second->InSimulation) character->second->Character->SetPosition(ToJolt(teleported));
+				continue;
+			}
+
 			const auto record = m_Bodies.find(EntityKey(entity));
 			if (record == m_Bodies.end() || !record->second.InSimulation) continue;
 			// Step 3 moves a kinematic body; teleporting one would fight it.
@@ -1343,6 +1852,48 @@ namespace Basalt
 		}
 	}
 
+	// Section 7.4.2 step 6 and section 7.5.2 step 8's write-back: a pose physics
+	// owns becomes the entity's local transform, against its parent's current
+	// world transform (section 7.4.5) and without notifying, because a pull that
+	// notified would teleport the body straight back. The local scale is never
+	// written -- it is what the shape is measured against.
+	void PhysicsSystem::WriteWorldPoseToEntity(
+		Entity entity, const glm::vec3& worldPosition, const glm::quat& worldRotation, const glm::vec3& fallbackScale)
+	{
+		if (m_Scene == nullptr) return;
+
+		glm::vec3 worldScale{ 1.0f };
+		glm::vec3 discardedPosition{ 0.0f };
+		glm::quat discardedRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+		if (!Math::DecomposeTransform(m_Scene->GetWorldTransform(entity), discardedPosition, discardedRotation, worldScale))
+		{
+			worldScale = fallbackScale;
+		}
+
+		glm::mat4 parentWorld{ 1.0f };
+		const RelationshipComponent* relation = entity.TryGetComponent<RelationshipComponent>();
+		if (relation != nullptr && relation->Parent.IsValid())
+		{
+			const Entity parent = m_Scene->FindEntityByUUID(relation->Parent);
+			if (parent.IsValid()) parentWorld = m_Scene->GetWorldTransform(parent);
+		}
+
+		// The TRS composition of section 5.3.1, which `TransformSystem` owns.
+		const TransformComponent pose{ worldPosition, worldRotation, worldScale };
+		const glm::mat4 local = glm::inverse(parentWorld) * LocalMatrix(pose);
+
+		glm::vec3 translation{ 0.0f };
+		glm::quat localRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+		glm::vec3 unusedScale{ 1.0f };
+		if (!Math::DecomposeTransform(local, translation, localRotation, unusedScale)) return;
+
+		if (TransformComponent* transform = entity.TryGetComponent<TransformComponent>())
+		{
+			transform->Translation = translation;
+			transform->Rotation = localRotation;
+		}
+	}
+
 	void PhysicsSystem::PullDynamicBodies()
 	{
 		if (m_Scene == nullptr) return;
@@ -1380,46 +1931,10 @@ namespace Basalt
 			const glm::vec3 worldPosition = ToGlm(JPH::Vec3{ position });
 			const glm::quat worldRotation = ToGlm(rotation);
 
-			// Section 7.4.5: a dynamic body's entity may have a parent, and each
-			// pull rewrites the local transform against the parent's current
-			// world transform, so the body keeps its world pose while the parent
-			// moves. The scale the shape was built with is the entity's own world
-			// scale, which is the only scale the local matrix may carry.
-			glm::vec3 worldScale{ 1.0f };
-			glm::vec3 discardedPosition{ 0.0f };
-			glm::quat discardedRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
-			if (!Math::DecomposeTransform(m_Scene->GetWorldTransform(entity), discardedPosition, discardedRotation, worldScale))
-			{
-				worldScale = record->second.BuiltScale;
-			}
-
-			glm::mat4 parentWorld{ 1.0f };
-			const RelationshipComponent* relation = entity.TryGetComponent<RelationshipComponent>();
-			if (relation != nullptr && relation->Parent.IsValid())
-			{
-				const Entity parent = m_Scene->FindEntityByUUID(relation->Parent);
-				if (parent.IsValid()) parentWorld = m_Scene->GetWorldTransform(parent);
-			}
-
-			// The TRS composition of section 5.3.1, which `TransformSystem` owns.
-			const TransformComponent pose{ worldPosition, worldRotation, worldScale };
-			const glm::mat4 bodyWorld = LocalMatrix(pose);
-			const glm::mat4 local = glm::inverse(parentWorld) * bodyWorld;
-
-			glm::vec3 translation{ 0.0f };
-			glm::quat localRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
-			glm::vec3 unusedScale{ 1.0f };
-			if (!Math::DecomposeTransform(local, translation, localRotation, unusedScale)) continue;
-
-			// Written through the component directly: section 7.4.1's notify path
-			// is for writes that come from outside physics, and a pull that
-			// notified would teleport the body straight back. Local Scale is never
-			// written.
-			if (TransformComponent* transform = entity.TryGetComponent<TransformComponent>())
-			{
-				transform->Translation = translation;
-				transform->Rotation = localRotation;
-			}
+			// The scale the shape was built with is the entity's own world scale,
+			// which is the only scale the local matrix may carry; a collapsed world
+			// transform leaves the one the body was built with.
+			WriteWorldPoseToEntity(entity, worldPosition, worldRotation, record->second.BuiltScale);
 		}
 	}
 

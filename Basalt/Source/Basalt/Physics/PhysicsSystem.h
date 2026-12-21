@@ -55,6 +55,10 @@ namespace Basalt
 	// Section 7.4.4's listener. Declared here and defined in the implementation's
 	// own header, so a header the rest of the engine sees names no Jolt type.
 	class JoltContactListener;
+	// Section 7.5.1's record, which holds a `JPH::CharacterVirtual` and so lives
+	// in the implementation file. Only ever held through a `Scope` here, and the
+	// map that holds it is destroyed where the type is complete.
+	struct CharacterRecord;
 
 	// Section 7.4.4 step 5's sort key of one pending contact event.
 	struct ContactEventOrder
@@ -202,6 +206,34 @@ namespace Basalt
 		// teleports; dynamic and kinematic descendants are not queued.
 		void NotifyTransformChanged(Entity entity);
 
+		// --- Characters (section 7.5) ---
+		//
+		// A character is not a body: it is a `JPH::CharacterVirtual` moved by hand
+		// once per fixed step (section 7.4.2 step 4), with a kinematic inner body
+		// so that queries, triggers and contacts can find it. Every one of these
+		// fails with `PhysicsNoBody` when the entity has no character, which is
+		// what section 7.7's table gives for the rows that need one.
+
+		// Section 7.5.1: build the character of an entity that has a
+		// `CharacterController`. An entity without one is a no-op.
+		void CreateCharacter(Entity entity);
+		// Section 7.5.1's counterpart: the inner body goes with it.
+		void DestroyCharacter(Entity entity);
+
+		// The desired *horizontal* velocity, m/s; y is ignored and persists until
+		// changed.
+		[[nodiscard]] Result<void> CharacterMove(Entity entity, const glm::vec3& horizontalVelocity);
+		// Section 7.7: stores the speed and answers whether the character is
+		// grounded now, which is what the caller reports back to the script.
+		[[nodiscard]] Result<bool> CharacterJump(Entity entity, float speed);
+		// Section 7.7: overrides the whole velocity once at the next step.
+		[[nodiscard]] Result<void> CharacterSetVelocity(Entity entity, const glm::vec3& velocity);
+
+		[[nodiscard]] Result<bool> CharacterIsGrounded(Entity entity) const;
+		// A zero vector when the character is not supported.
+		[[nodiscard]] Result<glm::vec3> CharacterGetGroundNormal(Entity entity) const;
+		[[nodiscard]] Result<glm::vec3> CharacterGetVelocity(Entity entity) const;
+
 		// Section 7.3.7: the entity's effective activity changed. Becoming
 		// inactive removes the body from the simulation and keeps it; becoming
 		// active adds it back with the velocities it was saved with, or creates a
@@ -267,8 +299,32 @@ namespace Basalt
 		void ApplyBodyChanges();
 		void ApplyTeleports();
 		void ApplyKinematicTargets(float fixedDeltaTime);
+		// Section 7.4.2 step 4, which is section 7.5.2: every character whose
+		// entity is active, in creation order.
+		void UpdateCharacters(float fixedDeltaTime);
+		void UpdateCharacter(Entity entity, CharacterRecord& record, float fixedDeltaTime);
+		// Section 7.5.2 step 9's one event of a character contact, which is
+		// always addressed to the character.
+		void AppendCharacterContactEvent(Entity entity, CharacterRecord& record, BodyId otherBodyId, bool enter);
+		// Section 7.5.1's record of an entity, or null. A character whose entity
+		// went inactive still answers: section 7.3.7 keeps it resolvable.
+		[[nodiscard]] const CharacterRecord* FindCharacter(Entity entity) const;
+		[[nodiscard]] CharacterRecord* FindCharacter(Entity entity);
+		// The same record for the six public operations, or the error that says why
+		// there is none. An entity that does not exist is answered before `GetName`
+		// is called, because `GetName` asserts on it -- which is why this exists and
+		// `ResolveBody` answers the same way.
+		[[nodiscard]] Result<CharacterRecord*> FindCharacterRecord(Entity entity);
+		[[nodiscard]] Result<const CharacterRecord*> FindCharacterRecord(Entity entity) const;
 		void StepPhysics(float fixedDeltaTime);
 		void PullDynamicBodies();
+
+		// Section 7.4.2 step 6 and section 7.5.2 step 8: a physics-owned world
+		// pose written into the entity's local transform without notifying, against
+		// its parent's current world transform. `fallbackScale` is what a collapsed
+		// world transform leaves the local matrix with.
+		void WriteWorldPoseToEntity(
+			Entity entity, const glm::vec3& worldPosition, const glm::quat& worldRotation, const glm::vec3& fallbackScale);
 
 		// Section 7.4.1's queue insert, deduplicated and in first-insertion
 		// order. Called for the entity and for each static descendant.
@@ -330,6 +386,9 @@ namespace Basalt
 		// Jolt out of its headers and `entt::entity` has no `std::hash`.
 		std::unordered_map<uint32_t, PhysicsBodyRecord> m_Bodies;
 		std::unordered_map<uint32_t, uint32_t> m_BodyToEntity;
+		// Section 7.2's `m_Characters`, keyed by the entity's entt integral value
+		// for the same reason `m_Bodies` is: the record holds a Jolt type.
+		std::unordered_map<uint32_t, Scope<CharacterRecord>> m_Characters;
 		std::vector<std::pair<Entity, BodyChange>> m_ChangeQueue;
 		// Section 7.4.1's teleport queue, in first-insertion order, and the set
 		// that keeps it free of duplicates. Both queues hold entities rather than
