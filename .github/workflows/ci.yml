@@ -132,14 +132,13 @@ jobs:
         # changed without the file being regenerated fails here rather than in a
         # reader's face.
         #
-        # Pinned to the workspace and printed first: a run of this failed with git
-        # reporting "not a git repository", which is what a working directory above
-        # the checkout looks like from here, and the two lines say where the step
-        # actually stood if it ever does again.
+        # Pinned to the workspace, and the repository marked safe first: the checkout
+        # runs on the host, so `.git` belongs to another uid than the container's user
+        # and git refuses to work in a repository it does not own -- which is a step
+        # that fails for a reason that has nothing to do with the file it checks.
         working-directory: ${{ github.workspace }}
         run: |
-          pwd
-          git rev-parse --show-toplevel
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           cmake --build --preset ci-linux-gcc --target GenerateScriptDocs
           git diff --exit-code -- Docs/ScriptingAPI.md
 
