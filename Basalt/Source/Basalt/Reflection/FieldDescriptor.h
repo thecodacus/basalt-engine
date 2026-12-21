@@ -169,6 +169,11 @@ namespace Basalt
 		std::function<bool(const void* member)> CustomIsDefault;
 
 		FieldValue Get(const void* component) const;
+		// The default, read from the member address DefaultValue names. Get cannot
+		// answer this: DefaultValue is the address of the member inside the static
+		// default instance, not a pointer to the instance itself. A Custom field has
+		// no FieldValue; its default comes from CustomSerialize instead.
+		FieldValue GetDefault() const;
 		// ValidationFailed on a wrong variant type or a malformed value;
 		// numeric values outside [Min, Max] are clamped (03 section 3.10.3).
 		Result<void> Set(void* component, const FieldValue& value) const;

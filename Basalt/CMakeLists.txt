@@ -77,6 +77,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Scene/EulerAngles.cpp
 	Source/Basalt/Scene/Entity.cpp
 	Source/Basalt/Scene/NameRules.cpp
+	Source/Basalt/Scene/PrefabSystem.cpp
 	Source/Basalt/Scene/RuntimeSession.cpp
 	Source/Basalt/Scene/Scene.cpp
 	Source/Basalt/Scene/SceneExtraction.cpp

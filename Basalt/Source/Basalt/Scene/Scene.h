@@ -502,6 +502,11 @@ namespace Basalt
 		std::vector<RuntimeStageRecord> m_StageTrace;
 
 		friend class SceneSerializer;
+		// Prefab propagation creates entities the way instantiation does (section
+		// 5.6.5 step 3.3): the component hooks are suppressed while the subtree is
+		// built and the runtime state is built once, here in Scene/ where both are
+		// reachable.
+		friend class PrefabSystem;
 	};
 }
 

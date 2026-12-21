@@ -160,52 +160,69 @@ namespace Basalt
 		}
 	} // namespace
 
+	namespace
+	{
+		// The type switch of 03 section 3.10.1, over an already-resolved member
+		// address. Get reaches one through Access and GetDefault through
+		// DefaultValue, and both want the same reading.
+		FieldValue ReadMember(const FieldDescriptor& descriptor, void* member)
+		{
+			switch (descriptor.Type)
+			{
+				case FieldType::Bool:
+					return *static_cast<bool*>(member);
+				case FieldType::Int32:
+					return *static_cast<int32_t*>(member);
+				case FieldType::UInt32:
+					return *static_cast<uint32_t*>(member);
+				case FieldType::Float:
+					return *static_cast<float*>(member);
+				case FieldType::Vec2:
+					return *static_cast<glm::vec2*>(member);
+				case FieldType::Vec3:
+				case FieldType::Color3:
+					return *static_cast<glm::vec3*>(member);
+				case FieldType::Vec4:
+				case FieldType::Color4:
+					return *static_cast<glm::vec4*>(member);
+				case FieldType::Quat:
+					return *static_cast<glm::quat*>(member);
+				case FieldType::BVec3:
+					return *static_cast<glm::bvec3*>(member);
+				case FieldType::String:
+					return *static_cast<std::string*>(member);
+				case FieldType::Enum:
+				{
+					// Enum values travel as int32_t (03 section 3.10.1); the member
+					// holds the underlying integer of MemberSize bytes.
+					const uint64_t raw = ReadInteger(member, descriptor.MemberSize == 0 ? sizeof(int32_t) : descriptor.MemberSize);
+					if (descriptor.MemberSize < sizeof(int32_t)) return static_cast<int32_t>(static_cast<uint8_t>(raw));
+					return static_cast<int32_t>(static_cast<uint32_t>(raw));
+				}
+				case FieldType::EntityRef:
+				case FieldType::AssetRef:
+					return *static_cast<UUID*>(member);
+				case FieldType::UUIDList:
+				case FieldType::AssetRefList:
+					return *static_cast<std::vector<UUID>*>(member);
+				case FieldType::Custom:
+					BS_CORE_ASSERT(false, "Get is not available on Custom field '{}'", descriptor.Name);
+			}
+			return {};
+		}
+	} // namespace
+
 	FieldValue FieldDescriptor::Get(const void* component) const
 	{
 		BS_CORE_ASSERT(Access != nullptr, "FieldDescriptor '{}' has no access function", Name);
-		void* member = Access(const_cast<void*>(component));
-		switch (Type)
-		{
-			case FieldType::Bool:
-				return *static_cast<bool*>(member);
-			case FieldType::Int32:
-				return *static_cast<int32_t*>(member);
-			case FieldType::UInt32:
-				return *static_cast<uint32_t*>(member);
-			case FieldType::Float:
-				return *static_cast<float*>(member);
-			case FieldType::Vec2:
-				return *static_cast<glm::vec2*>(member);
-			case FieldType::Vec3:
-			case FieldType::Color3:
-				return *static_cast<glm::vec3*>(member);
-			case FieldType::Vec4:
-			case FieldType::Color4:
-				return *static_cast<glm::vec4*>(member);
-			case FieldType::Quat:
-				return *static_cast<glm::quat*>(member);
-			case FieldType::BVec3:
-				return *static_cast<glm::bvec3*>(member);
-			case FieldType::String:
-				return *static_cast<std::string*>(member);
-			case FieldType::Enum:
-			{
-				// Enum values travel as int32_t (03 section 3.10.1); the member
-				// holds the underlying integer of MemberSize bytes.
-				const uint64_t raw = ReadInteger(member, MemberSize == 0 ? sizeof(int32_t) : MemberSize);
-				if (MemberSize < sizeof(int32_t)) return static_cast<int32_t>(static_cast<uint8_t>(raw));
-				return static_cast<int32_t>(static_cast<uint32_t>(raw));
-			}
-			case FieldType::EntityRef:
-			case FieldType::AssetRef:
-				return *static_cast<UUID*>(member);
-			case FieldType::UUIDList:
-			case FieldType::AssetRefList:
-				return *static_cast<std::vector<UUID>*>(member);
-			case FieldType::Custom:
-				BS_CORE_ASSERT(false, "Get is not available on Custom field '{}'", Name);
-		}
-		return {};
+		return ReadMember(*this, Access(const_cast<void*>(component)));
+	}
+
+	FieldValue FieldDescriptor::GetDefault() const
+	{
+		BS_CORE_ASSERT(Type != FieldType::Custom, "GetDefault is not available on Custom field '{}'; use CustomSerialize", Name);
+		BS_CORE_ASSERT(DefaultValue != nullptr, "FieldDescriptor '{}' has no default value", Name);
+		return ReadMember(*this, const_cast<void*>(DefaultValue));
 	}
 
 	Result<void> FieldDescriptor::Set(void* component, const FieldValue& value) const

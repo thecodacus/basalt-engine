@@ -16,6 +16,7 @@
 #include "Basalt/Asset/ScriptAsset.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Components.h"
+#include "Basalt/Scene/PrefabSystem.h"
 #include "Basalt/Scene/RuntimeContext.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scene/SceneSerializer.h"
@@ -29,6 +30,7 @@
 #include <glm/glm.hpp>
 #include <sol/sol.hpp>
 
+#include <cmath>
 #include <set>
 #include <string>
 #include <utility>
@@ -36,12 +38,16 @@
 
 using Basalt::AssetHandle;
 using Basalt::AssetMetadata;
+using Basalt::AudioSourceComponent;
 using Basalt::ComponentRegistry;
 using Basalt::CreateRef;
 using Basalt::Entity;
+using Basalt::MeshComponent;
 using Basalt::Prefab;
 using Basalt::PrefabComponent;
+using Basalt::PrefabSystem;
 using Basalt::Ref;
+using Basalt::RigidBodyComponent;
 using Basalt::RuntimeContext;
 using Basalt::Scene;
 using Basalt::SceneSerializer;
@@ -81,7 +87,7 @@ namespace
 	// same entity objects a scene file holds plus `Root`, with the UUIDs left as
 	// they are, because inside a prefab a scene's IDs are the prefab-local IDs
 	// (section 5.6.2 step 1).
-	Ref<Prefab> MakePrefab(Scene& source, Entity root)
+	Json::Document MakePrefabDocument(Scene& source, Entity root)
 	{
 		Json::Document entities = SceneSerializer::SerializeEntities(source, root);
 
@@ -90,9 +96,13 @@ namespace
 		document["Version"] = 1;
 		document["Root"] = root.GetUUID().ToString();
 		document["Entities"] = std::move(entities);
+		return document;
+	}
 
+	Ref<Prefab> MakePrefab(Scene& source, Entity root)
+	{
 		auto prefab = CreateRef<Prefab>();
-		prefab->SetData(std::move(document), root.GetUUID());
+		prefab->SetData(MakePrefabDocument(source, root), root.GetUUID());
 		return prefab;
 	}
 
@@ -166,6 +176,81 @@ end
 
 return Class
 )LUA";
+
+	// The subtree the override and propagation cases work from: a root and a child,
+	// the child carrying the Mesh and the RigidBody whose fields sections 5.6.4 and
+	// 5.6.5 are about.
+	struct PrefabFixture
+	{
+		PrefabTestAssets assets;
+		Scene source{ "PrefabSource" };
+		Scene scene{ "PrefabScene" };
+		Ref<Prefab> prefab;
+		AssetHandle prefabHandle;
+		UUID sourceMaterial;
+		Entity sourceRoot;
+		Entity sourceChild;
+		Entity sourceGrand;
+
+		PrefabFixture() : prefabHandle(0xD1), sourceMaterial(0xD3)
+		{
+			sourceRoot = source.CreateEntity("Root");
+			sourceChild = source.CreateEntity("Child", sourceRoot);
+			sourceChild.AddComponent<MeshComponent>().Materials = { sourceMaterial };
+			sourceChild.AddComponent<RigidBodyComponent>().Mass = 5.0f;
+
+			prefab = MakePrefab(source, sourceRoot);
+			RegisterPrefab(assets, prefabHandle, prefab);
+
+			// Section 5.6.3 step 1 resolves the prefab through the runtime context's
+			// asset manager, so a scene that never runs still needs one.
+			RuntimeContext context;
+			context.Assets = &assets;
+			scene.SetRuntimeContext(context);
+		}
+
+		Entity Instantiate() { return scene.InstantiatePrefab(prefabHandle); }
+
+		// What the prefab asserts now: the source subtree re-serialised into the
+		// registered asset, the way a save or a re-import replaces its contents.
+		void Refresh() { prefab->SetData(MakePrefabDocument(source, sourceRoot), sourceRoot.GetUUID()); }
+	};
+
+	Entity ChildOf(Entity root)
+	{
+		for (const Entity& child : root.GetChildren())
+		{
+			if (child.GetName() == "Child")
+			{
+				return child;
+			}
+		}
+		return {};
+	}
+
+	std::vector<std::string> OverridesOf(Entity entity)
+	{
+		const PrefabComponent* marker = entity.TryGetComponent<PrefabComponent>();
+		return marker == nullptr ? std::vector<std::string>{} : marker->Overrides;
+	}
+
+	// The child's mass in the prefab document, rewritten in place: the source of truth
+	// the propagation cases move underneath their instances.
+	void SetPrefabMass(const Ref<Prefab>& prefab, Entity sourceRoot, double mass)
+	{
+		Json::Document document = prefab->GetDocument();
+		for (Json::Document& entry : document["Entities"])
+		{
+			if (entry.value("Name", std::string()) != "Child") continue;
+			entry["Components"]["RigidBody"]["Mass"] = mass;
+		}
+		prefab->SetData(std::move(document), sourceRoot.GetUUID());
+	}
+
+	bool CloseTo(float value, float expected)
+	{
+		return std::fabs(value - expected) < 0.0001f;
+	}
 } // namespace
 
 // In the Unit suite like every other CPU-only case: doctest turns a suite name
@@ -382,5 +467,122 @@ TEST_SUITE("Unit")
 
 		const std::vector<std::string> expected = { "parent:Root", "sibling:Child", "sibling:Sibling" };
 		CHECK_MESSAGE(Basalt::Testing::ReadScriptLog(log) == expected, "OnCreate saw the finished subtree");
+	}
+
+	TEST_CASE("Prefab: overrides are tracked")
+	{
+		TestEnvironment env;
+		InitRegistry();
+		PrefabFixture fixture;
+
+		Entity root = fixture.Instantiate();
+		REQUIRE_MESSAGE(root.IsValid(), "the prefab instantiates");
+		Entity child = ChildOf(root);
+		REQUIRE_MESSAGE(child.IsValid(), "the instance carries the prefab's child");
+
+		// Section 5.6.4's first rule needs no edit at all: an instance root's
+		// Transform and Parent are instance-local, and no path is stored for them.
+		CHECK_MESSAGE(PrefabSystem::IsOverridden(root, "Transform"), "the root's Transform is instance-local");
+		CHECK_MESSAGE(PrefabSystem::IsOverridden(root, "Transform.Translation"), "so is a field of it");
+		CHECK_MESSAGE(PrefabSystem::IsOverridden(root, "Parent"), "and so is the root's Parent");
+		CHECK_MESSAGE(OverridesOf(root).empty(), "and none of the three is a stored path");
+		CHECK_MESSAGE(!PrefabSystem::IsOverridden(child, "Transform.Translation"), "a child of the instance is not exempt");
+
+		// An edit that leaves the value different from the prefab's records the path.
+		child.GetComponent<MeshComponent>().Materials = { UUID(0xD4) };
+		const std::vector<std::string> materialPath = { "Mesh.Materials" };
+		PrefabSystem::RecordChanges(fixture.assets, child, materialPath);
+		CHECK_MESSAGE(OverridesOf(child) == materialPath, "the edited path is claimed by the instance");
+		CHECK_MESSAGE(PrefabSystem::IsOverridden(child, "Mesh.Materials"), "and reads as overridden");
+
+		// Recording compares rather than remembers, so setting the value back to the
+		// prefab's drops the path again without the caller saying so.
+		child.GetComponent<MeshComponent>().Materials = { fixture.sourceMaterial };
+		PrefabSystem::RecordChanges(fixture.assets, child, materialPath);
+		CHECK_MESSAGE(OverridesOf(child).empty(), "setting the value back un-claims the path");
+
+		// A path the reflection does not describe is not stored.
+		const std::vector<std::string> unknownPath = { "Mesh.Nope" };
+		PrefabSystem::RecordChanges(fixture.assets, child, unknownPath);
+		CHECK_MESSAGE(OverridesOf(child).empty(), "a path the reflection does not describe is not stored");
+	}
+
+	TEST_CASE("Prefab: propagation updates non-overridden fields")
+	{
+		TestEnvironment env;
+		InitRegistry();
+		PrefabFixture fixture;
+
+		Entity first = fixture.Instantiate();
+		Entity second = fixture.Instantiate();
+		REQUIRE_MESSAGE(first.IsValid(), "the first instance exists");
+		REQUIRE_MESSAGE(second.IsValid(), "the second instance exists");
+		Entity secondChild = ChildOf(second);
+		REQUIRE_MESSAGE(secondChild.IsValid(), "the second instance carries the prefab's child");
+
+		// The second instance claims RigidBody.Mass, the way an inspector edit would.
+		secondChild.GetComponent<RigidBodyComponent>().Mass = 20.0f;
+		const std::vector<std::string> massPath = { "RigidBody.Mass" };
+		PrefabSystem::RecordChanges(fixture.assets, secondChild, massPath);
+		REQUIRE_MESSAGE(OverridesOf(secondChild) == massPath, "the instance claims RigidBody.Mass");
+
+		// The prefab changes underneath both instances.
+		SetPrefabMass(fixture.prefab, fixture.sourceRoot, 50.0);
+		const int instances = PrefabSystem::Propagate(fixture.scene, fixture.assets, fixture.prefabHandle);
+		CHECK_MESSAGE(instances == 2, "both instances are propagated");
+
+		// Re-fetched rather than held: propagation may add or remove components, which
+		// invalidates every component reference in the scene.
+		const float firstMass = ChildOf(first).GetComponent<RigidBodyComponent>().Mass;
+		const float secondMass = ChildOf(second).GetComponent<RigidBodyComponent>().Mass;
+		CHECK_MESSAGE(CloseTo(firstMass, 50.0f), "the instance that claimed nothing takes the prefab's new mass");
+		CHECK_MESSAGE(CloseTo(secondMass, 20.0f), "the instance that claimed the field keeps its own");
+
+		// Matching the prefab again drops the claim, so the next change to the prefab
+		// reaches this instance too.
+		secondChild.GetComponent<RigidBodyComponent>().Mass = 50.0f;
+		PrefabSystem::RecordChanges(fixture.assets, secondChild, massPath);
+		CHECK_MESSAGE(OverridesOf(secondChild).empty(), "matching the prefab again drops the claim");
+		SetPrefabMass(fixture.prefab, fixture.sourceRoot, 80.0);
+		PrefabSystem::Propagate(fixture.scene, fixture.assets, fixture.prefabHandle);
+		CHECK_MESSAGE(CloseTo(ChildOf(second).GetComponent<RigidBodyComponent>().Mass, 80.0f),
+			"and an instance that claims nothing follows the next change too");
+	}
+
+	TEST_CASE("Prefab: propagation adds and removes components and entities")
+	{
+		TestEnvironment env;
+		InitRegistry();
+		PrefabFixture fixture;
+
+		Entity instance = fixture.Instantiate();
+		REQUIRE_MESSAGE(instance.IsValid(), "the instance exists");
+		Entity child = ChildOf(instance);
+		REQUIRE_MESSAGE(child.IsValid(), "the instance carries the prefab's child");
+		CHECK_MESSAGE(child.TryGetComponent<AudioSourceComponent>() == nullptr, "the child starts without an audio source");
+		CHECK_MESSAGE(child.GetChildren().empty(), "and without children");
+
+		// The prefab gains an audio source on the child and a child of its own.
+		fixture.sourceChild.AddComponent<AudioSourceComponent>();
+		fixture.sourceGrand = fixture.source.CreateEntity("Grandchild", fixture.sourceChild);
+		fixture.Refresh();
+		PrefabSystem::Propagate(fixture.scene, fixture.assets, fixture.prefabHandle);
+
+		CHECK_MESSAGE(child.TryGetComponent<AudioSourceComponent>() != nullptr, "the component the prefab gained arrives");
+		const std::vector<Entity> added = child.GetChildren();
+		REQUIRE_MESSAGE(added.size() == 1, "the entity the prefab gained arrives");
+		CHECK_MESSAGE(added.front().GetName() == "Grandchild", "under the right parent");
+		const PrefabComponent* marker = added.front().TryGetComponent<PrefabComponent>();
+		REQUIRE_MESSAGE(marker != nullptr, "and it knows which part of the prefab it is");
+		CHECK_MESSAGE(marker->Prefab == fixture.prefabHandle, "pointing at that prefab");
+
+		// Then the prefab loses both again.
+		fixture.sourceChild.RemoveComponent<AudioSourceComponent>();
+		fixture.source.DestroyEntity(fixture.sourceGrand);
+		fixture.Refresh();
+		PrefabSystem::Propagate(fixture.scene, fixture.assets, fixture.prefabHandle);
+
+		CHECK_MESSAGE(child.TryGetComponent<AudioSourceComponent>() == nullptr, "the component the prefab dropped is removed");
+		CHECK_MESSAGE(child.GetChildren().empty(), "and the entity the prefab dropped is destroyed");
 	}
 }
