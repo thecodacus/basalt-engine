@@ -13,6 +13,8 @@
 
 #include <doctest.h>
 #include <glm/glm.hpp>
+#include <lauxlib.h>
+#include <lua.h>
 #include <sol/sol.hpp>
 
 #include <cmath>
@@ -439,6 +441,47 @@ TEST_SUITE("Unit")
 		const std::vector<std::string> destroyed{ "held", "5.0", "BoxCollider has no field or method 'Nonsense'",
 			"BoxCollider was removed from entity '" + label + "'", "Entity '" + label + "' has been destroyed", "invalid" };
 		CHECK_MESSAGE(fixture.Log() == destroyed, "a destroyed entity raises, and IsValid says so");
+	}
+
+	// Section 9.5.3's `Entity` and component proxies are userdata that hold a
+	// `std::string` between them, placed with a placement new. Lua frees the block
+	// and runs no destructor, so a missing `__gc` leaks every name long enough to
+	// leave the small-string buffer -- which is what AddressSanitizer reports in
+	// the FeatureTest step, not this case. What a case can hold onto is the
+	// contract itself: both metatables carry `__gc`, and collecting with live
+	// proxies leaves the engine answering.
+	TEST_CASE("Scripting: proxies release what they hold")
+	{
+		ProxyFixture fixture;
+		SetUp(fixture);
+
+		// A name that cannot live in the small-string buffer, so the proxy holds a
+		// heap allocation of its own.
+		fixture.Scene.CreateEntity("An entity name long enough to allocate on the heap");
+
+		lua_State* const state = fixture.Engine.GetState();
+		REQUIRE_MESSAGE(state != nullptr, "the session has a Lua state");
+
+		for (const std::string metatable : { "Basalt.Entity", "Basalt.Component" })
+		{
+			lua_getfield(state, LUA_REGISTRYINDEX, metatable.c_str());
+			const bool exists = !lua_isnil(state, -1);
+			const std::string missing = std::string("the registry has no metatable for ") + metatable;
+			const std::string leaks = metatable + " has no __gc, so its std::string leaks";
+			REQUIRE_MESSAGE(exists, missing);
+			lua_getfield(state, -1, "__gc");
+			const bool collected = lua_iscfunction(state, -1);
+			CHECK_MESSAGE(collected, leaks);
+			lua_pop(state, 2);
+		}
+
+		// Collecting with proxies alive must not disturb the engine: the entity a
+		// script holds keeps working afterwards, which is what proves `__gc` did
+		// not free something Lua still points at.
+		lua_gc(state, LUA_GCCOLLECT, 0);
+		Call(fixture.Self, "ReadComponentX");
+		const std::vector<std::string> collected{ "held", "0.0" };
+		CHECK_MESSAGE(fixture.Log() == collected, "the engine stopped answering after a collection");
 	}
 
 	TEST_CASE("Scripting: vector semantics")

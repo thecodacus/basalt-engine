@@ -145,6 +145,8 @@ namespace Basalt::Scripting
 		int EntityToString(lua_State* state);
 		int EntityEquals(lua_State* state);
 		int EntityHash(lua_State* state);
+		int EntityGarbage(lua_State* state);
+		int ProxyGarbage(lua_State* state);
 		int EntityIndex(lua_State* state);
 		int EntityNewIndex(lua_State* state);
 		int ProxyToString(lua_State* state);
@@ -1308,6 +1310,28 @@ namespace Basalt::Scripting
 
 		// ---- metamethods ----
 
+		// The `Entity` and the component proxy are userdata that hold a
+		// `std::string` and a `ScriptEntity`, both placed with a placement new.
+		// Lua frees the block but does not run a destructor, so without `__gc`
+		// every name long enough to leave the small-string buffer leaks with it.
+		int EntityGarbage(lua_State* state)
+		{
+			if (ScriptEntity* const entity = static_cast<ScriptEntity*>(lua_touserdata(state, 1)))
+			{
+				entity->~ScriptEntity();
+			}
+			return 0;
+		}
+
+		int ProxyGarbage(lua_State* state)
+		{
+			if (ComponentProxy* const proxy = static_cast<ComponentProxy*>(lua_touserdata(state, 1)))
+			{
+				proxy->~ComponentProxy();
+			}
+			return 0;
+		}
+
 		int EntityToString(lua_State* state)
 		{
 			const ScriptEntity* const entity = EntityAt(state, 1);
@@ -1634,6 +1658,8 @@ namespace Basalt::Scripting
 			lua_setfield(state, -2, "__newindex");
 			lua_pushcfunction(state, EntityHash);
 			lua_setfield(state, -2, "__hash");
+			lua_pushcfunction(state, EntityGarbage);
+			lua_setfield(state, -2, "__gc");
 		}
 		lua_pop(state, 1);
 
@@ -1655,6 +1681,8 @@ namespace Basalt::Scripting
 			// what lets a class method take a proxy and still act on the entity.
 			lua_pushcfunction(state, ProxyEntity);
 			lua_setfield(state, -2, "Entity");
+			lua_pushcfunction(state, ProxyGarbage);
+			lua_setfield(state, -2, "__gc");
 		}
 		lua_pop(state, 1);
 	}
