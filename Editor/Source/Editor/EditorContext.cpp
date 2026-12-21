@@ -2,6 +2,7 @@
 
 #include "Basalt/Asset/AudioClip.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
+#include "Basalt/Scene/RuntimeContext.h"
 #include "Basalt/Scene/Scene.h"
 #include "ImGui/EditorIcons.h"
 #include "ImGui/ImGuiLayer.h"
@@ -147,6 +148,17 @@ namespace Basalt::Editor
 	void EditorContext::SetEditScene(Ref<Scene> scene)
 	{
 		m_EditScene = std::move(scene);
+		// Section 5.6.3 step 1: a scene that never runs still resolves prefabs and
+		// scripts through an asset manager, and the edit scene is such a scene. It is
+		// set here rather than where a scene is opened because there are three of
+		// those -- the empty scene of 10.1.2, a scene opened from the browser and the
+		// startup scene of 10.2.2 -- and a prefab edit in any of them has to work.
+		if (m_EditScene != nullptr)
+		{
+			RuntimeContext editContext;
+			editContext.Assets = m_Assets.get();
+			m_EditScene->SetRuntimeContext(editContext);
+		}
 		// A new scene has no history: the entries of the old one undo into a scene
 		// that is gone, and its selection names entities the new scene does not hold
 		// (section 10.1.2: opening a scene clears both).

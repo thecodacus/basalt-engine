@@ -22,6 +22,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Basalt
 {
@@ -37,6 +38,10 @@ namespace Basalt
 		// are always instance-local and therefore never stored -- the `Transform`
 		// and the `Parent` of an instance root. False for an entity that is not an
 		// instance at all.
+		// `root` and its whole subtree in pre-order. Public because the editor commands
+		// walk an instance the same way propagation does.
+		static void CollectPrefabSubtree(Entity root, std::vector<Entity>& out);
+
 		[[nodiscard]] static bool IsOverridden(Entity entity, std::string_view path);
 
 		// Section 5.6.4's recording rule for one entity, run after the edit rather

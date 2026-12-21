@@ -17,6 +17,7 @@
 #include "FontImporter.h"
 #include "GltfImporter.h"
 #include "MaterialImporter.h"
+#include "PrefabImporter.h"
 #include "SceneImporter.h"
 #include "ScriptImporter.h"
 #include "TextureImporter.h"
@@ -97,6 +98,7 @@ namespace Basalt::Editor
 		RegisterImporter(CreateScope<GltfImporter>());
 		RegisterImporter(CreateScope<MaterialImporter>());
 		RegisterImporter(CreateScope<SceneImporter>());
+		RegisterImporter(CreateScope<PrefabImporter>());
 		RegisterImporter(CreateScope<ScriptImporter>());
 		RegisterImporter(CreateScope<FontImporter>());
 		RegisterImporter(CreateScope<EnvironmentMapImporter>());
@@ -1360,10 +1362,11 @@ namespace Basalt::Editor
 
 	Result<AssetHandle> EditorAssetManager::CreateAsset(AssetType type, std::string_view assetsRelativePath, const Json::Document& data)
 	{
-		if (type != AssetType::Material && type != AssetType::Scene)
+		if (type != AssetType::Material && type != AssetType::Scene && type != AssetType::Prefab)
 		{
-			// NOTE (M9): a Prefab takes a prefab document and a Folder writes no
-			// file at all.
+			// Section 5.6.2 step 2 names this as where a prefab asset is written, so
+			// a Prefab belongs here next to the scene: both are editor documents.
+			// A Folder writes no file at all.
 			return MakeError(ErrorCode::UnsupportedFormat, "this build cannot create a {}", AssetTypeToString(type));
 		}
 
@@ -1376,8 +1379,7 @@ namespace Basalt::Editor
 		meta.Handle = UUID();
 		meta.Type = type;
 
-		const Result<AssetHandle> handle =
-			type == AssetType::Scene ? WriteSceneFile(source, data, meta) : WriteMaterialFile(source, data, meta);
+		const Result<AssetHandle> handle = WriteByType(type, source, data, meta);
 		if (handle.IsError()) return handle;
 
 		AssetMetadata metadata;
@@ -1395,6 +1397,19 @@ namespace Basalt::Editor
 		metadata.SourceHash = SourceHashOf(source);
 		metadata.State = AssetState::NotLoaded;
 		RegisterMetadata(std::move(metadata));
+
+		// A type with an importer is imported straight away: an asset the caller was
+		// just handed a handle for has to be usable, and section 5.6.2 step 2 hands
+		// the prefab straight to `Scene::InstantiatePrefab` through the RPC that
+		// created it. A type with no importer is left alone, for the reason
+		// SetAssetData gives.
+		if (FindImporter(type) != nullptr)
+		{
+			ImportAsyncInternal(handle.GetValue(), true);
+			// Section 4.4 step 2: the CPU half of an import runs on the worker pool,
+			// so the job is finished by a later pump. Starting it here is what makes
+			// the next frame's pump enough rather than the next scan's.
+		}
 		return handle;
 	}
 
@@ -1777,18 +1792,17 @@ namespace Basalt::Editor
 	{
 		const AssetMetadata* metadata = GetMetadata(handle);
 		if (metadata == nullptr) return MakeError(ErrorCode::NotFound, "asset {} does not exist", AssetHandleToString(handle));
-		if (metadata->Type != AssetType::Material && metadata->Type != AssetType::Scene)
+		if (metadata->Type != AssetType::Material && metadata->Type != AssetType::Scene && metadata->Type != AssetType::Prefab)
 		{
-			// NOTE (M9): a Prefab document arrives with the prefab importer.
-			return MakeError(ErrorCode::ValidationFailed, "'{}' is not a material or a scene", metadata->Path);
+			// Section 5.6.5 step 4's save rewrites the prefab in place.
+			return MakeError(ErrorCode::ValidationFailed, "'{}' is not a material, a scene or a prefab", metadata->Path);
 		}
 
 		const std::filesystem::path source = m_AssetsDirectory / FileSystem::FromUtf8(metadata->Path);
 		const Result<AssetMetaFile> existing = AssetMetaFile::ReadFile(MetaPathFor(source));
 		if (existing.IsError()) return MakeError(existing.GetError().Code, "{}", existing.GetError().Message);
 
-		const Result<AssetHandle> written = metadata->Type == AssetType::Scene ? WriteSceneFile(source, data, existing.GetValue())
-																			   : WriteMaterialFile(source, data, existing.GetValue());
+		const Result<AssetHandle> written = WriteByType(metadata->Type, source, data, existing.GetValue());
 		if (written.IsError()) return MakeError(written.GetError().Code, "{}", written.GetError().Message);
 
 		// Section 4.3.1: writing the file is what makes the asset reload, so the
@@ -1827,6 +1841,31 @@ namespace Basalt::Editor
 		material->SetParameters(parameters.GetValue());
 
 		const Result<void> written = WriteSourceAtomically(sourcePath, AssetSerializer::MaterialDocument(material->GetParameters()), meta);
+		if (written.IsError()) return MakeError(written.GetError().Code, "{}", written.GetError().Message);
+		return meta.Handle;
+	}
+
+	Result<AssetHandle> EditorAssetManager::WriteByType(
+		AssetType type, const std::filesystem::path& sourcePath, const Json::Document& data, const AssetMetaFile& meta)
+	{
+		if (type == AssetType::Scene) return WriteSceneFile(sourcePath, data, meta);
+		if (type == AssetType::Prefab) return WritePrefabFile(sourcePath, data, meta);
+		return WriteMaterialFile(sourcePath, data, meta);
+	}
+
+	Result<AssetHandle> EditorAssetManager::WritePrefabFile(
+		const std::filesystem::path& sourcePath, const Json::Document& data, const AssetMetaFile& meta)
+	{
+		// Section 5.6.2: a prefab says what it is in `Format`, exactly as a scene
+		// does, and everything past that is PrefabSystem's business.
+		const Json::Document* format = Json::FindMember(data, "Format");
+		if (format == nullptr) return MakeError(ErrorCode::ValidationFailed, "a prefab document has no Format");
+		const Result<std::string> formatName = Json::ToString(*format, "/Format");
+		if (formatName.IsError()) return MakeError(formatName.GetError().Code, "{}", formatName.GetError().Message);
+		if (formatName.GetValue() != "Prefab")
+			return MakeError(ErrorCode::ValidationFailed, "'{}' is not a prefab document", formatName.GetValue());
+
+		const Result<void> written = WriteSourceAtomically(sourcePath, data, meta);
 		if (written.IsError()) return MakeError(written.GetError().Code, "{}", written.GetError().Message);
 		return meta.Handle;
 	}

@@ -8,15 +8,19 @@
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/UUID.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
+#include "Basalt/Scene/EulerAngles.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scripting/ScriptApiBinding.h"
 #include "ScriptAssets.h"
 #include "ScriptEngine.h"
 #include "ScriptEntity.h"
+#include "ScriptValueTypes.h"
 
+#include <glm/glm.hpp>
 #include <lauxlib.h>
 #include <lua.h>
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -98,6 +102,110 @@ namespace Basalt::Scripting
 
 			// Section 9.6.8: a `Transform` at the identity, local to `parent`.
 			PushEntityResult(state, scene->CreateEntity(name, parent));
+			return 1;
+		}
+
+		// Section 9.6.8's `position` and `rotation` are world space, while
+		// Scene::PrefabSpawnParams is local to the new parent, so a caller that names a
+		// parent gets the world pose converted rather than silently mis-placed.
+		void ReadWorldVec3(lua_State* state, int index, const char* function, glm::vec3& out)
+		{
+			std::string name;
+			std::vector<float> components;
+			if (!ReadScriptValue(state, index, name, components) || name != "Vec3" || components.size() != 3)
+			{
+				ScriptRaise(state, "%s: expects a Vec3, got %s", function, ScriptTypeName(state, index).c_str());
+			}
+			out = glm::vec3{ components[0], components[1], components[2] };
+		}
+
+		void ReadWorldQuat(lua_State* state, int index, const char* function, glm::quat& out)
+		{
+			std::string name;
+			std::vector<float> components;
+			if (!ReadScriptValue(state, index, name, components) || name != "Quat" || components.size() != 4)
+			{
+				ScriptRaise(state, "%s: expects a Quat, got %s", function, ScriptTypeName(state, index).c_str());
+			}
+			// The declaration order is x, y, z, w; `glm::quat` is w, x, y, z.
+			out = glm::quat{ components[3], components[0], components[1], components[2] };
+		}
+
+		int LuaInstantiate(lua_State* state)
+		{
+			Scene* const scene = RequireScene(state);
+			if (scene == nullptr) return 0;
+
+			// The same two forms `Scene.Load` takes: an Asset the script already holds,
+			// or a project-relative path.
+			AssetHandle handle = AssetHandle::Invalid();
+			std::string asked;
+			if (ReadScriptAsset(state, 1, handle))
+			{
+				asked = handle.ToString();
+			}
+			else if (lua_type(state, 1) == LUA_TSTRING)
+			{
+				std::string_view path;
+				if (!ReadTextArgument(state, 1, "Scene.Instantiate", path)) return 0;
+				const AssetManagerBase* const assets = scene->GetRuntimeContext().Assets;
+				handle = assets != nullptr ? assets->FindAssetByPath(path) : AssetHandle::Invalid();
+				asked = std::string(path);
+				if (!handle.IsValid() && assets != nullptr) BS_CORE_WARN_TAG("Script", "no asset at '{}'", asked);
+			}
+			else
+			{
+				ScriptRaise(state, "Scene.Instantiate: expected an Asset or a path, got %s", ScriptTypeName(state, 1).c_str());
+			}
+
+			const AssetManagerBase* const assets = scene->GetRuntimeContext().Assets;
+			const AssetMetadata* const metadata = assets != nullptr ? assets->GetMetadata(handle) : nullptr;
+			if (metadata == nullptr || metadata->Type != AssetType::Prefab)
+			{
+				ScriptRaise(state, "Scene.Instantiate: '%s' is not a prefab asset", asked.c_str());
+			}
+
+			Scene::PrefabSpawnParams params;
+			Entity parent;
+			if (!lua_isnoneornil(state, 4))
+			{
+				parent = ReadEntity(state, 4, "Scene.Instantiate");
+				if (!parent.IsValid()) ScriptRaise(state, "Scene.Instantiate: the parent is not a live entity");
+			}
+
+			const bool hasPosition = !lua_isnoneornil(state, 2);
+			const bool hasRotation = !lua_isnoneornil(state, 3);
+			if (hasPosition || hasRotation)
+			{
+				glm::vec3 worldPosition = glm::vec3{ 0.0f, 0.0f, 0.0f };
+				glm::quat worldRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+				if (hasPosition) ReadWorldVec3(state, 2, "Scene.Instantiate", worldPosition);
+				if (hasRotation) ReadWorldQuat(state, 3, "Scene.Instantiate", worldRotation);
+
+				if (parent.IsValid())
+				{
+					// World to local under the new parent, which is already in the scene
+					// by the time the params are applied.
+					const glm::mat4 parentWorld = scene->GetWorldTransform(parent);
+					const glm::vec3 parentPosition = glm::vec3(parentWorld[3]);
+					const glm::quat parentRotation = glm::quat_cast(glm::mat3(parentWorld));
+					worldPosition -= parentPosition;
+					worldRotation = glm::conjugate(parentRotation) * worldRotation;
+				}
+				params.Translation = worldPosition;
+				params.Rotation = worldRotation;
+			}
+			params.Parent = parent;
+
+			const Entity created = scene->InstantiatePrefab(handle, params);
+			if (!created.IsValid())
+			{
+				// InstantiatePrefab logs why; a script that asked for a prefab that did
+				// not clone gets nil rather than an entity that is not one.
+				lua_pushnil(state);
+				return 1;
+			}
+			PushEntityResult(state, created);
 			return 1;
 		}
 
@@ -325,6 +433,17 @@ namespace Basalt::Scripting
 			.CallCount = 0 });
 		registry.Register({ .ID = 0,
 			.Module = "Scene",
+			.Name = "Instantiate",
+			.Kind = ScriptApiKind::Function,
+			.Signature = "Scene.Instantiate(prefab, [position], [rotation], [parent]) -> Entity|nil",
+			.Description =
+				"Clones a prefab. `prefab` is an `Asset` or a project-relative path; `position` and `rotation` are **world space** and are converted to "
+				"local under `parent`, so leaving them out keeps the prefab root's own transform. Scripts in the new subtree get `OnCreate` and "
+				"`OnEnable` before this returns. Raises for a missing or non-prefab asset.",
+			.Example = "local coin = Scene.Instantiate(\"Prefabs/Coin.prefab\", Vec3(0, 2, 0))",
+			.CallCount = 0 });
+		registry.Register({ .ID = 0,
+			.Module = "Scene",
 			.Name = "Destroy",
 			.Kind = ScriptApiKind::Function,
 			.Signature = "Scene.Destroy(entity) -> boolean",
@@ -427,9 +546,10 @@ namespace Basalt::Scripting
 
 		// A module table rather than a metatable: `Scene` has no state of its own,
 		// everything it answers comes from the scene the engine is driving.
-		lua_createtable(state, 0, 12);
+		lua_createtable(state, 0, 13);
 		const int table = lua_absindex(state, -1);
 		BS_SCRIPT_FUNCTION(*registry, table, "Scene", "CreateEntity", &LuaCreateEntity);
+		BS_SCRIPT_FUNCTION(*registry, table, "Scene", "Instantiate", &LuaInstantiate);
 		BS_SCRIPT_FUNCTION(*registry, table, "Scene", "Destroy", &LuaDestroy);
 		BS_SCRIPT_FUNCTION(*registry, table, "Scene", "FindByID", &LuaFindByID);
 		BS_SCRIPT_FUNCTION(*registry, table, "Scene", "FindByName", &LuaFindByName);

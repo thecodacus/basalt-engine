@@ -17,6 +17,7 @@
 // port and token in the editor's connection file are the ones that work.
 
 #include "Basalt/Asset/BuiltinAssets.h"
+#include "Basalt/Asset/Prefab.h"
 #include "Basalt/Core/Application.h"
 #include "Basalt/Core/Input.h"
 #include "Basalt/Core/Log.h"
@@ -54,6 +55,7 @@ using namespace Basalt;
 using Basalt::Editor::AddComponentCommand;
 using Basalt::Editor::CommandSource;
 using Basalt::Editor::CreateEntityCommand;
+using Basalt::Editor::EditorAssetManager;
 using Basalt::Editor::PushCommand;
 using Basalt::Editor::SetComponentFieldsCommand;
 using Basalt::Testing::HeadlessEditorFixture;
@@ -5553,4 +5555,386 @@ TEST_CASE("Rpc: batch ref substitution")
 	CHECK(unresolved.ErrorCode() != 0);
 	CHECK(unresolved.ErrorJson()["data"].contains("Errors"));
 	fixture.Stop();
+}
+
+// --- prefab.* (section 11.4.8) ---
+//
+// These are the only cases that author a real .prefab asset, so they are where the
+// asset-writing halves of 5.6.2 and 5.6.5 are exercised end to end: through the
+// RPC, through an EditorCommand, and through the asset manager that writes the file.
+
+namespace
+{
+	// The override paths an entity still claims (section 5.6.4).
+	std::vector<std::string> OverridesOf(const Entity& entity)
+	{
+		const PrefabComponent* marker = entity.TryGetComponent<PrefabComponent>();
+		return marker == nullptr ? std::vector<std::string>{} : marker->Overrides;
+	}
+
+	// The prefab asset's root components. Read from the asset rather than from the
+	// instance: writing an override back into the prefab is the whole point of
+	// section 5.6.5.
+	Json::Document PrefabRootComponents(EditorAssetManager& assets, const std::string& handle)
+	{
+		const Ref<Prefab> prefab = assets.GetAsset<Prefab>(Basalt::UUID::FromString(handle).GetValue());
+		if (prefab == nullptr) return Json::Document::object();
+		const Json::Document& document = prefab->GetDocument();
+		if (!document.contains("Entities") || document["Entities"].size() == 0) return Json::Document::object();
+		const Json::Document& root = document["Entities"][0];
+		return root.contains("Components") ? root["Components"].get<Json::Document>() : Json::Document::object();
+	}
+
+	// A single-entity "Block" authored through the RPC, as an agent would do it.
+	std::string CreateBlock(HeadlessEditorFixture& fixture)
+	{
+		Json::Document block = Json::Document::object();
+		block["Name"] = "Block";
+		const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("entity.create", &block);
+		CHECK(reply.Status == 200);
+		return reply.ResultJson()["ID"].get<std::string>();
+	}
+
+	// The same, with a RigidBody on it: an override has to claim a field the prefab
+	// already owns, and a Block with no body owns none.
+	std::string CreateBlockWithBody(HeadlessEditorFixture& fixture)
+	{
+		Json::Document block = Json::Document::object();
+		block["Name"] = "Block";
+		Json::Document components = Json::Document::object();
+		components["RigidBody"] = Json::Document::object();
+		block["Components"] = std::move(components);
+		const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("entity.create", &block);
+		if (reply.Status != 200) CAPTURE(reply.Body);
+		REQUIRE(reply.Status == 200);
+		return reply.ResultJson()["ID"].get<std::string>();
+	}
+
+	// A prefab asset created from that entity.
+	std::string CreateBlockPrefab(HeadlessEditorFixture& fixture, const std::string& blockId)
+	{
+		Json::Document params = Json::Document::object();
+		params["Entity"] = blockId;
+		params["Path"] = "Prefabs/Block.prefab";
+		const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("prefab.create", &params);
+		const std::string body = reply.Body;
+		CHECK_MESSAGE(reply.Status == 200, body.c_str());
+		const Json::Document result = reply.ResultJson();
+		REQUIRE_FALSE(result.is_null());
+		const std::string handle = result["Handle"].get<std::string>();
+		// Section 4.4 step 2: the import of the file the command just wrote runs on
+		// the worker pool and finishes on a later pump, so the prefab is not loadable
+		// until the editor has had a frame.
+		fixture.Tick();
+		const AssetHandle authored = Basalt::UUID::FromString(handle).GetValue();
+		CHECK(fixture.GetAssets().GetMetadata(authored) != nullptr);
+		CHECK(fixture.GetAssets().GetAsset<Prefab>(authored) != nullptr);
+		return handle;
+	}
+} // namespace
+
+TEST_CASE("Rpc: prefab.create succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const std::string blockId = CreateBlock(fixture);
+	const Entity block = EditEntity(context, Basalt::UUID::FromString(blockId).GetValue());
+	CHECK_FALSE(block.HasComponent<PrefabComponent>());
+
+	Json::Document params = Json::Document::object();
+	params["Entity"] = blockId;
+	params["Path"] = "Prefabs/Block.prefab";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("prefab.create", &params);
+	if (reply.Status != 200) CAPTURE(reply.Body);
+	REQUIRE(reply.Status == 200);
+
+	const Json::Document result = reply.ResultJson();
+	const std::string handle = result["Handle"].get<std::string>();
+	CHECK(result["Path"].get<std::string>() == "Prefabs/Block.prefab");
+	CHECK(result["UndoIndex"].is_number());
+
+	// Section 5.6.2: the asset exists, and the subtree it came from is now an
+	// instance of it.
+	EditorAssetManager& assets = fixture.GetAssets();
+	AssetHandle prefabHandle = Basalt::UUID::FromString(handle).GetValue();
+	CHECK(assets.GetAsset<Prefab>(prefabHandle) != nullptr);
+	CHECK(assets.GetAsset<Prefab>(prefabHandle)->GetDocument().contains("Entities"));
+	CHECK(EditEntity(context, Basalt::UUID::FromString(blockId).GetValue()).HasComponent<PrefabComponent>());
+
+	// One undo entry, and undoing it takes the instance link back off without
+	// deleting the file: the prefab is content, not an edit.
+	REQUIRE(context.GetUndoStack().Undo(context));
+	CHECK_FALSE(EditEntity(context, Basalt::UUID::FromString(blockId).GetValue()).HasComponent<PrefabComponent>());
+}
+
+TEST_CASE("Rpc: prefab.create rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// No Entity.
+	Json::Document missing = Json::Document::object();
+	missing["Path"] = "Prefabs/Block.prefab";
+	CHECK(fixture.Call("prefab.create", &missing).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// No Path, and a `.scene` where a prefab was asked for.
+	Json::Document noPath = Json::Document::object();
+	noPath["Entity"] = "e1e1e1e1e1e1e1e1";
+	CHECK(fixture.Call("prefab.create", &noPath).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// An unknown field.
+	Json::Document extra = Json::Document::object();
+	extra["Entity"] = "e1e1e1e1e1e1e1e1";
+	extra["Path"] = "Prefabs/Block.prefab";
+	extra["Recursive"] = true;
+	CHECK(fixture.Call("prefab.create", &extra).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// An entity that is not in the scene.
+	Json::Document missingEntity = Json::Document::object();
+	missingEntity["Entity"] = "deadbeefdeadbeef";
+	missingEntity["Path"] = "Prefabs/Block.prefab";
+	CHECK(fixture.Call("prefab.create", &missingEntity).ErrorCode() != 0);
+}
+
+TEST_CASE("Rpc: prefab.instantiate succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const std::string handle = CreateBlockPrefab(fixture, CreateBlock(fixture));
+	const size_t before = context.GetEditScene()->GetEntityCount();
+
+	Json::Document params = Json::Document::object();
+	params["Prefab"] = handle;
+	params["Translation"] = Json::Document::array({ 3.0, 5.0, 0.0 });
+	params["Name"] = "BlockCopy";
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("prefab.instantiate", &params);
+	if (reply.Status != 200) CAPTURE(reply.Body);
+	REQUIRE(reply.Status == 200);
+
+	const Json::Document result = reply.ResultJson();
+	const std::string id = result["ID"].get<std::string>();
+	CHECK(result["IDs"].size() == 1);
+	CHECK(result["UndoIndex"].is_number());
+	CHECK(context.GetEditScene()->GetEntityCount() == before + 1);
+
+	const Entity instance = EditEntity(context, Basalt::UUID::FromString(id).GetValue());
+	CHECK(instance.IsValid());
+	CHECK(instance.GetName() == "BlockCopy");
+	const PrefabComponent* marker = instance.TryGetComponent<PrefabComponent>();
+	REQUIRE(marker != nullptr);
+	CHECK(marker->Prefab == Basalt::UUID::FromString(handle).GetValue());
+
+	// One undo entry took the whole instance back out of the scene.
+	REQUIRE(context.GetUndoStack().Undo(context));
+	CHECK(context.GetEditScene()->GetEntityCount() == before);
+}
+
+TEST_CASE("Rpc: prefab.instantiate rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// No Prefab.
+	Json::Document missing = Json::Document::object();
+	missing["Name"] = "Copy";
+	CHECK(fixture.Call("prefab.instantiate", &missing).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// Rotation and EulerAngles together (section 11.4.8 makes them exclusive).
+	Json::Document both = Json::Document::object();
+	both["Prefab"] = "Prefabs/Block.prefab";
+	both["Rotation"] = Json::Document::array({ 0.0, 0.0, 0.0, 1.0 });
+	both["EulerAngles"] = Json::Document::array({ 0.0, 90.0, 0.0 });
+	CHECK(fixture.Call("prefab.instantiate", &both).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// An unknown field.
+	Json::Document extra = Json::Document::object();
+	extra["Prefab"] = "Prefabs/Block.prefab";
+	extra["Depth"] = 2;
+	CHECK(fixture.Call("prefab.instantiate", &extra).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: prefab.applyOverrides succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const std::string blockId = CreateBlockWithBody(fixture);
+	const std::string handle = CreateBlockPrefab(fixture, blockId);
+	CHECK(PrefabRootComponents(fixture.GetAssets(), handle).contains("RigidBody"));
+	CHECK(!PrefabRootComponents(fixture.GetAssets(), handle)["RigidBody"].contains("Mass"));
+
+	// A change to a field the prefab owns, made the way the inspector makes it.
+	Json::Document params = Json::Document::object();
+	params["Component"] = "RigidBody";
+	Json::Document fields = Json::Document::object();
+	fields["Mass"] = 5.0;
+	params["Fields"] = std::move(fields);
+	params["Entity"] = blockId;
+	const Basalt::Testing::RpcConnection::Reply edited = fixture.Call("component.set", &params);
+	if (edited.Status != 200) CAPTURE(edited.Body);
+	REQUIRE(edited.Status == 200);
+
+	Json::Document apply = Json::Document::object();
+	apply["Entity"] = blockId;
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("prefab.applyOverrides", &apply);
+	if (reply.Status != 200) CAPTURE(reply.Body);
+	REQUIRE(reply.Status == 200);
+
+	// The command rewrites the source file; the new document is in the cache once
+	// the reimport has been pumped (section 4.4 step 6).
+	fixture.Tick();
+
+	const Json::Document result = reply.ResultJson();
+	CHECK(result["UndoIndex"].is_number());
+	CHECK(result["PropagatedInstances"].is_number());
+
+	// The prefab carries the new value and the instance has no claim left.
+	CHECK(PrefabRootComponents(fixture.GetAssets(), handle)["RigidBody"]["Mass"].get<double>() == doctest::Approx(5.0));
+	CHECK(OverridesOf(EditEntity(context, Basalt::UUID::FromString(blockId).GetValue())).empty());
+
+	// Undo puts the previous prefab back.
+	REQUIRE(context.GetUndoStack().Undo(context));
+	fixture.Tick();
+	std::string afterUndo = PrefabRootComponents(fixture.GetAssets(), handle).dump();
+	CHECK_MESSAGE(afterUndo.find("Mass") == std::string::npos, afterUndo.c_str());
+}
+
+TEST_CASE("Rpc: prefab.applyOverrides rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// No Entity.
+	Json::Document missing = Json::Document::object();
+	missing["Fields"] = Json::Document::array({ "RigidBody.Mass" });
+	CHECK(fixture.Call("prefab.applyOverrides", &missing).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// An unknown field.
+	Json::Document extra = Json::Document::object();
+	extra["Entity"] = "e1e1e1e1e1e1e1e1";
+	extra["Recursive"] = true;
+	CHECK(fixture.Call("prefab.applyOverrides", &extra).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// An entity that is not a prefab instance.
+	Json::Document plain = Json::Document::object();
+	plain["Entity"] = CreateBlock(fixture);
+	CHECK(fixture.Call("prefab.applyOverrides", &plain).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: prefab.revertOverrides succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const std::string blockId = CreateBlockWithBody(fixture);
+	CreateBlockPrefab(fixture, blockId);
+
+	Json::Document params = Json::Document::object();
+	params["Component"] = "RigidBody";
+	Json::Document fields = Json::Document::object();
+	fields["Mass"] = 5.0;
+	params["Fields"] = std::move(fields);
+	params["Entity"] = blockId;
+	const Basalt::Testing::RpcConnection::Reply edited = fixture.Call("component.set", &params);
+	if (edited.Status != 200) CAPTURE(edited.Body);
+	REQUIRE(edited.Status == 200);
+
+	Json::Document revert = Json::Document::object();
+	revert["Entity"] = blockId;
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("prefab.revertOverrides", &revert);
+	if (reply.Status != 200) CAPTURE(reply.Body);
+	REQUIRE(reply.Status == 200);
+	CHECK(reply.ResultJson()["UndoIndex"].is_number());
+
+	// The claim is gone and the instance is back on the prefab's value.
+	const Entity instance = EditEntity(context, Basalt::UUID::FromString(blockId).GetValue());
+	CHECK(OverridesOf(instance).empty());
+	CHECK(instance.GetComponent<RigidBodyComponent>().Mass == doctest::Approx(1.0f).epsilon(0.001f));
+
+	std::string top = "<none>";
+	const auto& entries = context.GetUndoStack().GetEntries();
+	if (context.GetUndoStack().GetCursor() > 0 && context.GetUndoStack().GetCursor() <= entries.size())
+	{
+		top = entries[context.GetUndoStack().GetCursor() - 1].Command->GetDescription();
+	}
+	CHECK_MESSAGE(top.find("Revert") != std::string::npos, top.c_str());
+	REQUIRE(context.GetUndoStack().Undo(context));
+	CHECK(OverridesOf(EditEntity(context, Basalt::UUID::FromString(blockId).GetValue())).size() == 1);
+}
+
+TEST_CASE("Rpc: prefab.revertOverrides rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document missing = Json::Document::object();
+	CHECK(fixture.Call("prefab.revertOverrides", &missing).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document extra = Json::Document::object();
+	extra["Entity"] = "e1e1e1e1e1e1e1e1";
+	extra["Force"] = true;
+	CHECK(fixture.Call("prefab.revertOverrides", &extra).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document plain = Json::Document::object();
+	plain["Entity"] = CreateBlock(fixture);
+	CHECK(fixture.Call("prefab.revertOverrides", &plain).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+TEST_CASE("Rpc: prefab.unpack succeeds")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const std::string blockId = CreateBlock(fixture);
+	CreateBlockPrefab(fixture, blockId);
+
+	Json::Document params = Json::Document::object();
+	params["Entity"] = blockId;
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("prefab.unpack", &params);
+	if (reply.Status != 200) CAPTURE(reply.Body);
+	REQUIRE(reply.Status == 200);
+
+	const Json::Document result = reply.ResultJson();
+	CHECK(result["Unpacked"].get<int>() == 1);
+	CHECK(result["UndoIndex"].is_number());
+	CHECK_FALSE(EditEntity(context, Basalt::UUID::FromString(blockId).GetValue()).HasComponent<PrefabComponent>());
+
+	// Undo puts the instance link back.
+	REQUIRE(context.GetUndoStack().Undo(context));
+	CHECK(EditEntity(context, Basalt::UUID::FromString(blockId).GetValue()).HasComponent<PrefabComponent>());
+}
+
+TEST_CASE("Rpc: prefab.unpack rejects invalid params")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document missing = Json::Document::object();
+	CHECK(fixture.Call("prefab.unpack", &missing).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document extra = Json::Document::object();
+	extra["Entity"] = "e1e1e1e1e1e1e1e1";
+	extra["Deep"] = true;
+	CHECK(fixture.Call("prefab.unpack", &extra).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document plain = Json::Document::object();
+	plain["Entity"] = CreateBlock(fixture);
+	CHECK(fixture.Call("prefab.unpack", &plain).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
 }

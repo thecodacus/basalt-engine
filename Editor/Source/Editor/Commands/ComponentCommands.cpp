@@ -1,9 +1,11 @@
 #include "ComponentCommands.h"
 
+#include "../AssetPipeline/EditorAssetManager.h"
 #include "../EditorContext.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/NameRules.h"
+#include "Basalt/Scene/PrefabSystem.h"
 #include "Basalt/Scene/SceneSerializer.h"
 
 #include <algorithm>
@@ -14,6 +16,23 @@ namespace Basalt::Editor
 {
 	namespace
 	{
+		// Section 5.6.4: editing a field of a prefab instance claims it, and setting it
+		// back to the prefab's own value gives the claim up. RecordChanges compares, so
+		// it is correct after both an edit and the undo of one. A scene with no project
+		// open has no instances either, so there is nothing to record.
+		void RecordInstanceOverride(EditorContext& context, Entity entity, const std::string& component, const Json::Document& fields)
+		{
+			EditorAssetManager* assets = context.GetAssetManager();
+			if (assets == nullptr) return;
+			std::vector<std::string> touched;
+			touched.reserve(fields.size());
+			for (const auto& [key, value] : fields.items())
+			{
+				touched.push_back(component + "." + key);
+			}
+			PrefabSystem::RecordChanges(*assets, entity, touched);
+		}
+
 		// The descriptor of a component by its JSON name.
 		Result<const ComponentDescriptor*> FindComponent(const std::string& name)
 		{
@@ -281,6 +300,7 @@ namespace Basalt::Editor
 		}
 		m_Clamped = patched.GetValue().ClampedFields;
 		m_NewFields = CaptureFields(*descriptor, storage, m_NewFields);
+		RecordInstanceOverride(context, entity, m_Component, m_NewFields);
 		return {};
 	}
 
@@ -298,6 +318,9 @@ namespace Basalt::Editor
 		{
 			return AsVoid(patched.GetError());
 		}
+		// Undoing an edit that moved a value away from the prefab gives the claim back;
+		// undoing one that moved it back drops it. Comparing settles both.
+		RecordInstanceOverride(context, entity, m_Component, m_OldFields);
 		return {};
 	}
 

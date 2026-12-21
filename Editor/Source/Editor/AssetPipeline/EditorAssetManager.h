@@ -378,6 +378,16 @@ namespace Basalt::Editor
 		[[nodiscard]] Result<AssetHandle> WriteSceneFile(
 			const std::filesystem::path& sourcePath, const Json::Document& data, const AssetMetaFile& meta);
 
+		// The same for a prefab document (section 5.6.2 step 2), which is a scene
+		// document with a different `Format` and no importer behind it.
+		[[nodiscard]] Result<AssetHandle> WritePrefabFile(
+			const std::filesystem::path& sourcePath, const Json::Document& data, const AssetMetaFile& meta);
+
+		// Which of the writers a type takes. `CreateAsset` and `SetAssetData` both
+		// go through here so the two cannot disagree about what a type is.
+		[[nodiscard]] Result<AssetHandle> WriteByType(
+			AssetType type, const std::filesystem::path& sourcePath, const Json::Document& data, const AssetMetaFile& meta);
+
 		// The atomic half both share: `data` written next to `sourcePath` and moved
 		// over it, then `meta` over the `.meta` (section 4.3.1's "atomically").
 		[[nodiscard]] Result<void> WriteSourceAtomically(

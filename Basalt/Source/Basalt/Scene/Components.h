@@ -30,7 +30,10 @@ namespace Basalt
 
 	struct IDComponent
 	{
-		UUID ID = UUID{};
+		// UUID()'s default constructor draws a fresh random value (UUID.h), so it
+		// cannot stand for "no id yet" here either: an entity whose id was never set
+		// has to say so with an invalid one rather than look like a real entity.
+		UUID ID = UUID::Invalid();
 
 		// Set by Scene::CreateEntity before the first component is added; never serialized.
 		// Not reflected (05-ECS-Scene.md section 5.2.7). The same width as the

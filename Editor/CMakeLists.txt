@@ -13,6 +13,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/AssetPipeline/FontImporter.cpp
 	Source/Editor/AssetPipeline/GltfImporter.cpp
 	Source/Editor/AssetPipeline/MaterialImporter.cpp
+	Source/Editor/AssetPipeline/PrefabImporter.cpp
 	Source/Editor/AssetPipeline/SceneImporter.cpp
 	Source/Editor/AssetPipeline/ModelManifest.cpp
 	Source/Editor/AssetPipeline/ScriptImporter.cpp
@@ -22,6 +23,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Commands/ComponentCommands.cpp
 	Source/Editor/Commands/AssetCommands.cpp
 	Source/Editor/Commands/CompositeCommand.cpp
+	Source/Editor/Commands/PrefabCommands.cpp
 	Source/Editor/Commands/SceneCommands.cpp
 	Source/Editor/Commands/ProjectCommands.cpp
 	Source/Editor/Commands/HierarchyCommands.cpp
@@ -79,6 +81,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Rpc/Handlers/PlayCommands.cpp
 	Source/Editor/Rpc/Handlers/ProjectCommands.cpp
 	Source/Editor/Rpc/Handlers/EntityCommands.cpp
+	Source/Editor/Rpc/Handlers/PrefabCommands.cpp
 	Source/Editor/Rpc/Handlers/SceneCommands.cpp
 	Source/Editor/Rpc/Handlers/SceneContext.cpp
 	Source/Editor/Rpc/Handlers/LuaCommands.cpp

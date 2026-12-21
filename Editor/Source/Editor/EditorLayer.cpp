@@ -51,6 +51,7 @@
 #include "Rpc/Handlers/LuaCommands.h"
 #include "Rpc/Handlers/ObservationCommands.h"
 #include "Rpc/Handlers/PlayCommands.h"
+#include "Rpc/Handlers/PrefabCommands.h"
 #include "Rpc/Handlers/ProjectCommands.h"
 #include "Rpc/Handlers/SceneCommands.h"
 #include "Rpc/Handlers/ScriptCommands.h"
@@ -769,6 +770,7 @@ namespace Basalt::Editor
 		RegisterComponentCommands(*m_Commands);
 		RegisterEntityCommands(*m_Commands, *this);
 		RegisterSceneCommands(*m_Commands, *this);
+		RegisterPrefabCommands(*m_Commands, *this);
 		RegisterSelectionCommands(*m_Commands);
 		RegisterJobCommands(*m_Commands);
 		RegisterAssetReadCommands(*m_Commands);

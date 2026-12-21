@@ -706,6 +706,11 @@ namespace Basalt
 			"Scene", "Propagated prefab '{}' to {} instances in '{}'", DescribePrefab(assets, prefabHandle), instances, scene.GetName());
 		return instances;
 	}
+	void PrefabSystem::CollectPrefabSubtree(Entity root, std::vector<Entity>& out)
+	{
+		CollectSubtree(root, out);
+	}
+
 	// Section 5.6.2 step 1. The file write of step 2 is the caller's, and so is the
 	// instance marking of step 3.
 	Result<Json::Document> PrefabSystem::CreatePrefabDocument(Scene& scene, Entity root)

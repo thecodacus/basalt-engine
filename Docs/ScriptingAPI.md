@@ -5209,6 +5209,18 @@ local enemy = Scene.CreateEntity("Enemy", self.Entity)
 
 ## Scene
 
+### Scene.Instantiate
+
+`Scene.Instantiate(prefab, [position], [rotation], [parent]) -> Entity|nil`
+
+Clones a prefab. `prefab` is an `Asset` or a project-relative path; `position` and `rotation` are **world space** and are converted to local under `parent`, so leaving them out keeps the prefab root's own transform. Scripts in the new subtree get `OnCreate` and `OnEnable` before this returns. Raises for a missing or non-prefab asset.
+
+```lua
+local coin = Scene.Instantiate("Prefabs/Coin.prefab", Vec3(0, 2, 0))
+```
+
+## Scene
+
 ### Scene.Destroy
 
 `Scene.Destroy(entity) -> boolean`

@@ -571,7 +571,9 @@ namespace Basalt::Editor
 			Json::Document result = Json::Document::object();
 			// Section 11.4.12: `PickImmediate` answers the null UUID for empty space,
 			// which the wire reports as null rather than as an id nobody owns.
-			result["Entity"] = *entity == Basalt::UUID{} ? Json::Document() : Json::FromUUID(*entity);
+			// Compared with IsValid rather than with a default UUID: UUID()'s default
+			// constructor draws a fresh random value, so `== UUID{}` is never true.
+			result["Entity"] = entity->IsValid() ? Json::FromUUID(*entity) : Json::Document();
 			return RpcHandlerResult::Ok(std::move(result));
 		}
 
