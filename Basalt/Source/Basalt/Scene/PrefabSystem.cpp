@@ -7,6 +7,7 @@
 #include "Basalt/Asset/Prefab.h"
 #include "Basalt/Asset/ScriptAsset.h"
 #include "Basalt/Core/Log.h"
+#include "Basalt/Core/Result.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/Entity.h"
@@ -81,16 +82,62 @@ namespace Basalt
 		// necessarily the scene root: an instance can be dropped under an ordinary
 		// entity. It is the entity with a Prefab component that has no other instance
 		// entity above it.
+		Entity InstanceRootOf(Entity entity);
+
 		bool IsInstanceRoot(Entity entity)
 		{
 			if (entity.TryGetComponent<PrefabComponent>() == nullptr) return false;
+			return InstanceRootOf(entity) == entity;
+		}
+
+		// The entity the chain tops out at: walking up past the ordinary entities a
+		// prefab instance may be dropped under, the first one that is itself an
+		// instance. Invalid when `entity` is not one.
+		Entity InstanceRootOf(Entity entity)
+		{
+			if (entity.TryGetComponent<PrefabComponent>() == nullptr) return {};
+			Entity top = entity;
 			Entity parent = entity.GetParent();
-			while (parent.IsValid())
+			while (parent.IsValid() && parent.TryGetComponent<PrefabComponent>() != nullptr)
 			{
-				if (parent.TryGetComponent<PrefabComponent>() != nullptr) return false;
+				top = parent;
 				parent = parent.GetParent();
 			}
-			return true;
+			return top;
+		}
+
+		// Section 5.6.5's apply runs the propagation remap backwards: a UUID written
+		// into the prefab document names the prefab's own entity. One with no match
+		// references an entity outside the instance and the section writes it as it
+		// stands, with a Warn.
+		void RemapValueToPrefab(Json::Document& value, FieldType type, const std::unordered_map<UUID, UUID>& back, std::string_view context)
+		{
+			auto translate = [&back, &context](const Json::Document& entry) -> Json::Document
+			{
+				const Result<UUID> uuid = Json::ToUUID(entry, context);
+				if (!uuid.IsOk()) return entry;
+				const auto found = back.find(uuid.GetValue());
+				if (found == back.end())
+				{
+					BS_CORE_WARN_TAG("Scene", "{}: {} references '{}' outside the instance and is written as it stands", context, "value",
+						uuid.GetValue().ToString());
+					return entry;
+				}
+				return Json::Document(found->second.ToString());
+			};
+			switch (type)
+			{
+				case FieldType::EntityRef:
+					value = translate(value);
+					break;
+				case FieldType::UUIDList:
+					if (value.is_array())
+						for (Json::Document& entry : value)
+							entry = translate(entry);
+					break;
+				default:
+					break;
+			}
 		}
 
 		// Section 5.6.4: the root's Transform and Parent are always instance-local and
@@ -229,6 +276,94 @@ namespace Basalt
 					continue;
 				}
 				it = script->Properties.erase(it);
+			}
+		}
+
+		// Section 5.6.5's apply, for one component: the instance's whole component as
+		// the prefab would state it, with its entity references mapped back.
+		Json::Document SerializeComponentBack(const ComponentDescriptor& descriptor, const void* storage,
+			const std::unordered_map<UUID, UUID>& back, std::string_view context)
+		{
+			Json::Document value = ComponentRegistry::Serialize(descriptor, storage, true);
+			for (const FieldDescriptor& field : descriptor.Fields)
+			{
+				if (field.Type != FieldType::EntityRef && field.Type != FieldType::UUIDList) continue;
+				const Json::Document* held = Member(value, field.Name);
+				if (held == nullptr) continue;
+				Json::Document copy = *held;
+				RemapValueToPrefab(copy, field.Type, back, context);
+				value[field.Name] = std::move(copy);
+			}
+			return value;
+		}
+
+		// Section 5.6.5's apply step 2, for one entity: every path it claims is written
+		// into the prefab entity it came from. Overrides are sorted, so a bare component
+		// name lands before the "<Component>.*" paths that refine it.
+		void WriteOverridesInto(
+			Json::Document& prefabEntity, Entity instance, const std::unordered_map<UUID, UUID>& back, AssetManagerBase& assets)
+		{
+			const PrefabComponent* marker = instance.TryGetComponent<PrefabComponent>();
+			if (marker == nullptr) return;
+			for (const std::string& path : marker->Overrides)
+			{
+				if (path == "Name")
+				{
+					prefabEntity["Name"] = instance.GetName();
+					continue;
+				}
+				if (path == "Active")
+				{
+					prefabEntity["Active"] = instance.IsActiveSelf();
+					continue;
+				}
+				const std::size_t dot = path.find('.');
+				const std::string head = path.substr(0, dot);
+				const bool hasField = dot != std::string::npos;
+				const std::string tail = hasField ? path.substr(dot + 1) : std::string();
+
+				if (head == "Script" && tail.starts_with("Properties."))
+				{
+					const std::string property = tail.substr(std::strlen("Properties."));
+					const ScriptComponent* script = instance.TryGetComponent<ScriptComponent>();
+					if (script == nullptr) continue;
+					Json::Document& prefabScript = prefabEntity["Components"]["Script"];
+					const auto found = script->Properties.find(property);
+					if (found == script->Properties.end())
+					{
+						if (prefabScript.contains("Properties")) prefabScript["Properties"].erase(property);
+						continue;
+					}
+					Json::Document value = found->second;
+					Ref<Asset> resolved = assets.GetAsset(script->Script);
+					Ref<ScriptAsset> asset = std::dynamic_pointer_cast<ScriptAsset>(resolved);
+					if (IsEntityProperty(asset, property)) RemapValueToPrefab(value, FieldType::EntityRef, back, path);
+					prefabScript["Properties"][property] = std::move(value);
+					continue;
+				}
+
+				const ComponentDescriptor* descriptor = ComponentRegistry::FindByName(head);
+				if (descriptor == nullptr) continue;
+				void* storage = descriptor->TryGet(instance);
+				if (!hasField)
+				{
+					// The presence claim: the instance's component whole, or none.
+					if (storage == nullptr)
+					{
+						if (prefabEntity.contains("Components") && prefabEntity["Components"].contains(head))
+							prefabEntity["Components"].erase(head);
+					}
+					else
+					{
+						prefabEntity["Components"][head] = SerializeComponentBack(*descriptor, storage, back, path);
+					}
+					continue;
+				}
+				const FieldDescriptor* field = descriptor->FindField(tail);
+				if (field == nullptr || storage == nullptr) continue;
+				Json::Document value = FieldValueJson(*field, storage);
+				RemapValueToPrefab(value, field->Type, back, path);
+				prefabEntity["Components"][head][tail] = std::move(value);
 			}
 		}
 
@@ -524,7 +659,7 @@ namespace Basalt
 		prefabComponent->Overrides = std::move(overrides);
 	}
 
-	int PrefabSystem::Propagate(Scene& scene, AssetManagerBase& assets, AssetHandle prefabHandle)
+	int PrefabSystem::Propagate(Scene& scene, AssetManagerBase& assets, AssetHandle prefabHandle, Entity only)
 	{
 		const Ref<Prefab> prefab = LoadPrefab(assets, prefabHandle);
 		if (prefab == nullptr) return 0;
@@ -542,12 +677,21 @@ namespace Basalt
 			if (local.IsValid()) prefabEntities.emplace(local, &entry);
 		}
 
-		// Step 2: the instance roots, in creation order.
+		// Step 2: the instance roots, in creation order. `only` narrows the run to one
+		// instance, which is what section 5.6.5's revert asks for.
 		std::vector<Entity> roots;
-		for (Entity entity : scene.GetEntitiesInCreationOrder())
+		if (only.IsValid())
 		{
-			const PrefabComponent* marker = entity.TryGetComponent<PrefabComponent>();
-			if (marker != nullptr && marker->Prefab == prefabHandle && marker->SourceEntity == rootLocal) roots.push_back(entity);
+			const PrefabComponent* marker = only.TryGetComponent<PrefabComponent>();
+			if (marker != nullptr && marker->Prefab == prefabHandle && marker->SourceEntity == rootLocal) roots.push_back(only);
+		}
+		else
+		{
+			for (Entity entity : scene.GetEntitiesInCreationOrder())
+			{
+				const PrefabComponent* marker = entity.TryGetComponent<PrefabComponent>();
+				if (marker != nullptr && marker->Prefab == prefabHandle && marker->SourceEntity == rootLocal) roots.push_back(entity);
+			}
 		}
 		if (roots.empty()) return 0;
 
@@ -561,5 +705,164 @@ namespace Basalt
 		BS_CORE_INFO_TAG(
 			"Scene", "Propagated prefab '{}' to {} instances in '{}'", DescribePrefab(assets, prefabHandle), instances, scene.GetName());
 		return instances;
+	}
+	// Section 5.6.2 step 1. The file write of step 2 is the caller's, and so is the
+	// instance marking of step 3.
+	Result<Json::Document> PrefabSystem::CreatePrefabDocument(Scene& scene, Entity root)
+	{
+		if (!root.IsValid()) return MakeError(ErrorCode::ValidationFailed, "Cannot create a prefab from an invalid entity");
+
+		// Section 5.6.6: nesting is not supported in 1.0, so an instance inside the
+		// subtree is unpacked into the new prefab. Section 5.6.1's rule follows from
+		// this -- a document written here never holds a Prefab component. One Warn per
+		// nested instance, naming its root, because the instance is what was unpacked
+		// and not each of its entities.
+		std::vector<Entity> subtree;
+		CollectSubtree(root, subtree);
+		for (Entity entity : subtree)
+		{
+			if (!IsInstanceRoot(entity)) continue;
+			BS_CORE_WARN_TAG("Scene", "Nested prefab instance '{}' was unpacked into the new prefab", entity.GetName());
+			std::vector<Entity> nested;
+			CollectSubtree(entity, nested);
+			for (Entity member : nested)
+			{
+				if (member.TryGetComponent<PrefabComponent>() != nullptr) member.RemoveComponent<PrefabComponent>();
+			}
+		}
+
+		Json::Document document = Json::Document::object();
+		document["Format"] = "Prefab";
+		document["Version"] = SceneSerializer::CurrentVersion;
+		document["Root"] = root.GetUUID().ToString();
+		document["Entities"] = SceneSerializer::SerializeEntities(scene, root);
+		return document;
+	}
+
+	void PrefabSystem::CreatePrefabInstance(Scene& scene, Entity root, AssetHandle prefab)
+	{
+		std::vector<Entity> subtree;
+		CollectSubtree(root, subtree);
+		for (Entity entity : subtree)
+		{
+			// Added here rather than held: adding a component anywhere invalidates
+			// every component reference the caller holds.
+			PrefabComponent& marker = entity.GetOrAddComponent<PrefabComponent>();
+			marker.Prefab = prefab;
+			marker.SourceEntity = entity.GetUUID();
+			marker.Overrides.clear();
+		}
+	}
+
+	Result<Json::Document> PrefabSystem::ApplyOverrides(Scene& scene, AssetManagerBase& assets, AssetHandle prefabHandle, Entity entity)
+	{
+		const Ref<Prefab> prefab = LoadPrefab(assets, prefabHandle);
+		if (prefab == nullptr)
+			return MakeError(
+				ErrorCode::ValidationFailed, "Cannot apply overrides: prefab {} is missing or failed to load", prefabHandle.ToString());
+		if (entity.TryGetComponent<PrefabComponent>() == nullptr)
+			return MakeError(ErrorCode::ValidationFailed, "Cannot apply overrides: '{}' is not a prefab instance", entity.GetName());
+
+		const Entity root = InstanceRootOf(entity);
+		Json::Document document = prefab->GetDocument();
+		Json::Document* entitiesValue = document.contains("Entities") ? &document["Entities"] : nullptr;
+		if (entitiesValue == nullptr || !entitiesValue->is_array())
+			return MakeError(
+				ErrorCode::ValidationFailed, "Cannot apply overrides: prefab {} has no Entities array", prefabHandle.ToString());
+
+		// Step 1's map and its inverse, so a value written into the prefab names the
+		// prefab's own entity rather than the instance's.
+		std::vector<Entity> subtree;
+		CollectSubtree(root, subtree);
+		std::unordered_map<UUID, UUID> back;
+		for (Entity instance : subtree)
+		{
+			const PrefabComponent* marker = instance.TryGetComponent<PrefabComponent>();
+			if (marker != nullptr) back.emplace(instance.GetUUID(), marker->SourceEntity);
+		}
+
+		std::vector<Entity> adopted;
+		for (Entity instance : subtree)
+		{
+			const PrefabComponent* marker = instance.TryGetComponent<PrefabComponent>();
+			// Step 3: an entity the user added inside the instance is not part of the
+			// prefab yet. It joins at the end, so the loop above sees no PrefabComponent
+			// on it and it never claims a path of its own.
+			if (marker == nullptr)
+			{
+				adopted.push_back(instance);
+				continue;
+			}
+			const UUID source = marker->SourceEntity;
+			Json::Document* target = nullptr;
+			for (Json::Document& entry : *entitiesValue)
+			{
+				if (entry.is_object() && ParseEntityId(entry) == source) target = &entry;
+			}
+			if (target == nullptr) continue;
+			WriteOverridesInto(*target, instance, back, assets);
+		}
+
+		for (Entity instance : adopted)
+		{
+			const PrefabComponent* parentMarker = instance.GetParent().TryGetComponent<PrefabComponent>();
+			const UUID newLocal = UUID();
+			Json::Document entry = SceneSerializer::SerializeEntity(scene, instance);
+			entry["ID"] = newLocal.ToString();
+			if (parentMarker != nullptr) entry["Parent"] = parentMarker->SourceEntity.ToString();
+			entitiesValue->push_back(std::move(entry));
+			// The instance now carries the Prefab component the section gives it, so a
+			// later apply or revert treats it as part of the instance.
+			PrefabComponent& marker = instance.GetOrAddComponent<PrefabComponent>();
+			marker.Prefab = prefabHandle;
+			marker.SourceEntity = newLocal;
+			marker.Overrides.clear();
+		}
+
+		// Step 4's claim clearing: the prefab now states what the instance held.
+		for (Entity instance : subtree)
+		{
+			PrefabComponent* marker = instance.TryGetComponent<PrefabComponent>();
+			if (marker != nullptr) marker->Overrides.clear();
+		}
+		return document;
+	}
+
+	int PrefabSystem::RevertOverrides(Scene& scene, AssetManagerBase& assets, AssetHandle prefabHandle, Entity entity)
+	{
+		if (entity.TryGetComponent<PrefabComponent>() == nullptr) return 0;
+		const Entity root = InstanceRootOf(entity);
+		if (!root.IsValid()) return 0;
+
+		std::vector<Entity> subtree;
+		CollectSubtree(root, subtree);
+		std::vector<Entity> foreign;
+		for (Entity instance : subtree)
+		{
+			PrefabComponent* marker = instance.TryGetComponent<PrefabComponent>();
+			if (marker == nullptr)
+			{
+				foreign.push_back(instance);
+				continue;
+			}
+			marker->Overrides.clear();
+		}
+		// The section destroys them after clearing, so a claim never decides their fate.
+		for (const Entity& instance : foreign)
+		{
+			if (instance.IsValid()) scene.DestroyEntity(instance);
+		}
+		return Propagate(scene, assets, prefabHandle, root);
+	}
+
+	void PrefabSystem::Unpack(Entity root)
+	{
+		std::vector<Entity> subtree;
+		CollectSubtree(root, subtree);
+		for (Entity entity : subtree)
+		{
+			if (entity.TryGetComponent<PrefabComponent>() == nullptr) continue;
+			entity.RemoveComponent<PrefabComponent>();
+		}
 	}
 } // namespace Basalt

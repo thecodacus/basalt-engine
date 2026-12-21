@@ -2,14 +2,10 @@
 // document format of 05-ECS-Scene.md section 5.6.1 and the instantiation steps of
 // section 5.6.3.
 //
-// The four cases here are the ones M14.1 owns: fresh UUIDs, the remap of
-// references that point inside the prefab, the spawn params and the forced ids a
-// command replays, and the rule that a script's OnCreate runs only once the whole
-// instance exists. The override, propagation, apply, revert, unpack and
-// nested-instance rows below them in the table are the source asset's own
-// lifecycle and arrive with the prefab system (16-ImplementationPlan.md M14.2 and
-// M14.3). The hook that makes the last one possible is asserted on its own in
-// RuntimeUpdateTests.cpp.
+// The cases here walk 05-ECS-Scene.md section 5.6 from instantiation (M14.1)
+// through overrides and propagation (M14.2) to apply, revert, unpack and the
+// nested-instance rule of section 5.6.6 (M14.3). The hook that makes a script's
+// OnCreate observable is asserted on its own in RuntimeUpdateTests.cpp.
 
 #include "Basalt/Asset/Prefab.h"
 
@@ -42,11 +38,14 @@ using Basalt::AudioSourceComponent;
 using Basalt::ComponentRegistry;
 using Basalt::CreateRef;
 using Basalt::Entity;
+using Basalt::LogLevel;
+using Basalt::LogRecord;
 using Basalt::MeshComponent;
 using Basalt::Prefab;
 using Basalt::PrefabComponent;
 using Basalt::PrefabSystem;
 using Basalt::Ref;
+using Basalt::Result;
 using Basalt::RigidBodyComponent;
 using Basalt::RuntimeContext;
 using Basalt::Scene;
@@ -194,6 +193,11 @@ return Class
 
 		PrefabFixture() : prefabHandle(0xD1), sourceMaterial(0xD3)
 		{
+			// Serializing the subtree writes its components through the registry,
+			// which no test main initialises, so a fixture built without this would
+			// quietly produce a prefab whose entities carry nothing.
+			InitRegistry();
+
 			sourceRoot = source.CreateEntity("Root");
 			sourceChild = source.CreateEntity("Child", sourceRoot);
 			sourceChild.AddComponent<MeshComponent>().Materials = { sourceMaterial };
@@ -584,5 +588,107 @@ TEST_SUITE("Unit")
 
 		CHECK_MESSAGE(child.TryGetComponent<AudioSourceComponent>() == nullptr, "the component the prefab dropped is removed");
 		CHECK_MESSAGE(child.GetChildren().empty(), "and the entity the prefab dropped is destroyed");
+	}
+
+	TEST_CASE("Prefab: apply revert and unpack")
+	{
+		Basalt::Testing::TestEnvironment environment;
+		PrefabFixture fixture;
+		Entity root = fixture.Instantiate();
+		Entity child = ChildOf(root);
+		REQUIRE_MESSAGE(child.IsValid(), "the instance has the prefab's child");
+
+		// Two claims: one field the prefab disagrees with, and a component the prefab
+		// does not have.
+		child.GetComponent<RigidBodyComponent>().Mass = 12.0f;
+		child.AddComponent<AudioSourceComponent>();
+		const std::vector<std::string> touched = { "RigidBody.Mass", "AudioSource" };
+		PrefabSystem::RecordChanges(fixture.assets, child, touched);
+		const std::vector<std::string> both = { "AudioSource", "RigidBody.Mass" };
+		CHECK_MESSAGE(OverridesOf(child) == both, "both edits are claimed");
+
+		// Apply: the instance writes its values into the prefab and stops claiming.
+		const Result<Json::Document> applied = PrefabSystem::ApplyOverrides(fixture.scene, fixture.assets, fixture.prefabHandle, root);
+		REQUIRE_MESSAGE(applied.IsOk(), "apply of an instance of a loaded prefab succeeds");
+		CHECK_MESSAGE(OverridesOf(child).empty(), "apply clears the claims");
+		fixture.prefab->SetData(applied.GetValue(), fixture.prefab->GetRootEntity());
+
+		Json::Document written = fixture.prefab->GetDocument();
+		Json::Document* prefabChild = nullptr;
+		for (Json::Document& entry : written["Entities"])
+		{
+			if (entry["ID"] == fixture.sourceChild.GetUUID().ToString()) prefabChild = &entry;
+		}
+		REQUIRE_MESSAGE(prefabChild != nullptr, "the child is in the prefab");
+		CHECK_MESSAGE((*prefabChild)["Components"]["RigidBody"]["Mass"] == 12.0, "apply wrote the field into the prefab");
+		CHECK_MESSAGE((*prefabChild)["Components"].contains("AudioSource"), "and the component the instance added");
+
+		// What the prefab now states is what the instance keeps, so propagating changes
+		// nothing on it. That is what "apply" means from the instance's side.
+		PrefabSystem::Propagate(fixture.scene, fixture.assets, fixture.prefabHandle);
+		CHECK_MESSAGE(CloseTo(child.GetComponent<RigidBodyComponent>().Mass, 12.0f), "the applied value is what the instance keeps");
+
+		// The prefab moves underneath a fresh claim, which is the state revert exists
+		// to undo.
+		fixture.sourceChild.GetComponent<RigidBodyComponent>().Mass = 1.0f;
+		fixture.Refresh();
+		child.GetComponent<RigidBodyComponent>().Mass = 42.0f;
+		const std::vector<std::string> massOnly = { "RigidBody.Mass" };
+		PrefabSystem::RecordChanges(fixture.assets, child, massOnly);
+		CHECK_MESSAGE(!OverridesOf(child).empty(), "the instance claims the mass again");
+
+		PrefabSystem::RevertOverrides(fixture.scene, fixture.assets, fixture.prefabHandle, root);
+		CHECK_MESSAGE(OverridesOf(child).empty(), "revert clears every claim on the instance");
+		CHECK_MESSAGE(CloseTo(child.GetComponent<RigidBodyComponent>().Mass, 1.0f), "revert restores the prefab's value");
+
+		// Unpack: the whole subtree becomes ordinary entities.
+		const Entity extra = fixture.scene.CreateEntity("Extra", root);
+		PrefabSystem::Unpack(root);
+		CHECK_MESSAGE(root.TryGetComponent<PrefabComponent>() == nullptr, "unpack removes the marker from the root");
+		CHECK_MESSAGE(child.TryGetComponent<PrefabComponent>() == nullptr, "and from its children");
+		CHECK_MESSAGE(extra.TryGetComponent<PrefabComponent>() == nullptr, "including an entity that never had one");
+		CHECK_MESSAGE(PrefabSystem::IsOverridden(root, "Transform.Translation") == false,
+			"and the root's transform stops counting as instance-local");
+	}
+
+	TEST_CASE("Prefab: nested instances are unpacked on create")
+	{
+		Basalt::Testing::TestEnvironment environment;
+		PrefabFixture fixture;
+		// A subtree that already is an instance: nesting a prefab inside a prefab is
+		// not supported in 1.0 (05-ECS-Scene.md section 5.6.6).
+		Entity outer = fixture.scene.CreateEntity("Outer");
+		Entity inner = fixture.Instantiate();
+		REQUIRE(fixture.scene.SetParent(inner, outer).IsOk());
+
+		const Result<Json::Document> document = PrefabSystem::CreatePrefabDocument(fixture.scene, outer);
+		REQUIRE_MESSAGE(document.IsOk(), "creating a prefab document from a valid entity succeeds");
+		CHECK_MESSAGE(document.GetValue()["Format"] == "Prefab", "the document is a prefab");
+		CHECK_MESSAGE(document.GetValue()["Root"] == outer.GetUUID().ToString(), "rooted at the entity it was made from");
+
+		std::size_t prefabs = 0;
+		for (const Json::Document& entry : document.GetValue()["Entities"])
+		{
+			const Json::Document* components = entry.contains("Components") ? &entry["Components"] : nullptr;
+			if (components != nullptr && components->contains("Prefab")) ++prefabs;
+		}
+		CHECK_MESSAGE(prefabs == 0, "the nested instance was unpacked into the new prefab");
+
+		std::size_t warnings = 0;
+		for (const LogRecord& record : environment.GetLogRecords(LogLevel::Warn))
+		{
+			if (record.Message.find("was unpacked into the new prefab") != std::string::npos) ++warnings;
+		}
+		CHECK_MESSAGE(warnings == 1, "and exactly one Warn names it");
+
+		// Section 5.6.2 step 2 is the editor's file write; step 3 is the marking, which
+		// is what this asserts.
+		const AssetHandle created = AssetHandle(0xD9);
+		RegisterPrefab(fixture.assets, created, MakePrefab(fixture.scene, outer));
+		PrefabSystem::CreatePrefabInstance(fixture.scene, outer, created);
+		CHECK_MESSAGE(outer.TryGetComponent<PrefabComponent>() != nullptr, "the source root became an instance");
+		CHECK_MESSAGE(inner.TryGetComponent<PrefabComponent>() != nullptr, "so did the unpacked child");
+		CHECK_MESSAGE(outer.TryGetComponent<PrefabComponent>()->SourceEntity == outer.GetUUID(), "pointing at itself in the prefab");
+		CHECK_MESSAGE(OverridesOf(outer).empty(), "with no claims yet");
 	}
 }

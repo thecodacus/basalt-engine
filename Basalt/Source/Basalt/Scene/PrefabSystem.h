@@ -16,6 +16,7 @@
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/UUID.h"
+#include "Basalt/Scene/Entity.h"
 #include "Basalt/Serialization/JsonUtils.h"
 
 #include <span>
@@ -25,7 +26,6 @@
 namespace Basalt
 {
 	class AssetManagerBase;
-	class Entity;
 	class Prefab;
 	class Scene;
 
@@ -56,8 +56,43 @@ namespace Basalt
 		// overridden are copied from the prefab. Returns the number of instances.
 		//
 		// `assets` resolves the prefab handle; an unresolvable prefab leaves the
-		// scene untouched.
-		static int Propagate(Scene& scene, AssetManagerBase& assets, AssetHandle prefab);
+		// scene untouched. `only` limits the run to one instance root, which is what
+		// section 5.6.5's revert asks for; invalid means every instance.
+		static int Propagate(Scene& scene, AssetManagerBase& assets, AssetHandle prefab, Entity only = {});
+
+		// Section 5.6.2's step 1: the prefab document of `root`'s subtree, in the
+		// shape section 5.6.1 gives. Any nested instance inside the subtree is
+		// unpacked on the way, one Warn each, because nesting is not supported in 1.0
+		// (section 5.6.6).
+		//
+		// Step 2 -- the file write -- is not here: section 5.6.2 names
+		// `EditorAssetManager::CreateAsset`, and the engine writes no asset file. The
+		// caller creates the asset with it and then calls CreatePrefabInstance.
+		[[nodiscard]] static Result<Json::Document> CreatePrefabDocument(Scene& scene, Entity root);
+
+		// Section 5.6.2's step 3: turn `root`'s subtree into an instance of `prefab`.
+		static void CreatePrefabInstance(Scene& scene, Entity root, AssetHandle prefab);
+
+		// Section 5.6.5's apply, steps 1 to 3: every claim on `entity`'s instance is
+		// written into the prefab document, the entities the instance added without a
+		// PrefabComponent join it, and the claims are cleared.
+		//
+		// Returns the document the caller saves -- step 2's write, which is the
+		// caller's for the same reason CreatePrefabDocument's is -- and then propagates
+		// it, which is step 4's remainder. An instance of `prefab` or an entity that is
+		// not one is an error.
+		[[nodiscard]] static Result<Json::Document> ApplyOverrides(
+			Scene& scene, AssetManagerBase& assets, AssetHandle prefab, Entity entity);
+
+		// Section 5.6.5's revert: clear the claims on every entity of `entity`'s
+		// instance, destroy the entities its subtree holds without a PrefabComponent,
+		// and propagate to that instance alone. Returns 0 when `entity` is not an
+		// instance.
+		static int RevertOverrides(Scene& scene, AssetManagerBase& assets, AssetHandle prefab, Entity entity);
+
+		// Section 5.6.5's unpack: the Prefab component comes off `root`'s whole
+		// subtree, and the entities become ordinary ones.
+		static void Unpack(Entity root);
 
 	private:
 		// Section 5.6.5 steps 3.2 to 3.5 for one instance root. A member rather than a
