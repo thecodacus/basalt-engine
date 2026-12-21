@@ -63,6 +63,26 @@ namespace
 		return queued;
 	}
 
+	// Section 11.2.4: one `ProcessQueue` runs for at most a frame's budget, so a
+	// slow handler or a loaded machine leaves the rest of the queue for the next
+	// slice. A test that needs every request answered slices until they are, rather
+	// than assuming one call drained the queue and then blocking on a future no
+	// further slice will ever fill.
+	void SliceUntilAnswered(RpcDispatcher& dispatcher, std::initializer_list<std::future<Json::Document>*> futures)
+	{
+		for (int slice = 0; slice < 200; ++slice)
+		{
+			bool allAnswered = true;
+			for (const std::future<Json::Document>* future : futures)
+			{
+				allAnswered = future->wait_for(std::chrono::milliseconds(0)) == std::future_status::ready;
+				if (!allAnswered) break;
+			}
+			if (allAnswered) return;
+			dispatcher.ProcessQueue();
+		}
+	}
+
 	// Reading a missing member of a JSON object with operator[] on a null value aborts
 	// inside nlohmann, which turns a wrong answer into a crash. Every assertion below
 	// goes through these instead.
@@ -201,7 +221,7 @@ TEST_SUITE("Editor")
 		Queued first = MakeRequest(dispatcher, "q.work", 1, Param(1));
 		Queued second = MakeRequest(dispatcher, "q.work", 2, Param(2));
 
-		dispatcher.ProcessQueue();
+		SliceUntilAnswered(dispatcher, { &first.Future, &second.Future });
 
 		const Json::Document firstResponse = first.Future.get();
 		CHECK(order == std::vector<std::int64_t>{ 1, 2 });
@@ -462,7 +482,7 @@ TEST_SUITE("Editor")
 
 		Queued broken = MakeRequest(dispatcher, "boom", 1);
 		Queued after = MakeRequest(dispatcher, "after.boom", 2);
-		dispatcher.ProcessQueue();
+		SliceUntilAnswered(dispatcher, { &broken.Future, &after.Future });
 
 		const Json::Document response = broken.Future.get();
 		CHECK(ErrorCodeOf(response) == -32603);

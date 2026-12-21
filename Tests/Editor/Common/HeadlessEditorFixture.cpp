@@ -121,7 +121,20 @@ namespace Basalt::Testing
 		REQUIRE_MESSAGE(m_Application->IsProjectOpen(), "the editor has no open project");
 
 		// Step 3: tick until the asset manager is idle.
-		for (uint32_t frame = 0; frame < 600; ++frame)
+		//
+		// Two limits, because the imports run on the job system's worker threads and
+		// a loop that only ticks starves them: on a four-core runner with four
+		// editors in parallel the imports of a project nobody blinked at did not
+		// finish inside the old 600-frame cap, and a frame count alone says nothing
+		// about how long the machine was given. So a frame that finds work still
+		// pending hands the CPU over, and the wait ends on whichever of the two
+		// limits arrives first -- 60 seconds, or 5000 frames for a loop that could
+		// step frames without any wall time passing.
+		constexpr uint32_t maxFrames = 5000;
+		constexpr auto importTimeout = std::chrono::seconds(60);
+		const auto started = std::chrono::steady_clock::now();
+
+		for (uint32_t frame = 0; frame < maxFrames; ++frame)
 		{
 			Tick(1);
 			EditorAssetManager* assets = GetEditorLayer().GetContext().GetAssetManager();
@@ -129,8 +142,15 @@ namespace Basalt::Testing
 			{
 				return;
 			}
+			if (std::chrono::steady_clock::now() - started >= importTimeout)
+			{
+				const std::string message = "Project import did not finish in " + std::to_string(importTimeout.count()) + " seconds";
+				FAIL(message);
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
-		FAIL("Project import did not finish in 600 frames");
+		const std::string timedOut = "Project import did not finish in " + std::to_string(maxFrames) + " frames";
+		FAIL(timedOut);
 	}
 
 	void HeadlessEditorFixture::Stop()

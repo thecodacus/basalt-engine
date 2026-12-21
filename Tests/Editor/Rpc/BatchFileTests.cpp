@@ -174,6 +174,11 @@ TEST_SUITE("Editor")
 			options.Specification = specification;
 			fixture.GetEditorLayer().SetBatchOptions(options);
 
+			// The layer starts the batch on its next update, so a loop that only waits
+			// for it to *stop* can leave before the run began and report no result at
+			// all. Wait for the run to be going, then for it to be over.
+			for (int frame = 0; frame < 300 && !fixture.GetEditorLayer().IsBatchRunning(); ++frame)
+				fixture.Tick(1);
 			for (int frame = 0; frame < 3000 && fixture.GetEditorLayer().IsBatchRunning(); ++frame)
 				fixture.Tick(1);
 			fixture.Tick(2);
