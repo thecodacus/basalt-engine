@@ -10,6 +10,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <utility>
 #include <vector>
@@ -61,6 +62,10 @@ namespace Basalt::Scripting
 		std::vsnprintf(buffer, sizeof(buffer), format, arguments);
 		va_end(arguments);
 		luaL_error(state, "%s", buffer);
+		// Nothing runs here: luaL_error longjmps to the error handler. Saying so is
+		// what lets the declaration above be [[noreturn]] and keeps every caller from
+		// carrying a return that can never be reached.
+		std::abort();
 	}
 
 	std::string ScriptTypeName(lua_State* state, int index)

@@ -435,7 +435,6 @@ namespace Basalt::Scripting
 			if (!live.IsValid() || live.GetHandle() != entity->Handle)
 			{
 				ScriptRaise(state, "Entity '%s' has been destroyed", LabelOf(*entity).c_str());
-				return Entity{};
 			}
 			return live;
 		}
@@ -455,7 +454,6 @@ namespace Basalt::Scripting
 			if (!live.IsValid() || live.GetHandle() != proxy.Owner.Handle)
 			{
 				ScriptRaise(state, "Entity '%s' has been destroyed", label.c_str());
-				return Entity{};
 			}
 			return live;
 		}
@@ -469,13 +467,11 @@ namespace Basalt::Scripting
 			if (proxy.Descriptor == nullptr || proxy.Descriptor->TryGet == nullptr)
 			{
 				ScriptRaise(state, "%.*s was removed from entity '%s'", static_cast<int>(name.size()), name.data(), label.c_str());
-				return nullptr;
 			}
 			void* const storage = proxy.Descriptor->TryGet(entity);
 			if (storage == nullptr)
 			{
 				ScriptRaise(state, "%.*s was removed from entity '%s'", static_cast<int>(name.size()), name.data(), label.c_str());
-				return nullptr;
 			}
 			return storage;
 		}
@@ -489,7 +485,6 @@ namespace Basalt::Scripting
 			{
 				ScriptRaise(state, "%.*s: unknown component '%.*s'", static_cast<int>(what.size()), what.data(),
 					static_cast<int>(name.size()), name.data());
-				return nullptr;
 			}
 			return descriptor;
 		}
@@ -647,7 +642,6 @@ namespace Basalt::Scripting
 			if (const Result<FieldValue> decoded = ComponentRegistry::DecodeField(field, jsonValue, problem); !decoded)
 			{
 				ScriptRaise(state, "%s", problem.c_str());
-				return false;
 			}
 
 			// One field, one patch: ApplyPatch is what validates, clamps and runs
@@ -660,7 +654,6 @@ namespace Basalt::Scripting
 			{
 				ScriptRaise(state, "%.*s.%.*s: %s", static_cast<int>(component.size()), component.data(),
 					static_cast<int>(field.Name.size()), field.Name.c_str(), applied.GetError().Message.c_str());
-				return false;
 			}
 
 			if (proxy.Descriptor->OnChanged != nullptr && !applied.GetValue().ChangedFields.empty())
@@ -742,7 +735,6 @@ namespace Basalt::Scripting
 			{
 				ScriptRaise(state, "GetComponent: entity '%s' has no %.*s", entity.GetName().c_str(),
 					static_cast<int>(descriptor->Name.size()), descriptor->Name.c_str());
-				return 0;
 			}
 			return 1;
 		}
@@ -755,7 +747,6 @@ namespace Basalt::Scripting
 			{
 				ScriptRaise(state, "AddComponent: %.*s cannot be added by name", static_cast<int>(descriptor->Name.size()),
 					descriptor->Name.c_str());
-				return 0;
 			}
 			if (descriptor->Has != nullptr && descriptor->Has(entity))
 			{
@@ -784,7 +775,6 @@ namespace Basalt::Scripting
 						lua_pop(state, 1);
 						ScriptRaise(state, "AddComponent: %.*s has no field '%.*s'", static_cast<int>(descriptor->Name.size()),
 							descriptor->Name.c_str(), static_cast<int>(key.size()), key.data());
-						return 0;
 					}
 					const ComponentProxy fresh = ProxyOf(entity, *descriptor);
 					if (!WriteField(state, fresh, *field, -1))
@@ -807,13 +797,11 @@ namespace Basalt::Scripting
 			{
 				ScriptRaise(
 					state, "RemoveComponent: %.*s cannot be removed", static_cast<int>(descriptor->Name.size()), descriptor->Name.c_str());
-				return 0;
 			}
 			if (descriptor->Has != nullptr && !descriptor->Has(entity))
 			{
 				ScriptRaise(state, "RemoveComponent: entity '%s' has no %.*s", entity.GetName().c_str(),
 					static_cast<int>(descriptor->Name.size()), descriptor->Name.c_str());
-				return 0;
 			}
 			descriptor->Remove(entity);
 			return 0;
@@ -839,7 +827,6 @@ namespace Basalt::Scripting
 			if (argument == nullptr && !lua_isnil(state, 2))
 			{
 				ScriptRaise(state, "SetParent: expected an Entity or nil, got %s", lua_typename(state, lua_type(state, 2)));
-				return 0;
 			}
 
 			// A nil argument is a legal detach, so the parent may be invalid;
@@ -1008,7 +995,6 @@ namespace Basalt::Scripting
 			{
 				ScriptRaise(state, "Transform:%.*s: expects a Vec3, got %s", static_cast<int>(method.size()), method.data(),
 					lua_typename(state, lua_type(state, index)));
-				return false;
 			}
 			out = glm::vec3{ components[0], components[1], components[2] };
 			return true;
@@ -1022,7 +1008,6 @@ namespace Basalt::Scripting
 			{
 				ScriptRaise(state, "Transform:%.*s: expects a Quat, got %s", static_cast<int>(method.size()), method.data(),
 					lua_typename(state, lua_type(state, index)));
-				return false;
 			}
 			out = glm::quat{ components[3], components[0], components[1], components[2] };
 			return true;
@@ -1038,7 +1023,6 @@ namespace Basalt::Scripting
 			if (space == "World") return TransformSpace::World;
 			ScriptRaise(state, "Transform:%.*s: expects 'Local' or 'World', got '%.*s'", static_cast<int>(method.size()), method.data(),
 				static_cast<int>(space.size()), space.data());
-			return TransformSpace::Local;
 		}
 
 		// The target of LookAt: a world point, or another entity's position.
@@ -1201,7 +1185,6 @@ namespace Basalt::Scripting
 			if (glm::length(cross) <= DirectionEpsilon)
 			{
 				ScriptRaise(state, "Transform:LookAt: the up axis is parallel to the direction to the target");
-				return 0;
 			}
 			const glm::vec3 xAxis = glm::normalize(cross);
 			const glm::mat3 basis{ xAxis, glm::cross(zAxis, xAxis), zAxis };
@@ -1531,14 +1514,12 @@ namespace Basalt::Scripting
 			{
 				ScriptRaise(state, "%.*s has no field or method '%.*s'", static_cast<int>(proxy->Descriptor->Name.size()),
 					proxy->Descriptor->Name.c_str(), static_cast<int>(key.size()), key.data());
-				return 0;
 			}
 			if ((found->Flags & FieldFlags::ReadOnly) != FieldFlags::None ||
 				(found->Flags & FieldFlags::ScriptWritable) == FieldFlags::None)
 			{
 				ScriptRaise(state, "%.*s.%.*s is read-only", static_cast<int>(proxy->Descriptor->Name.size()),
 					proxy->Descriptor->Name.c_str(), static_cast<int>(found->Name.size()), found->Name.c_str());
-				return 0;
 			}
 			if (!WriteField(state, *proxy, *found, 3)) return 0;
 			HitFieldAccess(*proxy->Descriptor, *found, ScriptApiKind::PropertyWrite);
@@ -1569,7 +1550,6 @@ namespace Basalt::Scripting
 		if (self == nullptr)
 		{
 			ScriptRaise(state, "%.*s: expected an Entity", static_cast<int>(name.size()), name.data());
-			return {};
 		}
 		// Section 9.5.3: an `Entity` names the entity by UUID, so the live one is the
 		// scene's answer and never the handle the value carries.

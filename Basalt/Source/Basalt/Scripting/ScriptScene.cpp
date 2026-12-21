@@ -51,7 +51,6 @@ namespace Basalt::Scripting
 			if (lua_type(state, index) != LUA_TSTRING)
 			{
 				ScriptRaise(state, "%s: argument %d must be a string, got %s", function, index, ScriptTypeName(state, index).c_str());
-				return false;
 			}
 			std::size_t length = 0;
 			const char* const text = lua_tolstring(state, index, &length);
@@ -94,7 +93,6 @@ namespace Basalt::Scripting
 				if (!parent.IsValid())
 				{
 					ScriptRaise(state, "Scene.CreateEntity: the parent is not a live entity");
-					return 0;
 				}
 			}
 
@@ -136,7 +134,6 @@ namespace Basalt::Scripting
 			if (parsed.IsError())
 			{
 				ScriptRaise(state, "Scene.FindByID: '%.*s' is not a 16-digit handle", static_cast<int>(id.size()), id.data());
-				return 0;
 			}
 
 			PushEntityResult(state, scene->FindEntityByUUID(parsed.GetValue()));
@@ -271,7 +268,6 @@ namespace Basalt::Scripting
 			else
 			{
 				ScriptRaise(state, "Scene.Load: expected an Asset or a path, got %s", ScriptTypeName(state, 1).c_str());
-				return 0;
 			}
 
 			// Refused here rather than at the end of the frame: a request that cannot
@@ -281,7 +277,6 @@ namespace Basalt::Scripting
 			if (metadata == nullptr || metadata->Type != AssetType::Scene)
 			{
 				ScriptRaise(state, "Scene.Load: '%s' is not a scene asset", asked.c_str());
-				return 0;
 			}
 
 			// Section 5.8.1: recorded, and performed after the current frame. A second

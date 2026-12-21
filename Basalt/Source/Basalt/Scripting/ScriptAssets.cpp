@@ -98,7 +98,6 @@ namespace Basalt::Scripting
 		{
 			const std::string_view key = luaL_checkstring(state, 2);
 			ScriptRaise(state, "Asset.%.*s is read-only", static_cast<int>(key.size()), key.data());
-			return 0;
 		}
 
 		int AssetEquals(lua_State* state)
@@ -165,7 +164,6 @@ namespace Basalt::Scripting
 			if (lua_type(state, 1) != LUA_TSTRING)
 			{
 				ScriptRaise(state, "%s: the argument must be a string, got %s", function, ScriptTypeName(state, 1).c_str());
-				return false;
 			}
 			std::size_t length = 0;
 			const char* const text = lua_tolstring(state, 1, &length);
@@ -182,7 +180,6 @@ namespace Basalt::Scripting
 			if (assets == nullptr)
 			{
 				ScriptRaise(state, "Assets.Get: there is no scene to look assets up in");
-				return 0;
 			}
 
 			const AssetHandle handle = assets->FindAssetByPath(path);
@@ -209,14 +206,12 @@ namespace Basalt::Scripting
 			if (parsed.IsError())
 			{
 				ScriptRaise(state, "Assets.GetByID: '%.*s' is not a 16-digit handle", static_cast<int>(id.size()), id.data());
-				return 0;
 			}
 
 			AssetManagerBase* const assets = AssetManagerOf();
 			if (assets == nullptr)
 			{
 				ScriptRaise(state, "Assets.GetByID: there is no scene to look assets up in");
-				return 0;
 			}
 
 			PushScriptAsset(state, assets->GetMetadata(parsed.GetValue()) != nullptr ? parsed.GetValue() : AssetHandle(0));

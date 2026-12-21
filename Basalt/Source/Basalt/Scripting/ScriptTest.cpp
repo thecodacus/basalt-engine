@@ -82,7 +82,6 @@ namespace Basalt::Scripting
 			{
 				const std::string type = ScriptTypeName(state, index);
 				ScriptRaise(state, "%.*s: expects a number, got %s", static_cast<int>(function.size()), function.data(), type.c_str());
-				return 0.0;
 			}
 			return lua_tonumber(state, index);
 		}
@@ -97,7 +96,6 @@ namespace Basalt::Scripting
 			{
 				ScriptRaise(state, "%.*s: expects a whole number of frames from 1 to %.0f, got %.6g", static_cast<int>(function.size()),
 					function.data(), MaxFrames, value);
-				return fallback;
 			}
 			return static_cast<std::int64_t>(value);
 		}
@@ -111,7 +109,6 @@ namespace Basalt::Scripting
 				const std::string type = ScriptTypeName(state, index);
 				ScriptRaise(
 					state, "%.*s: expects a message string, got %s", static_cast<int>(function.size()), function.data(), type.c_str());
-				return {};
 			}
 			std::size_t length = 0;
 			const char* const text = lua_tolstring(state, index, &length);
@@ -127,7 +124,6 @@ namespace Basalt::Scripting
 				const std::string type = ScriptTypeName(state, index);
 				ScriptRaise(
 					state, "%.*s: expects an action name, got %s", static_cast<int>(function.size()), function.data(), type.c_str());
-				return {};
 			}
 			std::size_t length = 0;
 			const char* const text = lua_tolstring(state, index, &length);
@@ -500,7 +496,6 @@ namespace Basalt::Scripting
 			{
 				ScriptRaise(state, "%.*s: expects a number of seconds of at least 0, got %.6g", static_cast<int>(function.size()),
 					function.data(), seconds);
-				return 0;
 			}
 			PushMarker(state, &SecondsTag);
 			lua_pushnumber(state, seconds);
@@ -517,7 +512,6 @@ namespace Basalt::Scripting
 			{
 				const std::string type = ScriptTypeName(state, 1);
 				ScriptRaise(state, "%.*s: expects a function, got %s", static_cast<int>(function.size()), function.data(), type.c_str());
-				return 0;
 			}
 			const std::int64_t timeout = ReadFrameCount(state, 2, function, 600);
 			PushMarker(state, &UntilTag);
@@ -578,7 +572,6 @@ namespace Basalt::Scripting
 			{
 				ScriptRaise(
 					state, "%.*s: expects a value from -1 to 1, got %.6g", static_cast<int>(function.size()), function.data(), value);
-				return 0;
 			}
 			// The input system holds a value in [0, 1] and releases at 0, which is the
 			// reading section 9.6.20 gives a value of 0.
@@ -623,7 +616,6 @@ namespace Basalt::Scripting
 			{
 				const std::string type = ScriptTypeName(state, 1);
 				ScriptRaise(state, "%.*s: expects a name, got %s", static_cast<int>(function.size()), function.data(), type.c_str());
-				return 0;
 			}
 			std::size_t length = 0;
 			const char* const text = lua_tolstring(state, 1, &length);
@@ -639,7 +631,6 @@ namespace Basalt::Scripting
 			{
 				ScriptRaise(state, "%.*s: expects a name of 1-64 letters, digits, '-' or '_', got '%.*s'",
 					static_cast<int>(function.size()), function.data(), static_cast<int>(name.size()), name.data());
-				return 0;
 			}
 			// Captured at the end of this frame into the run's results directory: the runner
 			// drains this list every frame (section 9.6.20).

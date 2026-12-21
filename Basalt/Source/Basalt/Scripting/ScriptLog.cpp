@@ -80,7 +80,6 @@ namespace Basalt::Scripting
 			{
 				lua_pop(state, 1);
 				ScriptRaise(state, "%.*s: the string library is not available", static_cast<int>(function.size()), function.data());
-				return std::string();
 			}
 
 			// The arguments are already contiguous at the top of the stack, so the
@@ -91,7 +90,6 @@ namespace Basalt::Scripting
 			{
 				const std::string problem = TextOf(state, -1);
 				ScriptRaise(state, "%.*s: %s", static_cast<int>(function.size()), function.data(), problem.c_str());
-				return std::string();
 			}
 
 			std::string text = TextOf(state, -1);

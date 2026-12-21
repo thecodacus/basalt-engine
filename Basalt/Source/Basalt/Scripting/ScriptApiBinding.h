@@ -41,14 +41,16 @@ namespace Basalt::Scripting
 	// `ScriptRaise` the section names, and the reason the bindings in this folder
 	// are written against the C API rather than sol2.
 	//
-	// Deliberately NOT marked [[noreturn]], and deliberately nothing after the
-	// luaL_error in its definition: MSVC's headers tell it luaL_error never returns,
-	// so a statement after that call is unreachable code and /W4 /WX turns C4702
-	// into a build failure, while clang's do not, so a [[noreturn]] helper with no
-	// terminating statement is -Winvalid-noreturn there. Neither compiler is wrong
-	// about the other's headers, so the helper raises and returns, and every caller
-	// supplies the value control would have reached with.
-	void ScriptRaise(lua_State* state, const char* format, ...);
+	// Marked [[noreturn]], because it is: the luaL_error at the end of its definition
+	// unwinds the call and no caller sees control come back.
+	//
+	// It used to be left unmarked so that every caller could supply "the value control
+	// would have reached with" after a raise, and the returns that made were dead code
+	// all along: MSVC works that out at the /GL link and /W4 /WX turns C4702 into a
+	// build failure. Neither compiler is told that Lua's luaL_error never returns, so
+	// the definition ends with an abort of its own to say it, and callers stop at the
+	// raise.
+	[[noreturn]] void ScriptRaise(lua_State* state, const char* format, ...);
 
 	// Installs `function` as the field `name` of the table at `tableIndex",
 	// counted against `id`. Asserts that the entry was described.

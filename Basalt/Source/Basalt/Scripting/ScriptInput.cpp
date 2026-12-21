@@ -120,13 +120,11 @@ namespace Basalt::Scripting
 				if (!(value >= -WholeLimit && value <= WholeLimit) || value != std::floor(value))
 				{
 					ScriptRaise(state, "%s: a %s is a whole number, got %.6g", function.data(), names.Kind.data(), value);
-					return names.First;
 				}
 				const auto integer = static_cast<std::int64_t>(value);
 				if (integer < 0 || integer >= names.Max)
 				{
 					ScriptRaise(state, "%s: %s %lld is out of range", function.data(), names.Kind.data(), integer);
-					return names.First;
 				}
 				return integer;
 			}
@@ -142,14 +140,11 @@ namespace Basalt::Scripting
 				{
 					ScriptRaise(state, "%s: '%.*s' is a %s, not a %s", function.data(), static_cast<int>(name.size()), name.data(),
 						names.OtherKind.data(), names.Kind.data());
-					return names.First;
 				}
 				ScriptRaise(state, "%s: unknown %s '%.*s'", function.data(), names.Kind.data(), static_cast<int>(name.size()), name.data());
-				return names.First;
 			}
 
 			ScriptRaise(state, "%s: expects a %s, got %s", function.data(), names.Kind.data(), ScriptTypeName(state, index).c_str());
-			return names.First;
 		}
 
 		[[nodiscard]] KeyCode ReadKey(lua_State* state, int index, std::string_view function)
@@ -179,20 +174,17 @@ namespace Basalt::Scripting
 			if (!lua_isnumber(state, index))
 			{
 				ScriptRaise(state, "%s: expects a gamepad number, got %s", function.data(), ScriptTypeName(state, index).c_str());
-				return 0;
 			}
 			const double value = lua_tonumber(state, index);
 			if (!(value >= -WholeLimit && value <= WholeLimit) || value != std::floor(value))
 			{
 				ScriptRaise(state, "%s: a gamepad number is a whole number, got %.6g", function.data(), value);
-				return 0;
 			}
 			const auto slot = static_cast<std::int64_t>(value);
 			if (slot < 1 || slot > static_cast<std::int64_t>(MaxGamepads))
 			{
 				ScriptRaise(state, "%s: gamepads are numbered 1-%u, got %lld", function.data(), static_cast<unsigned>(MaxGamepads),
 					static_cast<long long>(value));
-				return 0;
 			}
 			return static_cast<std::uint32_t>(slot - 1);
 		}
@@ -206,7 +198,6 @@ namespace Basalt::Scripting
 			if (lua_type(state, index) != LUA_TSTRING)
 			{
 				ScriptRaise(state, "%s: expects an action name, got %s", function.data(), ScriptTypeName(state, index).c_str());
-				return {};
 			}
 			std::size_t length = 0;
 			const char* const text = lua_tolstring(state, index, &length);
@@ -218,7 +209,6 @@ namespace Basalt::Scripting
 			const std::string_view action = ReadAction(state, index, function);
 			if (Input::HasAction(action)) return action;
 			ScriptRaise(state, "%s: unknown action '%.*s'", function.data(), static_cast<int>(action.size()), action.data());
-			return {};
 		}
 
 		// One of `"Normal"`, `"Hidden"` and `"Locked"` (03 section 3.6.1).
@@ -254,7 +244,6 @@ namespace Basalt::Scripting
 			if (lua_type(state, index) != LUA_TSTRING)
 			{
 				ScriptRaise(state, "%s: expects a cursor mode, got %s", function.data(), ScriptTypeName(state, index).c_str());
-				return CursorMode::Normal;
 			}
 			std::size_t length = 0;
 			const char* const text = lua_tolstring(state, index, &length);
@@ -263,7 +252,6 @@ namespace Basalt::Scripting
 			if (mode == ModeName::Count)
 			{
 				ScriptRaise(state, "%s: unknown cursor mode '%.*s'", function.data(), static_cast<int>(name.size()), name.data());
-				return CursorMode::Normal;
 			}
 			return CursorModes[static_cast<std::size_t>(mode)].Mode;
 		}

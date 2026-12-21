@@ -142,25 +142,21 @@ namespace Basalt::Scripting
 			if (field == Field::Count)
 			{
 				ScriptRaise(state, "Time: unknown property '%.*s'", static_cast<int>(key.size()), key.data());
-				return 0;
 			}
 			const FieldInfo& info = Fields[static_cast<std::size_t>(field)];
 			if (!info.Writable)
 			{
 				ScriptRaise(state, "Time: %.*s is read-only", static_cast<int>(info.Name.size()), info.Name.data());
-				return 0;
 			}
 			if (!lua_isnumber(state, 3))
 			{
 				ScriptRaise(state, "Time.TimeScale expects a number, got %s", ScriptTypeName(state, 3).c_str());
-				return 0;
 			}
 
 			TimeState* const live = g_Engine == nullptr ? nullptr : g_Engine->GetTimeState();
 			if (live == nullptr)
 			{
 				ScriptRaise(state, "Time.TimeScale: there is no scene running");
-				return 0;
 			}
 
 			if (g_Registry != nullptr)

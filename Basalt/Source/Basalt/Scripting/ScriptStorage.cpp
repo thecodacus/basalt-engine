@@ -57,14 +57,12 @@ namespace Basalt::Scripting
 			if (lua_type(state, 1) != LUA_TSTRING)
 			{
 				ScriptRaise(state, "Storage: the key must be a string, got %s", ScriptTypeName(state, 1).c_str());
-				return false;
 			}
 			std::size_t length = 0;
 			const char* const text = lua_tolstring(state, 1, &length);
 			if (length == 0 || length > 256)
 			{
 				ScriptRaise(state, "Storage: the key must be 1-256 bytes, got %zu", length);
-				return false;
 			}
 			out = std::string_view(text, length);
 			return true;
@@ -105,7 +103,6 @@ namespace Basalt::Scripting
 			if (depth >= MaxTableDepth)
 			{
 				ScriptRaise(state, "Storage: tables nest at most %d levels deep", MaxTableDepth);
-				return false;
 			}
 
 			const int table = lua_absindex(state, index);
@@ -174,12 +171,10 @@ namespace Basalt::Scripting
 			if (arrayCount != length)
 			{
 				ScriptRaise(state, "Storage: an array must be a 1..n sequence with no holes");
-				return false;
 			}
 			if (arrayCount != 0 && namedCount != 0)
 			{
 				ScriptRaise(state, "Storage: a table is either an array or named values, not both");
-				return false;
 			}
 
 			out = arrayCount != 0 ? std::move(array) : std::move(object);
@@ -250,7 +245,6 @@ namespace Basalt::Scripting
 			if (store == nullptr)
 			{
 				ScriptRaise(state, "Storage: this session has no store");
-				return 0;
 			}
 
 			std::string_view key;
@@ -258,7 +252,6 @@ namespace Basalt::Scripting
 			if (lua_isnoneornil(state, 2))
 			{
 				ScriptRaise(state, "Storage.Set: there is no value to store");
-				return 0;
 			}
 
 			Json::Document value;
@@ -271,7 +264,6 @@ namespace Basalt::Scripting
 			if (Json::DumpCompact(candidate).size() > MaxStoreBytes)
 			{
 				ScriptRaise(state, "Storage.Set: the store would be larger than 1 MB");
-				return 0;
 			}
 
 			store->Data = std::move(candidate);
@@ -285,7 +277,6 @@ namespace Basalt::Scripting
 			if (store == nullptr)
 			{
 				ScriptRaise(state, "Storage: this session has no store");
-				return 0;
 			}
 
 			std::string_view key;
@@ -314,7 +305,6 @@ namespace Basalt::Scripting
 			if (store == nullptr)
 			{
 				ScriptRaise(state, "Storage: this session has no store");
-				return 0;
 			}
 			std::string_view key;
 			if (!ReadKey(state, key)) return 0;
@@ -328,7 +318,6 @@ namespace Basalt::Scripting
 			if (store == nullptr)
 			{
 				ScriptRaise(state, "Storage: this session has no store");
-				return 0;
 			}
 			std::string_view key;
 			if (!ReadKey(state, key)) return 0;
@@ -360,7 +349,6 @@ namespace Basalt::Scripting
 			if (store == nullptr)
 			{
 				ScriptRaise(state, "Storage: this session has no store");
-				return 0;
 			}
 			const bool saved = SaveStore(*store);
 			if (saved) store->Dirty = false;

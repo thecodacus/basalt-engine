@@ -92,7 +92,6 @@ namespace Basalt::Scripting
 				{
 					ScriptRaise(state, "%.*s: argument %d expects a number, got %s", static_cast<int>(function.size()), function.data(),
 						static_cast<int>(argument) + 1, ScriptTypeName(state, index).c_str());
-					return numbers;
 				}
 				numbers.AllIntegers = numbers.AllIntegers && lua_isinteger(state, index);
 				numbers.Values[argument] = lua_tonumber(state, index);
@@ -109,7 +108,6 @@ namespace Basalt::Scripting
 			if (minimum > maximum)
 			{
 				ScriptRaise(state, "Math.Clamp: min %g is above max %g", minimum, maximum);
-				return 0;
 			}
 			PushNumber(state, std::clamp(value, minimum, maximum), numbers);
 			return 1;
@@ -178,7 +176,6 @@ namespace Basalt::Scripting
 			if (maxDelta < 0.0)
 			{
 				ScriptRaise(state, "Math.MoveTowards: maxDelta %g is negative", maxDelta);
-				return 0;
 			}
 			const double distance = target - current;
 			if (std::fabs(distance) <= maxDelta)
@@ -197,7 +194,6 @@ namespace Basalt::Scripting
 			if (epsilon < 0.0)
 			{
 				ScriptRaise(state, "Math.Approximately: epsilon %g is negative", epsilon);
-				return 0;
 			}
 			lua_pushboolean(state, std::fabs(numbers.At(0) - numbers.At(1)) <= epsilon);
 			return 1;
@@ -295,7 +291,6 @@ namespace Basalt::Scripting
 			if (!lua_isinteger(state, 1))
 			{
 				ScriptRaise(state, "Random.Seed: expects an integer, got %s", ScriptTypeName(state, 1).c_str());
-				return 0;
 			}
 			SeedGenerator(static_cast<std::uint64_t>(lua_tointeger(state, 1)));
 			return 0;
@@ -315,7 +310,6 @@ namespace Basalt::Scripting
 			if (minimum > maximum)
 			{
 				ScriptRaise(state, "Random.Range: min %g is above max %g", minimum, maximum);
-				return 0;
 			}
 
 			// Two integers give an integer in the closed interval, which is what a
@@ -356,7 +350,6 @@ namespace Basalt::Scripting
 			if (!lua_istable(state, 1))
 			{
 				ScriptRaise(state, "Random.Choice: expects an array, got %s", ScriptTypeName(state, 1).c_str());
-				return 0;
 			}
 			// A table length is what Lua counts it in, which is unsigned, so it is kept
 			// that way rather than narrowed on the way in.
@@ -364,7 +357,6 @@ namespace Basalt::Scripting
 			if (length == 0)
 			{
 				ScriptRaise(state, "Random.Choice: the array is empty");
-				return 0;
 			}
 			// The draw becomes a Lua index through a signed value, which is the width
 			// `lua_rawgeti` takes and the width the "+ 1" is arithmetic on.
@@ -391,7 +383,6 @@ namespace Basalt::Scripting
 			{
 				ScriptRaise(state, "math.random: expects integers, got %s%s", ScriptTypeName(state, 1).c_str(),
 					upperBoundGiven ? ScriptTypeName(state, 2).c_str() : "");
-				return 0;
 			}
 
 			std::int64_t low = 1;
@@ -404,7 +395,6 @@ namespace Basalt::Scripting
 			if (high < low)
 			{
 				ScriptRaise(state, "math.random: the interval is empty");
-				return 0;
 			}
 			const std::uint64_t span = static_cast<std::uint64_t>(high - low) + 1;
 			lua_pushinteger(state, low + static_cast<std::int64_t>(g_Random.Below(span)));
@@ -416,7 +406,6 @@ namespace Basalt::Scripting
 			if (!lua_isinteger(state, 1))
 			{
 				ScriptRaise(state, "math.randomseed: expects an integer, got %s", ScriptTypeName(state, 1).c_str());
-				return 0;
 			}
 			SeedGenerator(static_cast<std::uint64_t>(lua_tointeger(state, 1)));
 			return 0;
