@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Entity.h"
 
 #include <utility> // std::forward in AddComponent and GetOrAddComponent
@@ -24,11 +25,18 @@ namespace Basalt
 		const bool absent = !HasComponent<T>();
 		BS_CORE_ASSERT(absent, "component already present on the entity");
 #endif
-		// NOTE (M3.8): run the component descriptor's OnAdded hook through
-		// ComponentRegistry (section 5.7.1); the hooks act only while the
-		// scene is Running or Paused, a gate that lands with the scene state
-		// machine (M3.8).
-		return m_Scene->m_Registry.emplace<T>(m_Handle, std::forward<Args>(args)...);
+		T& component = m_Scene->m_Registry.emplace<T>(m_Handle, std::forward<Args>(args)...);
+		// Section 5.7.1: the runtime-state hook runs once the component exists, so it
+		// reads the added component rather than a stale one. The gate -- only while
+		// the scene is Running or Paused, and never while a subtree deserializes --
+		// lives in Scene::HandleComponentAdded. Find<T> answers nullptr for a type the
+		// registry does not hold, and such a component has no runtime hook to run.
+		// The hook never adds or removes a component, so `component` stays valid.
+		if (const ComponentDescriptor* descriptor = ComponentRegistry::Find<T>())
+		{
+			m_Scene->HandleComponentAdded(*descriptor, *this);
+		}
+		return component;
 	}
 
 	template<typename T, typename... Args>
@@ -100,8 +108,14 @@ namespace Basalt
 		BS_CORE_ASSERT(present, "entity does not have the component");
 		BS_CORE_ASSERT(removable, "the component cannot be removed (section 5.1.1)");
 #endif
-		// NOTE (M3.8): run the descriptor's OnRemoved hook (section 5.7.1); gated
-		// on Running or Paused like OnAdded (see AddComponent).
 		m_Scene->m_Registry.remove<T>(m_Handle);
+		// Section 5.7.1: the hook runs after the component is gone, so the physics
+		// branch's "other colliders remain" query sees the post-removal state. The
+		// gate lives in Scene::HandleComponentRemoved, like OnAdded. Find<T> skips a
+		// component the registry does not hold; it has no runtime hook to run.
+		if (const ComponentDescriptor* descriptor = ComponentRegistry::Find<T>())
+		{
+			m_Scene->HandleComponentRemoved(*descriptor, *this);
+		}
 	}
 }

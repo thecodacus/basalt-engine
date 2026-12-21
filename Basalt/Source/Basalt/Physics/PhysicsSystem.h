@@ -330,6 +330,10 @@ namespace Basalt
 		// The number of body records. Zero until bodies exist (section 7.3).
 		[[nodiscard]] uint32_t GetBodyCount() const;
 		[[nodiscard]] bool HasBody(Entity entity) const;
+		// Section 7.5's character counterpart of HasBody. The runtime component
+		// hooks (05-ECS-Scene.md section 5.7.1) need it to tell "already has a
+		// body/character" from "create one".
+		[[nodiscard]] bool HasCharacter(Entity entity) const;
 
 	private:
 		// Section 7.4.2's steps, in the order the section lists them.

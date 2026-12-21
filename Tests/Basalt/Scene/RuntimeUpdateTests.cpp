@@ -1,14 +1,15 @@
 // Runtime update tests, docs/design/13-Testing.md section 13.3: the state
-// machine of 05-ECS-Scene.md section 5.1.2, the start and stop order of
-// sections 5.7.4 and 5.7.5 and the frame order of section 5.8.1.
+// machine of 05-ECS-Scene.md section 5.1.2, the runtime component hooks of
+// section 5.7.1, the start and stop order of sections 5.7.4 and 5.7.5 and the
+// frame order of section 5.8.1.
 //
-// The stages that call scripting, physics and audio are empty until those
-// subsystems exist, so the order and the "inactive entities get no updates"
-// rule are asserted through the scene's stage trace: every stage records its
-// own name and then the entities it would have visited. The script variant of
-// these tests -- real callbacks and OnEnable -- lands with M11
-// (16-ImplementationPlan.md, M3.8 row).
+// The order and the "inactive entities get no updates" rule are asserted
+// through the scene's stage trace: every stage records its own name and then
+// the entities it would have visited. Where a subsystem now has a stage of its
+// own -- scripting since M11, physics since M12 -- the case drives it for real
+// instead, which is what section 5.7.1's hook case does.
 
+#include "Basalt/Physics/PhysicsSystem.h"
 #include "Basalt/Renderer/RenderScene.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/RuntimeContext.h"
@@ -19,6 +20,7 @@
 #include "Common/TestEnvironment.h"
 
 #include <doctest.h>
+#include <glm/glm.hpp>
 #include <sol/sol.hpp>
 
 #include <string>
@@ -528,5 +530,50 @@ TEST_SUITE("Unit")
 		scene.BuildRenderScene(renderScene, nullptr, 320, 180);
 		CHECK_MESSAGE(doctest::Approx(renderScene.DeltaTime).epsilon(1e-6) == 1.0f / 60.0f,
 			"BuildRenderScene published a DeltaTime of " << renderScene.DeltaTime << ", so the exposure adaptation cannot move");
+	}
+
+	// 05-ECS-Scene.md section 5.7.1: a component added to or removed from an entity
+	// of a running scene builds or takes down that entity's runtime state. Physics is
+	// the branch that is observable without a callback: a collider alone is the
+	// implicit static body of 07-Physics.md section 7.3.1 and does not fall, and the
+	// same entity starts falling once a RigidBody arrives and the hook recreates the
+	// body -- which is the difference between "the hook ran" and "it did not".
+	TEST_CASE("Scene: runtime component hooks build physics state")
+	{
+		Basalt::Testing::TestEnvironment env;
+		Basalt::ComponentRegistry::Shutdown();
+		Basalt::ComponentRegistry::Initialize();
+
+		Basalt::Scene scene("HookScene");
+		Basalt::Entity entity = scene.CreateEntity("Box");
+		entity.GetComponent<Basalt::TransformComponent>().Translation = glm::vec3(0.0f, 5.0f, 0.0f);
+
+		CHECK_MESSAGE(scene.OnRuntimeStart({}).IsOk(), "the scene starts");
+		Basalt::PhysicsSystem* const physics = scene.GetPhysics();
+		REQUIRE_MESSAGE(physics != nullptr, "the scene owns no physics system");
+		CHECK_MESSAGE(!physics->HasBody(entity), "an entity with no physics components has no body");
+
+		const Basalt::Timestep step{ 1.0f / 60.0f };
+
+		entity.AddComponent<Basalt::BoxColliderComponent>();
+		REQUIRE_MESSAGE(physics->HasBody(entity), "adding a collider created no body");
+		for (int frame = 0; frame < 30; ++frame)
+			scene.OnUpdateRuntime(step);
+		CHECK_MESSAGE(
+			entity.GetComponent<Basalt::TransformComponent>().Translation.y > 4.9f, "the implicit static body moved, so it is not static");
+
+		entity.AddComponent<Basalt::RigidBodyComponent>();
+		CHECK_MESSAGE(physics->HasBody(entity), "the RigidBody added a second body or none at all");
+		for (int frame = 0; frame < 30; ++frame)
+			scene.OnUpdateRuntime(step);
+		CHECK_MESSAGE(entity.GetComponent<Basalt::TransformComponent>().Translation.y < 4.9f,
+			"the recreated body did not fall, so adding the RigidBody recreated nothing");
+
+		// Section 5.7.1's removal rule: recreate while another physics component
+		// remains, destroy the body once none do.
+		entity.RemoveComponent<Basalt::RigidBodyComponent>();
+		CHECK_MESSAGE(physics->HasBody(entity), "removing the RigidBody destroyed the collider's body");
+		entity.RemoveComponent<Basalt::BoxColliderComponent>();
+		CHECK_MESSAGE(!physics->HasBody(entity), "removing the last physics component left a body behind");
 	}
 }

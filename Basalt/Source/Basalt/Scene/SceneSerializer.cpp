@@ -2,6 +2,8 @@
 
 #include "Basalt/Scene/SceneSerializer.h"
 
+#include "Basalt/Asset/AssetManagerBase.h"
+#include "Basalt/Asset/ScriptAsset.h"
 #include "Basalt/Core/Assert.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
@@ -217,9 +219,9 @@ namespace Basalt
 							value = Json::FromUUIDList(ids);
 						}
 					}
-					// NOTE (M11): the values of Script.Properties whose schema type
-					// is Entity are remapped too (section 5.4.2 step 4); the
-					// property schema arrives with the scripting milestone.
+					// Script.Properties Entity values are remapped by
+					// RemapScriptEntityProperties, which reads the schema from the
+					// Script asset; this field loop has no asset manager.
 				}
 			}
 		}
@@ -303,6 +305,77 @@ namespace Basalt
 			if (object.is_object())
 			{
 				RemapEntityObject(object, remap);
+			}
+		}
+	}
+
+	void SceneSerializer::RemapScriptEntityProperties(
+		Json::Document& entities, const std::unordered_map<UUID, UUID>& remap, AssetManagerBase* assets)
+	{
+		if (remap.empty() || assets == nullptr || !entities.is_array())
+		{
+			return;
+		}
+		for (Json::Document& object : entities)
+		{
+			if (!object.is_object() || !object.contains("Components") || !object["Components"].is_object())
+			{
+				continue;
+			}
+			Json::Document& components = object["Components"];
+			if (!components.contains("Script") || !components["Script"].is_object())
+			{
+				continue;
+			}
+			Json::Document& scriptComponent = components["Script"];
+			// The Script asset handle names the schema; without one, or with one
+			// that cannot be loaded, there is no type to read and nothing to remap.
+			if (!scriptComponent.contains("Script"))
+			{
+				continue;
+			}
+			const Result<UUID> handle = Json::ToUUID(scriptComponent["Script"], "/Components/Script/Script");
+			if (!handle || !handle.GetValue().IsValid())
+			{
+				continue;
+			}
+			const auto scriptAsset = std::dynamic_pointer_cast<ScriptAsset>(assets->GetAsset(handle.GetValue()));
+			if (scriptAsset == nullptr)
+			{
+				continue;
+			}
+			if (!scriptComponent.contains("Properties") || !scriptComponent["Properties"].is_object())
+			{
+				continue;
+			}
+			Json::Document& properties = scriptComponent["Properties"];
+			for (auto& [name, value] : properties.items())
+			{
+				const ScriptPropertyDesc* schema = nullptr;
+				for (const ScriptPropertyDesc& property : scriptAsset->GetProperties())
+				{
+					if (property.Name == name)
+					{
+						schema = &property;
+						break;
+					}
+				}
+				if (schema == nullptr || schema->Type != ScriptPropertyType::Entity)
+				{
+					continue;
+				}
+				// An unset reference is null, which ToUUID answers as Invalid; that
+				// is never in the remap, so it is left alone.
+				const Result<UUID> referenced = Json::ToUUID(value, "/Components/Script/Properties");
+				if (!referenced)
+				{
+					continue;
+				}
+				const auto it = remap.find(referenced.GetValue());
+				if (it != remap.end())
+				{
+					value = it->second.ToString();
+				}
 			}
 		}
 	}

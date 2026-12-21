@@ -841,6 +841,12 @@ namespace Basalt
 		return m_Bodies.count(EntityKey(entity)) != 0;
 	}
 
+	bool PhysicsSystem::HasCharacter(Entity entity) const
+	{
+		if (!entity.IsValid()) return false;
+		return m_Characters.count(static_cast<uint32_t>(entity.GetHandle())) != 0;
+	}
+
 	// --- Characters (07-Physics.md section 7.5) ---
 
 	namespace

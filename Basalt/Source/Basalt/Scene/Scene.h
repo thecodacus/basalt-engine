@@ -39,6 +39,8 @@ namespace Basalt
 	// an AudioSourceComponent at runtime start. Declared here, defined under
 	// Basalt/Source/Basalt/Audio/.
 	class AudioSourceInstance;
+	// Declared in Reflection/ComponentRegistry.h; only referenced by pointer here.
+	struct ComponentDescriptor;
 
 	// The per-scene values of section 5.1.2, saved in the scene file's `Settings`
 	// object (section 5.5.1). A null `FixedDeltaTime` means the project's
@@ -133,6 +135,42 @@ namespace Basalt
 		// the pre-order UUIDs to give the created entities, so that redoing a
 		// command recreates the same IDs; an invalid entity when the copy failed.
 		Entity DuplicateEntity(Entity entity, std::span<const UUID> forcedIds = {});
+
+		// --- Prefabs (section 5.6) ---
+
+		// The optional per-root values of section 5.6.3 step 4; a field that is not
+		// set leaves the prefab root's own value in place.
+		struct PrefabSpawnParams
+		{
+			std::optional<glm::vec3> Translation;
+			std::optional<glm::quat> Rotation;
+			std::optional<glm::vec3> Scale;
+			Entity Parent; // invalid: the prefab root stays at the scene root
+			std::optional<std::string> Name;
+		};
+
+		// Section 5.6.3: turns a Prefab asset into a subtree of this scene, with the
+		// prefab-local UUIDs remapped to fresh ones -- or to `forcedIds`, the
+		// pre-order IDs a command recorded so a redo recreates the same entities.
+		// Invalid when the prefab cannot load or deserialize; the failure is logged
+		// once and not thrown.
+		Entity InstantiatePrefab(AssetHandle prefab, const PrefabSpawnParams& params = {}, std::span<const UUID> forcedIds = {});
+
+		// The edit-state runtime context: a scene that never runs still resolves
+		// prefabs and scripts through an asset manager (section 5.6.3 step 1), and
+		// the editor hands its own over when it opens a project. OnRuntimeStart
+		// replaces it with the session's.
+		void SetRuntimeContext(const RuntimeContext& context) { m_RuntimeContext = context; }
+
+		// --- Runtime component hooks (section 5.7.1) ---
+
+		// The OnAdded and OnRemoved hook bodies of a component added or removed on a
+		// running or paused scene. Both act only while the scene is Running or
+		// Paused; Entity::AddComponent and RemoveComponent call them, and prefab
+		// instantiation and duplication call the added phase per new entity
+		// (sections 5.6.3 step 5 and 5.4.2 step 8).
+		void HandleComponentAdded(const ComponentDescriptor& descriptor, Entity entity);
+		void HandleComponentRemoved(const ComponentDescriptor& descriptor, Entity entity);
 
 		// --- Queries (section 5.1.2) ---
 
@@ -405,6 +443,27 @@ namespace Basalt
 		// Section 9.3.5's runtime creation: the entities that gained a
 		// ScriptComponent this frame and have no instance yet.
 		void ReconcileInstances();
+
+		// Section 5.7.1's dispatch bodies: one new entity's runtime state, in
+		// pre-order, by component name. The Script component queues instead of
+		// creating while section 5.6.3 step 3 raised the deferred-create depth.
+		void CreateRuntimeStateFor(Entity entity);
+		void DestroyRuntimeStateFor(Entity entity);
+		void CreateRuntimeAudioSource(Entity entity);
+
+		// Section 5.6.3 steps 3 and 6: the deferred-script-create depth and list.
+		void BeginDeferredScriptCreate() { ++m_DeferredScriptCreateDepth; }
+		void EndDeferredScriptCreate();
+		uint32_t m_DeferredScriptCreateDepth = 0;
+		std::vector<Entity> m_DeferredScriptCreates;
+
+		// Set while a subtree is being deserialized (InstantiatePrefab, DuplicateEntity).
+		// Deserialization adds components through the registry, which routes through
+		// Entity::AddComponent; without this the section 5.7.1 hooks would build
+		// runtime state for a half-built entity. The callers create the runtime state
+		// themselves once the subtree is complete (section 5.6.3 step 5, section 5.4.2
+		// step 8). Scene loading deserializes in Edit state, where the hooks are inert.
+		bool m_SuppressRuntimeHooks = false;
 
 		// One of the stages that iterate the scene rather than a single entity.
 		// Each records its own name and then every entity it would touch: an

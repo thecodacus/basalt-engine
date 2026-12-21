@@ -130,6 +130,13 @@ namespace Basalt
 		template<typename T>
 		static const ComponentDescriptor& Get();
 
+		// The same lookup as Get(), but answers nullptr for a type the registry does
+		// not hold instead of asserting. The section 5.7.1 runtime hooks use it, so a
+		// component the registry does not know -- a test-local one, or a registry that
+		// has not been initialised -- skips the hook rather than aborting.
+		template<typename T>
+		static const ComponentDescriptor* Find();
+
 		static const ComponentDescriptor* FindByName(std::string_view name);
 		const ComponentDescriptor& GetById(ComponentTypeId id);
 		static std::span<const ComponentDescriptor> GetAll();
@@ -217,5 +224,16 @@ namespace Basalt
 		}
 		BS_CORE_ASSERT(false, "component type {} is not registered", typeid(T).name());
 		return s_Descriptors.front();
+	}
+
+	template<typename T>
+	const ComponentDescriptor* ComponentRegistry::Find()
+	{
+		const std::type_index type(typeid(T));
+		for (size_t index = 0; index < s_Types.size(); ++index)
+		{
+			if (s_Types[index] == type) return &s_Descriptors[index];
+		}
+		return nullptr;
 	}
 }

@@ -2,6 +2,8 @@
 
 #include "Basalt/Scene/Scene.h"
 
+#include "Basalt/Asset/AssetManagerBase.h"
+#include "Basalt/Asset/Prefab.h"
 #include "Basalt/Audio/AudioSourceInstance.h"
 #include "Basalt/Core/Assert.h"
 #include "Basalt/Core/Clock.h"
@@ -689,12 +691,18 @@ namespace Basalt
 
 		// Steps 3 and 4: serialize the subtree, then rewrite only the IDs the
 		// remap covers. A reference to an entity outside the subtree is left as it
-		// is, which is what keeps it pointing at the same entity.
+		// is, which is what keeps it pointing at the same entity. The Entity-typed
+		// script properties are rewritten through the same remap (section 5.4.2
+		// step 4), reading their schema from the Script assets.
 		Json::Document entities = SceneSerializer::SerializeEntities(*this, entity);
 		SceneSerializer::RemapEntityUuids(entities, remap);
+		SceneSerializer::RemapScriptEntityProperties(entities, remap, m_RuntimeContext.Assets);
 
-		// Step 5.
+		// Step 5. The hooks are suppressed while the subtree deserializes; step 8
+		// below builds the runtime state once it is complete.
+		m_SuppressRuntimeHooks = true;
 		const Result<std::vector<Entity>> created = SceneSerializer::DeserializeEntities(entities, *this);
+		m_SuppressRuntimeHooks = false;
 		if (!created)
 		{
 			BS_CORE_ERROR_TAG("Scene", "Duplicating '{}' failed: {}", entity.GetName(), created.GetError().Message);
@@ -706,10 +714,155 @@ namespace Basalt
 		// Step 6.
 		duplicateRoot.SetName(DuplicateName(entity));
 
-		// NOTE (M3.8/M11-M13): step 8 creates the runtime state of the new
-		// entities when the scene is running. That needs the runtime update
-		// skeleton and the script, physics and audio stages of M11-M13.
+		// Step 8: the runtime state of the new entities, as in section 5.6.3 step
+		// 5, when the scene is running. The deferred-script-create depth is not
+		// raised -- a duplicate is one self-contained subtree, and a script
+		// instance is created by the end-of-frame ReconcileInstances either way
+		// (09-Scripting.md section 9.3.5's runtime-creation note).
+		if (IsRunning() || GetState() == SceneState::Paused)
+		{
+			for (const Entity& newEntity : created.GetValue())
+			{
+				CreateRuntimeStateFor(newEntity);
+			}
+		}
 		return duplicateRoot;
+	}
+
+	Entity Scene::InstantiatePrefab(AssetHandle prefab, const PrefabSpawnParams& params, std::span<const UUID> forcedIds)
+	{
+		// Step 1: load the Prefab asset. A missing or error asset is the one logged
+		// failure of the section, never a crash; the scene keeps going without the
+		// subtree.
+		Ref<Prefab> prefabAsset = nullptr;
+		if (m_RuntimeContext.Assets != nullptr)
+		{
+			prefabAsset = std::dynamic_pointer_cast<Prefab>(m_RuntimeContext.Assets->GetAsset(prefab));
+		}
+		if (prefabAsset == nullptr || prefabAsset->HasFlag(AssetFlags::Error))
+		{
+			BS_CORE_ERROR_TAG("Scene", "Cannot instantiate prefab {}: the prefab asset is missing or failed to load", prefab.ToString());
+			return {};
+		}
+
+		const Json::Document& document = prefabAsset->GetDocument();
+		if (!document.contains("Entities") || !document["Entities"].is_array())
+		{
+			BS_CORE_ERROR_TAG("Scene", "Cannot instantiate prefab {}: the prefab document has no Entities array", prefab.ToString());
+			return {};
+		}
+		const Json::Document& entitiesJson = document["Entities"];
+
+		// Step 2: build the remap, prefab-local UUID -> new (or forced) UUID, for
+		// every entity in prefab pre-order. The Entities array is written in
+		// pre-order (section 5.6.1), so the array index is the pre-order index and
+		// matches the order DeserializeEntities answers.
+		std::unordered_map<UUID, UUID> remap;
+		std::vector<UUID> localIds;
+		remap.reserve(entitiesJson.size());
+		localIds.reserve(entitiesJson.size());
+		for (size_t index = 0; index < entitiesJson.size(); ++index)
+		{
+			const Json::Document& entityDoc = entitiesJson[index];
+			UUID local = UUID::Invalid();
+			if (entityDoc.is_object() && entityDoc.contains("ID"))
+			{
+				const Result<UUID> parsed = Json::ToUUID(entityDoc["ID"], "/Entities/ID");
+				if (parsed)
+				{
+					local = parsed.GetValue();
+				}
+			}
+			if (!local.IsValid())
+			{
+				BS_CORE_ERROR_TAG("Scene", "Cannot instantiate prefab {}: an entity has no valid ID", prefab.ToString());
+				return {};
+			}
+			const UUID forced = index < forcedIds.size() ? forcedIds[index] : UUID();
+			remap.emplace(local, forced.IsValid() ? forced : UUID());
+			localIds.push_back(local);
+		}
+
+		// Step 3: raise the deferred-script-create depth, rewrite the IDs and the
+		// Entity-typed script properties through the remap, then deserialize. The
+		// document is copied because the prefab asset's own document is const.
+		Json::Document entities = entitiesJson;
+		SceneSerializer::RemapEntityUuids(entities, remap);
+		SceneSerializer::RemapScriptEntityProperties(entities, remap, m_RuntimeContext.Assets);
+
+		BeginDeferredScriptCreate();
+		m_SuppressRuntimeHooks = true;
+		const Result<std::vector<Entity>> createdResult = SceneSerializer::DeserializeEntities(entities, *this);
+		m_SuppressRuntimeHooks = false;
+		if (!createdResult)
+		{
+			EndDeferredScriptCreate();
+			BS_CORE_ERROR_TAG("Scene", "Cannot instantiate prefab {}: {}", prefab.ToString(), createdResult.GetError().Message);
+			return {};
+		}
+		std::vector<Entity> created = createdResult.GetValue();
+
+		// The SourceEntity assignment below indexes `created` by the document's entity
+		// index and the spawn params read its front, so a document that answered a
+		// different number of entities -- an empty `Entities` array, which section
+		// 5.6.1 forbids -- is refused here rather than walked out of bounds.
+		if (created.empty() || created.size() != entitiesJson.size())
+		{
+			EndDeferredScriptCreate();
+			BS_CORE_ERROR_TAG("Scene", "Cannot instantiate prefab {}: the subtree does not match the document", prefab.ToString());
+			return {};
+		}
+
+		// Every created entity is an instance of this prefab: PrefabComponent with
+		// the prefab handle, the entity's own prefab-local ID, and no overrides.
+		for (size_t index = 0; index < created.size(); ++index)
+		{
+			PrefabComponent& component = created[index].AddComponent<PrefabComponent>();
+			component.Prefab = prefab;
+			component.SourceEntity = localIds[index];
+			component.Overrides.clear();
+		}
+
+		// Step 4: the root goes under params.Parent (or stays at the scene roots)
+		// and carries the spawn params. keepWorldTransform is false so the prefab
+		// root's local transform stays, as the section asks, and the spawn params
+		// then override the fields they set.
+		Entity root = created.front();
+		if (params.Parent.IsValid())
+		{
+			(void)SetParent(root, params.Parent, false);
+		}
+		TransformComponent& transform = root.GetComponent<TransformComponent>();
+		if (params.Translation.has_value())
+		{
+			transform.Translation = *params.Translation;
+		}
+		if (params.Rotation.has_value())
+		{
+			transform.Rotation = *params.Rotation;
+		}
+		if (params.Scale.has_value())
+		{
+			transform.Scale = *params.Scale;
+		}
+		if (params.Name.has_value())
+		{
+			root.SetName(*params.Name);
+		}
+
+		// Step 5: the runtime state of each new entity, in pre-order. Script
+		// instances are queued while the depth is above zero (step 6 drains them).
+		if (IsRunning() || GetState() == SceneState::Paused)
+		{
+			for (Entity& entity : created)
+			{
+				CreateRuntimeStateFor(entity);
+			}
+		}
+
+		// Step 6: lower the depth; the outermost call drains the queued instances.
+		EndDeferredScriptCreate();
+		return root;
 	}
 
 	void Scene::PlaceAfter(Entity duplicate, Entity after)
@@ -1133,6 +1286,192 @@ namespace Basalt
 		if (!pending.empty())
 		{
 			m_RuntimeContext.Scripts->CreateInstances(pending);
+		}
+	}
+
+	void Scene::CreateRuntimeStateFor(Entity entity)
+	{
+		if (!entity.IsValid())
+		{
+			return;
+		}
+
+		// Physics (section 5.7.1): a RigidBody, any collider or a CharacterController
+		// creates the body, or marks the existing one for recreation. CreateBody
+		// routes a CharacterController entity to CreateCharacter itself.
+		const bool hasPhysics = entity.HasComponent<RigidBodyComponent>() || entity.HasComponent<BoxColliderComponent>() ||
+			entity.HasComponent<SphereColliderComponent>() || entity.HasComponent<CapsuleColliderComponent>() ||
+			entity.HasComponent<MeshColliderComponent>() || entity.HasComponent<CharacterControllerComponent>();
+		if (hasPhysics && m_Physics != nullptr)
+		{
+			if (m_Physics->HasBody(entity) || m_Physics->HasCharacter(entity))
+			{
+				m_Physics->MarkBodyChanged(entity, BodyChange::Recreate);
+			}
+			else
+			{
+				m_Physics->CreateBody(entity);
+			}
+		}
+
+		// Audio (section 5.7.1): one source per entity, honouring PlayOnStart.
+		if (entity.HasComponent<AudioSourceComponent>() && GetAudioSource(entity) == nullptr)
+		{
+			CreateRuntimeAudioSource(entity);
+		}
+
+		// Script (section 5.7.1): while a prefab subtree is being built the instance
+		// is queued and section 5.6.3 step 6 creates it once the subtree exists;
+		// otherwise the end-of-frame ReconcileInstances creates it, which is the
+		// runtime-creation rule 09-Scripting.md section 9.3.5 fixes.
+		if (entity.HasComponent<ScriptComponent>() && m_RuntimeContext.Scripts != nullptr && m_DeferredScriptCreateDepth > 0)
+		{
+			m_DeferredScriptCreates.push_back(entity);
+		}
+	}
+
+	void Scene::DestroyRuntimeStateFor(Entity entity)
+	{
+		if (!entity.IsValid())
+		{
+			return;
+		}
+		// Script first (section 5.7.1): coroutines discarded, OnDisable if enabled,
+		// OnDestroy. Physics and audio are still alive for the callback.
+		if (entity.HasComponent<ScriptComponent>() && m_RuntimeContext.Scripts != nullptr)
+		{
+			m_RuntimeContext.Scripts->DestroyInstance(entity);
+		}
+		if (m_Physics != nullptr)
+		{
+			if (m_Physics->HasCharacter(entity))
+			{
+				m_Physics->DestroyCharacter(entity);
+			}
+			else if (m_Physics->HasBody(entity))
+			{
+				m_Physics->DestroyBody(entity);
+			}
+		}
+		// Audio: dropping the instance stops and uninits the sound (its destructor).
+		std::erase_if(m_AudioSources, [&entity](const auto& entry) { return entry.first == entity; });
+	}
+
+	void Scene::CreateRuntimeAudioSource(Entity entity)
+	{
+		// The same guard OnRuntimeStart step 4 uses: an inactive entity gets no
+		// source until it is active, and the scene borrows the engine and the asset
+		// manager from the context.
+		if (m_RuntimeContext.Audio == nullptr || m_RuntimeContext.Assets == nullptr || !entity.IsActive())
+		{
+			return;
+		}
+		const AudioSourceComponent* component = entity.TryGetComponent<AudioSourceComponent>();
+		if (component == nullptr)
+		{
+			return;
+		}
+		m_AudioSources.emplace_back(
+			entity, std::make_unique<AudioSourceInstance>(*m_RuntimeContext.Audio, *m_RuntimeContext.Assets, *component, entity.GetName()));
+	}
+
+	void Scene::EndDeferredScriptCreate()
+	{
+		if (m_DeferredScriptCreateDepth > 0)
+		{
+			--m_DeferredScriptCreateDepth;
+		}
+		// Still nested: the outermost End drains. A script that instantiates another
+		// prefab inside OnCreate runs its own Begin/End, and its own depth reaching
+		// zero drains its own queue (section 5.6.3 step 6).
+		if (m_DeferredScriptCreateDepth != 0)
+		{
+			return;
+		}
+
+		// The whole subtree exists now. The list is moved out before the instances
+		// are created, so a nested instantiation appends to a fresh list and its own
+		// End drains it rather than re-entering this loop.
+		std::vector<Entity> queued;
+		queued.swap(m_DeferredScriptCreates);
+		if (queued.empty() || m_RuntimeContext.Scripts == nullptr)
+		{
+			return;
+		}
+		// CreateInstances creates every instance first and only then runs OnCreate
+		// and OnEnable, in queue order (= pre-order), so a script can reach a
+		// neighbour's instance from its own OnCreate (09-Scripting.md section 9.3.5).
+		m_RuntimeContext.Scripts->CreateInstances(queued);
+	}
+
+	void Scene::HandleComponentAdded(const ComponentDescriptor& descriptor, Entity entity)
+	{
+		// Section 5.7.1: the hooks act only while the scene is Running or Paused, and
+		// never while a subtree is being deserialized (the caller builds the runtime
+		// state once the entity is complete).
+		if (m_State == SceneState::Edit || m_SuppressRuntimeHooks || !entity.IsValid())
+		{
+			return;
+		}
+		const std::string_view name = descriptor.Name;
+		const bool physics = name == ComponentRegistry::Get<RigidBodyComponent>().Name ||
+			name == ComponentRegistry::Get<BoxColliderComponent>().Name || name == ComponentRegistry::Get<SphereColliderComponent>().Name ||
+			name == ComponentRegistry::Get<CapsuleColliderComponent>().Name ||
+			name == ComponentRegistry::Get<MeshColliderComponent>().Name ||
+			name == ComponentRegistry::Get<CharacterControllerComponent>().Name;
+		if (physics || name == ComponentRegistry::Get<AudioSourceComponent>().Name ||
+			name == ComponentRegistry::Get<ScriptComponent>().Name)
+		{
+			CreateRuntimeStateFor(entity);
+		}
+	}
+
+	void Scene::HandleComponentRemoved(const ComponentDescriptor& descriptor, Entity entity)
+	{
+		if (m_State == SceneState::Edit || m_SuppressRuntimeHooks || !entity.IsValid())
+		{
+			return;
+		}
+		const std::string_view name = descriptor.Name;
+		const bool physics = name == ComponentRegistry::Get<RigidBodyComponent>().Name ||
+			name == ComponentRegistry::Get<BoxColliderComponent>().Name || name == ComponentRegistry::Get<SphereColliderComponent>().Name ||
+			name == ComponentRegistry::Get<CapsuleColliderComponent>().Name ||
+			name == ComponentRegistry::Get<MeshColliderComponent>().Name ||
+			name == ComponentRegistry::Get<CharacterControllerComponent>().Name;
+		if (physics)
+		{
+			// Section 5.7.1: recreate while other physics components remain, destroy
+			// the body or character once none do. The component is already removed by
+			// the time this runs, so the query below sees the post-removal state.
+			const bool anyPhysicsRemains = entity.HasComponent<RigidBodyComponent>() || entity.HasComponent<BoxColliderComponent>() ||
+				entity.HasComponent<SphereColliderComponent>() || entity.HasComponent<CapsuleColliderComponent>() ||
+				entity.HasComponent<MeshColliderComponent>() || entity.HasComponent<CharacterControllerComponent>();
+			if (m_Physics != nullptr)
+			{
+				if (anyPhysicsRemains)
+				{
+					m_Physics->MarkBodyChanged(entity, BodyChange::Recreate);
+				}
+				else if (m_Physics->HasCharacter(entity))
+				{
+					m_Physics->DestroyCharacter(entity);
+				}
+				else if (m_Physics->HasBody(entity))
+				{
+					m_Physics->DestroyBody(entity);
+				}
+			}
+		}
+		else if (name == ComponentRegistry::Get<AudioSourceComponent>().Name)
+		{
+			std::erase_if(m_AudioSources, [&entity](const auto& entry) { return entry.first == entity; });
+		}
+		else if (name == ComponentRegistry::Get<ScriptComponent>().Name)
+		{
+			if (m_RuntimeContext.Scripts != nullptr)
+			{
+				m_RuntimeContext.Scripts->DestroyInstance(entity);
+			}
 		}
 	}
 

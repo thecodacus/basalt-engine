@@ -25,6 +25,8 @@
 namespace Basalt
 {
 	class Scene;
+	// Only named by pointer here; defined in Asset/AssetManagerBase.h.
+	class AssetManagerBase;
 
 	class SceneSerializer
 	{
@@ -72,6 +74,14 @@ namespace Basalt
 		// component. Ids `remap` does not cover are left alone, so references
 		// to entities outside the subtree survive (section 5.4.2 step 4).
 		static void RemapEntityUuids(Json::Document& entities, const std::unordered_map<UUID, UUID>& remap);
+
+		// The second half of section 5.4.2 step 4 and section 5.6.3 step 3: the
+		// `Script.Properties` values whose schema type is `Entity` are rewritten
+		// through `remap` too. The schema comes from each entity's Script asset, so
+		// `assets` resolves the handle; an entity whose script cannot be loaded, or
+		// a null `assets`, leaves its properties alone (there is no schema to read).
+		static void RemapScriptEntityProperties(
+			Json::Document& entities, const std::unordered_map<UUID, UUID>& remap, AssetManagerBase* assets);
 
 	private:
 		// Section 5.1.2's `Settings` object: the three per-scene values with the
