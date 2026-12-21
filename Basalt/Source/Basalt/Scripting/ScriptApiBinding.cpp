@@ -4,13 +4,24 @@
 
 #include "Basalt/Core/Assert.h"
 
-#include <lauxlib.h>
 #include <lua.h>
+
+// Lua's public headers leave the attribute off `luaL_error` while its own internals
+// carry it, so a compiler that only sees the headers thinks a raise comes back.
+// Declaring it here, before the header does, is what lets `ScriptRaise` be
+// [[noreturn]] with nothing after the call: MSVC's /GL build inlines through Lua's
+// internals and already knows, and clang would otherwise want a statement here that
+// can never run.
+//
+// No `extern "C"`: this build's Lua headers declare the C API without it, so a C
+// linkage here would name a symbol that does not exist.
+[[noreturn]] int luaL_error(lua_State* state, const char* format, ...);
+
+#include <lauxlib.h>
 
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <string>
 #include <utility>
 #include <vector>
@@ -62,10 +73,6 @@ namespace Basalt::Scripting
 		std::vsnprintf(buffer, sizeof(buffer), format, arguments);
 		va_end(arguments);
 		luaL_error(state, "%s", buffer);
-		// Nothing runs here: luaL_error longjmps to the error handler. Saying so is
-		// what lets the declaration above be [[noreturn]] and keeps every caller from
-		// carrying a return that can never be reached.
-		std::abort();
 	}
 
 	std::string ScriptTypeName(lua_State* state, int index)
