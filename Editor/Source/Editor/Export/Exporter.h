@@ -24,6 +24,7 @@
 #include "Basalt/Serialization/JsonUtils.h"
 #include "Editor/Export/Cooker.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -50,6 +51,60 @@ namespace Basalt
 		uint32_t Line = 0;
 
 		[[nodiscard]] Json::Document ToJson() const;
+	};
+
+	// Section 12.2's `ExportConfig`: which build of the runtime a package carries.
+	enum class ExportConfig : uint8_t
+	{
+		Dist = 0,
+		Release = 1,
+	};
+
+	// Section 12.2's `ExportOptions`: what `export.build` and File > Export ask for.
+	struct ExportOptions
+	{
+		// Where the package folder (or `.app`) is created; empty is the caller's
+		// default of `<Project>/Build/<Platform>`.
+		std::filesystem::path OutputDirectory;
+		ExportConfig Config = ExportConfig::Dist;
+		// Section 12.6; 0 skips the smoke test.
+		uint32_t SmokeTestFrames = 300;
+		// Empty runs section 12.1.1's search.
+		std::filesystem::path RuntimeDirectory;
+	};
+
+	// Section 12.2's `SmokeTestResult`: what the packaged runtime answered.
+	struct SmokeTestResult
+	{
+		// The smoke test was started at all.
+		bool Ran = false;
+		// Section 12.6's five rules held.
+		bool Passed = false;
+		// The runtime's exit code: 0 passed, 1 failed the rules, anything else did
+		// not get that far.
+		int32_t ExitCode = 0;
+		// The frames the runtime reported.
+		uint32_t Frames = 0;
+		// The runtime's `SMOKE TEST ...` line, or the reason there was none.
+		std::string Summary;
+		// The last 200 lines of the run's log.
+		std::vector<std::string> LogTail;
+	};
+
+	// Section 12.2's `ExportResult`: what a finished export answers with.
+	struct ExportResult
+	{
+		// The package folder, or the `.app` on macOS.
+		std::filesystem::path PackagePath;
+		// The game executable inside it.
+		std::filesystem::path ExecutablePath;
+		uint64_t GamePakSize = 0;
+		uint64_t EnginePakSize = 0;
+		// The asset entries in the game pak.
+		uint32_t AssetCount = 0;
+		// Every W-code the run produced.
+		std::vector<ExportMessage> Warnings;
+		SmokeTestResult SmokeTest;
 	};
 
 	class Exporter
