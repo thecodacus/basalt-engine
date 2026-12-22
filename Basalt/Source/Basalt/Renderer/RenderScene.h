@@ -193,6 +193,25 @@ namespace Basalt
 		uint32_t PickId = 0;
 	};
 
+	// Section 6.13.3's screen-space text: a TextComponent whose Space is Screen.
+	// The SceneRenderer submits these to the OverlayRenderer in entity creation
+	// order, before the Lua UI calls of the same frame.
+	struct RenderScreenText
+	{
+		const Font* FontAsset = nullptr;
+		// UTF-8.
+		std::string Text;
+		// Logical pixels (section 6.13).
+		float Size = 32.0f;
+		glm::vec4 Color{ 1.0f, 1.0f, 1.0f, 1.0f };
+		TextAnchor Anchor = TextAnchor::TopLeft;
+		TextAlignment Alignment = TextAlignment::Left;
+		glm::vec2 Offset{ 0.0f, 0.0f };
+		// Entity creation index, so two components do not swap places between
+		// frames when the scene's iteration order does.
+		uint64_t CreationIndex = 0;
+	};
+
 	// The whole frame's input, section 6.4.3.
 	struct RenderScene
 	{
@@ -205,6 +224,7 @@ namespace Basalt
 		RenderEnvironment Environment;
 		RenderPostProcess PostProcess;
 		std::vector<RenderWorldText> WorldTexts;
+		std::vector<RenderScreenText> ScreenTexts;
 		// Pick id to entity. Index 0 is invalid, so a PickId of 0 means "not
 		// pickable" and the first entity is id 1.
 		std::vector<UUID> PickIdToEntity;

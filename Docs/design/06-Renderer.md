@@ -2170,12 +2170,18 @@ All positions and sizes are logical pixels; colours are linear RGBA.
 
 | Operation | Parameters | Returns | Behaviour |
 |---|---|---|---|
-| `BeginFrame` | `glm::vec2 logicalSize`, `float contentScale` | | called by `SceneRenderer`; clears the quad list |
+| `BeginFrame` | `glm::vec2 logicalSize`, `float contentScale` | | clears the quad list; called once per frame before any `UI.*` call and before `SceneRenderer::Render` (see the note below) |
 | `DrawRect` | `const glm::vec2& position`, `const glm::vec2& size`, `const glm::vec4& color` | | solid quad, `position` = top-left |
 | `DrawImage` | `const Texture2D& texture`, `const glm::vec2& position`, `const glm::vec2& size`, `const glm::vec4& tint` = (1, 1, 1, 1), `const glm::vec2& uvMin` = (0, 0), `const glm::vec2& uvMax` = (1, 1) | | textured quad |
 | `DrawText` | `std::string_view text`, `const glm::vec2& position`, `float size`, `const glm::vec4& color`, `const Font& font`, `OverlayAlign align` = `Left` | | layout per §6.13.2; `position` is the top-left (Left), top-centre (Center) or top-right (Right) of the text block |
 | `MeasureText` | `std::string_view text`, `float size`, `const Font& font` | `glm::vec2` | §6.13.2 step 7; const |
-| `Render` | `nvrhi::ICommandList* commandList`, `nvrhi::IFramebuffer* output` | | pass 13 |
+| `Render` | `nvrhi::ICommandList* commandList`, `const FrameResources& resources` | | pass 13, into the frame's `Output`; builds and caches its own no-depth framebuffer over it |
+
+- **Who clears, and when.** A game's UI draws from Lua, which runs *before* the layer renders, so a list
+  cleared when the frame is recorded would erase every `UI.*` call of that frame. The list is therefore
+  cleared once per frame at the start of the update, and `SceneRenderer::Render` begins the frame itself
+  only when nobody else did. `SceneRenderer::BeginOverlayFrame()` is that call for a layer that draws UI;
+  it also carries the display's content scale, which comes from the window.
 
 - **Vertex** (36 B): `float2 Position` (output framebuffer pixels = logical × content scale), `float2 UV`, `float4 Color` (linear), `uint Mode` (0 solid, 1 textured, 2 SDF).
 - **`OverlayConstants`** (16 B, volatile CB): offset 0 `InvOutputSize` (float2, 1 / output framebuffer size in pixels), offset 8 `Padding` (float2, 0). `OverlayVS` outputs `position = (Position · InvOutputSize * float2(2, -2) + float2(-1, 1), 0, 1)` — one Y flip, because NDC is Y-up (§6.1.1) while pixel space is Y-down.

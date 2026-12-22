@@ -1,0 +1,221 @@
+// Tests for 06-Renderer.md section 6.13.3's overlay renderer and section 13.6's
+// coverage rules: pass 13 draws the frame's overlay quads over the finished image,
+// with no depth, and the pixels it draws are visible on the presented output.
+
+#include "Basalt/Asset/FontBaker.h"
+#include "Basalt/Asset/RuntimeAssetManager.h"
+#include "Basalt/Core/Base.h"
+#include "Basalt/Core/Log.h"
+#include "Basalt/FileSystem/VirtualFileSystem.h"
+#include "Basalt/Renderer/GraphicsDevice.h"
+#include "Basalt/Renderer/OverlayRenderer.h"
+#include "Basalt/Renderer/RenderScene.h"
+#include "Basalt/Renderer/Renderer.h"
+#include "Basalt/Renderer/SceneRenderer.h"
+#include "Basalt/Renderer/TextureGpu.h"
+#include "Common/GpuTestContext.h"
+
+#include <doctest.h>
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <nvrhi/nvrhi.h>
+
+#include <cstdint>
+#include <filesystem>
+#include <format>
+#include <functional>
+#include <string>
+#include <vector>
+
+using namespace Basalt;
+
+using Basalt::Testing::GpuTestContext;
+using Basalt::Testing::Image;
+
+namespace
+{
+	bool MountEngineDirectory(VirtualFileSystem& fileSystem)
+	{
+		const std::filesystem::path exeDir = std::filesystem::path(BS_TEST_EXECUTABLE).parent_path();
+		return fileSystem.MountDirectory("engine", exeDir, false).IsOk();
+	}
+
+	// Every record logged at Warn or above while `body` runs. A validation error is
+	// logged, not thrown, so a test that only checks for a crash would pass on a
+	// frame that drew nothing.
+	std::vector<std::string> CaptureLog(LogLevel atLeast, const std::function<void()>& body)
+	{
+		Log::ClearRingBuffer();
+		const uint64_t before = Log::GetLatestSequence();
+		body();
+		Log::Flush();
+
+		std::vector<std::string> messages;
+		uint64_t after = before;
+		for (uint32_t guard = 0; guard < 32; ++guard)
+		{
+			const LogQueryResult result = Log::Query(after, atLeast, 256);
+			for (const LogRecord& record : result.Records)
+			{
+				messages.push_back(std::format("[{}] {}", record.Tag, record.Message));
+			}
+			if (result.Records.empty() || result.NextSequence == 0)
+			{
+				break;
+			}
+			after = result.NextSequence;
+		}
+		return messages;
+	}
+
+	RenderScene BuildFrame(uint32_t width, uint32_t height)
+	{
+		RenderScene renderScene;
+		renderScene.Camera.View = glm::lookAtLH(glm::vec3(0.0f, 0.0f, 4.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		renderScene.Camera.Projection = glm::perspectiveLH_ZO(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
+		renderScene.Camera.Position = { 0.0f, 0.0f, 4.0f };
+		renderScene.Camera.VerticalFov = glm::radians(60.0f);
+		renderScene.Camera.AspectRatio = static_cast<float>(width) / static_cast<float>(height);
+		renderScene.Camera.NearClip = 0.1f;
+		renderScene.Camera.FarClip = 100.0f;
+		// A black frame, so every coloured pixel is one the overlay put there itself.
+		renderScene.Environment.AmbientColor = glm::vec3(0.0f);
+		renderScene.Environment.ShowSkybox = false;
+		renderScene.Environment.Map = nullptr;
+		renderScene.Camera.ClearColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+		return renderScene;
+	}
+
+	// The frame's built-in font, which BuiltinAssets::Register baked from
+	// engine://Resources/Fonts. Section 4.9: it is what a TextComponent with no font
+	// falls back to, so the overlay test draws with it too.
+	Ref<Font> MakeFont(VirtualFileSystem& fileSystem, GraphicsDevice& device)
+	{
+		FontBakeSettings settings;
+		const Result<std::vector<uint8_t>> source = fileSystem.ReadBytes("engine://Resources/Fonts/Inter-Regular.ttf");
+		REQUIRE(source.IsOk());
+		const Result<Ref<Font>> baked = BakeFont(source.GetValue(), settings, "Inter-Regular.ttf");
+		REQUIRE(baked.IsOk());
+		Ref<Font> font = baked.GetValue();
+		// Section 6.13.1: the renderer only samples the atlas, so the bake's bytes
+		// have to become a texture before any glyph can be drawn.
+		const Result<void> uploaded = TextureGpu::Upload(device, *font);
+		REQUIRE(uploaded.IsOk());
+		REQUIRE(font->GetAtlas() != nullptr);
+		return font;
+	}
+
+	// The number of pixels the overlay lit. The frame is black, so any pixel above
+	// the threshold is one it drew -- whatever colour the tonemap and the transfer
+	// function turned the quad's linear colour into.
+	size_t CountLit(const Image& image, uint8_t threshold)
+	{
+		size_t count = 0;
+		for (size_t index = 0; index + 3 < image.Pixels.size(); index += 4)
+		{
+			if (image.Pixels[index] > threshold || image.Pixels[index + 1] > threshold || image.Pixels[index + 2] > threshold) ++count;
+		}
+		return count;
+	}
+}
+
+TEST_SUITE("Gpu")
+{
+	// 06-Renderer.md section 6.13.3 and 13-Testing.md section 13.6.2: pass 13 draws
+	// the overlay's rectangles and text over the finished image, validation clean, and
+	// a solid rect and a glyph run both light up pixels.
+	TEST_CASE("Renderer: overlay draws over the finished frame")
+	{
+		GpuTestContext context;
+		REQUIRE(context.GetDevice() != nullptr);
+
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+
+		RuntimeAssetManager assets;
+		const Result<void> initialized = Renderer::Initialize(context.GetGraphicsDevice(), fileSystem);
+		REQUIRE(initialized.IsOk());
+
+		constexpr uint32_t width = 128;
+		constexpr uint32_t height = 128;
+		const Ref<Font> font = MakeFont(fileSystem, context.GetGraphicsDevice());
+
+		SceneRendererSpecification specification;
+		specification.DebugName = "OverlayTest";
+		specification.OutputWidth = width;
+		specification.OutputHeight = height;
+		SceneRenderer sceneRenderer(context.GetGraphicsDevice(), assets, specification);
+
+		// The frame's overlay: a rectangle over the left half and a line of text
+		// across the middle, both in a green bright enough to survive the tonemap.
+		const glm::vec4 green(0.2f, 4.0f, 0.2f, 1.0f);
+		const auto drawOverlay = [&]()
+		{
+			OverlayRenderer& overlay = sceneRenderer.GetOverlay();
+			// Through the SceneRenderer, not the overlay directly: Prepare begins the
+			// frame's list, and a list begun here would be cleared before pass 13.
+			sceneRenderer.BeginOverlayFrame();
+			overlay.DrawRect({ 8.0f, 8.0f }, { 48.0f, 48.0f }, green);
+			overlay.DrawText("Hello", { 16.0f, 80.0f }, 24.0f, green, *font, TextAlignment::Left);
+		};
+
+		// One frame runs first, because the frame's resource set -- and with it the
+		// output -- is created by the first Render and a capture needs its texture.
+		{
+			REQUIRE(context.GetGraphicsDevice().BeginFrame());
+			sceneRenderer.Render(BuildFrame(width, height));
+			context.GetGraphicsDevice().EndFrame();
+			context.GetGraphicsDevice().Present();
+		}
+
+		// The frame with an empty overlay: the baseline the comparison runs against.
+		const Image empty = context.CaptureRendererTexture(
+			sceneRenderer,
+			[&](uint32_t)
+			{
+				sceneRenderer.BeginOverlayFrame();
+				return BuildFrame(width, height);
+			},
+			sceneRenderer.GetOutput(), width, height, 1, nvrhi::ResourceStates::RenderTarget);
+
+		// The frame with the overlay: the same view, the quads added.
+		const Image drawn = context.CaptureRendererTexture(
+			sceneRenderer,
+			[&](uint32_t)
+			{
+				drawOverlay();
+				return BuildFrame(width, height);
+			},
+			sceneRenderer.GetOutput(), width, height, 1, nvrhi::ResourceStates::RenderTarget);
+
+		const std::vector<std::string> messages = CaptureLog(LogLevel::Warn,
+			[&]()
+			{
+				drawOverlay();
+				REQUIRE(context.GetGraphicsDevice().BeginFrame());
+				sceneRenderer.Render(BuildFrame(width, height));
+				context.GetGraphicsDevice().EndFrame();
+				context.GetGraphicsDevice().Present();
+			});
+		context.GetGraphicsDevice().WaitIdle();
+		Renderer::Shutdown();
+
+		for (const std::string& message : messages)
+		{
+			CAPTURE(message);
+			CHECK(message.find("VALIDATION") == std::string::npos);
+			CHECK(message.find("VUID") == std::string::npos);
+			CHECK(message.find("could not be created") == std::string::npos);
+			CHECK(message.find("failed") == std::string::npos);
+		}
+
+		// Both halves fail a renderer that records but does not draw: the empty overlay
+		// lights nothing, and the drawn one lights the rect and the glyphs.
+		CHECK(CountLit(empty, 16) == 0u);
+		CHECK(CountLit(drawn, 16) > 0u);
+		// The rectangle and the five glyphs are two separate things drawn, so the
+		// drawn frame is far more than one pixel and far fewer than the whole view.
+		CHECK(CountLit(drawn, 16) > 200u);
+		CHECK(CountLit(drawn, 16) < width * height);
+	}
+}

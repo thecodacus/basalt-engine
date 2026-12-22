@@ -19,6 +19,7 @@
 #include "Basalt/Renderer/DebugRenderer.h"
 #include "Basalt/Renderer/FrameResources.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
+#include "Basalt/Renderer/OverlayRenderer.h"
 #include "Basalt/Renderer/PointShadows.h"
 #include "Basalt/Renderer/RenderScene.h"
 #include "Basalt/Renderer/RendererStats.h"
@@ -215,6 +216,20 @@ namespace Basalt
 		// and the two debug passes of the frame (section 6.6.1 passes 8 and 13) record
 		// from it. A Dist runtime turns it off (section 6.6.8's `IsEnabled`).
 		[[nodiscard]] DebugRenderer& GetDebug() { return m_Debug; }
+
+		// Section 6.13.3's overlay renderer, which this owns: the SceneRenderer runs
+		// its BeginFrame before the frame's scripts, submits the scene's screen-space
+		// TextComponents, and records pass 13 from it. Lua's `UI` module draws through
+		// it too (section 6.13.4).
+		[[nodiscard]] OverlayRenderer& GetOverlay() { return m_Overlay; }
+
+		// Starts the frame's overlay list. Section 6.13.3 gives BeginFrame to the
+		// SceneRenderer, and it does call it -- but a game's UI draws from Lua, which
+		// runs *before* the layer renders, so the list has to be cleared before that
+		// and not when the frame is recorded. A layer that draws UI calls this at the
+		// top of its update; the SceneRenderer then sees the frame has already begun
+		// and does not clear it again.
+		void BeginOverlayFrame();
 
 		// The D32 depth target, at the internal resolution. Null until the first
 		// successful Render.
@@ -801,6 +816,8 @@ namespace Basalt
 		// Section 6.6.8's debug renderer, owned per section 6.14.1. It records the two
 		// debug passes from the vertices its `Draw*` calls collected this frame.
 		DebugRenderer m_Debug;
+		OverlayRenderer m_Overlay;
+		bool m_OverlayBegunThisFrame = false;
 		// The last internal size the frame textures were built for, so a resize
 		// is detected without asking FrameResources.
 		uint32_t m_DesiredInternalWidth = 0;

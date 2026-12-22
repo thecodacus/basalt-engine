@@ -12,6 +12,7 @@
 #include "Basalt/Renderer/Renderer.h"
 #include "Basalt/Renderer/ShaderLibrary.h"
 #include "Basalt/Renderer/SpotShadows.h"
+#include "Basalt/Renderer/TextLayout.h"
 
 #include <algorithm>
 #include <cmath>
@@ -151,8 +152,48 @@ namespace Basalt
 		BS_CORE_WARN_TAG("Renderer", "a frame used more than {} distinct materials or meshes; the excess is drawn unbatched", OverflowId);
 	}
 
+	void SceneRenderer::BeginOverlayFrame()
+	{
+		const float scale = m_Overlay.GetContentScale();
+		const float divisor = scale > 0.0f ? scale : 1.0f;
+		m_Overlay.BeginFrame(
+			{ static_cast<float>(m_Specification.OutputWidth) / divisor, static_cast<float>(m_Specification.OutputHeight) / divisor },
+			scale);
+		m_OverlayBegunThisFrame = true;
+	}
+
 	void SceneRenderer::Prepare(const RenderScene& scene)
 	{
+		// Section 6.13.3's "BeginFrame is called by the SceneRenderer": a frame that
+		// did not begin elsewhere begins here, with a scale of one when nobody said.
+		if (!m_OverlayBegunThisFrame)
+		{
+			BeginOverlayFrame();
+		}
+		m_OverlayBegunThisFrame = false;
+
+		// Section 6.13.3's order of submission: the scene's screen-space text goes in
+		// by entity creation index, so two TextComponents keep their order even if the
+		// scene's iteration order changes.
+		if (!scene.ScreenTexts.empty())
+		{
+			std::vector<const RenderScreenText*> texts;
+			texts.reserve(scene.ScreenTexts.size());
+			for (const RenderScreenText& text : scene.ScreenTexts)
+			{
+				texts.push_back(&text);
+			}
+			std::sort(texts.begin(), texts.end(),
+				[](const RenderScreenText* left, const RenderScreenText* right) { return left->CreationIndex < right->CreationIndex; });
+
+			for (const RenderScreenText* text : texts)
+			{
+				if (text->FontAsset == nullptr || text->Text.empty()) continue;
+				const glm::vec2 position = TextLayout::PlaceBlock(text->Anchor, m_Overlay.GetLogicalSize(), { 0.0f, 0.0f }, text->Offset);
+				m_Overlay.DrawText(text->Text, position, text->Size, text->Color, *text->FontAsset, text->Alignment);
+			}
+		}
+
 		m_MaterialIds.clear();
 		m_MeshIds.clear();
 		// The ids restart every frame, so the 16-bit fields of the sort key are
@@ -319,6 +360,9 @@ namespace Basalt
 		// Section 6.6.8: the debug renderer draws through the device, which the
 		// SceneRenderer owns for its lifetime.
 		m_Debug.SetDevice(device.GetDevice());
+		// Section 6.13.3's pass 13 draws with the same shader library and pipeline
+		// cache the rest of the frame uses.
+		m_Overlay.Initialize(device.GetDevice(), Renderer::GetShaderLibrary(), Renderer::GetPipelineCache());
 	}
 
 	SceneRenderer::~SceneRenderer()
@@ -4192,9 +4236,11 @@ namespace Basalt
 		// grid, icons and selection outline composite here.
 		RunPassHooks(PassHookPoint::AfterTonemap, commandList, scene);
 
-		// Pass 13 (section 6.6.1): the overlay debug lines, over the finished Output and
-		// with no depth. The overlay renderer of M14.4 adds the screen text and UI here;
-		// until then this is the debug renderer's overlay half alone.
+		// Pass 13 (section 6.6.1 and 6.13.3): the overlay -- the screen-space text and
+		// UI quads collected this frame, then the debug renderer's overlay half -- over
+		// the finished Output and with no depth. The overlay goes first, so a UI draws
+		// over a debug line rather than the reverse.
+		m_Overlay.Render(commandList, m_Resources);
 		m_Debug.Render(commandList, m_Resources, m_ViewBindingSet.Get(), true);
 
 		// Pass 14 exists only in the runtime (section 6.6.1).

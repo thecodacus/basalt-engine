@@ -319,6 +319,38 @@ namespace Basalt
 				out.WorldTexts.push_back(std::move(worldText));
 			}
 
+			// Section 6.13.3's screen text: the same component with Space Screen.
+			// It is not pickable and takes no pick id, because the overlay is drawn
+			// over the finished image with no depth and no ID pass of its own.
+			if (TextComponent* text = entity.TryGetComponent<TextComponent>();
+				text != nullptr && text->Space == TextSpace::Screen && !text->Text.empty())
+			{
+				RenderScreenText screenText;
+				screenText.Text = text->Text;
+				screenText.Size = text->Size;
+				screenText.Color = text->Color;
+				screenText.Anchor = text->Anchor;
+				screenText.Alignment = text->Alignment;
+				screenText.Offset = text->Offset;
+				if (const IDComponent* identity = entity.TryGetComponent<IDComponent>(); identity != nullptr)
+				{
+					screenText.CreationIndex = identity->CreationIndex;
+				}
+				if (manager != nullptr && text->Font.IsValid())
+				{
+					AssetManagerBase& mutableAssets = *manager;
+					if (const Ref<Font> font = mutableAssets.GetAsset<Font>(text->Font); font != nullptr)
+					{
+						screenText.FontAsset = font.get();
+					}
+				}
+				if (screenText.FontAsset == nullptr)
+				{
+					screenText.FontAsset = defaultFont;
+				}
+				out.ScreenTexts.push_back(std::move(screenText));
+			}
+
 			// Step 2: meshes.
 			const MeshComponent* meshComponent = entity.TryGetComponent<MeshComponent>();
 			const WorldTransformComponent* transform = entity.TryGetComponent<WorldTransformComponent>();

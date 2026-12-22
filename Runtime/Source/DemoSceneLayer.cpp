@@ -120,6 +120,12 @@ namespace Basalt
 			m_Renderer->SetOutputSize(width, height);
 		}
 
+		// Section 6.13: the overlay's units are logical pixels, so the display scale
+		// comes from the window. This runs before the frame's scripts, which is where
+		// a game's UI draws (section 6.13.4).
+		m_Renderer->GetOverlay().SetContentScale(m_Window->GetContentScale().y);
+		m_Renderer->BeginOverlayFrame();
+
 		m_Scene.BuildRenderScene(m_RenderScene, m_Assets.get(), width, height);
 		m_Renderer->Render(m_RenderScene);
 		++m_Frames;

@@ -477,6 +477,28 @@ namespace
 		return device->createInputLayout(attributes, attributeCount);
 	}
 
+	// Section 6.13.3's overlay vertex is the one entry whose four attributes are not
+	// the mesh layout's: POSITION, TEXCOORD0, COLOR0 and a *uint* mode. A superset
+	// layout cannot describe a uint location as an RGB32_FLOAT one, so this entry
+	// gets the layout its shader really uses -- the same treatment Present, ImGui,
+	// Icons and Outline get for their binding layouts below.
+	nvrhi::InputLayoutHandle CreateOverlayInputLayout(nvrhi::IDevice* device)
+	{
+		constexpr size_t attributeCount = 4;
+		nvrhi::VertexAttributeDesc attributes[attributeCount];
+		const nvrhi::Format formats[attributeCount] = { nvrhi::Format::RG32_FLOAT, nvrhi::Format::RG32_FLOAT, nvrhi::Format::RGBA32_FLOAT,
+			nvrhi::Format::R32_UINT };
+		const char* names[attributeCount] = { "POSITION", "TEXCOORD0", "COLOR0", "MODE0" };
+		for (size_t index = 0; index < attributeCount; ++index)
+		{
+			attributes[index].name = names[index];
+			attributes[index].format = formats[index];
+			attributes[index].offset = 0;
+			attributes[index].elementStride = 36;
+		}
+		return device->createInputLayout(attributes, attributeCount);
+	}
+
 	// The complementary graphics stage of the same config file (the pixel stage
 	// for a vertex entry and vice versa), or nullptr when the file declares only
 	// one graphics stage.
@@ -524,6 +546,7 @@ namespace
 		nvrhi::BindingLayoutHandle exposureHistogramLayout = CreateExposureHistogramLayout(device);
 		nvrhi::BindingLayoutHandle exposureAdaptLayout = CreateExposureAdaptLayout(device);
 		nvrhi::InputLayoutHandle meshInputLayout = CreateMeshInputLayout(device);
+		nvrhi::InputLayoutHandle overlayInputLayout = CreateOverlayInputLayout(device);
 
 		// The shared fullscreen vertex shader, paired with every post-processing
 		// pixel stage that has no vertex stage of its own. It has no permutations,
@@ -633,7 +656,7 @@ namespace
 					desc.bindingLayouts.push_back(viewLayout);
 					desc.bindingLayouts.push_back(materialLayout);
 				}
-				desc.inputLayout = meshInputLayout;
+				desc.inputLayout = entry.File == "Overlay.hlsl" ? overlayInputLayout : meshInputLayout;
 				// This test only proves the shader forms a pipeline; it never
 				// draws. The default depth-stencil state enables depth testing,
 				// which would demand a depth attachment the empty framebuffer
