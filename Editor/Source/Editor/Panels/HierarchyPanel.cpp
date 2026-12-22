@@ -7,6 +7,7 @@
 #include "../Commands/CompositeCommand.h"
 #include "../Commands/HierarchyCommands.h"
 #include "../EditorContext.h"
+#include "../EntityFactory.h"
 #include "../ImGui/TreeRows.h"
 #include "../Selection.h"
 #include "Basalt/Core/Events/InputEvents.h"
@@ -76,17 +77,6 @@ namespace Basalt::Editor
 			if (it == document.end() || !it->is_string()) return UUID::Invalid();
 			const Result<UUID> parsed = UUID::FromString(it->get<std::string>());
 			return parsed.IsOk() ? parsed.GetValue() : UUID::Invalid();
-		}
-
-		// A name no other entity in the scene holds, so two creates do not collide.
-		std::string UniqueName(Scene& scene, const std::string& base)
-		{
-			if (!scene.FindEntityByName(base).IsValid()) return base;
-			for (int index = 2;; ++index)
-			{
-				const std::string candidate = base + " " + std::to_string(index);
-				if (!scene.FindEntityByName(candidate).IsValid()) return candidate;
-			}
 		}
 
 		// Whether `candidate` is `entity` or one of its descendants, which is what
@@ -465,7 +455,9 @@ namespace Basalt::Editor
 
 		if (ImGui::BeginMenu("Create Child"))
 		{
-			CreateEmpty(context, scene, id);
+			// Section 10.3's list, one item per kind: the popup shows what it will
+			// create instead of creating something the moment it opens.
+			DrawCreateItems(context, scene, id);
 			ImGui::EndMenu();
 		}
 
@@ -502,31 +494,34 @@ namespace Basalt::Editor
 		// arrive with the prefab system.
 	}
 
+	void HierarchyPanel::DrawCreateItems(EditorContext& context, Scene& scene, const UUID& parent)
+	{
+		for (uint8_t index = 0; index < static_cast<uint8_t>(BuiltinEntity::Text) + 1; ++index)
+		{
+			const BuiltinEntity kind = static_cast<BuiltinEntity>(index);
+			// The four-argument form takes the enabled flag last, and these are always
+			// enabled: an item passed as disabled draws greyed and never answers a click.
+			if (!ImGui::MenuItem(GetBuiltinEntityMenuName(kind).data(), nullptr, false, true)) continue;
+			const Result<uint64_t> pushed = PushCommand(
+				context, CreateScope<CreateEntityCommand>(MakeBuiltinEntityDocument(scene, kind, parent), parent, -1), CommandSource::UI);
+			if (!pushed.IsOk())
+			{
+				BS_CORE_WARN_TAG(
+					"Editor", "Creating a {} failed: {}", std::string_view{ GetBuiltinEntityMenuName(kind) }, pushed.GetError().Message);
+			}
+		}
+	}
+
 	void HierarchyPanel::DrawCreateMenu(EditorContext& context, Scene& scene)
 	{
 		if (ImGui::Button("+")) ImGui::OpenPopup("##hierarchy-create");
 		if (ImGui::BeginPopup("##hierarchy-create"))
 		{
-			CreateEmpty(context, scene, UUID::Invalid());
-			// NOTE (M9.3): the rest of the Entity menu — camera, the three lights,
-			// the sky light, the primitives, an audio source and text — needs the
-			// builtin mesh and material assets and the component fields each of them
-			// carries. Section 10.3 offers those here and in the Entity menu; they
-			// arrive with the menu bar and the builtin assets they place.
+			// Section 10.3: the same items as the Entity menu, created as roots. The
+			// items are menu items and not calls of their own, because a popup runs its
+			// body every frame it is open.
+			DrawCreateItems(context, scene, UUID::Invalid());
 			ImGui::EndPopup();
-		}
-	}
-
-	void HierarchyPanel::CreateEmpty(EditorContext& context, Scene& scene, const UUID& parent)
-	{
-		Json::Document fields;
-		fields["Name"] = UniqueName(scene, "Empty Entity");
-		if (parent.IsValid()) fields["Parent"] = parent.ToString();
-		const Result<uint64_t> pushed =
-			PushCommand(context, CreateScope<CreateEntityCommand>(std::move(fields), parent, -1), CommandSource::UI);
-		if (!pushed.IsOk())
-		{
-			BS_CORE_WARN_TAG("Editor", "Creating an entity failed: {}", pushed.GetError().Message);
 		}
 	}
 

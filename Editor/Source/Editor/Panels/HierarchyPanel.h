@@ -51,9 +51,11 @@ namespace Basalt::Editor
 		void DrawRowMenu(EditorContext& context, Scene& scene, Entity& entity);
 		void DrawCreateMenu(EditorContext& context, Scene& scene);
 
-		// The create-menu item: an entity with a Name component under `parent`, or a
-		// root when `parent` is the null UUID.
-		void CreateEmpty(EditorContext& context, Scene& scene, const UUID& parent);
+		// Section 10.3's list of things to create, one menu item per kind, each
+		// creating an entity under `parent` (a root when `parent` is the null UUID).
+		// The "+" button and the row menu's "Create Child" share it with the Entity
+		// menu of 10-Editor.md section 10.3.
+		void DrawCreateItems(EditorContext& context, Scene& scene, const UUID& parent);
 
 		// Section 10.3.3's drag-reparent: `dragged` becomes the last child of
 		// `newParent`, or a root when that is the null UUID. A no-op when the drop
