@@ -208,6 +208,16 @@ jobs:
             build/ci-linux-gcc/bin/BasaltEditor --headless --project "$project" --run-tests
           done
 
+      # 13-Testing.md section 13.8.3: the Dist runtime carries no editor code.
+      # The map has to exist before the Slow label, because
+      # 'Export: dist runtime has no editor symbols' reads it when it is there.
+      - name: Dist symbol check
+        run: |
+          cmake --preset dist 2>&1 | tee dist-configure.log
+          cmake --build --preset dist --target BasaltRuntime 2>&1 | tee dist-build.log
+          python3 Tools/check_dist_symbols.py build/dist/bin/BasaltRuntime.map 2>&1 |
+            tee dist-symbols.log
+
       - name: CTest Slow
         run: ctest --test-dir build/ci-linux-gcc -L Slow --output-on-failure
 

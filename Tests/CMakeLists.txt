@@ -202,6 +202,7 @@ add_executable(BasaltEditorTests
 	Editor/ViewportInputTests.cpp
 	Editor/Export/ExportCookTests.cpp
 	Editor/Export/ExportBuildTests.cpp
+	Editor/Export/ExportStripTests.cpp
 	Editor/Export/ExportIconTests.cpp
 	Editor/Export/ExportLayoutTests.cpp
 	Editor/Export/ExportSmokeTests.cpp
@@ -238,7 +239,13 @@ target_compile_definitions(BasaltEditorTests PRIVATE
 	BS_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Goldens"
 	# The path of this executable, for tests that mount the engine scheme at it
 	# and for --death-test.
-	BS_TEST_EXECUTABLE="$<TARGET_FILE:BasaltEditorTests>")
+	BS_TEST_EXECUTABLE="$<TARGET_FILE:BasaltEditorTests>"
+	# 13-Testing.md section 13.8.3: the Dist symbol check is a Python tool in
+	# the repository, so the tests that run it need to find it. The map itself
+	# only exists once the `dist` preset has been built; the tests that look at
+	# the real one say so and assert nothing when it is absent.
+	BS_TEST_TOOLS_DIR="${CMAKE_SOURCE_DIR}/Tools"
+	BS_TEST_DIST_MAP="${CMAKE_BINARY_DIR}/../dist/bin/BasaltRuntime.map")
 
 # The ImGui backend tests drive a real device, so the shader blobs have to
 # exist before the binary runs (13 section 13.2.2).
