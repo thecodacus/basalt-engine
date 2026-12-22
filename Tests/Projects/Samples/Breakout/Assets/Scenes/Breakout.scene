@@ -1,0 +1,1008 @@
+{
+  "Format": "Scene",
+  "Version": 1,
+  "Name": "Breakout",
+  "Settings": {},
+  "Entities": [
+    {
+      "ID": "0000000000000400",
+      "Name": "Game Camera",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            15.0,
+            17.0
+          ],
+          "Rotation": [
+            0.9063078,
+            0.0,
+            0.0,
+            0.4226183
+          ]
+        },
+        "Camera": {
+          "FieldOfView": 60.0,
+          "NearClip": 0.2,
+          "FarClip": 200.0,
+          "Primary": true
+        },
+        "AudioListener": {}
+      }
+    },
+    {
+      "ID": "0000000000000401",
+      "Name": "Sun",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            6.0,
+            24.0,
+            6.0
+          ],
+          "Rotation": [
+            0.7071068,
+            0.0,
+            0.0,
+            0.7071068
+          ]
+        },
+        "DirectionalLight": {
+          "Color": [
+            1.0,
+            0.97,
+            0.92
+          ],
+          "Intensity": 3.5,
+          "ShadowDistance": 80.0
+        }
+      }
+    },
+    {
+      "ID": "0000000000000402",
+      "Name": "Game",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Script": {
+          "Script": "0b10a1e000000002"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000403",
+      "Name": "Floor",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Scale": [
+            14.0,
+            1.0,
+            20.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Wall"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000404",
+      "Name": "Left Wall",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -6.5,
+            0.5,
+            0.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            19.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Wall"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000405",
+      "Name": "Right Wall",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            6.5,
+            0.5,
+            0.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            19.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Wall"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000406",
+      "Name": "Top Wall",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            0.5,
+            -9.5
+          ],
+          "Scale": [
+            14.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Wall"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000407",
+      "Name": "Paddle",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            0.4,
+            8.0
+          ],
+          "Scale": [
+            3.0,
+            0.8,
+            0.8
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Paddle"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000408",
+      "Name": "Ball",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            0.5,
+            7.25
+          ],
+          "Scale": [
+            0.7,
+            0.7,
+            0.7
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000002",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Ball"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000409",
+      "Name": "Brick 0-0",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -5.4,
+            0.5,
+            -8.0
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "000000000000040a",
+      "Name": "Brick 0-1",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -3.6000000000000005,
+            0.5,
+            -8.0
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "000000000000040b",
+      "Name": "Brick 0-2",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -1.8000000000000003,
+            0.5,
+            -8.0
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "000000000000040c",
+      "Name": "Brick 0-3",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            0.5,
+            -8.0
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "000000000000040d",
+      "Name": "Brick 0-4",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            1.7999999999999998,
+            0.5,
+            -8.0
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "000000000000040e",
+      "Name": "Brick 0-5",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            3.5999999999999996,
+            0.5,
+            -8.0
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "000000000000040f",
+      "Name": "Brick 0-6",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            5.4,
+            0.5,
+            -8.0
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000410",
+      "Name": "Brick 1-0",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -5.4,
+            0.5,
+            -6.6
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000411",
+      "Name": "Brick 1-1",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -3.6000000000000005,
+            0.5,
+            -6.6
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000412",
+      "Name": "Brick 1-2",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -1.8000000000000003,
+            0.5,
+            -6.6
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000413",
+      "Name": "Brick 1-3",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            0.5,
+            -6.6
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000414",
+      "Name": "Brick 1-4",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            1.7999999999999998,
+            0.5,
+            -6.6
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000415",
+      "Name": "Brick 1-5",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            3.5999999999999996,
+            0.5,
+            -6.6
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000416",
+      "Name": "Brick 1-6",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            5.4,
+            0.5,
+            -6.6
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000417",
+      "Name": "Brick 2-0",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -5.4,
+            0.5,
+            -5.2
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000418",
+      "Name": "Brick 2-1",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -3.6000000000000005,
+            0.5,
+            -5.2
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000419",
+      "Name": "Brick 2-2",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -1.8000000000000003,
+            0.5,
+            -5.2
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "000000000000041a",
+      "Name": "Brick 2-3",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            0.5,
+            -5.2
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "000000000000041b",
+      "Name": "Brick 2-4",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            1.7999999999999998,
+            0.5,
+            -5.2
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "000000000000041c",
+      "Name": "Brick 2-5",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            3.5999999999999996,
+            0.5,
+            -5.2
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "000000000000041d",
+      "Name": "Brick 2-6",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            5.4,
+            0.5,
+            -5.2
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "000000000000041e",
+      "Name": "Brick 3-0",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -5.4,
+            0.5,
+            -3.8000000000000007
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "000000000000041f",
+      "Name": "Brick 3-1",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -3.6000000000000005,
+            0.5,
+            -3.8000000000000007
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000420",
+      "Name": "Brick 3-2",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -1.8000000000000003,
+            0.5,
+            -3.8000000000000007
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000421",
+      "Name": "Brick 3-3",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            0.5,
+            -3.8000000000000007
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000422",
+      "Name": "Brick 3-4",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            1.7999999999999998,
+            0.5,
+            -3.8000000000000007
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000423",
+      "Name": "Brick 3-5",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            3.5999999999999996,
+            0.5,
+            -3.8000000000000007
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000424",
+      "Name": "Brick 3-6",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            5.4,
+            0.5,
+            -3.8000000000000007
+          ],
+          "Scale": [
+            1.7,
+            1.0,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "0000000000000010"
+          ]
+        },
+        "Tag": {
+          "Tag": "Brick"
+        }
+      }
+    },
+    {
+      "ID": "0000000000000430",
+      "Name": "Sky",
+      "Components": {
+        "Transform": {},
+        "SkyLight": {
+          "Environment": "000000000000000f",
+          "Intensity": 1.0,
+          "SkyboxBlur": 0.1
+        }
+      }
+    }
+  ]
+}

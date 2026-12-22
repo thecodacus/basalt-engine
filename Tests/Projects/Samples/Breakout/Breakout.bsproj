@@ -1,0 +1,16 @@
+{
+  "Format": "Project",
+  "Version": 1,
+  "Name": "Breakout",
+  "EngineVersion": "0.1.0",
+  "Company": "Basalt Samples",
+  "StartupScene": "0b10a1e000000001",
+  "BuildScenes": [
+    "0b10a1e000000001"
+  ],
+  "Settings": {
+    "Test": {
+      "Seed": 7
+    }
+  }
+}

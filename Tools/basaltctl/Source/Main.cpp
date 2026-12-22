@@ -222,8 +222,11 @@ namespace
 				   "  events [--follow] [--type <T>]...\n"
 				   "  commands [<namespace>] [--schemas]      the registered commands\n"
 				   "  mcp [--project <p>] [--windowed]        a Model Context Protocol server\n"
+				   "  export [--out <dir>] [--config <C>] [--smoke-frames <n>]\n"
+				   "                                      the whole export pipeline and the run of the\n"
+				   "                                      packaged game it ends with\n"
 				   "\n"
-				   "not implemented yet: batch, export.\n"
+				   "not implemented yet: batch.\n"
 				   "\n"
 				   "exit codes: 0 success, 1 the editor refused, 2 usage, 3 no editor, 4 timeout.\n",
 			stdout);
