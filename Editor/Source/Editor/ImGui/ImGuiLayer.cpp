@@ -310,11 +310,14 @@ namespace Basalt::Editor
 			// The stats panel starts closed (section 10.3); when the View menu opens
 			// it lands in the right column beside the inspector.
 			{ "Render Stats",    RegionInspector },
-			// The bottom node takes two windows, so the content browser and the console
-			// are tabs of one node (section 10.3).
+			// The bottom node takes three windows, so the content browser, the console
+			// and the agent activity are tabs of one node (section 10.3). A floating
+			// Agent Activity is a window that covers the hierarchy, which is the panel
+			// an agent's first request is usually about.
 			{ "Content Browser", RegionBottom    },
             { "Console",         RegionBottom    },
-            { "Viewport",        RegionCentre    }
+            { "Agent Activity",  RegionBottom    },
+			{ "Viewport",        RegionCentre    }
 		};
 
 		ImGui::DockBuilderRemoveNode(rootId);

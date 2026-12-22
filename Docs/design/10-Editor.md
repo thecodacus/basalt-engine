@@ -734,7 +734,7 @@ Every panel is an `EditorPanel` (abstract base class, `Editor/Source/Editor/Pane
 **Default dock layout** (also what View → Reset Layout restores):
 - left column 20%: Scene Hierarchy;
 - right column 25%: Inspector;
-- bottom strip 28% of the height, as tabs: Content Browser (active) and Console;
+- bottom strip 28% of the height, as tabs: Content Browser (active), Console and Agent Activity;
 - centre: Viewport.
 
 Game View, Project Settings, Render Stats, Agent Activity and Editor Preferences start closed. Agent Activity opens automatically on the first RPC request of a session, unless the user has closed it in this project before (a flag in `EditorState.json`).
