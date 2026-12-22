@@ -199,7 +199,10 @@ namespace Basalt
 		// Step 4: input snapshot (01 section 1.6.3). Step 4's default is the whole
 		// framebuffer with focus following the window, which is the runtime's rule;
 		// the editor overrides ConfigureInputViewport (03 section 3.6.3).
-		glm::vec2 viewportOrigin;
+		// Both start filled in, as the override's contract promises: an override that
+		// decides there is no viewport to report leaves them alone, and a glm vector
+		// that is default-initialised holds whatever the last stack frame left there.
+		glm::vec2 viewportOrigin(0.0f);
 		glm::vec2 viewportSize(static_cast<float>(m_Window->GetFramebufferWidth()), static_cast<float>(m_Window->GetFramebufferHeight()));
 		bool gameHasFocus = m_Window->IsFocused();
 		ConfigureInputViewport(viewportOrigin, viewportSize, gameHasFocus);
