@@ -41,6 +41,37 @@ namespace Basalt
 {
 	using namespace std::string_view_literals;
 
+	Json::Document SmokeTestResult::ToJson() const
+	{
+		Json::Document document = Json::Document::object();
+		document["Ran"] = Ran;
+		document["Passed"] = Passed;
+		document["ExitCode"] = ExitCode;
+		document["Frames"] = Frames;
+		document["Summary"] = Summary;
+		Json::Document tail = Json::Document::array();
+		for (const std::string& line : LogTail)
+			tail.push_back(Json::Document(line));
+		document["LogTail"] = std::move(tail);
+		return document;
+	}
+
+	Json::Document ExportResult::ToJson() const
+	{
+		Json::Document document = Json::Document::object();
+		document["PackagePath"] = FileSystem::ToUtf8(PackagePath);
+		document["ExecutablePath"] = FileSystem::ToUtf8(ExecutablePath);
+		document["GamePakSize"] = GamePakSize;
+		document["EnginePakSize"] = EnginePakSize;
+		document["AssetCount"] = AssetCount;
+		Json::Document warnings = Json::Document::array();
+		for (const ExportMessage& message : Warnings)
+			warnings.push_back(message.ToJson());
+		document["Warnings"] = std::move(warnings);
+		document["SmokeTest"] = SmokeTest.ToJson();
+		return document;
+	}
+
 	Json::Document ExportMessage::ToJson() const
 	{
 		Json::Document document = Json::Document::object();
@@ -394,12 +425,35 @@ namespace Basalt
 					"letter or digit).",
 				{}, 0 });
 
-		// E010, E011
-		const RuntimeSearch runtime = FindRuntimeDirectory();
-		if (runtime.Directory.empty())
-			m_Messages.push_back(ExportMessage{ "E010", RuntimeNotFoundMessage(runtime), {}, 0 });
-		else if (const std::string mismatch = RuntimeVersionMismatchMessage(runtime.Directory); !mismatch.empty())
-			m_Messages.push_back(ExportMessage{ "E011", mismatch, {}, 0 });
+		// E010, E011. Section 12.1.1's first search entry is `ExportOptions.
+		// RuntimeDirectory`, so a build that named one checks that one and never looks
+		// at the two locations below it.
+		const std::filesystem::path requestedRuntime = m_Build.Active ? m_Build.Options.RuntimeDirectory : std::filesystem::path{};
+		if (!requestedRuntime.empty())
+		{
+#ifdef _WIN32
+			const std::string runtimeBinary = "BasaltRuntime.exe";
+#else
+			const std::string runtimeBinary = "BasaltRuntime";
+#endif
+			if (!std::filesystem::exists(requestedRuntime / FileSystem::FromUtf8(runtimeBinary)))
+			{
+				m_Messages.push_back(ExportMessage{
+					"E010", "Runtime directory '" + FileSystem::ToUtf8(requestedRuntime) + "' has no " + runtimeBinary + ".", {}, 0 });
+			}
+			else if (const std::string mismatch = RuntimeVersionMismatchMessage(requestedRuntime); !mismatch.empty())
+			{
+				m_Messages.push_back(ExportMessage{ "E011", mismatch, {}, 0 });
+			}
+		}
+		else
+		{
+			const RuntimeSearch runtime = FindRuntimeDirectory();
+			if (runtime.Directory.empty())
+				m_Messages.push_back(ExportMessage{ "E010", RuntimeNotFoundMessage(runtime), {}, 0 });
+			else if (const std::string mismatch = RuntimeVersionMismatchMessage(runtime.Directory); !mismatch.empty())
+				m_Messages.push_back(ExportMessage{ "E011", mismatch, {}, 0 });
+		}
 
 		// E012 and W004
 		if (file.Icon.IsValid())
@@ -429,8 +483,11 @@ namespace Basalt
 			m_Messages.push_back(ExportMessage{ "W004", "No icon set; using the default engine icon.", {}, 0 });
 		}
 
-		// E013
-		const std::filesystem::path output = std::filesystem::path(project->GetDirectory()) / "Build" / PlatformUtils::GetPlatformName();
+		// E013. The build's own output directory, when it named one, is what has to be
+		// writable -- not the default one it would have used.
+		const std::filesystem::path output = m_Build.Active && !m_Build.Options.OutputDirectory.empty()
+			? m_Build.Options.OutputDirectory
+			: std::filesystem::path(project->GetDirectory()) / "Build" / PlatformUtils::GetPlatformName();
 		std::error_code error;
 		std::filesystem::create_directories(output, error);
 		if (!error)
@@ -770,6 +827,7 @@ namespace Basalt
 		m_Build = Build{};
 		m_Build.Active = true;
 		m_Build.Options = options;
+		m_Build.Phase = "Validate";
 
 		Editor::Project* project = m_Context.GetActiveProject();
 		if (project == nullptr)
@@ -831,6 +889,7 @@ namespace Basalt
 	Result<void> Exporter::RunCookPhase(Build& build)
 	{
 		// Steps 2 to 6.
+		build.Phase = "Cook";
 		const Result<CookedPaks> cooked = CookPaks(build.Staging);
 		if (cooked.IsError()) return Result<void>(cooked.GetError());
 
@@ -839,6 +898,7 @@ namespace Basalt
 		build.Result.AssetCount = cooked.GetValue().AssetCount;
 
 		// Steps 7 and 8.
+		build.Phase = "Package";
 		const Result<std::filesystem::path> package = LayoutPackage(build.Staging, build.Options.RuntimeDirectory);
 		if (package.IsError()) return Result<void>(package.GetError());
 		build.Result.PackagePath = package.GetValue();
@@ -856,6 +916,10 @@ namespace Basalt
 		// Shared rather than a pointer into the exporter: the worker outlives a job
 		// that was cancelled, and a dangling `ExportResult*` there would be a use of
 		// freed memory rather than a stale answer.
+		// What the job's `Phase` reads while the worker runs: signing is instant and
+		// the smoke test is the slow half of the two, and a caller watching a job is
+		// interested in the slow half.
+		m_Build.Phase = options.SmokeTestFrames == 0 ? "Finalize" : "Smoke test";
 		const auto result = std::make_shared<ExportResult>();
 		*result = build.Result;
 		m_Build.SharedResult = result;
@@ -881,6 +945,7 @@ namespace Basalt
 	void Exporter::Finalize(Build& build) const
 	{
 		// `smoke.log` is deleted from the package before finalising (section 12.6).
+		build.Phase = "Finalize";
 		std::error_code ignored;
 		std::filesystem::remove(build.Staging / "smoke.log", ignored);
 

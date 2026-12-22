@@ -2128,18 +2128,23 @@ If none is found → exit 3.
 | `basaltctl commands [<namespace>] [--schemas]` | `engine.listCommands` | a table (method, flags, description), or JSON with `--schemas` |
 | `basaltctl mcp [--project <p>] [--windowed]` | MCP server (§11.5.6) | MCP on stdout |
 
-> **NOTE (implementation, M10.8).** Of the table above, `version`, `status`, `call`,
-> `commands`, the generated `<namespace> <verb>` form, `logs`, `events`, `mcp`, `screenshot`,
-> `test` and the `start`/`new`/`stop` algorithms of §11.5.5 are implemented. `batch` and
-> `export` are not: each needs machinery that does not exist yet (a client-side batch file
-> runner and the exporter). The parser accepts both and the executable says so and exits 2
-> rather than pretending.
+> **NOTE (implementation, M10.8, updated M15.5).** Of the table above, `version`, `status`,
+> `call`, `commands`, the generated `<namespace> <verb>` form, `logs`, `events`, `mcp`,
+> `screenshot`, `test`, `export` and the `start`/`new`/`stop` algorithms of §11.5.5 are
+> implemented. `batch` is not: it needs a client-side batch file runner, which does not exist
+> yet. The parser accepts it and the executable says so and exits 2 rather than pretending.
 >
 > **`test` polls `job.status` every 500 ms rather than awaiting one `job.wait`,** which is
 > the one row where this chapter's table and the implementation disagree: a batch of tests
 > runs for minutes, and a client blocked inside a single request shows nothing while it does.
 > `export` is specified the same way for the same reason. The table's `job.wait` is what a
 > client that wants one answer should use.
+>
+> **`export` prints §10.1.4.3's lines from the job's `Phase`** -- one line per phase change --
+> and then the warnings, the package path and the smoke-test verdict, so its output is the
+> editor's `--export` output even though the phases are reported rather than stepped through.
+> On failure it prints `[export] FAILED: <message>` and up to 50 lines of the run's log tail
+> out of the job's error, which is where §11.4.20 puts the `ExportResult`.
 >
 > `screenshot` asks the editor for the picture rather than copying one afterwards: `--out`
 > becomes the command's `Path` when it is absolute and the process's working directory

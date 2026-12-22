@@ -776,6 +776,44 @@ namespace Basaltctl
 					++index;
 					continue;
 				}
+				// Section 11.5.2's export flags, which belong to `export` alone.
+				if (lower == "export" && (word == "--out" || word == "--config" || word == "--smoke-frames"))
+				{
+					if (index + 1 >= rest.size())
+					{
+						result.Error = word + " needs a value";
+						result.Exit = ExitCode::Usage;
+						return result;
+					}
+					const std::string& value = rest[index + 1];
+					if (word == "--out")
+					{
+						result.ExportOut = value;
+					}
+					else if (word == "--config")
+					{
+						if (value != "Dist" && value != "Release")
+						{
+							result.Error = "--config is Dist or Release";
+							result.Exit = ExitCode::Usage;
+							return result;
+						}
+						result.ExportConfig = value;
+					}
+					else
+					{
+						double frames = 0.0;
+						if (!ParseNumber(value, frames) || frames < 0.0 || frames > 100000.0 || frames != static_cast<int>(frames))
+						{
+							result.Error = "--smoke-frames is between 0 and 100000";
+							result.Exit = ExitCode::Usage;
+							return result;
+						}
+						result.SmokeFrames = static_cast<int>(frames);
+					}
+					++index;
+					continue;
+				}
 				if (word == "--project" || word == "--editor" || word == "--endpoint" || word == "--token" || word == "--name")
 				{
 					if (index + 1 >= rest.size())
@@ -838,6 +876,14 @@ namespace Basaltctl
 				// Section 11.5.2: `basaltctl test [<filter>]`. No filter is the
 				// command's own `*`, so nothing is sent for one.
 				if (!result.Positional.empty()) result.TestFilter = result.Positional[0];
+			}
+			if (lower == "export")
+			{
+				// Section 11.5.2: only what the caller wrote is sent, so a default stays
+				// the editor's own rather than a copy of it in the request.
+				if (!result.ExportOut.empty()) result.Params["OutputDir"] = result.ExportOut;
+				if (!result.ExportConfig.empty()) result.Params["Config"] = result.ExportConfig;
+				if (result.SmokeFrames >= 0) result.Params["SmokeTestFrames"] = result.SmokeFrames;
 			}
 			if (lower == "screenshot")
 			{

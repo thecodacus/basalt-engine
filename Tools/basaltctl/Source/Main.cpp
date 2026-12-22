@@ -593,9 +593,96 @@ int main(int argc, char** argv)
 			return passed == total && gatePassed ? 0 : 1;
 		}
 
+		case Basaltctl::Subcommand::Export:
+		{
+			// Section 11.5.2's `basaltctl export`: `export.build`, then the job's phases
+			// printed as they change. Like `test` it polls rather than awaiting one
+			// `job.wait`, because an export runs for as long as its cook and its smoke
+			// test take and a client blocked in one request shows nothing.
+			nlohmann::json params = parsed.Params;
+
+			const Basaltctl::CallOutcome submitted = client.Call("export.build", params);
+			if (!submitted.Ok)
+			{
+				PrintError(submitted.Error);
+				return 1;
+			}
+			if (!submitted.Result.contains("JobID"))
+			{
+				std::cerr << "basaltctl: the editor answered without a job\n";
+				return 1;
+			}
+			const std::string jobId = submitted.Result["JobID"].get<std::string>();
+
+			nlohmann::json status;
+			std::string printedPhase;
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(parsed.WaitSeconds * 10);
+			for (;;)
+			{
+				nlohmann::json query = nlohmann::json::object();
+				query["JobID"] = jobId;
+				const Basaltctl::CallOutcome polled = client.Call("job.status", query);
+				if (!polled.Ok)
+				{
+					PrintError(polled.Error);
+					return 1;
+				}
+				status = polled.Result;
+				const std::string phase = status.value("Phase", std::string{});
+				if (!phase.empty() && phase != printedPhase)
+				{
+					printedPhase = phase;
+					std::cout << "[export] " << phase << "\n";
+				}
+				const std::string state = status.value("State", std::string{ "Running" });
+				if (state != "Running" && state != "Queued") break;
+				if (std::chrono::steady_clock::now() >= deadline)
+				{
+					std::cerr << "basaltctl: the export did not finish within " << parsed.WaitSeconds * 10 << " seconds\n";
+					return 1;
+				}
+				std::this_thread::sleep_for(std::chrono::milliseconds(500));
+			}
+
+			if (status.value("State", std::string{}) != "Succeeded")
+			{
+				const nlohmann::json error = status.value("Error", nlohmann::json{});
+				std::cout << "[export] FAILED: " << error.value("message", std::string{ "the export failed" }) << "\n";
+				// Section 10.1.4.3: up to 50 lines of the run's log after the failure.
+				if (error.contains("data") && error["data"].contains("ExportResult") && error["data"]["ExportResult"].contains("SmokeTest"))
+				{
+					int lines = 0;
+					for (const nlohmann::json& line : error["data"]["ExportResult"]["SmokeTest"].value("LogTail", nlohmann::json::array()))
+					{
+						if (lines++ >= 50) break;
+						std::cout << line << "\n";
+					}
+				}
+				return 1;
+			}
+
+			const nlohmann::json& result = status["Result"];
+			for (const nlohmann::json& warning : result.value("Warnings", nlohmann::json::array()))
+			{
+				std::cout << "[export] warning: " << warning.value("Message", std::string{}) << "\n";
+			}
+			std::cout << "[export] Package ... " << result.value("PackagePath", std::string{}) << "\n";
+			const nlohmann::json& smoke = result["SmokeTest"];
+			if (smoke.value("Ran", false))
+			{
+				std::cout << "[export] Smoke test ... " << (smoke.value("Passed", false) ? "passed" : "failed") << " ("
+						  << smoke.value("Frames", 0) << " frames)\n";
+			}
+			else
+			{
+				std::cout << "[export] Smoke test ... skipped\n";
+			}
+			return 0;
+		}
+
 		default:
-			// `batch` and `export` need machinery of their own: a batch file runner and
-			// the exporter. They are not faked here; the parser already accepted them.
+			// A batch needs a client-side file runner of its own, which does not exist
+			// yet. It is not faked here; the parser already accepted it.
 			std::cerr << "basaltctl: not implemented yet\n";
 			return 2;
 	}

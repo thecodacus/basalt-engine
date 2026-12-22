@@ -112,6 +112,14 @@ namespace Basaltctl
 		std::string TestReport;
 		bool StopOnFailure = false;
 		bool Coverage = false;
+		// `export [--out <dir>] [--config Dist|Release] [--smoke-frames <n>]`, section
+		// 11.5.2. `ExportOut` is the `--out` of that row and not of `screenshot`, which
+		// keeps its own; empty is the editor's own default output directory. `Config` is
+		// empty when the caller wrote none, and `SmokeFrames` negative for the same
+		// reason, so the command's defaults are not sent as parameters.
+		std::string ExportOut;
+		std::string ExportConfig;
+		int SmokeFrames = -1;
 		std::string Endpoint;
 		std::string Token;
 		std::string Editor;

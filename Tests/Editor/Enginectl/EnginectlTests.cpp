@@ -235,6 +235,30 @@ TEST_SUITE("Editor")
 			CHECK(ParseArgs({ "screenshot" }).Params.empty());
 		}
 
+		SUBCASE("export's flags become the command's own params")
+		{
+			const ParseResult parsed = ParseArgs({ "export", "--out", "/tmp/tetris", "--config", "Release", "--smoke-frames", "60" });
+			CHECK_MESSAGE(parsed.Error.empty(), parsed.Error);
+			CHECK(parsed.SubcommandKind == Basaltctl::Subcommand::Export);
+			CHECK(parsed.ExportOut == "/tmp/tetris");
+			CHECK(parsed.Params.at("OutputDir").get<std::string>() == "/tmp/tetris");
+			CHECK(parsed.Params.at("Config").get<std::string>() == "Release");
+			CHECK(parsed.Params.at("SmokeTestFrames").get<int>() == 60);
+
+			// Nothing written means nothing sent, so the editor's own defaults hold.
+			CHECK(ParseArgs({ "export" }).Params.empty());
+			// Zero is a value the section allows -- it skips the smoke test -- and is
+			// not mistaken for "not given".
+			CHECK(ParseArgs({ "export", "--smoke-frames", "0" }).Params.at("SmokeTestFrames").get<int>() == 0);
+
+			const ParseResult badConfig = ParseArgs({ "export", "--config", "Debug" });
+			CHECK(!badConfig.Error.empty());
+			CHECK(badConfig.Exit == Basaltctl::ExitCode::Usage);
+			const ParseResult badFrames = ParseArgs({ "export", "--smoke-frames", "100001" });
+			CHECK(!badFrames.Error.empty());
+			CHECK(badFrames.Exit == Basaltctl::ExitCode::Usage);
+		}
+
 		SUBCASE("a dotted flag sets a nested value")
 		{
 			const ParseResult parsed =

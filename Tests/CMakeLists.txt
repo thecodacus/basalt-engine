@@ -223,6 +223,7 @@ add_executable(BasaltEditorTests
 	Editor/Enginectl/EnginectlTests.cpp
 	Editor/Testing/ScriptTestBatchTests.cpp
 	Editor/FeatureTest/FeatureTestProjectTests.cpp
+	Editor/Rpc/ExportBuildCommandTests.cpp
 	Editor/Rpc/ExportCommandsTests.cpp
 	Editor/Rpc/TestCommandsTests.cpp
 	Editor/Rpc/LuaEvalTests.cpp

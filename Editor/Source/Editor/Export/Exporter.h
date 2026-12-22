@@ -91,6 +91,9 @@ namespace Basalt
 		std::string Summary;
 		// The last 200 lines of the run's log.
 		std::vector<std::string> LogTail;
+
+		// Section 11.4.20's `SmokeTest` object.
+		[[nodiscard]] Json::Document ToJson() const;
 	};
 
 	// Section 12.2's `ExportResult`: what a finished export answers with.
@@ -107,6 +110,9 @@ namespace Basalt
 		// Every W-code the run produced.
 		std::vector<ExportMessage> Warnings;
 		SmokeTestResult SmokeTest;
+
+		// Section 11.4.20's job result for `export.build`.
+		[[nodiscard]] Json::Document ToJson() const;
 	};
 
 	class Exporter
@@ -204,6 +210,9 @@ namespace Basalt
 		// Main thread only, once per frame.
 		void TickBuild();
 		[[nodiscard]] bool IsBuilding() const { return m_Build.Active; }
+		// What the pipeline is doing right now, which section 11.4.21's `Phase` shows
+		// and an agent reads while `job.wait` is still waiting.
+		[[nodiscard]] const std::string& GetBuildPhase() const { return m_Build.Phase; }
 
 		// Valid once `IsBuilding` is false: the failure of the step that ended the
 		// job, empty when it succeeded.
@@ -267,6 +276,7 @@ namespace Basalt
 			// Where the package ends up, and `Staging` where it is built.
 			std::filesystem::path Output;
 			std::filesystem::path Staging;
+			std::string Phase;
 			ExportResult Result;
 			// Steps 9 and 10, off the main thread. Started before the worker runs, so
 			// a failure is still reported through `Failure`.
