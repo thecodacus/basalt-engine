@@ -26,6 +26,7 @@
 #include "Editor/Export/Cooker.h"
 #include "Editor/Export/GameManifest.h"
 #include "Editor/Export/Icons.h"
+#include "Editor/Export/Packager.h"
 #include "Editor/Export/ScriptLiterals.h"
 #include "Editor/Project/Project.h"
 
@@ -95,6 +96,14 @@ namespace Basalt
 
 	namespace
 	{
+		// `AssetMetadata::Path` carries the scheme; a filesystem path and an
+		// `AssetPath` in a message both want the part after it.
+		std::string AssetsRelativePath(std::string_view path)
+		{
+			constexpr std::string_view prefix = "assets://";
+			return path.starts_with(prefix) ? std::string(path.substr(prefix.size())) : std::string(path);
+		}
+
 		// Section 12.1.1's `<Config>` is Dist or Release, and a source build has
 		// neither of them until the dist and release presets fill `Runtimes/` as
 		// 02-RepoAndBuild.md says they do: a Debug editor looks for the Release
@@ -378,48 +387,19 @@ namespace Basalt
 		// E010, E011
 		const RuntimeSearch runtime = FindRuntimeDirectory();
 		if (runtime.Directory.empty())
-		{
-			std::string searched;
-			for (const std::filesystem::path& path : runtime.Searched)
-			{
-				if (!searched.empty()) searched += ", ";
-				searched += FileSystem::ToUtf8(path);
-			}
-			// Section 12.1.1's directory names the configuration the way CMake does
-			// (`Dist`, `Release`); the preset is spelled the way the presets are
-			// spelled (`dist`, `release`). Both belong in the message.
-			std::string preset = config;
-			for (char& character : preset)
-				character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
-			m_Messages.push_back(ExportMessage{ "E010",
-				"Runtime binary for " + PlatformUtils::GetPlatformName() + "-" + config + " not found (searched: " + searched +
-					"). Build the '" + preset + "' preset (cmake --build --preset " + preset + ") or set RuntimeDirectory.",
-				{}, 0 });
-		}
-		else
-		{
-			Json::Document document = Json::Document::object();
-			const Result<Json::Document> parsed = Json::ParseFile(runtime.Directory / "runtime.json");
-			if (!parsed.IsError()) document = parsed.GetValue();
-			const std::string version = document.contains("EngineVersion") && document["EngineVersion"].is_string()
-				? document["EngineVersion"].get<std::string>()
-				: std::string{};
-			if (version.empty() || version != EngineVersionString)
-				m_Messages.push_back(ExportMessage{ "E011",
-					"Runtime version " + (version.empty() ? "<unknown>" : version) + " does not match editor version " +
-						EngineVersionString,
-					{}, 0 });
-		}
+			m_Messages.push_back(ExportMessage{ "E010", RuntimeNotFoundMessage(runtime), {}, 0 });
+		else if (const std::string mismatch = RuntimeVersionMismatchMessage(runtime.Directory); !mismatch.empty())
+			m_Messages.push_back(ExportMessage{ "E011", mismatch, {}, 0 });
 
 		// E012 and W004
 		if (file.Icon.IsValid())
 		{
 			const AssetMetadata* icon = m_Context.GetAssetManager()->GetMetadata(file.Icon);
-			const std::string path = icon != nullptr ? icon->Path : AssetHandleToString(file.Icon);
+			const std::string path = icon != nullptr ? AssetsRelativePath(icon->Path) : AssetHandleToString(file.Icon);
 			uint32_t width = 0;
 			uint32_t height = 0;
 			std::vector<uint8_t> bytes;
-			const std::filesystem::path source = project->GetAssetsDirectory() / path;
+			const std::filesystem::path source = project->GetAssetsDirectory() / FileSystem::FromUtf8(path);
 			if (const Result<std::vector<uint8_t>> read = Editor::ReadIconFile(source); read.IsOk()) bytes = read.GetValue();
 			if (!Editor::ReadPngSize(bytes, width, height))
 			{
@@ -652,9 +632,7 @@ namespace Basalt
 			// for the path rather than failing the whole export silently.
 			if (metadata == nullptr)
 				return FileSystem::FromUtf8(std::string("Missing/") + Json::FromUUID(handle).get<std::string>() + ".scene");
-			const std::string path = metadata->Path;
-			constexpr std::string_view prefix = "assets://";
-			return path.starts_with(prefix) ? path.substr(prefix.size()) : path;
+			return AssetsRelativePath(metadata->Path);
 		};
 
 		const Result<Json::Document> document = Basalt::BuildGameManifest(file, scenePath, EngineVersionString);
@@ -668,6 +646,86 @@ namespace Basalt
 		if (const Result<void> written = Json::WriteFile(manifest, document.GetValue()); written.IsError())
 			return Result<std::filesystem::path>(written.GetError());
 		return manifest;
+	}
+
+	std::string Exporter::RuntimeNotFoundMessage(const RuntimeSearch& search) const
+	{
+		std::string searched;
+		for (const std::filesystem::path& path : search.Searched)
+		{
+			if (!searched.empty()) searched += ", ";
+			searched += FileSystem::ToUtf8(path);
+		}
+		// Section 12.1.1's directory names the configuration the way CMake does
+		// (`Dist`, `Release`); the preset is spelled the way the presets are
+		// spelled (`dist`, `release`). Both belong in the message.
+		const std::string config = PackageConfigName();
+		std::string preset = config;
+		for (char& character : preset)
+			character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+		return "Runtime binary for " + PlatformUtils::GetPlatformName() + "-" + config + " not found (searched: " + searched +
+			"). Build the '" + preset + "' preset (cmake --build --preset " + preset + ") or set RuntimeDirectory.";
+	}
+
+	std::string Exporter::RuntimeVersionMismatchMessage(const std::filesystem::path& runtimeDirectory) const
+	{
+		Json::Document document = Json::Document::object();
+		const Result<Json::Document> parsed = Json::ParseFile(runtimeDirectory / "runtime.json");
+		if (!parsed.IsError()) document = parsed.GetValue();
+		const std::string version = document.contains("EngineVersion") && document["EngineVersion"].is_string()
+			? document["EngineVersion"].get<std::string>()
+			: std::string{};
+		if (!version.empty() && version == EngineVersionString) return {};
+		return "Runtime version " + (version.empty() ? "<unknown>" : version) + " does not match editor version " + EngineVersionString;
+	}
+
+	Result<std::filesystem::path> Exporter::LayoutPackage(
+		const std::filesystem::path& outputDirectory, const std::filesystem::path& runtimeDirectory)
+	{
+		Editor::Project* project = m_Context.GetActiveProject();
+		if (project == nullptr) return MakeError(ErrorCode::InvalidState, "no project is open");
+		const Editor::ProjectFile file = project->GetFile();
+
+		const std::filesystem::path directory = outputDirectory.empty() ? project->GetDirectory() : outputDirectory;
+		// `CookPaks` names them; the layout copies whatever it finds there.
+		const std::filesystem::path gamePak = directory / FileSystem::FromUtf8(file.Name + ".pak");
+		const std::filesystem::path enginePak = directory / FileSystem::FromUtf8("Basalt.pak");
+		const std::filesystem::path manifest = directory / FileSystem::FromUtf8("game.json");
+
+		// Step 7's source: the project's icon, or the engine's default one, which is
+		// what W004 says an export without one uses.
+		std::filesystem::path iconSource;
+		if (file.Icon.IsValid())
+		{
+			if (const AssetMetadata* metadata = m_Context.GetAssetManager()->GetMetadata(file.Icon); metadata != nullptr)
+				iconSource = project->GetAssetsDirectory() / FileSystem::FromUtf8(AssetsRelativePath(metadata->Path));
+		}
+		if (!std::filesystem::exists(iconSource))
+			iconSource = PlatformUtils::GetExecutableDirectory() / "Resources" / "Branding" / "DefaultIcon.png";
+
+		// Section 12.1.1's runtime: the caller may name one, otherwise the search runs.
+		const RuntimeSearch search = FindRuntimeDirectory();
+		std::filesystem::path runtime = runtimeDirectory.empty() ? search.Directory : runtimeDirectory;
+		if (runtime.empty()) return MakeError(ErrorCode::NotFound, "{}", RuntimeNotFoundMessage(search));
+		if (const std::string mismatch = RuntimeVersionMismatchMessage(runtime); !mismatch.empty())
+			return MakeError(ErrorCode::VersionUnsupported, "{}", mismatch);
+
+		Editor::PackageLayout layout;
+		layout.RuntimeDirectory = runtime;
+		layout.GamePak = gamePak;
+		layout.EnginePak = enginePak;
+		layout.GameManifest = manifest;
+		layout.IconSourcePng = iconSource;
+		layout.Name = file.Name;
+		layout.Company = file.Company;
+		layout.GameVersion = file.GameVersion;
+		layout.BundleIdentifier = file.BundleIdentifier.empty() ? DefaultBundleIdentifier(file.Company, file.Name) : file.BundleIdentifier;
+		const std::string suffix = PlatformUtils::GetPlatformName() == "macOS" ? ".app" : "";
+		layout.PackagePath = directory / FileSystem::FromUtf8(file.Name + suffix);
+
+		if (const Result<void> written = WritePackageLayout(layout); written.IsError())
+			return Result<std::filesystem::path>(written.GetError());
+		return layout.PackagePath;
 	}
 
 	Exporter::RuntimeSearch Exporter::FindRuntimeDirectory() const

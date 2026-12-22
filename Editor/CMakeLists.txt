@@ -117,6 +117,9 @@ target_include_directories(BasaltEditorLib PUBLIC Source)
 # with GLFW_INCLUDE_NONE (02-RepoAndBuild.md section 2.1), and the editor links
 # ImGui's GLFW platform backend.
 target_compile_definitions(BasaltEditorLib PRIVATE GLFW_INCLUDE_NONE)
+# 12-Export.md section 12.1.1's third search step: the runtime directory a source
+# build stages next to the build tree (Runtime/CMakeLists.txt).
+target_compile_definitions(BasaltEditorLib PRIVATE BS_RUNTIMES_DIR="${CMAKE_BINARY_DIR}/Runtimes")
 target_link_libraries(BasaltEditorLib PUBLIC Basalt)
 # imgui is PUBLIC because the ImGui backend's headers include <imgui.h> and the
 # layer's header is included by tests and the editor application.

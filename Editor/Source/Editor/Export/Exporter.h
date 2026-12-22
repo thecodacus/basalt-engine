@@ -89,6 +89,11 @@ namespace Basalt
 		};
 		[[nodiscard]] RuntimeSearch FindRuntimeDirectory() const;
 
+		// E010's and E011's texts, in one place: the validation phase collects them as
+		// messages and `LayoutPackage` fails with them, and the two must not drift.
+		[[nodiscard]] std::string RuntimeNotFoundMessage(const RuntimeSearch& search) const;
+		[[nodiscard]] std::string RuntimeVersionMismatchMessage(const std::filesystem::path& runtimeDirectory) const;
+
 		// Section 12.2's steps 2 to 5: the packing set of 04-AssetSystem.md section
 		// 4.6.1, one runtime blob per entry, and the two paks. This is the half of
 		// the pipeline that does not need a package layout yet, so it writes both
@@ -109,6 +114,13 @@ namespace Basalt
 		// Step 6 of 12-Export.md section 12.2: `game.json`, the only file the
 		// runtime reads for its configuration (12-Export.md section 12.4).
 		[[nodiscard]] Result<std::filesystem::path> WriteGameManifest(const std::filesystem::path& outputDirectory);
+
+		// Steps 7 and 8 of 12-Export.md section 12.2: the icons of section 12.3.4 and
+		// the platform layout of section 12.3. `CookPaks` has to have written the two
+		// paks and `game.json` into `outputDirectory` first; they are what gets copied
+		// into the package. An empty `runtimeDirectory` runs section 12.1.1's search.
+		[[nodiscard]] Result<std::filesystem::path> LayoutPackage(
+			const std::filesystem::path& outputDirectory, const std::filesystem::path& runtimeDirectory = {});
 
 	private:
 		enum class Phase

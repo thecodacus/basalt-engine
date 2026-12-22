@@ -3,11 +3,10 @@
 // The package layouts of 12-Export.md section 12.3: step 8 of section 12.2's
 // pipeline. The cooked inputs arrive as they are; this copies and names them.
 
-#include <string>
+#include "Basalt/Core/Result.h"
 
 #include <filesystem>
-
-#include "Basalt/Core/Result.h"
+#include <string>
 
 namespace Basalt::Editor
 {

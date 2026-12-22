@@ -9,16 +9,22 @@
 // the launcher says what it runs, the paks and the manifest are the cooked bytes,
 // and the bundle's metadata parses and carries the project's own values.
 
+#include "Basalt/Core/Version.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Serialization/JsonUtils.h"
 #include "Common/TestEnvironment.h"
+#include "Editor/Common/HeadlessEditorFixture.h"
+#include "Editor/EditorContext.h"
+#include "Editor/EditorLayer.h"
+#include "Editor/Export/Exporter.h"
 #include "Editor/Export/Icons.h"
 #include "Editor/Export/Packager.h"
 
 #include <doctest.h>
 
 #include <cstdint>
+#include <format>
 #include <fstream>
 #include <string>
 #include <string_view>
@@ -176,6 +182,51 @@ TEST_SUITE("Editor")
 
 		CHECK_MESSAGE(ReadText(contents / "Resources" / "Basalt.pak") == "engine pak", "the engine pak is not the cooked one");
 		CHECK_MESSAGE(ReadText(contents / "Resources" / "game.json") == "{ \"Name\": \"Tetris\" }", "the manifest is not the cooked one");
+	}
+
+	TEST_CASE("Export: the exporter lays out the folder the game runs from")
+	{
+		Basalt::Testing::HeadlessEditorFixture fixture;
+		Testing::EditorFixtureOptions options;
+		options.Template = Testing::EditorTemplate::FeatureTest;
+		fixture.Start(options);
+		REQUIRE(fixture.IsRunning());
+		Basalt::Testing::TestEnvironment environment;
+
+		const std::filesystem::path output = fixture.GetProjectDirectory() / "LaidOut";
+		std::filesystem::create_directories(output);
+		// The cooked inputs are what `CookPaks` writes into this directory; the
+		// layout copies bytes and makes none, so the test does not need a cook.
+		LayoutFixture::Write(output / "FeatureTest.pak", "game pak");
+		LayoutFixture::Write(output / "Basalt.pak", "engine pak");
+		LayoutFixture::Write(output / "game.json", "{ \"Name\": \"FeatureTest\" }");
+
+		const std::filesystem::path runtime = environment.GetTempDirectory() / "runtime";
+		std::filesystem::create_directories(runtime);
+		LayoutFixture::Write(runtime / "BasaltRuntime", "the runtime binary");
+		LayoutFixture::Write(runtime / "runtime.json",
+			std::format("{{ \"EngineVersion\": \"{}\", \"Platform\": \"Linux\", \"Config\": \"Release\" }}", EngineVersionString));
+
+		Exporter exporter{ fixture.GetEditorLayer().GetContext(), fixture.GetEditorLayer() };
+		const Result<std::filesystem::path> laid = exporter.LayoutPackage(output, runtime);
+		const std::string failure = laid.IsOk() ? std::string{} : laid.GetError().Message;
+		REQUIRE_MESSAGE(laid.IsOk(), failure);
+
+		const std::filesystem::path package = output / "FeatureTest";
+		CHECK(laid.GetValue() == package);
+		CHECK_MESSAGE(std::filesystem::exists(package / "FeatureTest"), "the executable is not in the package");
+		CHECK_MESSAGE(ReadText(package / "game.json") == "{ \"Name\": \"FeatureTest\" }", "the manifest is not the cooked one");
+		uint32_t width = 0;
+		uint32_t height = 0;
+		CHECK_MESSAGE(ReadPngSize(ReadBytes(package / "FeatureTest.png"), width, height), "the default icon was not written");
+		CHECK(width == 256);
+
+		// A runtime of another version would run a pak this editor cannot write.
+		LayoutFixture::Write(runtime / "runtime.json", "{ \"EngineVersion\": \"99.0.0\" }");
+		Exporter again{ fixture.GetEditorLayer().GetContext(), fixture.GetEditorLayer() };
+		const Result<std::filesystem::path> mismatched = again.LayoutPackage(output, runtime);
+		CHECK(mismatched.IsError());
+		CHECK(mismatched.GetError().Code == ErrorCode::VersionUnsupported);
 	}
 
 	TEST_CASE("Export: a bundle name Apple and XML both complain about is written correctly")

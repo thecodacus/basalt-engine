@@ -30,3 +30,36 @@ endif()
 
 # The runtime file layout (02-RepoAndBuild.md section 2.2.6).
 bs_copy_runtime_files(BasaltRuntime)
+
+# 12-Export.md section 12.1.1's runtime directory: the exporter copies a prebuilt
+# runtime from <build>/Runtimes/<Platform>-<Config>/, so a Debug build produces
+# none and an export from a Debug editor looks for the Release one.
+if(CMAKE_BUILD_TYPE STREQUAL "Dist" OR CMAKE_BUILD_TYPE STREQUAL "Release")
+	if(WIN32)
+		set(BS_PLATFORM_NAME "Windows")
+	elseif(APPLE)
+		set(BS_PLATFORM_NAME "macOS")
+	else()
+		set(BS_PLATFORM_NAME "Linux")
+	endif()
+	set(BS_RUNTIME_DIRECTORY "${CMAKE_BINARY_DIR}/Runtimes/${BS_PLATFORM_NAME}-${CMAKE_BUILD_TYPE}")
+
+	# `runtime.json` names the version the exporter compares against its own (E011)
+	# and the pak format the reader accepts, which is `PakFormatVersion` in
+	# Basalt/FileSystem/PakArchive.h -- a runtime that declares a newer format than
+	# the reader knows is refused (PakArchive.cpp).
+	file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/Runtimes/runtime.json"
+		CONTENT "{\n  \"EngineVersion\": \"${PROJECT_VERSION}\",\n  \"Platform\": \"${BS_PLATFORM_NAME}\",\n"
+			"  \"Config\": \"${CMAKE_BUILD_TYPE}\",\n  \"PakFormatVersion\": 1\n}\n")
+
+	add_custom_command(TARGET BasaltRuntime POST_BUILD
+		COMMAND "${CMAKE_COMMAND}" -E make_directory "${BS_RUNTIME_DIRECTORY}"
+		COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:BasaltRuntime>"
+			"${BS_RUNTIME_DIRECTORY}/$<TARGET_FILE_NAME:BasaltRuntime>"
+		COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_BINARY_DIR}/Runtimes/runtime.json"
+			"${BS_RUNTIME_DIRECTORY}/runtime.json"
+		COMMAND "${CMAKE_COMMAND}" -DBS_PLATFORM_NAME=${BS_PLATFORM_NAME} -DBS_RUNTIME_DIRECTORY=${BS_RUNTIME_DIRECTORY}
+			-P "${CMAKE_SOURCE_DIR}/Tools/collect_platform_libraries.cmake"
+		VERBATIM
+		COMMENT "Staging ${BS_PLATFORM_NAME}-${CMAKE_BUILD_TYPE} into build/Runtimes")
+endif()
