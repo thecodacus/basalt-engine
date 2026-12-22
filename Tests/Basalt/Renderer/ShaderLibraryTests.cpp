@@ -482,7 +482,7 @@ namespace
 	// layout cannot describe a uint location as an RGB32_FLOAT one, so this entry
 	// gets the layout its shader really uses -- the same treatment Present, ImGui,
 	// Icons and Outline get for their binding layouts below.
-	nvrhi::InputLayoutHandle CreateOverlayInputLayout(nvrhi::IDevice* device)
+	nvrhi::InputLayoutHandle CreateTextVertexLayout(nvrhi::IDevice* device, bool withMode)
 	{
 		constexpr size_t attributeCount = 4;
 		nvrhi::VertexAttributeDesc attributes[attributeCount];
@@ -495,6 +495,25 @@ namespace
 			attributes[index].format = formats[index];
 			attributes[index].offset = 0;
 			attributes[index].elementStride = 36;
+		}
+		if (!withMode)
+		{
+			// Section 6.13.5's world text is three attributes: its corners are
+			// already in world space, so there is no mode to carry.
+			nvrhi::VertexAttributeDesc worldText[3];
+			worldText[0].name = "POSITION";
+			worldText[0].format = nvrhi::Format::RGB32_FLOAT;
+			worldText[0].offset = 0;
+			worldText[0].elementStride = 36;
+			worldText[1].name = "TEXCOORD0";
+			worldText[1].format = nvrhi::Format::RG32_FLOAT;
+			worldText[1].offset = 0;
+			worldText[1].elementStride = 36;
+			worldText[2].name = "COLOR0";
+			worldText[2].format = nvrhi::Format::RGBA32_FLOAT;
+			worldText[2].offset = 0;
+			worldText[2].elementStride = 36;
+			return device->createInputLayout(worldText, 3);
 		}
 		return device->createInputLayout(attributes, attributeCount);
 	}
@@ -546,7 +565,8 @@ namespace
 		nvrhi::BindingLayoutHandle exposureHistogramLayout = CreateExposureHistogramLayout(device);
 		nvrhi::BindingLayoutHandle exposureAdaptLayout = CreateExposureAdaptLayout(device);
 		nvrhi::InputLayoutHandle meshInputLayout = CreateMeshInputLayout(device);
-		nvrhi::InputLayoutHandle overlayInputLayout = CreateOverlayInputLayout(device);
+		nvrhi::InputLayoutHandle overlayInputLayout = CreateTextVertexLayout(device, true);
+		nvrhi::InputLayoutHandle worldTextInputLayout = CreateTextVertexLayout(device, false);
 
 		// The shared fullscreen vertex shader, paired with every post-processing
 		// pixel stage that has no vertex stage of its own. It has no permutations,
@@ -656,7 +676,18 @@ namespace
 					desc.bindingLayouts.push_back(viewLayout);
 					desc.bindingLayouts.push_back(materialLayout);
 				}
-				desc.inputLayout = entry.File == "Overlay.hlsl" ? overlayInputLayout : meshInputLayout;
+				if (entry.File == "Overlay.hlsl")
+				{
+					desc.inputLayout = overlayInputLayout;
+				}
+				else if (entry.File == "WorldText.hlsl")
+				{
+					desc.inputLayout = worldTextInputLayout;
+				}
+				else
+				{
+					desc.inputLayout = meshInputLayout;
+				}
 				// This test only proves the shader forms a pipeline; it never
 				// draws. The default depth-stencil state enables depth testing,
 				// which would demand a depth attachment the empty framebuffer

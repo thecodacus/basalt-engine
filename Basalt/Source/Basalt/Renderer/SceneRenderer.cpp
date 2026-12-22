@@ -194,6 +194,20 @@ namespace Basalt
 			}
 		}
 
+		// Section 6.13.5's world text is built from the same extracted list the
+		// transparent pass reads, and sorted back to front inside the renderer. The
+		// billboard basis comes from this frame's camera, so it is set before the
+		// quads are laid out rather than when the pass is recorded -- a basis that
+		// was still zero on the frame's first render would put every vertex at NaN.
+		// A view matrix's *rows* are the camera's right, up and backward axes.
+		const glm::mat4 view = scene.Camera.View;
+		// The exposure is the previous frames' result here too, exactly as the clear
+		// colour of 6.10.6 uses it: the text is one frame behind the sky at worst.
+		const float exposure = m_Exposure > 0.0f ? m_Exposure : 1.0f;
+		m_WorldText.SetCamera(scene.Camera.Position, glm::normalize(glm::vec3(view[0][0], view[1][0], view[2][0])),
+			glm::normalize(glm::vec3(view[0][1], view[1][1], view[2][1])), scene.Camera.Projection * view, 1.0f / exposure);
+		m_WorldText.Submit(scene);
+
 		m_MaterialIds.clear();
 		m_MeshIds.clear();
 		// The ids restart every frame, so the 16-bit fields of the sort key are
@@ -363,6 +377,7 @@ namespace Basalt
 		// Section 6.13.3's pass 13 draws with the same shader library and pipeline
 		// cache the rest of the frame uses.
 		m_Overlay.Initialize(device.GetDevice(), Renderer::GetShaderLibrary(), Renderer::GetPipelineCache());
+		m_WorldText.Initialize(device.GetDevice(), Renderer::GetShaderLibrary(), Renderer::GetPipelineCache());
 	}
 
 	SceneRenderer::~SceneRenderer()
@@ -4204,6 +4219,11 @@ namespace Basalt
 		// Pass 7: the transparent items (section 6.6.7), blended over what pass 5
 		// drew and pass 6 painted behind.
 		const uint32_t transparentDraws = RenderForwardTransparent(commandList);
+
+		// Section 6.13.5's world-space text: the transparent meshes' pass, after them
+		// and sorted back to front, into the same framebuffer and against the same
+		// depth.
+		m_WorldText.Render(commandList, m_Resources, GetForwardFramebuffer());
 
 		// Pass 8w: section 6.17's wireframe view, which is the only thing that draws
 		// here. The debug-geometry pass of 6.6.1's table arrives with the debug

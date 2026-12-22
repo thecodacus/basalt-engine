@@ -25,6 +25,7 @@
 #include "Basalt/Renderer/RendererStats.h"
 #include "Basalt/Renderer/ShaderInterop.h"
 #include "Basalt/Renderer/SpotShadows.h"
+#include "Basalt/Renderer/WorldTextRenderer.h"
 
 #include <glm/glm.hpp>
 #include <nvrhi/nvrhi.h>
@@ -230,6 +231,11 @@ namespace Basalt
 		// top of its update; the SceneRenderer then sees the frame has already begun
 		// and does not clear it again.
 		void BeginOverlayFrame();
+
+		// Section 6.13.3's overlay renderer and section 6.13.5's world text, both of
+		// which this owns: the first is pass 13, the second the world-text half of
+		// pass 7.
+		[[nodiscard]] WorldTextRenderer& GetWorldText() { return m_WorldText; }
 
 		// The D32 depth target, at the internal resolution. Null until the first
 		// successful Render.
@@ -817,6 +823,7 @@ namespace Basalt
 		// debug passes from the vertices its `Draw*` calls collected this frame.
 		DebugRenderer m_Debug;
 		OverlayRenderer m_Overlay;
+		WorldTextRenderer m_WorldText;
 		bool m_OverlayBegunThisFrame = false;
 		// The last internal size the frame textures were built for, so a resize
 		// is detected without asking FrameResources.

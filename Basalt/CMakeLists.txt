@@ -64,6 +64,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Renderer/FrustumCuller.cpp
 	Source/Basalt/Renderer/FrameResources.cpp
 	Source/Basalt/Renderer/OverlayRenderer.cpp
+	Source/Basalt/Renderer/WorldTextRenderer.cpp
 	Source/Basalt/Renderer/TextLayout.cpp
 	Source/Basalt/Renderer/GraphicsDevice.cpp
 	Source/Basalt/Renderer/BrdfLutGenerator.cpp

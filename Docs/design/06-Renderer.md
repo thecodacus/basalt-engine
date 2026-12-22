@@ -2206,7 +2206,7 @@ All positions and sizes are logical pixels; colours are linear RGBA.
   - `Billboard = true`: the quad basis is the camera's right and up vectors, scaled by the entity's world scale (x, y) and positioned at the entity's world position;
   - `Billboard = false`: the entity's world matrix (text in local XY, facing +Z).
 - **Rendering:** `WorldTextVS`/`WorldTextPS`, the SDF shader in linear HDR (colour × `exposure⁻¹`, like debug lines, so text keeps its nominal brightness). Depth test `GreaterOrEqual`, no write, alpha blending, back-to-front by distance after transparent meshes. Double-sided: cull none.
-- **Picking:** world text is pickable in the editor via an extra draw in the ID pass with alpha test 0.5.
+- **Picking:** world text is pickable in the editor via an extra draw in the ID pass with alpha test 0.5. **Not implemented yet**: the ID pass has no text draw, so a `Text` entity is picked through its other components alone. See [16-ImplementationPlan.md](16-ImplementationPlan.md) M14.4.
 
 ## 6.14 SceneRenderer API, frame resources and screenshots
 

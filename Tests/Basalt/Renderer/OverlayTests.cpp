@@ -117,6 +117,21 @@ namespace
 		}
 		return count;
 	}
+
+	// The same count over the part of the image at or right of a column.
+	size_t CountLitRegion(const Image& image, uint8_t threshold, size_t firstColumn)
+	{
+		size_t count = 0;
+		for (uint32_t row = 0; row < image.Height; ++row)
+		{
+			for (size_t column = firstColumn; column < image.Width; ++column)
+			{
+				const size_t index = (static_cast<size_t>(row) * image.Width + column) * 4;
+				if (image.Pixels[index] > threshold || image.Pixels[index + 1] > threshold || image.Pixels[index + 2] > threshold) ++count;
+			}
+		}
+		return count;
+	}
 }
 
 TEST_SUITE("Gpu")
@@ -188,6 +203,30 @@ TEST_SUITE("Gpu")
 			},
 			sceneRenderer.GetOutput(), width, height, 1, nvrhi::ResourceStates::RenderTarget);
 
+		// Section 6.13.5: the same layout in world space -- a billboarded label at the
+		// origin of a camera looking down -Z from 4 m. The overlay's rectangle sits in
+		// the top-left corner, so the right-hand half of the frame can only ever be
+		// lit by world-space text, which makes the capture above the baseline for it.
+		RenderWorldText label;
+		label.FontAsset = font.get();
+		label.Text = "World";
+		label.World = glm::translate(glm::mat4{ 1.0f }, glm::vec3(0.0f, 0.0f, 0.0f));
+		// Half a metre a line, which at 4 m through a 60-degree lens on 128 px covers a
+		// good part of the view.
+		label.WorldSize = 0.5f;
+		label.Color = glm::vec4(0.2f, 4.0f, 0.2f, 1.0f);
+
+		const Image worldDrawn = context.CaptureRendererTexture(
+			sceneRenderer,
+			[&](uint32_t)
+			{
+				drawOverlay();
+				RenderScene frame = BuildFrame(width, height);
+				frame.WorldTexts.push_back(label);
+				return frame;
+			},
+			sceneRenderer.GetOutput(), width, height, 1, nvrhi::ResourceStates::RenderTarget);
+
 		const std::vector<std::string> messages = CaptureLog(LogLevel::Warn,
 			[&]()
 			{
@@ -217,5 +256,10 @@ TEST_SUITE("Gpu")
 		// drawn frame is far more than one pixel and far fewer than the whole view.
 		CHECK(CountLit(drawn, 16) > 200u);
 		CHECK(CountLit(drawn, 16) < width * height);
+		// Nothing the overlay draws reaches the right-hand half of the frame.
+		CHECK(CountLitRegion(drawn, 16, width / 2u) == 0u);
+		// And the world-space half: a billboarded label at the origin lights the
+		// right-hand half, which the capture above leaves entirely black.
+		CHECK(CountLitRegion(worldDrawn, 16, width / 2u) > 20u);
 	}
 }
