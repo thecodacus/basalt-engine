@@ -92,6 +92,28 @@ TEST_SUITE("Slow")
 			CHECK(text.find("RpcServer") != std::string::npos);
 		}
 
+		// The rule is about editor code, and MSVC puts the text of every string
+		// constant into the map's symbol column as a ??_C@ COMDAT. "Scripting.
+		// EditorTimeBudgetMs" is a manifest key (12-Export.md section 12.4) that the
+		// runtime parses; reading the key as an editor symbol would send the Windows
+		// job red over a string, so the constant is not a match while the code that
+		// would own such a string still is.
+		SUBCASE("A string constant that only reads like an editor symbol passes")
+		{
+			{
+				std::ofstream handle(map);
+				handle << " 0002:000413b0       ??_C@_0BD@NJOAJCML@EditorTimeBudgetMs@"
+					   << " 00000001404033b0     Basalt:GameManifest.cpp.obj\n"
+					   << "                 0x0000000000401200"
+					   << "                Editor::RpcServer::Start\n";
+			}
+			const int status = RunCheck(map, script, output);
+			CHECK_MESSAGE(status == 1, ReadFile(output));
+			const std::string text = ReadFile(output);
+			CHECK_MESSAGE(text.find("RpcServer") != std::string::npos, text);
+			CHECK_MESSAGE(text.find("EditorTimeBudgetMs") == std::string::npos, text);
+		}
+
 		// The real check, when this tree has built the `dist` preset beside this
 		// one. CI does exactly that before running the Slow label, so this
 		// subcase is the one that would catch an editor symbol in the shipped

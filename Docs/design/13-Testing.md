@@ -1276,6 +1276,7 @@ The rule is defined in [01-Architecture.md §1.5](01-Architecture.md).
   - `-Wl,-Map=<file>` with GNU ld or lld;
   - `-Wl,-map,<file>` with ld64.
 - The script takes the map path. It exits 1, printing each matching line, if any line matches the case-sensitive regex `ImGui|Editor[A-Z]|Importer|RpcServer|httplib|ImGuizmo|nfd_`. Otherwise it exits 0.
+- A line whose symbol is an MSVC string-constant COMDAT (`??_C@…`) is not a match. The rule is about editor code and a string is not a link on the editor; MSVC otherwise puts the text of `"Scripting.EditorTimeBudgetMs"` -- a manifest key the runtime parses and does not act on ([12-Export.md §12.4](12-Export.md)) -- into the symbol column and the Windows job goes red over it. Code that really came from the editor is still caught by its own function symbol.
 - It reads the map rather than the binary, because a stripped binary no longer contains the names.
 
 ### 13.8.4 `.github/workflows/nightly.yml`
