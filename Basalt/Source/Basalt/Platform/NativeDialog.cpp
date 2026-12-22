@@ -46,6 +46,10 @@ namespace Basalt::Platform
 		}
 #endif
 
+// The two shell helpers below exist only for the Linux branch of ShowFatalError,
+// and an unused static function is an error under -Werror on the operating
+// systems that do not take that branch.
+#if !defined(_WIN32) && !defined(__APPLE__)
 		// One shell-escaped argument: the message is engine text, but a path in it
 		// can carry a quote and `std::system` runs through a shell.
 		std::string QuotePosix(std::string_view argument)
@@ -79,6 +83,7 @@ namespace Basalt::Platform
 			}
 			return false;
 		}
+#endif
 
 		void WriteToStderr(const std::string& title, const std::string& message)
 		{

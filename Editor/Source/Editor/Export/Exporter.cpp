@@ -698,7 +698,8 @@ namespace Basalt
 			// business; the manifest still has to name it, so the handle stands in
 			// for the path rather than failing the whole export silently.
 			if (metadata == nullptr)
-				return FileSystem::FromUtf8(std::string("Missing/") + Json::FromUUID(handle).get<std::string>() + ".scene");
+				return FileSystem::ToUtf8(
+					FileSystem::FromUtf8(std::string("Missing/") + Json::FromUUID(handle).get<std::string>() + ".scene"));
 			return AssetsRelativePath(metadata->Path);
 		};
 
