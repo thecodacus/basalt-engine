@@ -30,6 +30,7 @@ add_executable(BasaltTests
 	Basalt/Physics/PhysicsSyncTests.cpp
 	Basalt/Physics/PhysicsSystemTests.cpp
 	Basalt/Reflection/ReflectionTests.cpp
+	Basalt/Renderer/TextLayoutTests.cpp
 	Basalt/Renderer/BloomTests.cpp
 	Basalt/Renderer/ClusterTests.cpp
 	Basalt/Renderer/CubeMapTests.cpp

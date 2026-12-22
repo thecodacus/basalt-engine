@@ -43,12 +43,14 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace Basalt;
@@ -5597,6 +5599,24 @@ namespace
 
 	// The same, with a RigidBody on it: an override has to claim a field the prefab
 	// already owns, and a Block with no body owns none.
+	// Section 4.4 step 6: an import runs on the worker pool and its result lands
+	// on a later pump, so a single Tick is a race -- one that loses makes a prefab
+	// test read the document the command replaced rather than the one it wrote.
+	// Ticks until the asset is in the cache, or until the budget runs out and the
+	// assertions below fail with the state they saw.
+	void WaitForImport(HeadlessEditorFixture& fixture, const std::string& handle)
+	{
+		const AssetHandle authored = Basalt::UUID::FromString(handle).GetValue();
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			const AssetMetadata* metadata = fixture.GetAssets().GetMetadata(authored);
+			if (metadata != nullptr && metadata->State == AssetState::Loaded) return;
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			fixture.Tick(4);
+		}
+	}
+
 	std::string CreateBlockWithBody(HeadlessEditorFixture& fixture)
 	{
 		Json::Document block = Json::Document::object();
@@ -5622,10 +5642,7 @@ namespace
 		const Json::Document result = reply.ResultJson();
 		REQUIRE_FALSE(result.is_null());
 		const std::string handle = result["Handle"].get<std::string>();
-		// Section 4.4 step 2: the import of the file the command just wrote runs on
-		// the worker pool and finishes on a later pump, so the prefab is not loadable
-		// until the editor has had a frame.
-		fixture.Tick();
+		WaitForImport(fixture, handle);
 		const AssetHandle authored = Basalt::UUID::FromString(handle).GetValue();
 		CHECK(fixture.GetAssets().GetMetadata(authored) != nullptr);
 		CHECK(fixture.GetAssets().GetAsset<Prefab>(authored) != nullptr);
@@ -5790,21 +5807,20 @@ TEST_CASE("Rpc: prefab.applyOverrides succeeds")
 	if (reply.Status != 200) CAPTURE(reply.Body);
 	REQUIRE(reply.Status == 200);
 
-	// The command rewrites the source file; the new document is in the cache once
-	// the reimport has been pumped (section 4.4 step 6).
-	fixture.Tick();
-
 	const Json::Document result = reply.ResultJson();
 	CHECK(result["UndoIndex"].is_number());
 	CHECK(result["PropagatedInstances"].is_number());
 
 	// The prefab carries the new value and the instance has no claim left.
+	WaitForImport(fixture, handle);
 	CHECK(PrefabRootComponents(fixture.GetAssets(), handle)["RigidBody"]["Mass"].get<double>() == doctest::Approx(5.0));
 	CHECK(OverridesOf(EditEntity(context, Basalt::UUID::FromString(blockId).GetValue())).empty());
 
 	// Undo puts the previous prefab back.
 	REQUIRE(context.GetUndoStack().Undo(context));
-	fixture.Tick();
+	// The undo rewrites the source file too, so the cache has to catch up before
+	// the document below is read.
+	WaitForImport(fixture, handle);
 	std::string afterUndo = PrefabRootComponents(fixture.GetAssets(), handle).dump();
 	CHECK_MESSAGE(afterUndo.find("Mass") == std::string::npos, afterUndo.c_str());
 }

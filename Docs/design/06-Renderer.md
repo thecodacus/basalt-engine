@@ -2161,7 +2161,10 @@ Font assets are baked by the font importer (04 §4.4.7): a single-channel SDF at
 
 ### 6.13.3 OverlayRenderer (screen space, pass 13)
 
-**`OverlayAlign`** (uint8): `Left`, `Center`, `Right`.
+**`OverlayAlign`** (uint8): `Left`, `Center`, `Right`. These are the three values of the reflected
+`TextAlignment` a `TextComponent` already carries (05 §5.2), so the renderer's `OverlayAlign` is an alias of it
+rather than a second enum: one layout serves a scene component and a `UI.DrawText` call, and the two must not
+be able to disagree.
 
 All positions and sizes are logical pixels; colours are linear RGBA.
 

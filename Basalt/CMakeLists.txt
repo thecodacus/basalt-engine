@@ -63,6 +63,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Renderer/CubeReadback.cpp
 	Source/Basalt/Renderer/FrustumCuller.cpp
 	Source/Basalt/Renderer/FrameResources.cpp
+	Source/Basalt/Renderer/TextLayout.cpp
 	Source/Basalt/Renderer/GraphicsDevice.cpp
 	Source/Basalt/Renderer/BrdfLutGenerator.cpp
 	Source/Basalt/Renderer/IblGenerator.cpp
