@@ -57,15 +57,22 @@ namespace Basalt::Editor
 				Entity child = frontier.back();
 				frontier.pop_back();
 				const std::optional<size_t> pickId = pickIdOf(child.GetUUID());
+				// One call, held in a variable: `GetChildren` hands back a vector by value,
+				// so writing `insert(end, child.GetChildren().begin(), child.GetChildren().end())`
+				// would take the two ends from two different temporaries and hand the insert
+				// a range that spans nothing in particular.
+				std::vector<Entity> grandchildren = child.GetChildren();
 				// A selected entity under a selected one keeps its own 1, and its children
 				// still get the ring from it.
 				if (!pickId.has_value() || m_Mask[*pickId] != 0u)
 				{
-					frontier.insert(frontier.end(), child.GetChildren().begin(), child.GetChildren().end());
+					for (Entity& grandchild : grandchildren)
+						frontier.push_back(std::move(grandchild));
 					continue;
 				}
 				m_Mask[*pickId] = 2u;
-				frontier.insert(frontier.end(), child.GetChildren().begin(), child.GetChildren().end());
+				for (Entity& grandchild : grandchildren)
+					frontier.push_back(std::move(grandchild));
 			}
 		}
 	}

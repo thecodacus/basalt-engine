@@ -129,8 +129,9 @@ TEST_SUITE("Editor")
 		REQUIRE(assetsReady.IsOk());
 		Basalt::BuiltinAssets::Register(*assets, &gpu.GetGraphicsDevice());
 
-		// A cube in the middle of the frame and an empty parent above it: the parent has no
-		// mesh of its own, so selecting it outlines only its child, in yellow.
+		// A cube in the middle of the frame, under an empty middle entity, under an empty
+		// parent: neither parent has a mesh of its own, so selecting the top one outlines
+		// only the cube, in yellow -- and the walk has to go two levels down to find it.
 		Ref<Scene> scene = Basalt::CreateRef<Scene>("Outline");
 		Entity cubeEntity = scene->CreateEntity("Cube");
 		TransformComponent& cubeTransform = cubeEntity.GetOrAddComponent<TransformComponent>();
@@ -139,7 +140,9 @@ TEST_SUITE("Editor")
 		mesh.Mesh = AssetHandle(Basalt::BuiltinAssets::MeshCube);
 		mesh.Materials = { AssetHandle(Basalt::BuiltinAssets::MaterialDefaultLit) };
 		const Entity parent = scene->CreateEntity("Parent");
-		static_cast<void>(scene->SetParent(cubeEntity, parent));
+		const Entity middle = scene->CreateEntity("Middle");
+		static_cast<void>(scene->SetParent(cubeEntity, middle));
+		static_cast<void>(scene->SetParent(middle, parent));
 		scene->NotifyTransformChanged(cubeEntity);
 		Basalt::TransformSystem::Update(*scene);
 
@@ -229,8 +232,9 @@ TEST_SUITE("Editor")
 		SUBCASE("a descendant of the selection is ringed in yellow")
 		{
 			Selection selected;
-			// The empty parent: it has no silhouette of its own, so only the cube gets a
-			// ring, and in yellow.
+			// The empty parent, two levels above the cube: it has no silhouette of its own,
+			// and neither does the entity between them, so only the cube gets a ring, and in
+			// yellow.
 			selected.Select(parent.GetUUID());
 			const Image ringed = capture(selected);
 
