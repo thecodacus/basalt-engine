@@ -76,6 +76,15 @@ namespace Basalt::Editor
 		void DrawNewSceneDialog(EditorLayer& layer);
 		void DrawSaveSceneAsDialog(EditorLayer& layer);
 
+		// A menu item cannot open one of these dialogs itself. ImGui resolves a popup's id
+		// against the id stack of the window that is current when the id is asked for, and
+		// the menu bar's stack is not the status bar's, so `OpenPopup` from a menu item and
+		// `BeginPopupModal` from the dialog's own draw site named two different popups: the
+		// menu closed and nothing at all appeared. A menu item therefore raises a request,
+		// and the request is spent where the popup is begun, which is the one place the two
+		// ids are guaranteed to agree.
+		static void SpendDialogRequest(const char* popupId, bool& requested);
+
 		// --- the other menus ---
 		void DrawEntityMenu(EditorLayer& layer);
 		void DrawViewMenu(EditorLayer& layer);
@@ -102,6 +111,12 @@ namespace Basalt::Editor
 		// The Combo's index into "Empty\0Default 3D".
 		int m_NewSceneTemplate = 0;
 		char m_SaveScenePath[512] = {};
+		// Which dialogs a menu asked for and this frame's draw has yet to open.
+		bool m_OpenNewProject = false;
+		bool m_OpenOpenProject = false;
+		bool m_OpenNewScene = false;
+		bool m_OpenSaveSceneAs = false;
+		bool m_OpenAbout = false;
 
 		// The frame rate, smoothed over about half a second: a number that jumps every
 		// frame is unreadable and says nothing.

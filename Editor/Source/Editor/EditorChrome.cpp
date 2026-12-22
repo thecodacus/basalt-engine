@@ -43,11 +43,15 @@ namespace Basalt::Editor
 		// The gap between two fields of the status bar.
 		constexpr float FieldGap = 24.0F;
 
-		constexpr const char* NewProjectDialog = "BasaltNewProject";
-		constexpr const char* OpenProjectDialog = "BasaltOpenProject";
-		constexpr const char* NewSceneDialog = "BasaltNewScene";
-		constexpr const char* SaveSceneAsDialog = "BasaltSaveSceneAs";
-		constexpr const char* AboutDialog = "BasaltAbout";
+		// The text before "###" is what the dialog's title bar reads and the text after
+		// it is the id, which is what keeps the two halves of a dialog -- the request and
+		// the BeginPopupModal -- naming the same popup. Without the split the title bar
+		// showed the id, which is a name no user chose.
+		constexpr const char* NewProjectDialog = "New Project###BasaltNewProject";
+		constexpr const char* OpenProjectDialog = "Open Project###BasaltOpenProject";
+		constexpr const char* NewSceneDialog = "New Scene###BasaltNewScene";
+		constexpr const char* SaveSceneAsDialog = "Save Scene As###BasaltSaveSceneAs";
+		constexpr const char* AboutDialog = "About Basalt###BasaltAbout";
 		constexpr const char* LauncherWindow = "Basalt Launcher";
 		constexpr const char* UnsavedDialog = "Unsaved changes";
 
@@ -382,13 +386,16 @@ namespace Basalt::Editor
 		if (ImGui::MenuItem("New Project…"))
 		{
 			std::snprintf(m_NewProjectName, sizeof(m_NewProjectName), "%s", "New Project");
-			m_NewProjectPath[0] = '\0';
-			ImGui::OpenPopup(NewProjectDialog);
+			// The launcher seeds this while it is drawn, and it is not drawn while a
+			// project is open, so a dialog opened from the File menu would otherwise
+			// offer an empty directory.
+			if (m_NewProjectPath[0] == '\0') CopyToField(DefaultProjectDirectory(), m_NewProjectPath, sizeof(m_NewProjectPath));
+			m_OpenNewProject = true;
 		}
 		if (ImGui::MenuItem("Open Project…", "Ctrl+Shift+O"))
 		{
 			m_OpenProjectPath[0] = '\0';
-			ImGui::OpenPopup(OpenProjectDialog);
+			m_OpenOpenProject = true;
 		}
 		ImGui::Separator();
 		if (ImGui::MenuItem("Save Project", "Ctrl+S", false, projectOpen))
@@ -409,7 +416,7 @@ namespace Basalt::Editor
 		{
 			std::snprintf(m_NewSceneName, sizeof(m_NewSceneName), "%s", "Untitled");
 			m_NewSceneTemplate = static_cast<int>(SceneTemplate::Default3D);
-			ImGui::OpenPopup(NewSceneDialog);
+			m_OpenNewScene = true;
 		}
 		if (projectOpen)
 		{
@@ -445,7 +452,7 @@ namespace Basalt::Editor
 		if (ImGui::MenuItem("Save Scene As…", "Ctrl+Shift+S", false, projectOpen && context.GetEditScene() != nullptr))
 		{
 			std::snprintf(m_SaveScenePath, sizeof(m_SaveScenePath), "%s", "Scenes/Copy.scene");
-			ImGui::OpenPopup(SaveSceneAsDialog);
+			m_OpenSaveSceneAs = true;
 		}
 		ImGui::Separator();
 		// NOTE (M9.8): the export pipeline of 11-ExportAndRuntime.md has no editor
@@ -575,7 +582,7 @@ namespace Basalt::Editor
 			BS_CORE_INFO_TAG("Editor", "Logs folder: {}", FileSystem::ToUtf8(std::filesystem::current_path() / "Logs"));
 		}
 		ImGui::Separator();
-		if (ImGui::MenuItem("About")) ImGui::OpenPopup(AboutDialog);
+		if (ImGui::MenuItem("About")) m_OpenAbout = true;
 		ImGui::EndMenu();
 	}
 
@@ -654,8 +661,16 @@ namespace Basalt::Editor
 			CopyToField(picked, m_OpenProjectPath, sizeof(m_OpenProjectPath));
 	}
 
+	void EditorChrome::SpendDialogRequest(const char* popupId, bool& requested)
+	{
+		if (!requested) return;
+		requested = false;
+		ImGui::OpenPopup(popupId);
+	}
+
 	void EditorChrome::DrawNewProjectDialog(EditorLayer& layer)
 	{
+		SpendDialogRequest(NewProjectDialog, m_OpenNewProject);
 		if (!ImGui::BeginPopupModal(NewProjectDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
 
 		DrawPathField("DlgNewName", "Name", m_NewProjectName, sizeof(m_NewProjectName), layer, true, false);
@@ -682,6 +697,7 @@ namespace Basalt::Editor
 
 	void EditorChrome::DrawOpenProjectDialog(EditorLayer& layer)
 	{
+		SpendDialogRequest(OpenProjectDialog, m_OpenOpenProject);
 		if (!ImGui::BeginPopupModal(OpenProjectDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
 
 		DrawPathField("DlgOpenProject", "Project", m_OpenProjectPath, sizeof(m_OpenProjectPath), layer, false, true);
@@ -706,6 +722,7 @@ namespace Basalt::Editor
 
 	void EditorChrome::DrawNewSceneDialog(EditorLayer& layer)
 	{
+		SpendDialogRequest(NewSceneDialog, m_OpenNewScene);
 		if (!ImGui::BeginPopupModal(NewSceneDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
 
 		ImGui::SetNextItemWidth(280.0F);
@@ -730,6 +747,7 @@ namespace Basalt::Editor
 
 	void EditorChrome::DrawSaveSceneAsDialog(EditorLayer& layer)
 	{
+		SpendDialogRequest(SaveSceneAsDialog, m_OpenSaveSceneAs);
 		if (!ImGui::BeginPopupModal(SaveSceneAsDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
 
 		ImGui::SetNextItemWidth(280.0F);
@@ -815,6 +833,7 @@ namespace Basalt::Editor
 
 	void EditorChrome::DrawAboutDialog()
 	{
+		SpendDialogRequest(AboutDialog, m_OpenAbout);
 		if (!ImGui::BeginPopupModal(AboutDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
 
 		ImGui::TextUnformatted("Basalt Editor");
