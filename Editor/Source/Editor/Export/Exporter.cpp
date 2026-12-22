@@ -25,6 +25,7 @@
 #include "Editor/EditorLayer.h"
 #include "Editor/Export/Cooker.h"
 #include "Editor/Export/GameManifest.h"
+#include "Editor/Export/Icons.h"
 #include "Editor/Export/ScriptLiterals.h"
 #include "Editor/Project/Project.h"
 
@@ -86,25 +87,6 @@ namespace Basalt
 			return text.IsOk() ? text.GetValue() : std::string{};
 		}
 
-		// The width and height of a PNG's `IHDR`, or false when `bytes` is not a PNG.
-		// Section 12.3.4 reads the icon's *source* file rather than the imported
-		// texture, so the check is on the file the author put in the project.
-		bool ReadPngSize(const std::vector<uint8_t>& bytes, uint32_t& width, uint32_t& height)
-		{
-			static constexpr uint8_t Signature[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
-			if (bytes.size() < 24) return false;
-			for (std::size_t i = 0; i < 8; ++i)
-				if (bytes[i] != Signature[i]) return false;
-			if (bytes[12] != 'I' || bytes[13] != 'H' || bytes[14] != 'D' || bytes[15] != 'R') return false;
-			const auto be32 = [&](std::size_t at)
-			{
-				return (static_cast<uint32_t>(bytes[at]) << 24) | (static_cast<uint32_t>(bytes[at + 1]) << 16) |
-					(static_cast<uint32_t>(bytes[at + 2]) << 8) | static_cast<uint32_t>(bytes[at + 3]);
-			};
-			width = be32(16);
-			height = be32(20);
-			return width > 0 && height > 0;
-		}
 	} // namespace
 
 	Exporter::Exporter(Editor::EditorContext& context, Editor::EditorLayer& layer) : m_Context(context), m_Layer(layer)
@@ -438,9 +420,8 @@ namespace Basalt
 			uint32_t height = 0;
 			std::vector<uint8_t> bytes;
 			const std::filesystem::path source = project->GetAssetsDirectory() / path;
-			std::ifstream iconFile(source, std::ios::binary);
-			if (iconFile.is_open()) bytes.assign(std::istreambuf_iterator<char>(iconFile), std::istreambuf_iterator<char>());
-			if (!ReadPngSize(bytes, width, height))
+			if (const Result<std::vector<uint8_t>> read = Editor::ReadIconFile(source); read.IsOk()) bytes = read.GetValue();
+			if (!Editor::ReadPngSize(bytes, width, height))
 			{
 				m_Messages.push_back(
 					ExportMessage{ "E012", "Icon '" + path + "' must be a square PNG of at least 256x256 pixels (got 0x0).", path, 0 });
