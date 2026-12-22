@@ -144,9 +144,11 @@ namespace Basalt::Editor
 		startup.hStdError = output;
 
 		PROCESS_INFORMATION process{};
-		const BOOL started = ::CreateProcessA(FileSystem::ToUtf8(executable).c_str(), commandLine.data(), nullptr,
-			workingDirectory.empty() ? nullptr : FileSystem::ToUtf8(workingDirectory).c_str(), TRUE, 0, nullptr, nullptr, &startup,
-			&process);
+		// The arguments are in CreateProcessA's own order: the two security attributes
+		// come before the inherit flag and the creation flags, and the current directory
+		// is the eighth -- the environment is the seventh and stays NULL.
+		const BOOL started = ::CreateProcessA(FileSystem::ToUtf8(executable).c_str(), commandLine.data(), nullptr, nullptr, TRUE, 0,
+			nullptr, workingDirectory.empty() ? nullptr : FileSystem::ToUtf8(workingDirectory).c_str(), &startup, &process);
 		::CloseHandle(output);
 		if (started == FALSE) return outcome;
 		::CloseHandle(process.hThread);
