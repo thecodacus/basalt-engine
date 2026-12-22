@@ -2,7 +2,7 @@
 # The export staging templates are added by later milestones.
 
 add_executable(BasaltRuntime
-	Source/DemoSceneLayer.cpp
+	Source/GameLayer.cpp
 	Source/RuntimeApp.cpp
 	Source/RuntimeApplication.cpp)
 

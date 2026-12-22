@@ -168,6 +168,14 @@ Vulkan validation messages are logged under tag `Vulkan` at `Error` level ([03-C
 
 There is no shell in the middle. `cmd.exe` strips the first and last quote of a command line that both starts and ends with one, which turns `"<exe>" args 2> "file"` into a single unrecognisable command name, and `/bin/sh` and `cmd.exe` disagree on quoting anyway. On Windows the redirected handle must be created with a `SECURITY_ATTRIBUTES` whose `bInheritHandle` is true: `CreateFileA` given `nullptr` makes a handle that is not inheritable, `CreateProcess` copies the `STARTUPINFO` standard-handle fields into the child unchanged and without validating them, and the child then writes to a handle value that means nothing in its own process. Those writes fail silently, so the child looks as though it ran and produced nothing.
 
+> **Known limitation (Linux).** `RunChildProcess` forks. A test process has threads by the time most tests run, and
+> a forked child inherits every lock they hold -- the dynamic loader's among them -- so a child of a *large*
+> executable can spin before `execv` ever maps the new image. The test binaries spawn each other fine; spawning
+> `BasaltRuntime` from `BasaltTests` does not, which is why the runtime-startup checks of M15.3 are a manual check
+> rather than a test. `posix_spawn` was tried and reproduces it. Whoever fixes this should make the helper spawn
+> through a single-threaded relay (`vfork` into `execv`, or a small launcher) and prove it with a test that starts
+> `BasaltRuntime`; until then, no test may depend on starting one.
+
 ## 13.3 Test layers and required test cases
 
 | Layer | Binary / runner | Needs GPU | Content |

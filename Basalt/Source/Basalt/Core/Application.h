@@ -10,6 +10,7 @@
 #include "Basalt/Core/CommandLine.h"
 #include "Basalt/Core/Layer.h"
 #include "Basalt/Core/LayerStack.h"
+#include "Basalt/Core/Log.h"
 #include "Basalt/Core/Window.h"
 
 #include <atomic>
@@ -17,6 +18,7 @@
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -48,6 +50,9 @@ namespace Basalt
 		float FrameRateLimit = 0.0f;
 		// Resolved before Log::Init.
 		std::filesystem::path LogFile;
+		// --log-level. Named `LoggingLevel`, not `LogLevel`: in GCC 13 a member
+		// with the same name as a type in scope is a -Wchanges-meaning error.
+		std::optional<LogLevel> LoggingLevel;
 	};
 
 	// The engine application (03 section 3.5.1).

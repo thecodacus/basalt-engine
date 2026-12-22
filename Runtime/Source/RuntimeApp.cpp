@@ -1,20 +1,19 @@
-// BasaltRuntime entry point, docs/design/02-RepoAndBuild.md section 2.1 and
-// 01-Architecture.md section 1.9.2.
+// BasaltRuntime entry point: docs/design/01-Architecture.md section 1.9.2's
+// options and the start-up sequence of 12-Export.md section 12.5.2 steps 1 to 5.
 //
-// M1.5/M1.6: the command-line subset --size, --headless, --help and
-// --version; the Application runs the window loop of 01 section 1.6.3.
-// M5.7 adds --demo-scene, the manual check of 16-ImplementationPlan.md, which
-// runs the temporary DemoSceneLayer of 01 section 1.9.2.
-// NOTE (M15): game.json, the paks and the remaining options of 01 section
-// 1.9.2 (--smoke-test, --windowed, --fullscreen, --gpu, --log-file,
-// --log-level, --game-dir, --vk-validation, --null-gpu, --renderdoc) arrive
-// with their milestones, and --demo-scene is removed in M15.3.
+// The manifest is read before the Application exists, because the Application is
+// what names the process and its user-data folder, and both come from it.
 
 #include "Basalt/Core/Application.h"
 #include "Basalt/Core/CommandLine.h"
 #include "Basalt/Core/EntryPoint.h"
+#include "Basalt/Core/Log.h"
 #include "Basalt/Core/Version.h"
+#include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/Platform/NativeDialog.h"
 #include "Basalt/Platform/PlatformUtils.h"
+#include "Basalt/Project/GameManifest.h"
+#include "GamePaths.h"
 #include "RuntimeApplication.h"
 
 #include <cstdio>
@@ -38,13 +37,28 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 	Basalt::CommandLineParser parser("BasaltRuntime", "the exported game");
 	parser.AddOption(MakeOption("size", Basalt::OptionKind::Size, "<WxH>", "window size"));
 	parser.AddOption(MakeOption("headless", Basalt::OptionKind::Flag, "", "no window"));
+	parser.AddOption(MakeOption("windowed", Basalt::OptionKind::Flag, "", "force windowed"));
+	parser.AddOption(MakeOption("fullscreen", Basalt::OptionKind::Flag, "", "force borderless fullscreen"));
+	parser.AddOption(MakeOption("gpu", Basalt::OptionKind::Integer, "<index>", "physical device index"));
+	Basalt::CommandLineOption logLevel = MakeOption("log-level", Basalt::OptionKind::Choice, "<level>", "trace info warn error critical");
+	logLevel.Choices = { "trace", "info", "warn", "error", "critical" };
+	parser.AddOption(logLevel);
+	// --smoke-test and --null-gpu of 01-Architecture.md section 1.9.2 are not
+	// registered yet: the first needs the smoke-test mode of M15.5 and the second
+	// a game that can run without a device. An option the runtime accepts and
+	// ignores would be worse than one it does not know.
+	parser.AddOption(MakeOption("log-file", Basalt::OptionKind::NewPath, "<file>", "log file path"));
+	parser.AddOption(MakeOption("game-dir", Basalt::OptionKind::ExistingDirectory, "<dir>", "where game.json and the paks are"));
+	parser.AddOption(MakeOption("vk-validation", Basalt::OptionKind::Flag, "", "Vulkan validation"));
+	parser.AddOption(MakeOption("renderdoc", Basalt::OptionKind::Flag, "", "RenderDoc in-app API"));
 	parser.AddOption(MakeOption("help", Basalt::OptionKind::Flag, "", "print usage"));
 	parser.AddOption(MakeOption("version", Basalt::OptionKind::Flag, "", "print version"));
 	// The M1.13 manual check: a forced null dereference once the Application
-	// (log and crash handler) exists.
+	// (log and crash handler) exists. Debug builds only, so Release and Dist
+	// reject it as an unknown option (01-Architecture.md section 1.9.2).
+#ifdef BS_DEBUG
 	parser.AddOption(MakeOption("crash-test", Basalt::OptionKind::Flag, "", "crash on purpose (crash handler check)"));
-	// M5.7's manual check: the temporary lit demo scene instead of game.json.
-	parser.AddOption(MakeOption("demo-scene", Basalt::OptionKind::Flag, "", "show the built-in demo scene (M5.7)"));
+#endif
 
 	// Not const: the parse result is moved out below (the move-const-arg
 	// check would flag std::move of a const variable).
@@ -74,24 +88,90 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 		return nullptr;
 	}
 
+	// Step 2: the base directory the paks and game.json are read from.
+	std::filesystem::path gameDirectory = Basalt::PlatformUtils::GetExecutableDirectory();
+	if (commandLine.Has("game-dir")) gameDirectory = commandLine.GetPath("game-dir");
+
+	// Step 3: the manifest. A game without one has nothing to run, and the player
+	// gets a dialog rather than a console line.
+	const std::filesystem::path manifestPath = gameDirectory / "game.json";
+	const Basalt::Result<Basalt::GameManifest> manifest = Basalt::LoadGameManifest(manifestPath);
+	if (manifest.IsError())
+	{
+		std::fprintf(stderr, "error: %s\n", manifest.GetError().Message.c_str());
+		// The dialog names the product, which a manifest that failed to load has
+		// not told us yet.
+		Basalt::Platform::ShowStartupFailure("Basalt",
+			Basalt::Platform::FatalDialogMessage(Basalt::Platform::FatalDialog::GameManifest, manifest.GetError().Message),
+			commandLine.Has("headless"));
+		outExitCode = 3;
+		return nullptr;
+	}
+	const Basalt::GameManifest& game = manifest.GetValue();
+
+	// --windowed and --fullscreen are mutually exclusive, and a broken
+	// cross-option rule is a usage error (12-Export.md section 12.5.1).
+	if (commandLine.Has("windowed") && commandLine.Has("fullscreen"))
+	{
+		std::fprintf(stderr, "error: --windowed and --fullscreen cannot be used together\n%s", parser.GetUsage().c_str());
+		outExitCode = 2;
+		return nullptr;
+	}
+
 	Basalt::ApplicationSpecification specification;
 	specification.CommandLine = std::move(commandLine);
+	specification.Name = game.Name;
+	specification.Company = game.Company;
 	specification.Headless = specification.CommandLine.Has("headless");
+	specification.EnableRenderDoc = specification.CommandLine.Has("renderdoc");
+	// On in Debug, and in Release and Dist only when asked for (01 section 1.9.2).
+	specification.EnableVulkanValidation = specification.CommandLine.Has("vk-validation");
+#ifdef BS_DEBUG
+	specification.EnableVulkanValidation = true;
+#endif
+	if (specification.CommandLine.Has("gpu")) specification.GpuIndex = static_cast<int32_t>(specification.CommandLine.GetInteger("gpu"));
+
+	// Step 4's window settings, with the command line over the manifest.
+	specification.Window.Title = game.Window.Title;
+	specification.Window.Width = game.Window.Width;
+	specification.Window.Height = game.Window.Height;
+	specification.Window.Resizable = game.Window.Resizable;
+	specification.Window.Fullscreen = game.Window.Fullscreen;
+	if (specification.CommandLine.Has("windowed")) specification.Window.Fullscreen = false;
+	if (specification.CommandLine.Has("fullscreen")) specification.Window.Fullscreen = true;
 	if (specification.CommandLine.Has("size"))
 	{
 		const glm::uvec2 size = specification.CommandLine.GetSize("size");
 		specification.Window.Width = size.x;
 		specification.Window.Height = size.y;
 	}
-	else if (specification.Headless)
+
+	// Step 4's log file: <user data>/<Company>/<Name>/Logs unless asked for.
+	// Read from `specification.CommandLine`: the parser result was moved into it
+	// above, and a moved-from ParsedCommandLine answers "no" to everything.
+	if (specification.CommandLine.Has("log-level"))
+		specification.LoggingLevel = Basalt::LogLevelFromName(specification.CommandLine.GetString("log-level"));
+	if (specification.CommandLine.Has("log-file"))
 	{
-		// The headless default is 1280x720 (03 section 3.6.1).
-		specification.Window.Width = 1280;
-		specification.Window.Height = 720;
+		specification.LogFile = specification.CommandLine.GetPath("log-file");
+	}
+	else
+	{
+		const std::filesystem::path userDirectory = Basalt::GameUserDirectory(game);
+		specification.LogFile = userDirectory / "Logs" / Basalt::FileSystem::FromUtf8(game.Name + ".log");
 	}
 
-	Basalt::Scope<Basalt::Application> application = CreateScope<Basalt::RuntimeApplication>(specification);
+	Basalt::Scope<Basalt::Application> application =
+		CreateScope<Basalt::RuntimeApplication>(specification, game, gameDirectory, specification.Headless);
 
+	if (application->GetExitCode() != 0)
+	{
+		// A fatal start-up error already showed its dialog and set the code.
+		outExitCode = application->GetExitCode();
+		return nullptr;
+	}
+
+#ifdef BS_DEBUG
 	if (specification.CommandLine.Has("crash-test"))
 	{
 		// The Application exists, so the log and the crash handler are
@@ -109,6 +189,7 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 #pragma GCC diagnostic pop
 #endif
 	}
+#endif
 
 	return application;
 }

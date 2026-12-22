@@ -23,6 +23,7 @@
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Renderer/MeshGpu.h"
+#include "Basalt/Renderer/TextureGpu.h"
 
 #include <map>
 #include <string>
@@ -283,6 +284,17 @@ namespace Basalt
 						else
 						{
 							font = baked.GetValue();
+							// The baker produces pixels; the atlas a scene can bind is
+							// made here, from the device this call was handed (06
+							// section 6.4.7). Without it every `DrawText` finds a null
+							// atlas and the game draws no text at all.
+							if (device != nullptr)
+							{
+								const Result<void> uploaded = TextureGpu::Upload(*device, *font);
+								if (uploaded.IsError())
+									BS_CORE_WARN_TAG(
+										"Asset", "the default font's atlas could not be uploaded: {}", uploaded.GetError().Message);
+							}
 						}
 					}
 				}

@@ -107,11 +107,21 @@ namespace Basalt
 		}
 
 		// Rule 5: the transitive closure, breadth first so a diamond cooks once.
-		std::vector<AssetHandle> roots;
+		// Everything the walk reaches is packed, not only the seeds: a scene's
+		// materials, textures, clips and font are what the game actually loads, and
+		// a pak holding the seed alone leaves the runtime with an error asset for
+		// every one of them.
+		std::vector<AssetHandle> ordered;
+		std::vector<AssetHandle> frontier;
 		for (const AssetHandle handle : queue)
-			if (seen.insert(handle.GetValue()).second) roots.push_back(handle);
+		{
+			if (seen.insert(handle.GetValue()).second)
+			{
+				ordered.push_back(handle);
+				frontier.push_back(handle);
+			}
+		}
 
-		std::vector<AssetHandle> frontier = roots;
 		while (!frontier.empty())
 		{
 			std::vector<AssetHandle> next;
@@ -120,12 +130,16 @@ namespace Basalt
 				const AssetMetadata* metadata = assets->GetMetadata(handle);
 				if (metadata == nullptr || metadata->State == AssetState::Missing) continue;
 				for (const AssetHandle dependency : assets->GetDependencies(handle))
-					if (seen.insert(dependency.GetValue()).second) next.push_back(dependency);
+				{
+					if (!seen.insert(dependency.GetValue()).second) continue;
+					ordered.push_back(dependency);
+					next.push_back(dependency);
+				}
 			}
 			frontier = std::move(next);
 		}
 
-		for (const AssetHandle handle : roots)
+		for (const AssetHandle handle : ordered)
 		{
 			const AssetMetadata* metadata = assets->GetMetadata(handle);
 			// Rule 6: a model is never packed, but its used sub-assets are, and

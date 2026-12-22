@@ -67,6 +67,57 @@ namespace Basalt
 		}
 	} // namespace
 
+	std::array<uint16_t, 16> BuildCollisionMask(const Json::Document& collisions, const std::vector<std::string>& layers)
+	{
+		// A layer missing from the object collides with everything, so the matrix
+		// starts full and each entry clears the bits it does not name.
+		std::array<uint16_t, 16> mask = PhysicsSettings::MakeFullCollisionMask();
+		if (!collisions.is_object()) return mask;
+
+		for (const auto& [layerName, targets] : collisions.items())
+		{
+			const int32_t index = LayerIndex(layers, layerName);
+			if (index < 0)
+			{
+				BS_CORE_ERROR_TAG("Physics", "'{}' is not a physics layer; the collision entry is ignored", layerName);
+				continue;
+			}
+			if (!targets.is_array())
+			{
+				BS_CORE_ERROR_TAG("Physics", "the collision entry for '{}' is not a list; it is ignored", layerName);
+				continue;
+			}
+
+			uint16_t row = 0;
+			for (const Json::Document& target : targets)
+			{
+				if (!target.is_string()) continue;
+				const int32_t other = LayerIndex(layers, target.get<std::string>());
+				if (other < 0)
+				{
+					BS_CORE_ERROR_TAG("Physics", "'{}' is not a physics layer; the entry is ignored", target.get<std::string>());
+					continue;
+				}
+				row |= static_cast<uint16_t>(1u << other);
+			}
+			mask[static_cast<size_t>(index)] = row;
+		}
+
+		// Symmetric on load: if `i` lists `j` or `j` lists `i`, both bits are
+		// set (section 7.2.4).
+		for (size_t i = 0; i < mask.size(); ++i)
+		{
+			for (size_t j = i + 1; j < mask.size(); ++j)
+			{
+				const bool forward = (mask[i] & (1u << j)) != 0;
+				const bool backward = (mask[j] & (1u << i)) != 0;
+				if (forward && !backward) mask[j] |= static_cast<uint16_t>(1u << i);
+				if (backward && !forward) mask[i] |= static_cast<uint16_t>(1u << j);
+			}
+		}
+		return mask;
+	}
+
 	Result<void> ReadPhysicsSettings(const Json::Document& document, PhysicsSettings& out)
 	{
 		if (!document.is_object()) return MakeError(ErrorCode::ValidationFailed, "Settings.Physics is not an object");
@@ -144,53 +195,10 @@ namespace Basalt
 		}
 
 		// --- Collisions ---
-		// A layer missing from `Collisions` collides with everything, so the matrix
-		// starts full and each entry clears the bits it does not name.
-		out.CollisionMask = PhysicsSettings::MakeFullCollisionMask();
-		if (const Json::Document* collisions = Find(document, "Collisions"); collisions != nullptr && collisions->is_object())
-		{
-			for (const auto& [layerName, targets] : collisions->items())
-			{
-				const int32_t index = LayerIndex(out.Layers, layerName);
-				if (index < 0)
-				{
-					BS_CORE_ERROR_TAG("Physics", "'{}' is not a physics layer; the collision entry is ignored", layerName);
-					continue;
-				}
-				if (!targets.is_array())
-				{
-					BS_CORE_ERROR_TAG("Physics", "the collision entry for '{}' is not a list; it is ignored", layerName);
-					continue;
-				}
-
-				uint16_t row = 0;
-				for (const Json::Document& target : targets)
-				{
-					if (!target.is_string()) continue;
-					const int32_t other = LayerIndex(out.Layers, target.get<std::string>());
-					if (other < 0)
-					{
-						BS_CORE_ERROR_TAG("Physics", "'{}' is not a physics layer; the entry is ignored", target.get<std::string>());
-						continue;
-					}
-					row |= static_cast<uint16_t>(1u << other);
-				}
-				out.CollisionMask[static_cast<size_t>(index)] = row;
-			}
-
-			// Symmetric on load: if `i` lists `j` or `j` lists `i`, both bits are
-			// set (section 7.2.4).
-			for (size_t i = 0; i < out.CollisionMask.size(); ++i)
-			{
-				for (size_t j = i + 1; j < out.CollisionMask.size(); ++j)
-				{
-					const bool forward = (out.CollisionMask[i] & (1u << j)) != 0;
-					const bool backward = (out.CollisionMask[j] & (1u << i)) != 0;
-					if (forward && !backward) out.CollisionMask[j] |= static_cast<uint16_t>(1u << i);
-					if (backward && !forward) out.CollisionMask[i] |= static_cast<uint16_t>(1u << j);
-				}
-			}
-		}
+		// The shared builder (section 7.9): a matrix from the `Collisions` object
+		// and the layer list just read.
+		if (const Json::Document* collisions = Find(document, "Collisions"); collisions != nullptr)
+			out.CollisionMask = BuildCollisionMask(*collisions, out.Layers);
 
 		return {};
 	}

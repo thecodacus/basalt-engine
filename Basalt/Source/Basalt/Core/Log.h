@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -76,6 +77,10 @@ namespace Basalt
 		uint32_t MaxFileSizeBytes = 5u * 1024u * 1024u; // 5 MiB per rotating file
 		uint32_t MaxFiles = 5;                          // rotated files kept
 	};
+
+	// The name of `level` as a command line spells it ("warn"), or null when the
+	// text names no level. 03 section 3.2.1's `--log-level`.
+	[[nodiscard]] std::optional<LogLevel> LogLevelFromName(std::string_view name);
 
 	// The log facade. All static; thread-safe unless stated (03 section 3.2.1).
 	class Log

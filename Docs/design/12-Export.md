@@ -363,6 +363,12 @@ The runtime's options, their defaults, which ones exist in Dist, and the exit co
 
 Exit codes follow 01 §1.9.3: **0** after a normal shutdown or a passed smoke test; **1** after a failed smoke test; **2** for a usage error; **3** for any fatal startup error (D10–D13). A crash re-raises, so its exit code is the platform's (01 §1.9.3); D3 is shown first unless headless.
 
+> **Implementation note.** Steps 6 and 7 are in the other order in the runtime: `Application` owns the window and
+> creates it before the layer stack exists, so the paks are mounted after it, not before. Nothing else changes -- a
+> missing pak is still D11 and exit 3 -- and a headless run has no window to flash. Taking the window out of
+> `Application` to follow the table exactly would touch every host in the engine, which is not worth it for the
+> ordering of two lines at startup.
+
 **Dialogs:**
 - Windows: `MessageBoxW` with `MB_OK | MB_ICONERROR`.
 - macOS: `NSAlert` with the critical style, in `Platform/MacOS/MacDialogs.mm`.

@@ -36,6 +36,11 @@ namespace Basalt
 		{
 			LogSpecification logSpecification;
 			if (!specification.LogFile.empty()) logSpecification.LogFile = specification.LogFile;
+			if (specification.LoggingLevel.has_value())
+			{
+				logSpecification.ConsoleLevel = specification.LoggingLevel.value();
+				logSpecification.FileLevel = specification.LoggingLevel.value();
+			}
 			Log::Init(logSpecification);
 			m_OwnedLog = true;
 		}

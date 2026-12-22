@@ -14,6 +14,16 @@
 
 namespace Basalt
 {
+	std::optional<LogLevel> LogLevelFromName(std::string_view name)
+	{
+		if (name == "trace") return LogLevel::Trace;
+		if (name == "info") return LogLevel::Info;
+		if (name == "warn") return LogLevel::Warn;
+		if (name == "error") return LogLevel::Error;
+		if (name == "critical") return LogLevel::Critical;
+		return std::nullopt;
+	}
+
 	// The log state (03 section 3.2.4): file-local static data, gathered in
 	// one struct so the naming rules see static data members (14 section
 	// 14.2: file-local state is static, not in anonymous namespaces).

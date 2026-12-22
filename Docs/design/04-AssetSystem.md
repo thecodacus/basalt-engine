@@ -1047,6 +1047,13 @@ Built-ins are created in code by `BuiltinAssets::Register(AssetManagerBase&, Gra
 > The same shader library now reaches every HDRI import: `ImportResult::GpuStage` is handed the
 > `ShaderLibrary`, the environment-map importer registers itself, and an import that needs the GPU fails with a
 > message rather than storing an empty blob when there is none.
+>
+> **`DefaultFont` is an exception to "cooked by the editor".** The runtime gets the *source* `.ttf` as a stored entry
+> in `Basalt.pak` and calls `FontBaker` on it at startup, with the default settings of the row below, and uploads the
+> atlas through `TextureGpu::Upload` when it has a device. A baked atlas is a function of the pixel size, the spread
+> and the glyph set the author asked for, so shipping one means shipping a second, larger copy of the same font and a
+> number that has to be kept in step with `GlyphPixelSize` by hand; baking takes under a millisecond. Everything else
+> in the file-backed built-ins is cooked as §4.6.1 says.
 
 | Handle | Path | Type | Definition |
 |---|---|---|---|

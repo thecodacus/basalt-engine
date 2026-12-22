@@ -54,6 +54,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Platform/GlfwWindow.cpp
 	Source/Basalt/Platform/HeadlessWindow.cpp
 	Source/Basalt/Platform/PlatformUtils.cpp
+	Source/Basalt/Platform/NativeDialog.cpp
 	Source/Basalt/Project/GameManifest.cpp
 	Source/Basalt/Reflection/ComponentRegistry.cpp
 	Source/Basalt/Reflection/FieldDescriptor.cpp
@@ -158,6 +159,7 @@ endif()
 if(APPLE)
 	# The Trash call of 03 section 3.14 is Objective-C++ (14 section 14.5).
 	target_sources(Basalt PRIVATE Source/Basalt/Platform/PlatformUtilsMac.mm)
+target_sources(Basalt PRIVATE Source/Basalt/Platform/MacDialogs.mm)
 	target_link_libraries(Basalt PRIVATE "-framework Foundation" "-framework AppKit")
 endif()
 
