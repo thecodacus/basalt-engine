@@ -323,6 +323,22 @@ namespace Basalt::Editor
 		const bool rowClicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
 		const bool rowHovered = ImGui::IsItemHovered();
 
+		// Drag a row to reparent it: onto a row the entity becomes that entity's last
+		// child, onto the empty part of the panel it becomes a root. Either way it
+		// keeps its world transform (section 10.3.3).
+		//
+		// The source is begun here and only here: Dear ImGui hit-tests a drag source
+		// against the item submitted immediately before it, and everything below -- the
+		// glyph and the name -- is drawn with items that carry no id of their own. A
+		// source begun after one of them asserts, which took the editor down the first
+		// time a row was dragged.
+		if (ImGui::BeginDragDropSource())
+		{
+			ImGui::SetDragDropPayload(DragPayloadType, &id, sizeof(UUID));
+			ImGui::TextUnformatted(name.c_str());
+			ImGui::EndDragDropSource();
+		}
+
 		// The glyph sits immediately in front of the name, which is where a person reads
 		// it from. It is tinted the way the name is, so an inactive entity's icon dims with
 		// the rest of the row.
@@ -386,16 +402,6 @@ namespace Basalt::Editor
 		// Double-click focuses the viewport camera (section 10.3.3).
 		// NOTE (M9.5): the editor camera does not exist yet, so a double-click
 		// selects the entity and focuses nothing.
-
-		// Drag a row to reparent it: onto a row the entity becomes that entity's last
-		// child, onto the empty part of the panel it becomes a root. Either way it
-		// keeps its world transform (section 10.3.3).
-		if (ImGui::BeginDragDropSource())
-		{
-			ImGui::SetDragDropPayload(DragPayloadType, &id, sizeof(UUID));
-			ImGui::TextUnformatted(name.c_str());
-			ImGui::EndDragDropSource();
-		}
 
 		if (ImGui::BeginDragDropTarget())
 		{
