@@ -24,6 +24,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
 #include "Editor/Export/Cooker.h"
+#include "Editor/Export/GameManifest.h"
 #include "Editor/Export/ScriptLiterals.h"
 #include "Editor/Project/Project.h"
 
@@ -643,6 +644,9 @@ namespace Basalt
 		if (const Result<void> written = PakWriter::Write(enginePak, engineInputs.GetValue().Inputs); written.IsError())
 			return Result<CookedPaks>(written.GetError());
 
+		if (const Result<std::filesystem::path> written = WriteGameManifest(directory); written.IsError())
+			return Result<CookedPaks>(written.GetError());
+
 		CookedPaks cooked;
 		cooked.GamePakPath = gamePak;
 		cooked.EnginePakPath = enginePak;
@@ -651,6 +655,38 @@ namespace Basalt
 		cooked.GamePakSize = std::filesystem::exists(gamePak) ? std::filesystem::file_size(gamePak) : 0;
 		cooked.EnginePakSize = std::filesystem::exists(enginePak) ? std::filesystem::file_size(enginePak) : 0;
 		return cooked;
+	}
+
+	Result<std::filesystem::path> Exporter::WriteGameManifest(const std::filesystem::path& outputDirectory)
+	{
+		Editor::Project* project = m_Context.GetActiveProject();
+		if (project == nullptr) return MakeError(ErrorCode::InvalidState, "no project is open");
+
+		const Editor::ProjectFile file = project->GetFile();
+		const auto scenePath = [this](AssetHandle handle) -> std::string
+		{
+			const AssetMetadata* metadata = m_Context.GetAssetManager()->GetMetadata(handle);
+			// A scene the project names but the project does not carry is E003's
+			// business; the manifest still has to name it, so the handle stands in
+			// for the path rather than failing the whole export silently.
+			if (metadata == nullptr)
+				return FileSystem::FromUtf8(std::string("Missing/") + Json::FromUUID(handle).get<std::string>() + ".scene");
+			const std::string path = metadata->Path;
+			constexpr std::string_view prefix = "assets://";
+			return path.starts_with(prefix) ? path.substr(prefix.size()) : path;
+		};
+
+		const Result<Json::Document> document = Basalt::BuildGameManifest(file, scenePath, EngineVersionString);
+		if (document.IsError()) return Result<std::filesystem::path>(document.GetError());
+
+		const std::filesystem::path directory = outputDirectory.empty() ? project->GetDirectory() : outputDirectory;
+		if (const Result<void> created = FileSystem::CreateDirectories(directory); created.IsError())
+			return Result<std::filesystem::path>(created.GetError());
+
+		const std::filesystem::path manifest = directory / FileSystem::FromUtf8("game.json");
+		if (const Result<void> written = Json::WriteFile(manifest, document.GetValue()); written.IsError())
+			return Result<std::filesystem::path>(written.GetError());
+		return manifest;
 	}
 
 	Exporter::RuntimeSearch Exporter::FindRuntimeDirectory() const

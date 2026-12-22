@@ -831,6 +831,8 @@ Cross-cutting tests:
 | Test name | Given | When | Then |
 |---|---|---|---|
 | `Export: validate reports missing assets` [Editor] | a scene referencing a deleted asset | `export.validate` runs | the asset is listed as an error |
+| `Export: validate reports the project rules` [Editor] | a fresh project, then one with a second build scene | `export.validate` runs | the startup scene is not reported as never loaded, a second build scene no script names is `W002` and names the scene, and the missing icon and company are `W004` and `W006` |
+| `Export: the game manifest describes the project` [Editor] | the FeatureTest project is exported | `CookPaks` runs | `game.json` carries the project's name, identifier and scenes as assets-relative paths, the mount order `Basalt.pak` then the game pak, the documented defaults for every settings section it did not set, and none of the editor's own `Test`/`Export` settings |
 | `Export: pak is byte identical across runs` [Slow] | the FeatureTest project | it is exported twice | the `.pak` files have the same SHA-256 |
 | `Export: feature test smoke test passes` [Slow] | the FeatureTest project | it is exported | the exported runtime's 300-frame smoke test exits 0 |
 | `Export: sample games smoke test passes` [Slow] | every project in `Tests/Projects/Samples/` | each is exported | each passes its smoke test |

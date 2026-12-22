@@ -7,11 +7,14 @@
 // a blob whose bytes depend on map iteration order or on a timestamp would pass
 // every other test here and fail this one.
 
+#include "Basalt/Core/Version.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
 #include "Editor/Export/Exporter.h"
+#include "Editor/Export/GameManifest.h"
+#include "Editor/Project/Project.h"
 
 #include <doctest.h>
 
@@ -108,5 +111,71 @@ TEST_SUITE("Editor")
 		// 4.6.1), and a duplicate would only make the pak bigger.
 		for (const PackedAsset& entry : first.GetValue().Set)
 			CHECK(!entry.Path.starts_with("engine://"));
+	}
+
+	TEST_CASE("Export: the game manifest describes the project")
+	{
+		// The identifier is a slug of the project, not of the file: a project
+		// named "Tetris!" from "DefaultCompany" is `com.defaultcompany.tetris`.
+		CHECK(DefaultBundleIdentifier("DefaultCompany", "Tetris!") == "com.defaultcompany.tetris");
+		CHECK(DefaultBundleIdentifier("", "A b-C") == "com.abc");
+
+		HeadlessEditorFixture fixture;
+		Testing::EditorFixtureOptions options;
+		options.Template = Testing::EditorTemplate::FeatureTest;
+		fixture.Start(options);
+		REQUIRE(fixture.IsRunning());
+
+		Project* project = fixture.GetEditorLayer().GetContext().GetActiveProject();
+		REQUIRE(project != nullptr);
+		const std::filesystem::path directory = fixture.GetProjectDirectory() / "Cooked";
+
+		Exporter exporter{ fixture.GetEditorLayer().GetContext(), fixture.GetEditorLayer() };
+		const Result<Exporter::CookedPaks> cooked = exporter.CookPaks(directory);
+		const std::string failure = cooked.IsOk() ? std::string{} : cooked.GetError().Message;
+		CAPTURE(failure);
+		REQUIRE_MESSAGE(cooked.IsOk(), "the export failed");
+
+		const Result<Json::Document> manifest = Json::ParseFile(directory / "game.json");
+		REQUIRE_MESSAGE(manifest.IsOk(), "game.json was not written");
+		const Json::Document& document = manifest.GetValue();
+
+		CHECK(document["Format"] == "GameManifest");
+		CHECK(document["Version"] == 1);
+		CHECK(document["Name"] == "FeatureTest");
+		CHECK(document["Identifier"] == DefaultBundleIdentifier(project->GetFile().Company, "FeatureTest"));
+		CHECK(document["PakFormatVersion"] == 1);
+		CHECK(document["EngineVersion"] == EngineVersionString);
+
+		// Mount order: the engine pak first, so a game pak entry can override one
+		// of its built-ins (12-Export.md section 12.4, the `Paks` row).
+		Json::Document expectedPaks = Json::Document::array();
+		expectedPaks.push_back("Basalt.pak");
+		expectedPaks.push_back("FeatureTest.pak");
+		CHECK(document["Paks"] == expectedPaks);
+
+		// Assets-relative, so the manifest reads the same inside and outside a pak.
+		CHECK(document["StartupScene"] == "Scenes/AllFeatures.scene");
+		bool secondary = false;
+		for (const auto& entry : document["BuildScenes"])
+			if (entry.get<std::string>() == "Scenes/Secondary.scene") secondary = true;
+		CHECK(secondary);
+
+		CHECK(document.contains("SmokeTestSeed"));
+
+		// A section the project never touched keeps the documented default, and a
+		// section it did touch keeps its own value (12-Export.md section 12.4).
+		CHECK(document["Window"]["Title"] == "FeatureTest");
+		CHECK(document["Window"]["Width"] == 1280);
+		CHECK(document["Rendering"]["Quality"] == "Medium");
+		CHECK(document["Rendering"]["MaxShadowedPointLights"] == 4);
+		// A section the project did set is copied verbatim over the defaults.
+		const Json::Document& projectSettings = project->GetFile().Settings;
+		if (projectSettings.contains("Rendering") && projectSettings["Rendering"].contains("Quality"))
+			CHECK(document["Rendering"]["Quality"] == projectSettings["Rendering"]["Quality"]);
+
+		// The editor's own settings do not travel: the runtime has no tests to run.
+		CHECK(!document.contains("Test"));
+		CHECK(!document.contains("Export"));
 	}
 }

@@ -106,6 +106,10 @@ namespace Basalt
 		};
 		[[nodiscard]] Result<CookedPaks> CookPaks(const std::filesystem::path& outputDirectory);
 
+		// Step 6 of 12-Export.md section 12.2: `game.json`, the only file the
+		// runtime reads for its configuration (12-Export.md section 12.4).
+		[[nodiscard]] Result<std::filesystem::path> WriteGameManifest(const std::filesystem::path& outputDirectory);
+
 	private:
 		enum class Phase
 		{
