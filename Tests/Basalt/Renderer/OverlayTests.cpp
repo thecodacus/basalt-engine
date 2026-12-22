@@ -2,8 +2,10 @@
 // coverage rules: pass 13 draws the frame's overlay quads over the finished image,
 // with no depth, and the pixels it draws are visible on the presented output.
 
+#include "Basalt/Asset/BuiltinAssets.h"
 #include "Basalt/Asset/FontBaker.h"
 #include "Basalt/Asset/RuntimeAssetManager.h"
+#include "Basalt/Asset/Texture2D.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
@@ -261,5 +263,70 @@ TEST_SUITE("Gpu")
 		// And the world-space half: a billboarded label at the origin lights the
 		// right-hand half, which the capture above leaves entirely black.
 		CHECK(CountLitRegion(worldDrawn, 16, width / 2u) > 20u);
+	}
+
+	// Section 4.8: an asset whose GPU half is not there yet draws nothing and says
+	// why, once, and names the asset. A frame that gets here first is the normal
+	// case in an editor whose imports are still running, so the message has to be
+	// the one that leads an author to the font or texture that is not ready.
+	TEST_CASE("Renderer: overlay text and images from an asset with no GPU half warn once, naming it")
+	{
+		Testing::TestEnvironment environment;
+
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountEngineDirectory(fileSystem));
+
+		// The overlay on its own: nothing here reaches a device, because a draw that
+		// is dropped never gets as far as the frame's resources.
+		OverlayRenderer overlay;
+		overlay.BeginFrame(glm::vec2{ 128.0f, 128.0f }, 1.0f);
+
+		// The manager has no device, which is what --null-gpu does and what an editor
+		// looks like for the frames before an import finishes: the built-ins exist,
+		// their GPU halves do not (sections 4.3.2 and 4.10). Their handles are the
+		// built-in ones, so the test can say which asset the message has to name.
+		RuntimeAssetManager assets(nullptr, &fileSystem);
+		REQUIRE(assets.Initialize({}).IsOk());
+		const Ref<Font> font = assets.GetAsset<Font>(AssetHandle(BuiltinAssets::FontDefault));
+		REQUIRE_MESSAGE(font != nullptr, "the engine's default font is registered");
+		REQUIRE_MESSAGE(font->GetAtlas() == nullptr, "and has no atlas without a device to upload one to");
+		const Ref<Texture2D> texture = assets.GetAsset<Texture2D>(AssetHandle(BuiltinAssets::TextureWhite));
+		REQUIRE_MESSAGE(texture != nullptr, "the white texture is registered too");
+		REQUIRE_MESSAGE(texture->GetTexture() == nullptr, "and has no GPU texture either");
+		const std::string fontHandle = AssetHandle(BuiltinAssets::FontDefault).ToString();
+		const std::string textureHandle = AssetHandle(BuiltinAssets::TextureWhite).ToString();
+
+		// Three frames, because the point is that it is said once and not every time.
+		for (int frame = 0; frame < 3; ++frame)
+		{
+			overlay.BeginFrame(glm::vec2{ 128.0f, 128.0f }, 1.0f);
+			overlay.DrawText("Hello", glm::vec2{ 8.0f, 8.0f }, 16.0f, glm::vec4{ 1.0f, 1.0f, 1.0f, 1.0f }, *font, TextAlignment::Left);
+			overlay.DrawImage(*texture, glm::vec2{ 0.0f, 0.0f }, glm::vec2{ 8.0f, 8.0f }, glm::vec4{ 1.0f, 1.0f, 1.0f, 1.0f },
+				glm::vec2{ 0.0f, 0.0f }, glm::vec2{ 1.0f, 1.0f });
+		}
+
+		int textWarnings = 0;
+		std::string firstMessage;
+		for (const LogRecord& record : environment.GetLogRecords(LogLevel::Warn))
+		{
+			if (record.Message.find("whose atlas is not uploaded yet") == std::string::npos) continue;
+			if (firstMessage.empty()) firstMessage = record.Message;
+			++textWarnings;
+		}
+		const std::string fontReported = std::format("the font is reported once and not once per frame: {}", textWarnings);
+		CHECK_MESSAGE(textWarnings == 1, fontReported);
+		CHECK_MESSAGE(firstMessage.find(fontHandle) != std::string::npos, std::format("and it names the font: {}", firstMessage));
+
+		int imageWarnings = 0;
+		std::string imageMessage;
+		for (const LogRecord& record : environment.GetLogRecords(LogLevel::Warn))
+		{
+			if (record.Message.find("before its texture was uploaded") == std::string::npos) continue;
+			if (imageMessage.empty()) imageMessage = record.Message;
+			++imageWarnings;
+		}
+		const std::string textureReported = std::format("the texture is reported once and not once per frame: {}", imageWarnings);
+		CHECK_MESSAGE(imageWarnings == 1, textureReported);
+		CHECK_MESSAGE(imageMessage.find(textureHandle) != std::string::npos, std::format("and it names the texture: {}", imageMessage));
 	}
 }

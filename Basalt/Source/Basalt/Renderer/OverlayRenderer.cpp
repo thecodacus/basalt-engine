@@ -116,10 +116,12 @@ namespace Basalt
 		if (gpuTexture == nullptr)
 		{
 			// Section 4.8: a texture that has not been uploaded yet draws nothing,
-			// and says why once rather than every frame it is asked for.
+			// and says why once rather than every frame it is asked for. Which one it
+			// was, because a game can hold many and the author has to find the one.
 			if (m_DroppedImages == 0)
 			{
-				BS_CORE_WARN_TAG("Renderer", "an overlay image was drawn before its texture was uploaded; the quad was skipped");
+				BS_CORE_WARN_TAG("Renderer", "an overlay image ({}) was drawn before its texture was uploaded; the quad was skipped",
+					texture.GetHandle().ToString());
 			}
 			++m_DroppedImages;
 			return;
@@ -136,10 +138,12 @@ namespace Basalt
 		if (atlas == nullptr)
 		{
 			// The atlas is uploaded by TextureGpu on the font's first use; a frame
-			// that gets here first draws nothing and says so once.
+			// that gets here first draws nothing and says so once, naming the font so
+			// a game with two fonts can be traced to the one that is not ready.
 			if (m_DroppedText == 0)
 			{
-				BS_CORE_WARN_TAG("Renderer", "text was drawn from a font whose atlas is not uploaded yet; it was skipped");
+				BS_CORE_WARN_TAG("Renderer", "text was drawn from a font ({}) whose atlas is not uploaded yet; it was skipped",
+					font.GetHandle().ToString());
 			}
 			++m_DroppedText;
 			return;
