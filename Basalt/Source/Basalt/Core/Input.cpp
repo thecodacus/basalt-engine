@@ -161,15 +161,27 @@ namespace Basalt
 		// Whether an injection held the action down on the previous frame. The
 		// injection is gone by the time its release is asked about, and the focus
 		// gate must not hide that release (03 section 3.6.3).
-		static inline std::unordered_map<std::string, bool> s_ActionInjectedLastFrame;
+		// How many frames have passed since an injected action was last held. 0 is
+		// a held frame, 1 the frame that reports its release, and anything later is
+		// an ordinary frame the focus gate applies to.
+		static inline std::unordered_map<std::string, std::uint32_t> s_ActionInjectedFramesSince;
 
 		// Action names already warned about (once per name per session).
 		static inline std::unordered_set<std::string> s_WarnedActions;
 
 		// The input viewport and focus gating (03 section 3.6.3).
-		static inline glm::vec2 s_ViewportTopLeft;
-		static inline glm::vec2 s_ViewportSize;
+		// Both start at the origin: a glm vector default-initialised is
+		// indeterminate, and a garbage viewport offset would put the cursor
+		// wherever the last stack frame left it (03 section 3.6.3).
+		static inline glm::vec2 s_ViewportTopLeft{ 0.0f, 0.0f };
+		static inline glm::vec2 s_ViewportSize{ 0.0f, 0.0f };
 		static inline bool s_GameHasFocus = true;
+
+		// The injected events counted on their own: the focus gate silences the
+		// user's input while the game has no focus, and an agent's own input is not
+		// the user's, so it reads through the gate (03 section 3.6.3).
+		static inline InputState s_InjectedState;
+		static inline std::optional<glm::vec2> s_LastInjectedMousePosition;
 
 		// The window input reaches, the cursor mode asked for while it was absent
 		// and the content scale its last event reported (03 sections 3.6.1 and
@@ -191,6 +203,61 @@ namespace Basalt
 
 	namespace
 	{
+		// A snapshot's mouse bookkeeping while its events are applied: the position
+		// the last move was measured against, and the position the moves add up to.
+		struct SnapshotMouse
+		{
+			std::optional<glm::vec2> LastPosition;
+			glm::vec2 Position = glm::vec2(0.0f);
+			bool HasPosition = false;
+		};
+
+		// Applies one collected event to a snapshot. The gamepad events stay out:
+		// their state lives in the slots that every snapshot reads, and applying an
+		// injected one twice would count it twice.
+		void ApplyToSnapshot(const CollectedEvent& event, InputState& state, SnapshotMouse& mouse)
+		{
+			switch (event.Type)
+			{
+				case CollectedEvent::Kind::KeyDown:
+					state.KeysDown.set(static_cast<size_t>(event.Key));
+					if (!event.Repeat) state.KeysPressedThisFrame.set(static_cast<size_t>(event.Key));
+					break;
+				case CollectedEvent::Kind::KeyUp:
+					state.KeysDown.reset(static_cast<size_t>(event.Key));
+					state.KeysReleasedThisFrame.set(static_cast<size_t>(event.Key));
+					break;
+				case CollectedEvent::Kind::MouseButtonDown:
+					state.MouseDown[static_cast<size_t>(event.Mouse)] = true;
+					state.MousePressedThisFrame[static_cast<size_t>(event.Mouse)] = true;
+					break;
+				case CollectedEvent::Kind::MouseButtonUp:
+					state.MouseDown[static_cast<size_t>(event.Mouse)] = false;
+					state.MouseReleasedThisFrame[static_cast<size_t>(event.Mouse)] = true;
+					break;
+				case CollectedEvent::Kind::MouseMove:
+				{
+					// The movement sum accumulates per-event deltas; the raw
+					// position drives MousePosition (03 section 3.6.3).
+					glm::vec2 delta(0.0f);
+					if (mouse.LastPosition.has_value()) delta = event.Vector - *mouse.LastPosition;
+					mouse.LastPosition = event.Vector;
+					state.MouseDelta += delta;
+					mouse.Position = event.Vector - InputCollectorState::s_ViewportTopLeft;
+					mouse.HasPosition = true;
+					break;
+				}
+				case CollectedEvent::Kind::Scroll:
+					state.ScrollDelta += event.Vector;
+					break;
+				case CollectedEvent::Kind::KeyTyped:
+					state.TypedText.push_back(event.Codepoint);
+					break;
+				default:
+					break;
+			}
+		}
+
 		// Applies the injected gamepad events to the persistent slot state.
 		// An injected virtual gamepad occupies a slot like a real one and
 		// is named "Injected Gamepad <slot>" (03 section 3.6.5).
@@ -230,6 +297,67 @@ namespace Basalt
 			}
 		}
 
+		// The action a name refers to, or nullptr when the project has none.
+		const InputAction* FindAction(std::string_view name)
+		{
+			for (const InputAction& action : InputCollectorState::s_Actions)
+				if (action.Name == name) return &action;
+			return nullptr;
+		}
+
+		// True when an injected event holds one of this action's bindings down, or
+		// puts a press or a release edge on one. The focus gate is against the
+		// user's input, so an action an agent drives with a key reads through it
+		// (03 section 3.6.3).
+		bool InjectedBindingDrives(const InputAction& action, bool edges)
+		{
+			const InputState& injected = InputCollectorState::s_InjectedState;
+			for (const InputBinding& binding : action.Bindings)
+			{
+				switch (binding.Type)
+				{
+					case InputBindingType::Key:
+					{
+						const size_t bit = static_cast<size_t>(binding.Key);
+						if (injected.KeysDown.test(bit)) return true;
+						if (edges && (injected.KeysPressedThisFrame.test(bit) || injected.KeysReleasedThisFrame.test(bit))) return true;
+						break;
+					}
+					case InputBindingType::MouseButton:
+					{
+						const size_t bit = static_cast<size_t>(binding.Mouse);
+						if (injected.MouseDown[bit]) return true;
+						if (edges && (injected.MousePressedThisFrame[bit] || injected.MouseReleasedThisFrame[bit])) return true;
+						break;
+					}
+					case InputBindingType::GamepadButton:
+					case InputBindingType::GamepadAxis:
+					{
+						// An injected gamepad's own slot says whose it is, and its
+						// state lives there rather than in the snapshot.
+						for (size_t slot = 0; slot < MaxGamepads; ++slot)
+						{
+							if (InputCollectorState::s_GamepadSlots[slot].Type != GamepadSlot::Source::Injected) continue;
+							const GamepadState& gamepad = InputCollectorState::s_GamepadSlots[slot].State;
+							if (!gamepad.Connected) continue;
+							if (binding.Type == InputBindingType::GamepadButton)
+							{
+								if (gamepad.Buttons[static_cast<size_t>(binding.Button)]) return true;
+							}
+							else
+							{
+								const float axis = gamepad.Axes[static_cast<size_t>(binding.Axis)];
+								const bool active = binding.Threshold > 0.0f ? axis >= binding.Threshold : axis <= binding.Threshold;
+								if (active) return true;
+							}
+						}
+						break;
+					}
+				}
+			}
+			return false;
+		}
+
 		// True when an injected action is Down this frame (its countdown
 		// has not finished).
 		bool IsInjectedActionDown(const std::string& name)
@@ -239,11 +367,12 @@ namespace Basalt
 		}
 
 		// True while an injection holds the action or held it on the frame just
-		// past, which is when it reports the release.
+		// past, which is when it reports the release. The counter has to outlive the
+		// injection's last frame: the release is asked about on the frame after it.
 		bool WasInjectedActionHeld(std::string_view action)
 		{
-			const auto it = InputCollectorState::s_ActionInjectedLastFrame.find(std::string(action));
-			return it != InputCollectorState::s_ActionInjectedLastFrame.end() && it->second;
+			const auto it = InputCollectorState::s_ActionInjectedFramesSince.find(std::string(action));
+			return it != InputCollectorState::s_ActionInjectedFramesSince.end() && it->second <= 1u;
 		}
 
 		float GetInjectedActionValue(const std::string& name)
@@ -351,48 +480,14 @@ namespace Basalt
 
 		// Apply the collected events in arrival order.
 		const InputState& previous = InputCollectorState::s_Previous;
-		glm::vec2 mousePosition = previous.MousePosition;
-		bool hasMousePosition = false;
+		SnapshotMouse mouse;
+		mouse.LastPosition = InputCollectorState::s_LastMousePosition;
+		mouse.Position = previous.MousePosition;
 
 		for (const CollectedEvent& event : InputCollectorState::s_CollectedEvents)
 		{
 			switch (event.Type)
 			{
-				case CollectedEvent::Kind::KeyDown:
-					newState.KeysDown.set(static_cast<size_t>(event.Key));
-					if (!event.Repeat) newState.KeysPressedThisFrame.set(static_cast<size_t>(event.Key));
-					break;
-				case CollectedEvent::Kind::KeyUp:
-					newState.KeysDown.reset(static_cast<size_t>(event.Key));
-					newState.KeysReleasedThisFrame.set(static_cast<size_t>(event.Key));
-					break;
-				case CollectedEvent::Kind::MouseButtonDown:
-					newState.MouseDown[static_cast<size_t>(event.Mouse)] = true;
-					newState.MousePressedThisFrame[static_cast<size_t>(event.Mouse)] = true;
-					break;
-				case CollectedEvent::Kind::MouseButtonUp:
-					newState.MouseDown[static_cast<size_t>(event.Mouse)] = false;
-					newState.MouseReleasedThisFrame[static_cast<size_t>(event.Mouse)] = true;
-					break;
-				case CollectedEvent::Kind::MouseMove:
-				{
-					// The movement sum accumulates per-event deltas; the raw
-					// position drives MousePosition (03 section 3.6.3).
-					glm::vec2 delta(0.0f);
-					if (InputCollectorState::s_LastMousePosition.has_value())
-						delta = event.Vector - *InputCollectorState::s_LastMousePosition;
-					InputCollectorState::s_LastMousePosition = event.Vector;
-					newState.MouseDelta += delta;
-					mousePosition = event.Vector - InputCollectorState::s_ViewportTopLeft;
-					hasMousePosition = true;
-					break;
-				}
-				case CollectedEvent::Kind::Scroll:
-					newState.ScrollDelta += event.Vector;
-					break;
-				case CollectedEvent::Kind::KeyTyped:
-					newState.TypedText.push_back(event.Codepoint);
-					break;
 				case CollectedEvent::Kind::GamepadConnect:
 				case CollectedEvent::Kind::GamepadDisconnect:
 				case CollectedEvent::Kind::GamepadButtonDown:
@@ -400,10 +495,40 @@ namespace Basalt
 				case CollectedEvent::Kind::GamepadAxis:
 					ApplyInjectedGamepadEvent(event);
 					break;
+				default:
+					ApplyToSnapshot(event, newState, mouse);
+					break;
 			}
 		}
 
-		if (hasMousePosition) newState.MousePosition = mousePosition;
+		InputCollectorState::s_LastMousePosition = mouse.LastPosition;
+		if (mouse.HasPosition) newState.MousePosition = mouse.Position;
+
+		// The injected events counted on their own, so the focus gate can tell the
+		// agent's input from the user's (03 section 3.6.3). The gamepads are not
+		// recounted: their slots say which of them an injection owns.
+		InputState injectedState = InputCollectorState::s_InjectedState;
+		injectedState.KeysPressedThisFrame.reset();
+		injectedState.KeysReleasedThisFrame.reset();
+		injectedState.MousePressedThisFrame.fill(false);
+		injectedState.MouseReleasedThisFrame.fill(false);
+		injectedState.MouseDelta = glm::vec2(0.0f);
+		injectedState.ScrollDelta = glm::vec2(0.0f);
+		injectedState.TypedText.clear();
+
+		SnapshotMouse injectedMouse;
+		injectedMouse.LastPosition = InputCollectorState::s_LastInjectedMousePosition;
+		injectedMouse.Position = injectedState.MousePosition;
+
+		for (const CollectedEvent& event : InputCollectorState::s_CollectedEvents)
+		{
+			if (!event.Injected) continue;
+			ApplyToSnapshot(event, injectedState, injectedMouse);
+		}
+
+		InputCollectorState::s_LastInjectedMousePosition = injectedMouse.LastPosition;
+		if (injectedMouse.HasPosition) injectedState.MousePosition = injectedMouse.Position;
+		InputCollectorState::s_InjectedState = injectedState;
 
 		// Gamepad edges against the previous snapshot (03 section 3.6.3).
 		for (size_t slot = 0; slot < MaxGamepads; ++slot)
@@ -488,7 +613,8 @@ namespace Basalt
 			// IsActionPressed: Down now and not last frame, or any
 			// key/button binding has a PressedThisFrame edge; released is
 			// symmetric (03 section 3.6.3).
-			InputCollectorState::s_ActionInjectedLastFrame[action.Name] = injectedDown;
+			std::uint32_t& framesSince = InputCollectorState::s_ActionInjectedFramesSince[action.Name];
+			framesSince = injectedDown ? 0u : framesSince + 1u;
 
 			ActionFrameState& frameState = InputCollectorState::s_ActionFrameStates[action.Name];
 			frameState.Down = down;
@@ -679,60 +805,74 @@ namespace Basalt
 				[](const CollectedEvent& event) { return event.Injected; }),
 			InputCollectorState::s_CollectedEvents.end());
 		InputCollectorState::s_InjectedActions.clear();
-		InputCollectorState::s_ActionInjectedLastFrame.clear();
+		InputCollectorState::s_ActionInjectedFramesSince.clear();
+		// What the injected events put into the snapshot goes with them, so the next
+		// run starts from no injected key, button or cursor of its own.
+		InputCollectorState::s_InjectedState = InputState();
+		InputCollectorState::s_LastInjectedMousePosition.reset();
 	}
 
 	bool Input::IsKeyDown(KeyCode key)
 	{
-		if (!InputCollectorState::s_GameHasFocus) return false;
-		return InputCollectorState::s_Current.KeysDown.test(static_cast<size_t>(key));
+		const size_t bit = static_cast<size_t>(key);
+		if (!InputCollectorState::s_GameHasFocus && !InputCollectorState::s_InjectedState.KeysDown.test(bit)) return false;
+		return InputCollectorState::s_Current.KeysDown.test(bit);
 	}
 
 	bool Input::IsKeyPressed(KeyCode key)
 	{
-		if (!InputCollectorState::s_GameHasFocus) return false;
-		return InputCollectorState::s_Current.KeysPressedThisFrame.test(static_cast<size_t>(key));
+		const size_t bit = static_cast<size_t>(key);
+		if (!InputCollectorState::s_GameHasFocus && !InputCollectorState::s_InjectedState.KeysPressedThisFrame.test(bit)) return false;
+		return InputCollectorState::s_Current.KeysPressedThisFrame.test(bit);
 	}
 
 	bool Input::IsKeyReleased(KeyCode key)
 	{
-		if (!InputCollectorState::s_GameHasFocus) return false;
-		return InputCollectorState::s_Current.KeysReleasedThisFrame.test(static_cast<size_t>(key));
+		const size_t bit = static_cast<size_t>(key);
+		if (!InputCollectorState::s_GameHasFocus && !InputCollectorState::s_InjectedState.KeysReleasedThisFrame.test(bit)) return false;
+		return InputCollectorState::s_Current.KeysReleasedThisFrame.test(bit);
 	}
 
 	bool Input::IsMouseButtonDown(MouseButton button)
 	{
-		if (!InputCollectorState::s_GameHasFocus) return false;
-		return InputCollectorState::s_Current.MouseDown[static_cast<size_t>(button)];
+		const size_t bit = static_cast<size_t>(button);
+		if (!InputCollectorState::s_GameHasFocus && !InputCollectorState::s_InjectedState.MouseDown[bit]) return false;
+		return InputCollectorState::s_Current.MouseDown[bit];
 	}
 
 	bool Input::IsMouseButtonPressed(MouseButton button)
 	{
-		if (!InputCollectorState::s_GameHasFocus) return false;
-		return InputCollectorState::s_Current.MousePressedThisFrame[static_cast<size_t>(button)];
+		const size_t bit = static_cast<size_t>(button);
+		if (!InputCollectorState::s_GameHasFocus && !InputCollectorState::s_InjectedState.MousePressedThisFrame[bit]) return false;
+		return InputCollectorState::s_Current.MousePressedThisFrame[bit];
 	}
 
 	bool Input::IsMouseButtonReleased(MouseButton button)
 	{
-		if (!InputCollectorState::s_GameHasFocus) return false;
-		return InputCollectorState::s_Current.MouseReleasedThisFrame[static_cast<size_t>(button)];
+		const size_t bit = static_cast<size_t>(button);
+		if (!InputCollectorState::s_GameHasFocus && !InputCollectorState::s_InjectedState.MouseReleasedThisFrame[bit]) return false;
+		return InputCollectorState::s_Current.MouseReleasedThisFrame[bit];
 	}
 
 	glm::vec2 Input::GetMousePosition()
 	{
-		if (!InputCollectorState::s_GameHasFocus) return glm::vec2(0.0f);
+		// An injected cursor stays where the agent put it, so the flag is sticky
+		// rather than a per-frame edge.
+		if (!InputCollectorState::s_GameHasFocus && !InputCollectorState::s_LastInjectedMousePosition.has_value()) return glm::vec2(0.0f);
 		return InputCollectorState::s_Current.MousePosition;
 	}
 
 	glm::vec2 Input::GetMouseDelta()
 	{
-		if (!InputCollectorState::s_GameHasFocus) return glm::vec2(0.0f);
+		const glm::vec2 injected = InputCollectorState::s_InjectedState.MouseDelta;
+		if (!InputCollectorState::s_GameHasFocus && injected == glm::vec2(0.0f)) return glm::vec2(0.0f);
 		return InputCollectorState::s_Current.MouseDelta;
 	}
 
 	glm::vec2 Input::GetScrollDelta()
 	{
-		if (!InputCollectorState::s_GameHasFocus) return glm::vec2(0.0f);
+		const glm::vec2 injected = InputCollectorState::s_InjectedState.ScrollDelta;
+		if (!InputCollectorState::s_GameHasFocus && injected == glm::vec2(0.0f)) return glm::vec2(0.0f);
 		return InputCollectorState::s_Current.ScrollDelta;
 	}
 
@@ -754,7 +894,9 @@ namespace Basalt
 			BS_CORE_ASSERT(false, "Input::IsGamepadButtonDown: gamepad index {} >= MaxGamepads", index);
 			return false;
 		}
-		if (!InputCollectorState::s_GameHasFocus) return false;
+		// An injected gamepad is the agent's own, so it reads through the gate.
+		if (!InputCollectorState::s_GameHasFocus && InputCollectorState::s_GamepadSlots[index].Type != GamepadSlot::Source::Injected)
+			return false;
 		return InputCollectorState::s_Current.Gamepads[index].Buttons[static_cast<size_t>(button)];
 	}
 
@@ -765,7 +907,9 @@ namespace Basalt
 			BS_CORE_ASSERT(false, "Input::IsGamepadButtonPressed: gamepad index {} >= MaxGamepads", index);
 			return false;
 		}
-		if (!InputCollectorState::s_GameHasFocus) return false;
+		// An injected gamepad is the agent's own, so it reads through the gate.
+		if (!InputCollectorState::s_GameHasFocus && InputCollectorState::s_GamepadSlots[index].Type != GamepadSlot::Source::Injected)
+			return false;
 		return InputCollectorState::s_Current.GamepadPressedThisFrame[index][static_cast<size_t>(button)];
 	}
 
@@ -776,7 +920,9 @@ namespace Basalt
 			BS_CORE_ASSERT(false, "Input::IsGamepadButtonReleased: gamepad index {} >= MaxGamepads", index);
 			return false;
 		}
-		if (!InputCollectorState::s_GameHasFocus) return false;
+		// An injected gamepad is the agent's own, so it reads through the gate.
+		if (!InputCollectorState::s_GameHasFocus && InputCollectorState::s_GamepadSlots[index].Type != GamepadSlot::Source::Injected)
+			return false;
 		return InputCollectorState::s_Current.GamepadReleasedThisFrame[index][static_cast<size_t>(button)];
 	}
 
@@ -787,7 +933,8 @@ namespace Basalt
 			BS_CORE_ASSERT(false, "Input::GetGamepadAxis: gamepad index {} >= MaxGamepads", index);
 			return 0.0f;
 		}
-		if (!InputCollectorState::s_GameHasFocus) return 0.0f;
+		if (!InputCollectorState::s_GameHasFocus && InputCollectorState::s_GamepadSlots[index].Type != GamepadSlot::Source::Injected)
+			return 0.0f;
 		return InputCollectorState::s_Current.Gamepads[index].Axes[static_cast<size_t>(axis)];
 	}
 
@@ -812,6 +959,10 @@ namespace Basalt
 		// frame state records the injection, because the countdown may have
 		// erased it by the time of the query.
 		if (WasInjectedActionHeld(action) || it->second.InjectedDown) return it->second.Down;
+		// A key or button the agent injected drives the action like an injected
+		// action does, so it reads through the gate too.
+		const InputAction* driven = FindAction(action);
+		if (driven != nullptr && InjectedBindingDrives(*driven, false)) return it->second.Down;
 		if (!InputCollectorState::s_GameHasFocus) return false;
 		return it->second.Down;
 	}
@@ -826,6 +977,10 @@ namespace Basalt
 		const auto it = InputCollectorState::s_ActionFrameStates.find(std::string(action));
 		if (it == InputCollectorState::s_ActionFrameStates.end()) return false;
 		if (WasInjectedActionHeld(action) || it->second.InjectedDown) return it->second.Pressed;
+		// A key or button the agent injected drives the action like an injected
+		// action does, so it reads through the gate too.
+		const InputAction* driven = FindAction(action);
+		if (driven != nullptr && InjectedBindingDrives(*driven, true)) return it->second.Pressed;
 		if (!InputCollectorState::s_GameHasFocus) return false;
 		return it->second.Pressed;
 	}
@@ -840,6 +995,10 @@ namespace Basalt
 		const auto it = InputCollectorState::s_ActionFrameStates.find(std::string(action));
 		if (it == InputCollectorState::s_ActionFrameStates.end()) return false;
 		if (WasInjectedActionHeld(action) || it->second.InjectedDown) return it->second.Released;
+		// A key or button the agent injected drives the action like an injected
+		// action does, so it reads through the gate too.
+		const InputAction* driven = FindAction(action);
+		if (driven != nullptr && InjectedBindingDrives(*driven, true)) return it->second.Released;
 		if (!InputCollectorState::s_GameHasFocus) return false;
 		return it->second.Released;
 	}
@@ -855,6 +1014,10 @@ namespace Basalt
 		if (it == InputCollectorState::s_ActionFrameStates.end()) return 0.0f;
 		// Injected actions are not focus-gated (03 section 3.6.3).
 		if (WasInjectedActionHeld(action) || it->second.InjectedDown) return it->second.Value;
+		// A key or button the agent injected drives the action like an injected
+		// action does, so it reads through the gate too.
+		const InputAction* driven = FindAction(action);
+		if (driven != nullptr && InjectedBindingDrives(*driven, false)) return it->second.Value;
 		if (!InputCollectorState::s_GameHasFocus) return 0.0f;
 		return it->second.Value;
 	}

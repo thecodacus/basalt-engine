@@ -366,10 +366,10 @@ TEST_SUITE("Unit")
 	TEST_CASE("Core: input focus gating and injected gamepad edges")
 	{
 		// Focus gating (03 section 3.6.3): while the game has no focus the
-		// queries return "nothing pressed" and zero vectors; the snapshot
-		// itself stays faithful and injected actions still apply, so agent
-		// tests work regardless of focus. Also covers the injected gamepad
-		// button edges and the unknown-action and clamp rules.
+		// queries hide input the user sent — the snapshot itself stays faithful —
+		// and everything an agent injected still applies, so agent tests work
+		// regardless of focus. Also covers the injected gamepad button edges and
+		// the unknown-action and clamp rules.
 		Input::ClearInjected();
 
 		Basalt::InputAction jump;
@@ -380,6 +380,9 @@ TEST_SUITE("Unit")
 		jump.Bindings = { jumpKey };
 		Input::SetActions({ jump });
 
+		// A key the user pressed arrives as an ordinary event, which is how the
+		// window feeds it in.
+		Input::OnEvent(Basalt::KeyPressedEvent(Basalt::KeyCode::W, false, {}));
 		Basalt::InjectedEvent spaceDown = MakeInjected(Basalt::InjectedEvent::Kind::KeyDown);
 		spaceDown.Key = Basalt::KeyCode::Space;
 		Input::Inject(spaceDown);
@@ -388,11 +391,15 @@ TEST_SUITE("Unit")
 
 		// The snapshot is faithful...
 		CHECK(Basalt::Input::GetState().KeysDown.test(static_cast<size_t>(Basalt::KeyCode::Space)));
-		// ...but the queries report nothing while unfocused.
-		CHECK_FALSE(Input::IsKeyDown(Basalt::KeyCode::Space));
-		CHECK_FALSE(Input::IsKeyPressed(Basalt::KeyCode::Space));
+		// ...the user's key is hidden while unfocused...
+		CHECK_FALSE(Input::IsKeyDown(Basalt::KeyCode::W));
+		CHECK_FALSE(Input::IsKeyPressed(Basalt::KeyCode::W));
 		CHECK(Input::GetMousePosition() == glm::vec2(0.0f));
 		CHECK(Input::GetMouseDelta() == glm::vec2(0.0f));
+		// ...and the agent's key is not: an agent test has no window to focus.
+		CHECK(Input::IsKeyDown(Basalt::KeyCode::Space));
+		CHECK(Input::IsKeyPressed(Basalt::KeyCode::Space));
+		CHECK(Input::IsActionDown("Jump"));
 
 		// Injected actions still apply; the value is clamped to [0, 1].
 		Input::InjectAction("Jump", 2.0f, 1);
@@ -400,10 +407,11 @@ TEST_SUITE("Unit")
 		CHECK(Input::IsActionDown("Jump"));
 		CHECK(Input::GetActionValue("Jump") == doctest::Approx(1.0f));
 
-		// Focused again: the real queries see the state; the injected
-		// action's single frame is over, the key binding holds it.
+		// Focused again: the user's key reads now, and so does the injected
+		// action, whose key binding holds it.
 		Input::SetViewport(glm::vec2(0.0f), glm::vec2(1280.0f, 720.0f), true);
 		Input::BeginFrame();
+		CHECK(Input::IsKeyDown(Basalt::KeyCode::W));
 		CHECK(Input::IsKeyDown(Basalt::KeyCode::Space));
 		CHECK(Input::IsActionDown("Jump"));
 		CHECK(Input::GetActionValue("Jump") == doctest::Approx(1.0f));
@@ -437,7 +445,8 @@ TEST_SUITE("Unit")
 		CHECK_FALSE(Input::IsActionDown("NonexistentAction"));
 		CHECK(Input::GetActionValue("NonexistentAction") == doctest::Approx(0.0f));
 
-		// Clean up: release the key, disconnect the gamepad, drop everything.
+		// Clean up: release the keys, disconnect the gamepad, drop everything.
+		Input::OnEvent(Basalt::KeyReleasedEvent(Basalt::KeyCode::W, {}));
 		Basalt::InjectedEvent spaceUp = MakeInjected(Basalt::InjectedEvent::Kind::KeyUp);
 		spaceUp.Key = Basalt::KeyCode::Space;
 		Input::Inject(spaceUp);
