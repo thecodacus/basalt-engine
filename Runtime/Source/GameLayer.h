@@ -46,6 +46,17 @@ namespace Basalt
 
 		void OnUpdate(Timestep ts) override;
 
+		// 12-Export.md section 12.6's `--smoke-test N`: run exactly N frames and then
+		// ask the Application to close, with `Random` and `math.random` seeded from the
+		// manifest's `SmokeTestSeed` so two runs of the same package agree.
+		// Call before `Start`. `frames` 0 leaves a normal game alone.
+		void SetSmokeTest(uint32_t frames, uint64_t seed);
+
+		// True while the layer is driving a smoke test.
+		[[nodiscard]] bool IsSmokeTest() const { return m_SmokeTestFrames > 0; }
+		// How many session updates the smoke test has run.
+		[[nodiscard]] uint32_t GetSmokeTestFramesRun() const { return m_SmokeTestFramesRun; }
+
 		[[nodiscard]] RuntimeSession& GetSession() { return *m_Session; }
 		[[nodiscard]] const Ref<Scene>& GetScene() const { return m_Scene; }
 
@@ -70,5 +81,12 @@ namespace Basalt
 		// called when the window changed.
 		uint32_t m_OutputWidth = 0;
 		uint32_t m_OutputHeight = 0;
+
+		// Section 12.6. `m_SmokeTestFramesRun` counts session updates rather than
+		// Application frames so a frame that never reached the scripts -- a
+		// minimised window, a failed BeginFrame -- does not count towards N.
+		uint32_t m_SmokeTestFrames = 0;
+		uint64_t m_SmokeTestSeed = 1;
+		uint32_t m_SmokeTestFramesRun = 0;
 	};
 } // namespace Basalt

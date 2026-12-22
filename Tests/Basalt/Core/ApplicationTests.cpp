@@ -1,6 +1,7 @@
 // Application tests, docs/design/13-Testing.md section 13.3.2 (Core table):
 // 'Core: event dispatch stops at handled', 'Core: layer stack attach and
-// detach order' and 'Core: main thread queue preserves submission order'.
+// detach order', 'Core: a finished run answers for itself with the layers
+// still attached' and 'Core: main thread queue preserves submission order'.
 
 #include "Basalt/Core/Application.h"
 
@@ -143,6 +144,62 @@ TEST_SUITE("Unit")
 				"detach:second",
 				"detach:first",
 			});
+	}
+
+	TEST_CASE("Core: a finished run answers for itself with the layers still attached")
+	{
+		// 12-Export.md section 12.6: the exporter runs BasaltRuntime for N frames and
+		// reads a verdict the executable writes when the run is over, so Run() has to
+		// hand over at a moment where the frame count is final, the loop is not
+		// running any more and the layers -- with the game's scripts in them -- are
+		// still alive.
+		struct QuitLayer final : public Basalt::Layer
+		{
+			explicit QuitLayer(uint32_t framesAfterWhichToQuit) : m_Frames(framesAfterWhichToQuit) {}
+
+			void OnUpdate(Basalt::Timestep) override
+			{
+				if (++m_Updates >= m_Frames) Basalt::Application::Get().Close();
+			}
+
+			void OnDetach() override { m_Detached = true; }
+
+			uint32_t m_Frames = 0;
+			uint32_t m_Updates = 0;
+			bool m_Detached = false;
+		};
+		struct RunApplication final : public Basalt::Application
+		{
+			using Basalt::Application::Application;
+
+			// What OnRunComplete saw. -1 means the hook never ran.
+			int64_t FramesAtHandover = -1;
+			bool LayersStillAttached = false;
+			bool LoopStillRunning = true;
+
+			QuitLayer* m_Layer = nullptr;
+
+		protected:
+			void OnRunComplete() override
+			{
+				FramesAtHandover = static_cast<int64_t>(GetFrameIndex());
+				LayersStillAttached = m_Layer != nullptr && !m_Layer->m_Detached;
+				// Close() during the handover must not start another frame; Run()'s
+				// loop is over by then either way.
+				LoopStillRunning = !IsCloseRequested();
+			}
+		};
+
+		RunApplication app(MakeHeadlessSpecification());
+		Basalt::Scope<QuitLayer> layer = Basalt::CreateScope<QuitLayer>(5u);
+		app.m_Layer = layer.get();
+		app.PushLayer(std::move(layer));
+
+		app.Run();
+
+		CHECK(app.FramesAtHandover == 5);
+		CHECK(app.LayersStillAttached);
+		CHECK_FALSE(app.LoopStillRunning);
 	}
 
 	TEST_CASE("Core: main thread queue preserves submission order")

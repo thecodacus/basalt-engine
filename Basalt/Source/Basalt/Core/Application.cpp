@@ -181,6 +181,9 @@ namespace Basalt
 				}
 			}
 		}
+
+		// 12-Export.md section 12.6: the run is over, the layers are still here.
+		OnRunComplete();
 	}
 
 	void Application::StepFrame(float realDelta)

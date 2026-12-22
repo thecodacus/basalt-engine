@@ -13,6 +13,10 @@
 #include "GameLayer.h"
 #include "GamePaths.h"
 
+#include <chrono>
+#include <cstdio>
+#include <format>
+
 namespace Basalt
 {
 	RuntimeApplication::RuntimeApplication(
@@ -98,6 +102,8 @@ namespace Basalt
 		Scope<GameLayer> layer =
 			CreateScope<GameLayer>(*m_Device, GetWindow(), m_FileSystem, *m_Assets, m_Audio.get(), m_Manifest, m_StoragePath);
 		m_Layer = layer.get();
+		const uint32_t smokeTestFrames = GetSpecification().SmokeTestFrames;
+		if (smokeTestFrames > 0) layer->SetSmokeTest(smokeTestFrames, m_Manifest.SmokeTestSeed);
 		const Result<void> started = layer->Start();
 		if (started.IsError())
 		{
@@ -107,6 +113,49 @@ namespace Basalt
 			return;
 		}
 		PushLayer(std::move(layer));
+	}
+
+	void RuntimeApplication::OnRunComplete()
+	{
+		// 12-Export.md section 12.6. The exporter runs the package with
+		// `--smoke-test N` and reads exactly one line off stdout, so this is the
+		// only place the verdict is written and it writes it once.
+		if (m_Layer == nullptr || !m_Layer->IsSmokeTest()) return;
+
+		const uint32_t frames = m_Layer->GetSmokeTestFramesRun();
+		// Rule 3: nothing at Error or Critical during the run. The counter is the
+		// log's own, so an expected-error pattern does not hide anything here.
+		const uint32_t errors = Log::GetUnexpectedErrorCount();
+		// Rule 4: no script instance faulted. The session answers the count without
+		// handing sol2 to the runtime.
+		const uint32_t faulted = m_Layer->GetSession().GetFaultedScriptCount();
+
+		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_RunStart).count();
+		const bool passed = errors == 0 && faulted == 0;
+
+		std::string line;
+		if (passed)
+		{
+			line = std::format("SMOKE TEST PASSED frames={} seconds={:.2f}", frames, seconds);
+		}
+		else
+		{
+			// The first Error or Critical record, which is the one thing that makes a
+			// failing smoke test worth reading.
+			std::string first = "none";
+			if (const LogQueryResult queried = Log::Query(0, LogLevel::Error, 1); !queried.Records.empty())
+				first = queried.Records.front().Tag + ": " + queried.Records.front().Message;
+			line = std::format("SMOKE TEST FAILED frames={} errors={} faulted={} first=\"{}\"", frames, errors, faulted, first);
+		}
+
+		// Section 12.6: one line on stdout, the same line in the log.
+		std::fputs((line + "\n").c_str(), stdout);
+		BS_CORE_INFO("{}", line);
+		Log::Flush();
+
+		// Rules 1, 2 and 5 hold by the time this runs: the start-up completed, the
+		// loop ended and the process has not crashed.
+		SetExitCode(passed ? 0 : 1);
 	}
 
 	RuntimeApplication::~RuntimeApplication()

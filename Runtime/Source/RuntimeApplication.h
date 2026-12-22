@@ -15,11 +15,13 @@
 #include "Basalt/Platform/NativeDialog.h"
 #include "Basalt/Project/GameManifest.h"
 
+#include <chrono>
 #include <memory>
 
 namespace Basalt
 {
 	class AudioEngine;
+	class GameLayer;
 	class GraphicsDevice;
 	class RuntimeAssetManager;
 
@@ -51,6 +53,11 @@ namespace Basalt
 		// Step 10: the paks' asset manager and the built-ins.
 		[[nodiscard]] Result<void> InitializeAssets();
 
+		// 12-Export.md section 12.6's verdict, written by Application::Run once the
+		// loop has ended: one line on stdout and in the log, and the exit code the
+		// exporter reads. Does nothing unless --smoke-test was given.
+		void OnRunComplete() override;
+
 		Scope<GraphicsDevice> m_Device;
 		// The mounts the shader library, the built-in font and the game's own
 		// assets are read through. Declared after the device so it outlives it,
@@ -60,7 +67,7 @@ namespace Basalt
 		std::unique_ptr<RuntimeAssetManager> m_Assets;
 		// Non-owning: the layer stack owns the layer, and ~Application pops it
 		// before the device goes away.
-		Layer* m_Layer = nullptr;
+		GameLayer* m_Layer = nullptr;
 		// The pak the last mount failure was about, which is what D11 names.
 		std::string m_FailedPak;
 		// <user directory>/Storage.json, the game's own persistent storage.
@@ -68,5 +75,8 @@ namespace Basalt
 		GameManifest m_Manifest;
 		std::filesystem::path m_GameDirectory;
 		bool m_Quiet = false;
+		// When the runtime came up, which is what section 12.6's `seconds=`
+		// counts: the start-up is part of what a smoke test measures.
+		std::chrono::steady_clock::time_point m_RunStart = std::chrono::steady_clock::now();
 	};
 } // namespace Basalt

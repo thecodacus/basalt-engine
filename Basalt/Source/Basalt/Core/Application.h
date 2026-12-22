@@ -53,6 +53,11 @@ namespace Basalt
 		// --log-level. Named `LoggingLevel`, not `LogLevel`: in GCC 13 a member
 		// with the same name as a type in scope is a -Wchanges-meaning error.
 		std::optional<LogLevel> LoggingLevel;
+		// 12-Export.md section 12.6's `--smoke-test N`; 0 runs a normal game.
+		// Who stops the loop and who answers for the result is up to the
+		// executable -- BasaltRuntime is -- but the number is part of the
+		// process specification like every other option of 01 section 1.9.2.
+		uint32_t SmokeTestFrames = 0;
 	};
 
 	// The engine application (03 section 3.5.1).
@@ -129,6 +134,14 @@ namespace Basalt
 		// Handles WindowClose, WindowResize and WindowMinimize (03 section
 		// 3.5.3), then the layer stack top-down.
 		virtual void OnEvent(Event& event);
+
+		// Called once by Run() after the loop ends and before the layers are
+		// popped, so an executable can answer for a run it drove: BasaltRuntime's
+		// `--smoke-test` writes its verdict here (12-Export.md section 12.6),
+		// which is the one moment where "the process exited normally" is a fact
+		// rather than a hope. The layers, the scene and the scripts are all still
+		// alive.
+		virtual void OnRunComplete() {}
 
 	private:
 		// A layer-stack change requested during a frame (03 section 3.5.1).

@@ -99,6 +99,12 @@ namespace Basalt
 		// `Stop` and can be used to see that the session ended.
 		[[nodiscard]] Scripting::ScriptEngine& GetScripts();
 
+		// How many of the session's script instances faulted (09-Scripting.md section
+		// 9.6). The same answer as `GetScripts().GetFaultedEntities().size()`, for a
+		// caller that must not see `ScriptEngine.h`: that header carries sol2, and
+		// BasaltRuntime does not have it on its include path. 0 outside a session.
+		[[nodiscard]] uint32_t GetFaultedScriptCount() const;
+
 		// 09-Scripting.md section 9.4 step 3's hot reload, for the caller that owns the
 		// new source and may not see the engine's header: `ScriptEngine.h` carries sol2
 		// types, and 10-Editor.md section 10.2.3 keeps those out of the editor, so the

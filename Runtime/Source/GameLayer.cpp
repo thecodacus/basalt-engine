@@ -3,6 +3,7 @@
 #include "Basalt/Asset/RuntimeAssetManager.h"
 #include "Basalt/Asset/SceneAsset.h"
 #include "Basalt/Audio/AudioEngine.h"
+#include "Basalt/Core/Application.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Physics/PhysicsSettingsJson.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
@@ -74,9 +75,16 @@ namespace Basalt
 		options.Assets = m_Assets;
 		options.Audio = m_Audio;
 		options.Physics = physics;
-		// A shipped game is not an editor session and has no test module; the
-		// deterministic seed belongs to `--smoke-test` (12-Export.md section 12.6).
+		// A shipped game is not an editor session and has no test module.
 		options.Scripts.EditorSession = false;
+		// 12-Export.md section 12.6: a smoke test is the one run whose result has to
+		// be the same every time, so `Random` and `math.random` come from the
+		// manifest's `SmokeTestSeed` instead of the clock.
+		if (m_SmokeTestFrames > 0)
+		{
+			options.Scripts.Deterministic = true;
+			options.Scripts.Seed = m_SmokeTestSeed;
+		}
 		options.Scripts.TimeBudgetMs = m_Manifest.Scripting.RuntimeTimeBudgetMs;
 		options.Scripts.SoftMemoryLimitBytes = static_cast<std::size_t>(m_Manifest.Scripting.SoftMemoryLimitMB) * 1024 * 1024;
 		options.Scripts.HardMemoryLimitBytes = static_cast<std::size_t>(m_Manifest.Scripting.HardMemoryLimitMB) * 1024 * 1024;
@@ -104,6 +112,12 @@ namespace Basalt
 		BS_CORE_INFO_TAG("Runtime", "{} {} started with scene '{}' (engine {})", m_Manifest.Name, m_Manifest.GameVersion,
 			m_Manifest.StartupScene, m_Manifest.EngineVersion);
 		return {};
+	}
+
+	void GameLayer::SetSmokeTest(uint32_t frames, uint64_t seed)
+	{
+		m_SmokeTestFrames = frames;
+		m_SmokeTestSeed = seed;
 	}
 
 	void GameLayer::OnUpdate(Timestep ts)
@@ -134,6 +148,10 @@ namespace Basalt
 		m_Renderer->BeginOverlayFrame();
 
 		if (m_Session != nullptr) m_Session->Update(ts);
+
+		// 12-Export.md section 12.6 rule 2: the run ends after N frames, or earlier
+		// when the game called Quit itself, which Application has already noticed.
+		if (m_SmokeTestFrames > 0 && ++m_SmokeTestFramesRun >= m_SmokeTestFrames) Application::Get().Close();
 
 		if (m_Scene != nullptr) m_Scene->BuildRenderScene(m_RenderScene, m_Assets, width, height);
 		m_Renderer->Render(m_RenderScene);

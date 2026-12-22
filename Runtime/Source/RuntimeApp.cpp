@@ -43,10 +43,17 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 	Basalt::CommandLineOption logLevel = MakeOption("log-level", Basalt::OptionKind::Choice, "<level>", "trace info warn error critical");
 	logLevel.Choices = { "trace", "info", "warn", "error", "critical" };
 	parser.AddOption(logLevel);
-	// --smoke-test and --null-gpu of 01-Architecture.md section 1.9.2 are not
-	// registered yet: the first needs the smoke-test mode of M15.5 and the second
+	// --null-gpu of 01-Architecture.md section 1.9.2 is not registered yet: it needs
 	// a game that can run without a device. An option the runtime accepts and
 	// ignores would be worse than one it does not know.
+	// 12-Export.md section 12.6: run N frames, then print the one-line verdict the
+	// exporter's smoke test parses. Requires --headless, and available in every
+	// configuration including Dist, because the package the exporter smoke-tests is
+	// the one it just built.
+	CommandLineOption smokeTest = MakeOption("smoke-test", Basalt::OptionKind::Integer, "<frames>", "run N frames and report");
+	smokeTest.Min = 0;
+	smokeTest.Max = 100000;
+	parser.AddOption(smokeTest);
 	parser.AddOption(MakeOption("log-file", Basalt::OptionKind::NewPath, "<file>", "log file path"));
 	parser.AddOption(MakeOption("game-dir", Basalt::OptionKind::ExistingDirectory, "<dir>", "where game.json and the paks are"));
 	parser.AddOption(MakeOption("vk-validation", Basalt::OptionKind::Flag, "", "Vulkan validation"));
@@ -118,6 +125,16 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 		return nullptr;
 	}
 
+	// Section 12.6: a smoke test drives the game without anyone watching it, so it
+	// runs headless; anything else would leave a window on the screen for the
+	// exporter to have to close.
+	if (commandLine.Has("smoke-test") && !commandLine.Has("headless"))
+	{
+		std::fprintf(stderr, "error: --smoke-test requires --headless\n%s", parser.GetUsage().c_str());
+		outExitCode = 2;
+		return nullptr;
+	}
+
 	Basalt::ApplicationSpecification specification;
 	specification.CommandLine = std::move(commandLine);
 	specification.Name = game.Name;
@@ -130,6 +147,8 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 	specification.EnableVulkanValidation = true;
 #endif
 	if (specification.CommandLine.Has("gpu")) specification.GpuIndex = static_cast<int32_t>(specification.CommandLine.GetInteger("gpu"));
+	if (specification.CommandLine.Has("smoke-test"))
+		specification.SmokeTestFrames = static_cast<uint32_t>(specification.CommandLine.GetInteger("smoke-test"));
 
 	// Step 4's window settings, with the command line over the manifest.
 	specification.Window.Title = game.Window.Title;
