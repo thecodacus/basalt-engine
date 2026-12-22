@@ -830,6 +830,9 @@ Cross-cutting tests:
 
 | Test name | Given | When | Then |
 |---|---|---|---|
+| `Project: the game manifest reads back what was written` [Unit] | the manifest of 12-Export.md §12.4's example | `ParseGameManifest` reads it | every field comes back as written, `Input.Actions` verbatim |
+| `Project: a manifest without the optional sections keeps its defaults` [Unit] | a manifest with only the required keys | `ParseGameManifest` reads it | every section keeps the documented default and the window title is the project name |
+| `Project: the game manifest refuses what it cannot use` [Unit] | the example with one key broken at a time | `ParseGameManifest` reads it | each is `ValidationFailed` naming the JSON path, and nothing is clamped or repaired |
 | `Export: validate reports missing assets` [Editor] | a scene referencing a deleted asset | `export.validate` runs | the asset is listed as an error |
 | `Export: validate reports the project rules` [Editor] | a fresh project, then one with a second build scene | `export.validate` runs | the startup scene is not reported as never loaded, a second build scene no script names is `W002` and names the scene, and the missing icon and company are `W004` and `W006` |
 | `Export: the game manifest describes the project` [Editor] | the FeatureTest project is exported | `CookPaks` runs | `game.json` carries the project's name, identifier and scenes as assets-relative paths, the mount order `Basalt.pak` then the game pak, the documented defaults for every settings section it did not set, and none of the editor's own `Test`/`Export` settings |

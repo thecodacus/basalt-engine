@@ -9,6 +9,7 @@
 
 #include "Basalt/Core/Version.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/Project/GameManifest.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
@@ -177,5 +178,20 @@ TEST_SUITE("Editor")
 		// The editor's own settings do not travel: the runtime has no tests to run.
 		CHECK(!document.contains("Test"));
 		CHECK(!document.contains("Export"));
+
+		// What the exporter writes is what the runtime reads: the manifest goes
+		// back through 12-Export.md section 12.4's validator unchanged, which is
+		// the only check that the two halves agree on a real project.
+		const Result<GameManifest> readBack = LoadGameManifest(directory / "game.json");
+		const std::string rejection = readBack.IsOk() ? std::string{} : readBack.GetError().Message;
+		CAPTURE(rejection);
+		REQUIRE_MESSAGE(readBack.IsOk(), "the runtime refused the manifest the exporter wrote");
+		const GameManifest& runtimeView = readBack.GetValue();
+		CHECK(runtimeView.Name == "FeatureTest");
+		CHECK(runtimeView.StartupScene == "Scenes/AllFeatures.scene");
+		CHECK(runtimeView.Paks.size() == 2);
+		CHECK(runtimeView.Paks[0] == "Basalt.pak");
+		CHECK(runtimeView.Window.Title == "FeatureTest");
+		CHECK(runtimeView.BuildScenes.size() == project->GetFile().BuildScenes.size());
 	}
 }

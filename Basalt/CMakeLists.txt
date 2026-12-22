@@ -54,6 +54,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Platform/GlfwWindow.cpp
 	Source/Basalt/Platform/HeadlessWindow.cpp
 	Source/Basalt/Platform/PlatformUtils.cpp
+	Source/Basalt/Project/GameManifest.cpp
 	Source/Basalt/Reflection/ComponentRegistry.cpp
 	Source/Basalt/Reflection/FieldDescriptor.cpp
 	Source/Basalt/Renderer/Cascades.cpp
