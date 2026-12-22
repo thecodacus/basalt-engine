@@ -88,6 +88,8 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Rpc/Handlers/ScriptCommands.cpp
 	Source/Editor/Rpc/Handlers/SelectionCommands.cpp
 	Source/Editor/Rpc/Handlers/TestCommands.cpp
+	Source/Editor/Rpc/Handlers/ExportCommands.cpp
+	Source/Editor/Export/Exporter.cpp
 	Source/Editor/Rpc/RpcServer.cpp
 	Source/Editor/Jobs/JobManager.cpp
 	Source/Editor/ImGui/EditorIcons.cpp

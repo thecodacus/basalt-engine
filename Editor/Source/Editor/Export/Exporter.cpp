@@ -1,0 +1,724 @@
+// Section 12.2.1's validation rules, one function per stage.
+//
+// Every message's text is the section's, verbatim: an agent that reads the export
+// back through `export.validate`, a player-facing dialog and the export log are all
+// reading the same sentence, and the section fixes it so the three cannot drift.
+
+#include "Editor/Export/Exporter.h"
+
+#include "Basalt/Asset/AssetTypes.h"
+#include "Basalt/Asset/SceneAsset.h"
+#include "Basalt/Asset/ScriptAsset.h"
+#include "Basalt/Core/Input.h"
+#include "Basalt/Core/Log.h"
+#include "Basalt/Core/Version.h"
+#include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/Platform/PlatformUtils.h"
+#include "Basalt/Scene/Components.h"
+#include "Basalt/Scene/Entity.h"
+#include "Basalt/Scene/RuntimeSession.h"
+#include "Basalt/Scripting/ScriptProperties.h"
+#include "Basalt/Scripting/ScriptSessionSettings.h"
+#include "Editor/AssetPipeline/EditorAssetManager.h"
+#include "Editor/EditorContext.h"
+#include "Editor/EditorLayer.h"
+#include "Editor/Project/Project.h"
+
+#include <cctype>
+#include <cstdio>
+#include <fstream>
+
+namespace Basalt
+{
+	using namespace std::string_view_literals;
+
+	Json::Document ExportMessage::ToJson() const
+	{
+		Json::Document document = Json::Document::object();
+		document["Code"] = Code;
+		document["Message"] = Message;
+		document["AssetPath"] = AssetPath;
+		document["Line"] = Line;
+		return document;
+	}
+
+	namespace
+	{
+		// Section 12.2.1's E009: `^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}$`.
+		bool IsValidPackageName(std::string_view name)
+		{
+			if (name.empty() || name.size() > 64) return false;
+			const auto alnum = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); };
+			if (!alnum(name.front())) return false;
+			for (const char c : name.substr(1))
+				if (!alnum(c) && c != ' ' && c != '_' && c != '-') return false;
+			return true;
+		}
+
+		// Section 12.2.1's E014: `^\d{1,5}\.\d{1,5}\.\d{1,5}$`.
+		bool IsGameVersion(std::string_view version)
+		{
+			std::size_t parts = 0;
+			std::size_t index = 0;
+			while (parts < 3)
+			{
+				const std::size_t start = index;
+				while (index < version.size() && version[index] >= '0' && version[index] <= '9')
+					++index;
+				const std::size_t length = index - start;
+				if (length == 0 || length > 5) return false;
+				++parts;
+				if (index == version.size()) return parts == 3;
+				if (version[index] != '.') return false;
+				++index;
+			}
+			return index == version.size();
+		}
+
+		// One `Name("literal")` call's argument, or nullopt when the text at `open` is
+		// not a call with a string literal first argument. W001 and W003 both read the
+		// scripts this way, and both want the literal and the line rather than a
+		// general expression evaluator: the rule is about what the author wrote.
+		struct LiteralHit
+		{
+			std::string Value;
+			std::size_t Line = 0;
+		};
+
+		// Reads a quoted string starting at `start`, which must be a `'` or a `"`.
+		// Returns false when the string does not end on the line.
+		bool ReadQuoted(std::string_view line, std::size_t start, std::string& out)
+		{
+			const char quote = line[start];
+			std::size_t index = start + 1;
+			while (index < line.size())
+			{
+				if (line[index] == '\\' && index + 1 < line.size())
+				{
+					out.push_back(line[index + 1]);
+					index += 2;
+					continue;
+				}
+				if (line[index] == quote)
+				{
+					out.resize(index - (start + 1));
+					// The escapes above may have produced a different length; rebuild.
+					std::string value;
+					for (std::size_t i = start + 1; i < index; ++i)
+					{
+						if (line[i] == '\\' && i + 1 < index)
+						{
+							value.push_back(line[i + 1]);
+							++i;
+						}
+						else
+						{
+							value.push_back(line[i]);
+						}
+					}
+					out = std::move(value);
+					return true;
+				}
+				++index;
+			}
+			return false;
+		}
+
+		// Every `Name("literal")` whose name is one of `names`, with its line number.
+		void FindCallLiterals(std::string_view source, std::span<const std::string_view> names, std::vector<LiteralHit>& out)
+		{
+			std::size_t line = 1;
+			std::size_t index = 0;
+			while (index < source.size())
+			{
+				if (source[index] == '\n')
+				{
+					++line;
+					++index;
+					continue;
+				}
+				bool named = false;
+				for (const std::string_view name : names)
+				{
+					if (source.substr(index).starts_with(name))
+					{
+						named = true;
+						index += name.size();
+						break;
+					}
+				}
+				if (!named)
+				{
+					++index;
+					continue;
+				}
+				while (index < source.size() && (source[index] == ' ' || source[index] == '\t'))
+					++index;
+				if (index >= source.size() || source[index] != '(') continue;
+				++index;
+				while (index < source.size() && (source[index] == ' ' || source[index] == '\t'))
+					++index;
+				if (index >= source.size() || (source[index] != '"' && source[index] != '\'')) continue;
+				std::string_view lineText = source.substr(index);
+				const std::size_t end = lineText.find('\n');
+				if (end != std::string_view::npos) lineText = lineText.substr(0, end);
+				std::string value;
+				if (!ReadQuoted(lineText, 0, value)) continue;
+				out.push_back(LiteralHit{ std::move(value), line });
+			}
+		}
+
+		// A script's source, read the way the importer read it when it made the asset:
+		// the loaded object when the manager holds one and the file when it does not.
+		std::string ReadScriptSource(const Editor::Project& project, std::string_view path)
+		{
+			const Result<std::string> text = FileSystem::ReadText(project.GetAssetsDirectory() / std::string(path));
+			return text.IsOk() ? text.GetValue() : std::string{};
+		}
+
+		// The width and height of a PNG's `IHDR`, or false when `bytes` is not a PNG.
+		// Section 12.3.4 reads the icon's *source* file rather than the imported
+		// texture, so the check is on the file the author put in the project.
+		bool ReadPngSize(const std::vector<uint8_t>& bytes, uint32_t& width, uint32_t& height)
+		{
+			static constexpr uint8_t Signature[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
+			if (bytes.size() < 24) return false;
+			for (std::size_t i = 0; i < 8; ++i)
+				if (bytes[i] != Signature[i]) return false;
+			if (bytes[12] != 'I' || bytes[13] != 'H' || bytes[14] != 'D' || bytes[15] != 'R') return false;
+			const auto be32 = [&](std::size_t at)
+			{
+				return (static_cast<uint32_t>(bytes[at]) << 24) | (static_cast<uint32_t>(bytes[at + 1]) << 16) |
+					(static_cast<uint32_t>(bytes[at + 2]) << 8) | static_cast<uint32_t>(bytes[at + 3]);
+			};
+			width = be32(16);
+			height = be32(20);
+			return width > 0 && height > 0;
+		}
+	} // namespace
+
+	Exporter::Exporter(Editor::EditorContext& context, Editor::EditorLayer& layer) : m_Context(context), m_Layer(layer)
+	{
+	}
+
+	namespace
+	{
+		// Section 12.1.1's `<Config>` is Dist or Release, and a source build has
+		// neither of them until the dist and release presets fill `Runtimes/` as
+		// 02-RepoAndBuild.md says they do: a Debug editor looks for the Release
+		// runtime, because that is the packaged build the same tree can produce.
+		std::string PackageConfigName()
+		{
+			const std::string config = EngineBuildConfig;
+			if (config == "Debug" || config == "RelWithDebInfo" || config.empty()) return "Release";
+			return config;
+		}
+	} // namespace
+
+	bool Exporter::HasErrors() const
+	{
+		for (const ExportMessage& message : m_Messages)
+			if (!message.Code.empty() && message.Code[0] == 'E') return true;
+		return false;
+	}
+
+	std::vector<ExportMessage> Exporter::Validate()
+	{
+		while (RunPhase())
+		{
+		}
+		return m_Messages;
+	}
+
+	bool Exporter::RunPhase()
+	{
+		switch (m_Phase)
+		{
+			case Phase::Project:
+				RunProjectPhase();
+				break;
+			case Phase::Assets:
+				RunAssetPhase();
+				break;
+			case Phase::LoadTest:
+				RunLoadTestPhase();
+				break;
+			case Phase::Package:
+				RunPackagePhase();
+				break;
+			case Phase::Literals:
+				RunLiteralPhase();
+				break;
+			case Phase::Count:
+				return false;
+		}
+		return m_Phase < Phase::Count;
+	}
+
+	void Exporter::CollectBuildScenes(const Editor::Project& project)
+	{
+		const Editor::ProjectFile& file = project.GetFile();
+		Editor::EditorAssetManager& assets = *m_Context.GetAssetManager();
+
+		if (!file.StartupScene.IsValid())
+		{
+			m_Messages.push_back(ExportMessage{ "E001", "Project has no startup scene. Set StartupScene in Project Settings.", {}, 0 });
+			return;
+		}
+
+		bool inBuildScenes = false;
+		for (const AssetHandle handle : file.BuildScenes)
+			if (handle == file.StartupScene) inBuildScenes = true;
+		if (!inBuildScenes)
+		{
+			const AssetMetadata* startup = assets.GetMetadata(file.StartupScene);
+			m_Messages.push_back(ExportMessage{ "E002",
+				"Startup scene '" + (startup != nullptr ? startup->Path : AssetHandleToString(file.StartupScene)) +
+					"' is not in BuildScenes.",
+				startup != nullptr ? startup->Path : std::string{}, 0 });
+		}
+
+		for (const AssetHandle handle : file.BuildScenes)
+		{
+			const AssetMetadata* metadata = assets.GetMetadata(handle);
+			const bool missing = metadata == nullptr || metadata->State == AssetState::Missing;
+			const std::string path = metadata != nullptr ? metadata->Path : AssetHandleToString(handle);
+			if (missing)
+			{
+				m_Messages.push_back(ExportMessage{ "E003", "Build scene '" + path + "' does not exist.", path, 0 });
+				continue;
+			}
+			if (!std::filesystem::exists(project.GetAssetsDirectory() / path))
+			{
+				m_Messages.push_back(ExportMessage{ "E003", "Build scene '" + path + "' does not exist.", path, 0 });
+				continue;
+			}
+
+			// Section 4.4.5's load, the same call the editor opens a scene with.
+			const Result<Ref<Scene>> loaded = m_Layer.LoadScene(handle);
+			if (loaded.IsError())
+			{
+				m_Messages.push_back(ExportMessage{ "E004", "Scene '" + path + "' failed to load: " + loaded.GetError().Message, path, 0 });
+				continue;
+			}
+			m_Scenes.push_back(LoadedScene{ handle, path, loaded.GetValue() });
+			m_PendingLoadTest.push_back(handle);
+		}
+	}
+
+	void Exporter::CollectDependencies(std::vector<AssetHandle>& out, const AssetHandle& root) const
+	{
+		const Editor::EditorAssetManager& assets = *m_Context.GetAssetManager();
+		// Breadth first, so the order is the order the scenes were authored rather than
+		// the depth of one chain, and so an asset two scenes reach is reported once.
+		std::vector<AssetHandle> queue{ root };
+		while (!queue.empty())
+		{
+			const AssetHandle handle = queue.back();
+			queue.pop_back();
+			for (const AssetHandle dependency : assets.GetDependencies(handle))
+			{
+				bool seen = false;
+				for (const AssetHandle known : out)
+					if (known == dependency) seen = true;
+				for (const AssetHandle known : queue)
+					if (known == dependency) seen = true;
+				if (dependency == root || seen) continue;
+				out.push_back(dependency);
+				queue.push_back(dependency);
+			}
+		}
+	}
+
+	void Exporter::RunProjectPhase()
+	{
+		Editor::Project* project = m_Context.GetActiveProject();
+		if (project == nullptr)
+		{
+			m_Phase = Phase::Count;
+			return;
+		}
+		CollectBuildScenes(*project);
+		m_Phase = Phase::Assets;
+	}
+
+	void Exporter::RunAssetPhase()
+	{
+		Editor::Project* project = m_Context.GetActiveProject();
+		if (project == nullptr || m_Context.GetAssetManager() == nullptr)
+		{
+			m_Phase = Phase::LoadTest;
+			return;
+		}
+		Editor::EditorAssetManager& assets = *m_Context.GetAssetManager();
+
+		for (const LoadedScene& scene : m_Scenes)
+		{
+			std::vector<AssetHandle> dependencies;
+			CollectDependencies(dependencies, scene.Handle);
+			for (const AssetHandle handle : dependencies)
+			{
+				bool known = false;
+				for (const CollectedAsset& entry : m_Collected)
+					if (entry.Handle == handle) known = true;
+				if (known) continue;
+				const AssetMetadata* metadata = assets.GetMetadata(handle);
+				m_Collected.push_back(
+					CollectedAsset{ handle, metadata != nullptr ? metadata->Path : AssetHandleToString(handle), scene.Path });
+
+				if (metadata == nullptr || metadata->State == AssetState::Missing)
+				{
+					m_Messages.push_back(ExportMessage{ "E005",
+						"Asset '" + (metadata != nullptr ? metadata->Path : AssetHandleToString(handle)) + " (" +
+							AssetHandleToString(handle) + ") referenced by '" + scene.Path + "' is missing.",
+						metadata != nullptr ? metadata->Path : std::string{}, 0 });
+					continue;
+				}
+				if (metadata->State == AssetState::Failed)
+				{
+					m_Messages.push_back(ExportMessage{ "E006",
+						"Asset '" + metadata->Path +
+							"' failed to import: " + (metadata->LastError.empty() ? "the last import failed" : metadata->LastError),
+						metadata->Path, 0 });
+				}
+			}
+		}
+
+		// Section 4.4.8 step 5's parse, the same one `script.write` and the importer
+		// run: a script that does not compile cannot be cooked.
+		for (const CollectedAsset& entry : m_Collected)
+		{
+			const AssetMetadata* metadata = assets.GetMetadata(entry.Handle);
+			if (metadata == nullptr || metadata->Type != AssetType::Script) continue;
+			const Ref<ScriptAsset> asset = assets.GetAsset<ScriptAsset>(entry.Handle);
+			const std::string source = asset != nullptr ? asset->GetSource() : ReadScriptSource(*project, entry.Path);
+			if (source.empty()) continue;
+			const ScriptSchemaResult schema = ParseScriptSchema(source, "@" + entry.Path);
+			if (schema.Errors.empty()) continue;
+			m_Messages.push_back(ExportMessage{ "E007",
+				"Script '" + entry.Path + "' has " + std::to_string(schema.Errors.size()) + " error(s); first: line " +
+					std::to_string(schema.Errors.front().Line) + ": " + schema.Errors.front().Message,
+				entry.Path, schema.Errors.front().Line });
+		}
+
+		m_Phase = Phase::LoadTest;
+	}
+
+	Exporter::LoadTestResult Exporter::LoadTestScene(const AssetHandle& sceneHandle) const
+	{
+		LoadTestResult result;
+
+		Ref<Scene> scene;
+		for (const LoadedScene& loaded : m_Scenes)
+			if (loaded.Handle == sceneHandle) scene = loaded.Loaded;
+		if (scene == nullptr) return result;
+
+		// Section 12.2.1's load test: a fresh session in deterministic mode with audio in
+		// its null mode, one fixed step, and every Error and Critical the run wrote.
+		RuntimeSessionOptions options;
+		options.Assets = m_Context.GetAssetManager();
+		options.Audio = m_Context.GetAudioEngine();
+		options.Scripts.TestMode = true;
+		options.Scripts.Deterministic = true;
+		options.Scripts.Seed = 1;
+		if (Editor::Project* project = m_Context.GetActiveProject(); project != nullptr)
+		{
+			options.Scripts.Seed = Editor::ReadSettingsInteger(project->GetFile(), { "Test", "Seed" });
+			options.Scripts.StoragePath = project->GetDirectory() / ".basalt" / "Storage.json";
+			options.Scripts.Vfs = m_Context.GetFileSystem();
+		}
+
+		const uint64_t before = Log::GetLatestSequence();
+		RuntimeSession session(options);
+		const Result<void> started = session.Start(scene);
+		if (started.IsOk()) session.Update(1.0f / 60.0f);
+		session.Stop();
+
+		const LogQueryResult records = Log::Query(before, LogLevel::Error, 1000);
+		result.ErrorCount = static_cast<uint32_t>(records.Records.size());
+		if (!records.Records.empty()) result.FirstMessage = records.Records.front().Message;
+		return result;
+	}
+
+	void Exporter::RunLoadTestPhase()
+	{
+		if (m_PendingLoadTest.empty())
+		{
+			m_Phase = Phase::Package;
+			return;
+		}
+		const AssetHandle handle = m_PendingLoadTest.front();
+		m_PendingLoadTest.erase(m_PendingLoadTest.begin());
+
+		std::string path;
+		for (const LoadedScene& scene : m_Scenes)
+			if (scene.Handle == handle) path = scene.Path;
+
+		const LoadTestResult result = LoadTestScene(handle);
+		if (result.ErrorCount > 0)
+		{
+			m_Messages.push_back(ExportMessage{ "E008",
+				"Load test of scene '" + path + "' logged " + std::to_string(result.ErrorCount) +
+					" error(s); first: " + result.FirstMessage,
+				path, 0 });
+		}
+	}
+
+	void Exporter::RunPackagePhase()
+	{
+		Editor::Project* project = m_Context.GetActiveProject();
+		if (project == nullptr)
+		{
+			m_Phase = Phase::Count;
+			return;
+		}
+		const Editor::ProjectFile& file = project->GetFile();
+		const std::string config = PackageConfigName();
+
+		// E009
+		if (!IsValidPackageName(file.Name))
+			m_Messages.push_back(ExportMessage{ "E009",
+				"Project name '" + file.Name +
+					"' is not valid for export (letters, digits, space, '-' and '_'; 1-64 characters; must start with a "
+					"letter or digit).",
+				{}, 0 });
+
+		// E010, E011
+		const RuntimeSearch runtime = FindRuntimeDirectory();
+		if (runtime.Directory.empty())
+		{
+			std::string searched;
+			for (const std::filesystem::path& path : runtime.Searched)
+			{
+				if (!searched.empty()) searched += ", ";
+				searched += FileSystem::ToUtf8(path);
+			}
+			// Section 12.1.1's directory names the configuration the way CMake does
+			// (`Dist`, `Release`); the preset is spelled the way the presets are
+			// spelled (`dist`, `release`). Both belong in the message.
+			std::string preset = config;
+			for (char& character : preset)
+				character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+			m_Messages.push_back(ExportMessage{ "E010",
+				"Runtime binary for " + PlatformUtils::GetPlatformName() + "-" + config + " not found (searched: " + searched +
+					"). Build the '" + preset + "' preset (cmake --build --preset " + preset + ") or set RuntimeDirectory.",
+				{}, 0 });
+		}
+		else
+		{
+			Json::Document document = Json::Document::object();
+			const Result<Json::Document> parsed = Json::ParseFile(runtime.Directory / "runtime.json");
+			if (!parsed.IsError()) document = parsed.GetValue();
+			const std::string version = document.contains("EngineVersion") && document["EngineVersion"].is_string()
+				? document["EngineVersion"].get<std::string>()
+				: std::string{};
+			if (version.empty() || version != EngineVersionString)
+				m_Messages.push_back(ExportMessage{ "E011",
+					"Runtime version " + (version.empty() ? "<unknown>" : version) + " does not match editor version " +
+						EngineVersionString,
+					{}, 0 });
+		}
+
+		// E012 and W004
+		if (file.Icon.IsValid())
+		{
+			const AssetMetadata* icon = m_Context.GetAssetManager()->GetMetadata(file.Icon);
+			const std::string path = icon != nullptr ? icon->Path : AssetHandleToString(file.Icon);
+			uint32_t width = 0;
+			uint32_t height = 0;
+			std::vector<uint8_t> bytes;
+			const std::filesystem::path source = project->GetAssetsDirectory() / path;
+			std::ifstream iconFile(source, std::ios::binary);
+			if (iconFile.is_open()) bytes.assign(std::istreambuf_iterator<char>(iconFile), std::istreambuf_iterator<char>());
+			if (!ReadPngSize(bytes, width, height))
+			{
+				m_Messages.push_back(
+					ExportMessage{ "E012", "Icon '" + path + "' must be a square PNG of at least 256x256 pixels (got 0x0).", path, 0 });
+			}
+			else if (width != height || width < 256)
+			{
+				m_Messages.push_back(ExportMessage{ "E012",
+					"Icon '" + path + "' must be a square PNG of at least 256x256 pixels (got " + std::to_string(width) + "x" +
+						std::to_string(height) + ").",
+					path, 0 });
+			}
+		}
+		else
+		{
+			m_Messages.push_back(ExportMessage{ "W004", "No icon set; using the default engine icon.", {}, 0 });
+		}
+
+		// E013
+		const std::filesystem::path output = std::filesystem::path(project->GetDirectory()) / "Build" / PlatformUtils::GetPlatformName();
+		std::error_code error;
+		std::filesystem::create_directories(output, error);
+		if (!error)
+		{
+			const std::filesystem::path probe = output / ".basalt-export-probe";
+			{
+				std::ofstream handle(probe);
+				if (!handle.is_open()) error = std::make_error_code(std::errc::permission_denied);
+			}
+			if (!error)
+			{
+				std::filesystem::remove(probe, error);
+			}
+		}
+		if (error)
+			m_Messages.push_back(ExportMessage{
+				"E013", "Output directory '" + FileSystem::ToUtf8(output) + "' is not writable: " + error.message(), {}, 0 });
+
+		// E014
+		if (!IsGameVersion(file.GameVersion))
+			m_Messages.push_back(
+				ExportMessage{ "E014", "GameVersion '" + file.GameVersion + "' must be MAJOR.MINOR.PATCH (numbers only).", {}, 0 });
+
+		m_Phase = Phase::Literals;
+	}
+
+	void Exporter::RunLiteralPhase()
+	{
+		Editor::Project* project = m_Context.GetActiveProject();
+		if (project == nullptr || m_Context.GetAssetManager() == nullptr)
+		{
+			m_Phase = Phase::Count;
+			return;
+		}
+		Editor::EditorAssetManager& assets = *m_Context.GetAssetManager();
+
+		// Every script the project holds, not only the ones the build scenes reach: a
+		// script a scene loads through `require` is still shipped, and W001 is about an
+		// action name that will not resolve at run time.
+		struct ScriptSource
+		{
+			std::string Path;
+			std::string Source;
+		};
+		std::vector<ScriptSource> scripts;
+		for (const auto& [handle, metadata] : assets.GetAllMetadata())
+		{
+			if (metadata.Type != AssetType::Script) continue;
+			const Ref<ScriptAsset> asset = assets.GetAsset<ScriptAsset>(handle);
+			const std::string source = asset != nullptr ? asset->GetSource() : ReadScriptSource(*project, metadata.Path);
+			if (!source.empty()) scripts.push_back(ScriptSource{ metadata.Path, source });
+		}
+
+		// W001: an action name the project does not define.
+		std::vector<std::string> actions;
+		const Result<std::vector<InputAction>> defined = Editor::ReadInputActions(project->GetFile());
+		if (!defined.IsError())
+			for (const InputAction& action : defined.GetValue())
+				actions.push_back(action.Name);
+
+		static constexpr std::string_view actionCalls[] = { "IsActionDown", "IsActionPressed", "IsActionReleased", "GetActionValue",
+			"PressAction", "SetAction" };
+		for (const ScriptSource& script : scripts)
+		{
+			std::vector<LiteralHit> hits;
+			FindCallLiterals(script.Source, actionCalls, hits);
+			for (const LiteralHit& hit : hits)
+			{
+				bool known = false;
+				for (const std::string& action : actions)
+					if (action == hit.Value) known = true;
+				if (known) continue;
+				m_Messages.push_back(ExportMessage{ "W001",
+					"Input action '" + hit.Value + "' used in '" + script.Path + ":" + std::to_string(hit.Line) +
+						"' is not defined in Project Settings.",
+					script.Path, static_cast<uint32_t>(hit.Line) });
+			}
+		}
+
+		// W003 first, because a `Scene.Load` literal that resolves is also what W002
+		// looks for.
+		static constexpr std::string_view pathCalls[] = { "Assets.Get", "Scene.Instantiate", "Scene.Load" };
+		std::vector<std::pair<LiteralHit, std::string>> pathHits; // the hit and the path it named
+		for (const ScriptSource& script : scripts)
+		{
+			std::vector<LiteralHit> hits;
+			FindCallLiterals(script.Source, pathCalls, hits);
+			for (LiteralHit& hit : hits)
+			{
+				if (hit.Value.starts_with("engine://")) continue; // a built-in always resolves
+				if (assets.FindAssetByPath(hit.Value).IsValid()) continue;
+				pathHits.emplace_back(hit, script.Path);
+			}
+		}
+		for (const auto& [hit, path] : pathHits)
+		{
+			m_Messages.push_back(ExportMessage{ "W003",
+				"Asset path '" + hit.Value + "' used in '" + path + ":" + std::to_string(hit.Line) + "' does not resolve.", path,
+				static_cast<uint32_t>(hit.Line) });
+		}
+
+		// W002: a build scene no script ever names with a literal.
+		static constexpr std::string_view loadCall[] = { "Scene.Load" };
+		for (const LoadedScene& scene : m_Scenes)
+		{
+			const AssetMetadata* startupMetadata = assets.GetMetadata(project->GetFile().StartupScene);
+			if (startupMetadata != nullptr && startupMetadata->Path == scene.Path) continue;
+			bool loaded = false;
+			for (const ScriptSource& script : scripts)
+			{
+				std::vector<LiteralHit> hits;
+				FindCallLiterals(script.Source, loadCall, hits);
+				for (const LiteralHit& hit : hits)
+					if (hit.Value == scene.Path) loaded = true;
+				if (loaded) break;
+			}
+			if (loaded) continue;
+			m_Messages.push_back(ExportMessage{
+				"W002", "Build scene '" + scene.Path + "' is never loaded by a Scene.Load call with a literal path.", scene.Path, 0 });
+		}
+
+		// W005: a build scene with no camera renders black.
+		for (const LoadedScene& scene : m_Scenes)
+		{
+			bool hasCamera = false;
+			if (scene.Loaded != nullptr)
+			{
+				for (Entity entity : scene.Loaded->GetEntitiesInCreationOrder())
+				{
+					if (!entity.IsValid() || !entity.IsActive()) continue;
+					if (entity.TryGetComponent<CameraComponent>() == nullptr) continue;
+					hasCamera = true;
+					break;
+				}
+			}
+			if (!hasCamera)
+				m_Messages.push_back(
+					ExportMessage{ "W005", "Scene '" + scene.Path + "' has no active camera; it will render black.", scene.Path, 0 });
+		}
+
+		// W006
+		if (project->GetFile().Company == "DefaultCompany")
+			m_Messages.push_back(
+				ExportMessage{ "W006", "Company is 'DefaultCompany'; set Company in Project Settings before distributing.", {}, 0 });
+
+		m_Phase = Phase::Count;
+	}
+
+	Exporter::RuntimeSearch Exporter::FindRuntimeDirectory() const
+	{
+		RuntimeSearch search;
+		const std::string platform = PlatformUtils::GetPlatformName();
+		const std::string config = PackageConfigName();
+		search.BinaryName = std::string("BasaltRuntime") + (platform == "Windows" ? ".exe" : "");
+
+		std::filesystem::path installed = PlatformUtils::GetExecutableDirectory() / "Runtimes" / (platform + "-" + config);
+		search.Searched.push_back(installed);
+#ifdef BS_RUNTIMES_DIR
+		std::filesystem::path builtIn = BS_RUNTIMES_DIR;
+		search.Searched.push_back(builtIn / (platform + "-" + config));
+		if (search.Searched.back() == search.Searched.front()) search.Searched.pop_back();
+#endif
+
+		for (const std::filesystem::path& candidate : search.Searched)
+		{
+			if (!std::filesystem::exists(candidate / search.BinaryName)) continue;
+			search.Directory = candidate;
+			break;
+		}
+		return search;
+	}
+} // namespace Basalt

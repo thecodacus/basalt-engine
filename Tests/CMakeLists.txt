@@ -199,6 +199,7 @@ add_executable(BasaltEditorTests
 	Editor/SelectionOutlineTests.cpp
 	Editor/ViewportGridTests.cpp
 	Editor/ViewportInputTests.cpp
+	Editor/Export/ExportValidateTests.cpp
 	Editor/Panels/InspectorPanelTests.cpp
 	Editor/Panels/SelectionTests.cpp
 	Editor/PlayModeTests.cpp
@@ -216,6 +217,7 @@ add_executable(BasaltEditorTests
 	Editor/Enginectl/EnginectlTests.cpp
 	Editor/Testing/ScriptTestBatchTests.cpp
 	Editor/FeatureTest/FeatureTestProjectTests.cpp
+	Editor/Rpc/ExportCommandsTests.cpp
 	Editor/Rpc/TestCommandsTests.cpp
 	Editor/Rpc/LuaEvalTests.cpp
 		Editor/Rpc/ScriptCommandsTests.cpp
