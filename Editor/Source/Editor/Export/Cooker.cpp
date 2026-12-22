@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <set>
+#include <string_view>
 
 namespace Basalt
 {
@@ -246,28 +247,46 @@ namespace Basalt
 			});
 		}
 
-		// The shader binaries next to the executable, as raw entries. Editor
-		// shaders exist only next to the editor and are never packed.
-		const std::filesystem::path shaderDirectory = PlatformUtils::GetExecutableDirectory() / "Shaders";
-		std::vector<std::string> files;
-		WalkFiles(shaderDirectory, files);
-		std::sort(files.begin(), files.end());
-		for (const std::string& relative : files)
+		// The raw engine files the runtime reads through `engine://`, as raw
+		// entries. A raw entry's path is what is left of the virtual path once
+		// the scheme is stripped (03-CoreSystems.md section 3.8.3), so the
+		// entries carry `Shaders/...` and not `engine://Shaders/...`.
+		const auto addRawDirectory = [&blobs, &inputs](const std::filesystem::path& directory, std::string_view entryPrefix) -> Result<void>
 		{
-			if (relative.starts_with("Editor/")) continue;
-			const std::string enginePath = "engine://Shaders/" + relative;
-			const Result<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(shaderDirectory / FileSystem::FromUtf8(relative));
-			if (bytes.IsError())
-				return MakeError(bytes.GetError().Code, "'{}' could not be read: {}", enginePath, bytes.GetError().Message);
-			blobs.push_back(std::move(bytes.GetValue()));
-			inputs.push_back(PakInput{
-				.Handle = RawFileHandle(enginePath),
-				.Type = static_cast<uint32_t>(AssetType::None),
-				.Path = enginePath,
-				.Blob = blobs.back(),
-				.Store = false,
-			});
-		}
+			std::vector<std::string> files;
+			WalkFiles(directory, files);
+			std::sort(files.begin(), files.end());
+			for (const std::string& relative : files)
+			{
+				// Editor shaders and the editor's own resources exist only next to
+				// the editor and are never packed (section 4.6.1).
+				if (relative.starts_with("Editor/")) continue;
+				const std::string entryPath = std::string(entryPrefix) + relative;
+				const Result<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(directory / FileSystem::FromUtf8(relative));
+				if (bytes.IsError())
+					return MakeError(bytes.GetError().Code, "'{}' could not be read: {}", entryPath, bytes.GetError().Message);
+				blobs.push_back(std::move(bytes.GetValue()));
+				inputs.push_back(PakInput{
+					.Handle = RawFileHandle(entryPath),
+					.Type = static_cast<uint32_t>(AssetType::None),
+					.Path = entryPath,
+					.Blob = blobs.back(),
+					.Store = false,
+				});
+			}
+			return Result<void>{};
+		};
+
+		if (const Result<void> added = addRawDirectory(PlatformUtils::GetExecutableDirectory() / "Shaders", "Shaders/"); added.IsError())
+			return MakeError(added.GetError().Code, "{}", added.GetError().Message);
+
+		// The font source of the built-in default font. The runtime bakes it at
+		// start-up exactly as the editor does (section 4.9), so the bytes it
+		// bakes from have to ship with the game; the cooked font entry above is
+		// what a runtime that loads rather than bakes would read.
+		if (const Result<void> added = addRawDirectory(PlatformUtils::GetExecutableDirectory() / "Resources" / "Fonts", "Resources/Fonts/");
+			added.IsError())
+			return MakeError(added.GetError().Code, "{}", added.GetError().Message);
 
 		return cooked;
 	}

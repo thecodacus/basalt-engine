@@ -9,6 +9,7 @@
 
 #include "Basalt/Core/Version.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/FileSystem/PakArchive.h"
 #include "Basalt/Project/GameManifest.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
@@ -77,17 +78,17 @@ TEST_SUITE("Editor")
 		// A comparison of two empty hashes is not a comparison, so both paks have
 		// to exist and be non-empty before either hash means anything.
 		const std::filesystem::path gamePak = first.GetValue().GamePakPath;
-		const std::filesystem::path enginePak = first.GetValue().EnginePakPath;
+		const std::filesystem::path enginePakPath = first.GetValue().EnginePakPath;
 		REQUIRE_MESSAGE(std::filesystem::exists(gamePak), "the game pak was not written");
-		REQUIRE_MESSAGE(std::filesystem::exists(enginePak), "Basalt.pak was not written");
-		REQUIRE_MESSAGE(std::filesystem::file_size(enginePak) > 0, "Basalt.pak is empty");
+		REQUIRE_MESSAGE(std::filesystem::exists(enginePakPath), "Basalt.pak was not written");
+		REQUIRE_MESSAGE(std::filesystem::file_size(enginePakPath) > 0, "Basalt.pak is empty");
 
 		const std::string sizes = std::format(
-			"game pak {} bytes, Basalt.pak {} bytes", std::filesystem::file_size(gamePak), std::filesystem::file_size(enginePak));
+			"game pak {} bytes, Basalt.pak {} bytes", std::filesystem::file_size(gamePak), std::filesystem::file_size(enginePakPath));
 		CAPTURE(sizes);
 
 		const std::string firstGame = HashOf(gamePak);
-		const std::string firstEngine = HashOf(enginePak);
+		const std::string firstEngine = HashOf(enginePakPath);
 		CHECK_MESSAGE(!firstGame.empty(), "the game pak could not be hashed");
 		CHECK_MESSAGE(!firstEngine.empty(), "Basalt.pak could not be hashed");
 		CHECK(firstGame == HashOf(second.GetValue().GamePakPath));
@@ -112,6 +113,25 @@ TEST_SUITE("Editor")
 		// 4.6.1), and a duplicate would only make the pak bigger.
 		for (const PackedAsset& entry : first.GetValue().Set)
 			CHECK(!entry.Path.starts_with("engine://"));
+
+		// Basalt.pak is read through the `engine://` mount at start-up, and a
+		// mount looks a path up with the scheme stripped, so a raw entry that
+		// keeps its scheme is one the runtime can never find.
+		const Result<Ref<PakArchive>> opened = PakArchive::Open(enginePakPath);
+		const std::string openFailure = opened.IsOk() ? std::string{} : opened.GetError().Message;
+		CAPTURE(openFailure);
+		REQUIRE_MESSAGE(opened.IsOk(), openFailure);
+		const Ref<PakArchive>& enginePak = opened.GetValue();
+		CHECK(enginePak->FindRawFile("Shaders/ForwardLit_ForwardPS.spirv") != nullptr);
+		// The built-in font is baked at start-up from the engine's own source.
+		CHECK(enginePak->FindRawFile("Resources/Fonts/Inter-Regular.ttf") != nullptr);
+		// The file-backed built-ins are cooked entries, not sources.
+		CHECK(enginePak->FindAssetByPath("engine://Fonts/DefaultFont") != nullptr);
+		for (const PakEntryInfo& entry : enginePak->GetEntries())
+		{
+			if (entry.Type != 0) continue;
+			CHECK_MESSAGE(!std::string(entry.Path).starts_with("engine://"), entry.Path.c_str());
+		}
 	}
 
 	TEST_CASE("Export: the game manifest describes the project")
