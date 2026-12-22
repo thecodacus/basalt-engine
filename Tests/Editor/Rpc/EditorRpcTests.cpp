@@ -5677,8 +5677,10 @@ TEST_CASE("Rpc: prefab.create succeeds")
 	// instance of it.
 	EditorAssetManager& assets = fixture.GetAssets();
 	AssetHandle prefabHandle = Basalt::UUID::FromString(handle).GetValue();
-	CHECK(assets.GetAsset<Prefab>(prefabHandle) != nullptr);
-	CHECK(assets.GetAsset<Prefab>(prefabHandle)->GetDocument().contains("Entities"));
+	const Ref<Prefab> prefab = assets.GetAsset<Prefab>(prefabHandle);
+	CHECK(prefab != nullptr);
+	// Section 5.6.2: the file holds a scene document, not just a prefab blob.
+	if (prefab) CHECK(prefab->GetDocument().contains("Entities"));
 	CHECK(EditEntity(context, Basalt::UUID::FromString(blockId).GetValue()).HasComponent<PrefabComponent>());
 
 	// One undo entry, and undoing it takes the instance link back off without
