@@ -13,6 +13,7 @@
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/Version.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/FileSystem/PakWriter.h"
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/Entity.h"
@@ -22,10 +23,11 @@
 #include "Editor/AssetPipeline/EditorAssetManager.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
+#include "Editor/Export/Cooker.h"
+#include "Editor/Export/ScriptLiterals.h"
 #include "Editor/Project/Project.h"
 
 #include <cctype>
-#include <cstdio>
 #include <fstream>
 
 namespace Basalt
@@ -73,99 +75,6 @@ namespace Basalt
 				++index;
 			}
 			return index == version.size();
-		}
-
-		// One `Name("literal")` call's argument, or nullopt when the text at `open` is
-		// not a call with a string literal first argument. W001 and W003 both read the
-		// scripts this way, and both want the literal and the line rather than a
-		// general expression evaluator: the rule is about what the author wrote.
-		struct LiteralHit
-		{
-			std::string Value;
-			std::size_t Line = 0;
-		};
-
-		// Reads a quoted string starting at `start`, which must be a `'` or a `"`.
-		// Returns false when the string does not end on the line.
-		bool ReadQuoted(std::string_view line, std::size_t start, std::string& out)
-		{
-			const char quote = line[start];
-			std::size_t index = start + 1;
-			while (index < line.size())
-			{
-				if (line[index] == '\\' && index + 1 < line.size())
-				{
-					out.push_back(line[index + 1]);
-					index += 2;
-					continue;
-				}
-				if (line[index] == quote)
-				{
-					out.resize(index - (start + 1));
-					// The escapes above may have produced a different length; rebuild.
-					std::string value;
-					for (std::size_t i = start + 1; i < index; ++i)
-					{
-						if (line[i] == '\\' && i + 1 < index)
-						{
-							value.push_back(line[i + 1]);
-							++i;
-						}
-						else
-						{
-							value.push_back(line[i]);
-						}
-					}
-					out = std::move(value);
-					return true;
-				}
-				++index;
-			}
-			return false;
-		}
-
-		// Every `Name("literal")` whose name is one of `names`, with its line number.
-		void FindCallLiterals(std::string_view source, std::span<const std::string_view> names, std::vector<LiteralHit>& out)
-		{
-			std::size_t line = 1;
-			std::size_t index = 0;
-			while (index < source.size())
-			{
-				if (source[index] == '\n')
-				{
-					++line;
-					++index;
-					continue;
-				}
-				bool named = false;
-				for (const std::string_view name : names)
-				{
-					if (source.substr(index).starts_with(name))
-					{
-						named = true;
-						index += name.size();
-						break;
-					}
-				}
-				if (!named)
-				{
-					++index;
-					continue;
-				}
-				while (index < source.size() && (source[index] == ' ' || source[index] == '\t'))
-					++index;
-				if (index >= source.size() || source[index] != '(') continue;
-				++index;
-				while (index < source.size() && (source[index] == ' ' || source[index] == '\t'))
-					++index;
-				if (index >= source.size() || (source[index] != '"' && source[index] != '\'')) continue;
-				std::string_view lineText = source.substr(index);
-				const std::size_t end = lineText.find('\n');
-				if (end != std::string_view::npos) lineText = lineText.substr(0, end);
-				std::string value;
-				if (!ReadQuoted(lineText, 0, value)) continue;
-				out.push_back(LiteralHit{ std::move(value), line });
-			}
 		}
 
 		// A script's source, read the way the importer read it when it made the asset:
@@ -615,7 +524,7 @@ namespace Basalt
 		for (const ScriptSource& script : scripts)
 		{
 			std::vector<LiteralHit> hits;
-			FindCallLiterals(script.Source, actionCalls, hits);
+			FindLuaCallLiterals(script.Source, actionCalls, hits);
 			for (const LiteralHit& hit : hits)
 			{
 				bool known = false;
@@ -636,7 +545,7 @@ namespace Basalt
 		for (const ScriptSource& script : scripts)
 		{
 			std::vector<LiteralHit> hits;
-			FindCallLiterals(script.Source, pathCalls, hits);
+			FindLuaCallLiterals(script.Source, pathCalls, hits);
 			for (LiteralHit& hit : hits)
 			{
 				if (hit.Value.starts_with("engine://")) continue; // a built-in always resolves
@@ -661,7 +570,7 @@ namespace Basalt
 			for (const ScriptSource& script : scripts)
 			{
 				std::vector<LiteralHit> hits;
-				FindCallLiterals(script.Source, loadCall, hits);
+				FindLuaCallLiterals(script.Source, loadCall, hits);
 				for (const LiteralHit& hit : hits)
 					if (hit.Value == scene.Path) loaded = true;
 				if (loaded) break;
@@ -696,6 +605,52 @@ namespace Basalt
 				ExportMessage{ "W006", "Company is 'DefaultCompany'; set Company in Project Settings before distributing.", {}, 0 });
 
 		m_Phase = Phase::Count;
+	}
+
+	Result<Exporter::CookedPaks> Exporter::CookPaks(const std::filesystem::path& outputDirectory)
+	{
+		Editor::Project* project = m_Context.GetActiveProject();
+		if (project == nullptr) return MakeError(ErrorCode::InvalidState, "no project is open");
+		if (project->GetFile().BuildScenes.empty()) return MakeError(ErrorCode::InvalidState, "the project has no build scene to pack");
+
+		const Cooker cooker(m_Context);
+
+		// Step 2: the packing set.
+		const Result<std::vector<PackedAsset>> set = cooker.CollectAssets(*project);
+		if (set.IsError()) return Result<CookedPaks>(set.GetError());
+
+		// Steps 3 and 4: `<Name>.pak`, the name the package folder will carry
+		// (12-Export.md section 12.3.1).
+		const Result<CookedPakInputs> gameInputs = cooker.CookGameAssets(*project, set.GetValue());
+		if (gameInputs.IsError()) return Result<CookedPaks>(gameInputs.GetError());
+
+		const std::filesystem::path directory = outputDirectory.empty() ? project->GetDirectory() : outputDirectory;
+		// The staging directory of 12-Export.md section 12.2 does not exist yet on the
+		// first export, and a pak writer writes a sibling temp file rather than
+		// creating what it writes into.
+		if (const Result<void> created = FileSystem::CreateDirectories(directory); created.IsError())
+			return Result<CookedPaks>(created.GetError());
+
+		const std::filesystem::path gamePak = directory / FileSystem::FromUtf8(project->GetName() + ".pak");
+		if (const Result<void> written = PakWriter::Write(gamePak, gameInputs.GetValue().Inputs); written.IsError())
+			return Result<CookedPaks>(written.GetError());
+
+		// Step 5: `Basalt.pak`.
+		const Result<CookedPakInputs> engineInputs = cooker.CookEngineAssets();
+		if (engineInputs.IsError()) return Result<CookedPaks>(engineInputs.GetError());
+
+		const std::filesystem::path enginePak = directory / FileSystem::FromUtf8("Basalt.pak");
+		if (const Result<void> written = PakWriter::Write(enginePak, engineInputs.GetValue().Inputs); written.IsError())
+			return Result<CookedPaks>(written.GetError());
+
+		CookedPaks cooked;
+		cooked.GamePakPath = gamePak;
+		cooked.EnginePakPath = enginePak;
+		cooked.AssetCount = static_cast<uint32_t>(set.GetValue().size());
+		cooked.Set = set.GetValue();
+		cooked.GamePakSize = std::filesystem::exists(gamePak) ? std::filesystem::file_size(gamePak) : 0;
+		cooked.EnginePakSize = std::filesystem::exists(enginePak) ? std::filesystem::file_size(enginePak) : 0;
+		return cooked;
 	}
 
 	Exporter::RuntimeSearch Exporter::FindRuntimeDirectory() const

@@ -22,6 +22,7 @@
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Serialization/JsonUtils.h"
+#include "Editor/Export/Cooker.h"
 
 #include <filesystem>
 #include <string>
@@ -87,6 +88,23 @@ namespace Basalt
 			std::string BinaryName;
 		};
 		[[nodiscard]] RuntimeSearch FindRuntimeDirectory() const;
+
+		// Section 12.2's steps 2 to 5: the packing set of 04-AssetSystem.md section
+		// 4.6.1, one runtime blob per entry, and the two paks. This is the half of
+		// the pipeline that does not need a package layout yet, so it writes both
+		// paks straight into `outputDirectory` as `<Name>.pak` and `Basalt.pak`;
+		// M15.3 moves the writing into the staging directory of section 12.2 and
+		// M15.5 turns the whole run into the `export.build` job.
+		struct CookedPaks
+		{
+			std::filesystem::path GamePakPath;
+			std::filesystem::path EnginePakPath;
+			uint32_t AssetCount = 0;
+			uint64_t GamePakSize = 0;
+			uint64_t EnginePakSize = 0;
+			std::vector<PackedAsset> Set;
+		};
+		[[nodiscard]] Result<CookedPaks> CookPaks(const std::filesystem::path& outputDirectory);
 
 	private:
 		enum class Phase

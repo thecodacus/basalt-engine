@@ -89,6 +89,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Rpc/Handlers/SelectionCommands.cpp
 	Source/Editor/Rpc/Handlers/TestCommands.cpp
 	Source/Editor/Rpc/Handlers/ExportCommands.cpp
+	Source/Editor/Export/Cooker.cpp
 	Source/Editor/Export/Exporter.cpp
 	Source/Editor/Rpc/RpcServer.cpp
 	Source/Editor/Jobs/JobManager.cpp
