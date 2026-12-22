@@ -92,6 +92,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Export/Cooker.cpp
 	Source/Editor/Export/GameManifest.cpp
 	Source/Editor/Export/Icons.cpp
+	Source/Editor/Export/Packager.cpp
 	Source/Editor/Export/Exporter.cpp
 	Source/Editor/Rpc/RpcServer.cpp
 	Source/Editor/Jobs/JobManager.cpp

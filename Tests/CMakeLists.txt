@@ -202,6 +202,7 @@ add_executable(BasaltEditorTests
 	Editor/ViewportInputTests.cpp
 	Editor/Export/ExportCookTests.cpp
 	Editor/Export/ExportIconTests.cpp
+	Editor/Export/ExportLayoutTests.cpp
 	Editor/Export/ExportValidateTests.cpp
 	Editor/Panels/InspectorPanelTests.cpp
 	Editor/Panels/SelectionTests.cpp
