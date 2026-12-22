@@ -1639,6 +1639,17 @@ namespace Basalt
 			}
 		}
 
+		if (stage == RuntimeStage::Transforms)
+		{
+			// Section 5.1.2's transform pass, and the reason this stage exists: the
+			// scripts above wrote local transforms, so the world matrices are
+			// recomputed here and the render scene of the next frame is current.
+			// Without it a script that moved an entity with no physics body moved
+			// it in the scene and nowhere else -- the renderer kept drawing the
+			// position the entity started the frame at.
+			TransformSystem::Update(*this);
+		}
+
 		// NOTE (M11-M13): the other stages call their subsystem -- PhysicsSystem
 		// for PhysicsStep and ContactEvents, AudioEngine for Audio, the overlay
 		// collector for Overlay. Until those exist the stage visits the entities

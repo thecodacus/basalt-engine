@@ -130,6 +130,37 @@ namespace
 
 TEST_SUITE("Unit")
 {
+	TEST_CASE("Scene: a transform written during play reaches the world matrices")
+	{
+		// Section 5.1.2's transform pass runs inside the runtime frame too, in the
+		// Transforms stage: a script that moves an entity with no physics body
+		// moves it in the scene and nowhere else unless this stage recomputes the
+		// world matrices, and the renderer then draws the position the entity
+		// started the frame at.
+		Basalt::Testing::TestEnvironment env;
+
+		Basalt::Scene scene("TransformStageScene");
+		const Basalt::Entity root = scene.CreateEntity("Root");
+		const Basalt::Entity child = scene.CreateEntity("Child");
+		CHECK(scene.SetParent(child, root).IsOk());
+		Start(scene, /*deterministic=*/false);
+
+		// What a script does from inside OnUpdate: write the local transforms.
+		root.GetComponent<Basalt::TransformComponent>().Translation = glm::vec3{ 1.0f, 2.0f, 3.0f };
+		child.GetComponent<Basalt::TransformComponent>().Translation = glm::vec3{ 0.0f, 1.0f, 0.0f };
+		RunFrame(scene, 1.0f / 60.0f);
+
+		// The cached matrices, which is what the render scene reads: Scene::
+		// GetWorldTransform multiplies the chain up on demand and would answer
+		// correctly whether or not this stage ran.
+		const glm::vec3 rootPosition = glm::vec3(root.GetComponent<Basalt::WorldTransformComponent>().Matrix[3]);
+		const glm::vec3 childPosition = glm::vec3(child.GetComponent<Basalt::WorldTransformComponent>().Matrix[3]);
+		CHECK(rootPosition == glm::vec3{ 1.0f, 2.0f, 3.0f });
+		// The child follows its parent, which is the part a half-applied pass gets
+		// wrong: a parent moved without its children leaves them at the old world.
+		CHECK(childPosition == glm::vec3{ 1.0f, 3.0f, 3.0f });
+	}
+
 	TEST_CASE("Scene: runtime stages run in order")
 	{
 		Basalt::Testing::TestEnvironment env;
