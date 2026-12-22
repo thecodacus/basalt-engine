@@ -49,23 +49,38 @@ namespace
 	}
 
 	// A unit cube: 8 corners, 12 triangles, and bounds that are not degenerate
-	// so that culling has something to reject.
-	Basalt::Ref<Basalt::Mesh> MakeCubeMesh()
+	// so that culling has something to reject. The two arrays are separate from
+	// the mesh so a test can describe the same geometry as more than one submesh.
+	const std::vector<glm::vec3>& CubePositions()
+	{
+		static const std::vector<glm::vec3> positions = {
+			{ -0.5f, -0.5f, -0.5f },
+            { 0.5f,  -0.5f, -0.5f },
+            { 0.5f,  0.5f,  -0.5f },
+            { -0.5f, 0.5f,  -0.5f },
+            { -0.5f, -0.5f, 0.5f  },
+			{ 0.5f,  -0.5f, 0.5f  },
+            { 0.5f,  0.5f,  0.5f  },
+            { -0.5f, 0.5f,  0.5f  }
+		};
+		return positions;
+	}
+
+	const std::vector<uint32_t>& CubeIndices()
+	{
+		static const std::vector<uint32_t> indices = { 0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5, 3, 7, 6, 3,
+			6, 2, 0, 1, 5, 0, 5, 4 };
+		return indices;
+	}
+
+	Basalt::Ref<Basalt::Mesh> MakeCubeMesh(std::vector<Basalt::AssetHandle> defaultMaterials = {})
 	{
 		auto mesh = Basalt::CreateRef<Basalt::Mesh>();
-		mesh->SetData(
+		mesh->SetData(CubePositions(),
 			{
-				{ -0.5f, -0.5f, -0.5f },
-                { 0.5f,  -0.5f, -0.5f },
-                { 0.5f,  0.5f,  -0.5f },
-                { -0.5f, 0.5f,  -0.5f },
-                { -0.5f, -0.5f, 0.5f  },
-				{ 0.5f,  -0.5f, 0.5f  },
-                { 0.5f,  0.5f,  0.5f  },
-                { -0.5f, 0.5f,  0.5f  }
         },
-			{}, { 0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5, 3, 7, 6, 3, 6, 2, 0, 1, 5, 0, 5, 4 },
-			{ Basalt::Submesh{ 0, 36, 0, 8, Basalt::AABB{ { -0.5f, -0.5f, -0.5f }, { 0.5f, 0.5f, 0.5f } }, "Cube_0" } }, {});
+			CubeIndices(), { Basalt::Submesh{ 0, 36, 0, 8, Basalt::AABB{ { -0.5f, -0.5f, -0.5f }, { 0.5f, 0.5f, 0.5f } }, "Cube_0" } },
+			std::move(defaultMaterials));
 		return mesh;
 	}
 
@@ -526,6 +541,49 @@ TEST_SUITE("Renderer")
 		REQUIRE_MESSAGE(renderScene.Meshes[0].MaterialAsset != nullptr, "the built-in DefaultLit is the last candidate");
 		CHECK_MESSAGE(renderScene.Meshes[0].MaterialAsset->GetHandle() == Basalt::AssetHandle(Basalt::BuiltinAssets::MaterialDefaultLit),
 			"and it is DefaultLit, not the fixture's own material");
+	}
+
+	TEST_CASE("Renderer: a mesh's default materials apply when the entity lists none")
+	{
+		Basalt::Testing::TestEnvironment env;
+
+		SceneFixture fixture(1);
+		AddCamera(fixture, glm::vec3(0.0f, 0.0f, 10.0f));
+
+		// This is what an imported model looks like: the importer puts a model's
+		// materials on the mesh, one per submesh (04 section 4.4.4), and leaves
+		// every entity's slot list empty. Extraction has to reach the mesh's own
+		// defaults (06 section 6.4.4 step 2) or the whole model draws in
+		// DefaultLit, whatever its materials say.
+		auto mesh = Basalt::CreateRef<Basalt::Mesh>();
+		// Two submeshes over the same eight corners, and no default for the first:
+		// the default is indexed by submesh, so a missing one must not shift the
+		// rest along.
+		mesh->SetData(CubePositions(),
+			{
+        },
+			CubeIndices(),
+			{ Basalt::Submesh{ 0, 18, 0, 8, Basalt::AABB{ { -0.5f, -0.5f, -0.5f }, { 0.5f, 0.5f, 0.5f } }, "Split_0" },
+				Basalt::Submesh{ 18, 18, 0, 8, Basalt::AABB{ { -0.5f, -0.5f, -0.5f }, { 0.5f, 0.5f, 0.5f } }, "Split_1" } },
+			{ Basalt::AssetHandle(0), fixture.Materials[0] });
+		const Basalt::AssetHandle imported = fixture.RegisterMesh(mesh, "Models/Imported");
+
+		Basalt::Entity entity = fixture.Scene.CreateEntity("Imported");
+		auto& component = entity.AddComponent<Basalt::MeshComponent>();
+		component.Mesh = imported;
+		REQUIRE_MESSAGE(component.Materials.empty(), "an imported entity lists no material of its own");
+		entity.GetOrAddComponent<Basalt::TransformComponent>().Translation = glm::vec3(0.0f);
+		fixture.Scene.NotifyTransformChanged(entity);
+
+		const Basalt::RenderScene renderScene = fixture.Extract();
+		REQUIRE(renderScene.Meshes.size() == 2);
+		REQUIRE_MESSAGE(renderScene.Meshes[0].MaterialAsset != nullptr, "the first submesh is drawn");
+		CHECK_MESSAGE(renderScene.Meshes[0].MaterialAsset->GetHandle() == Basalt::AssetHandle(Basalt::BuiltinAssets::MaterialDefaultLit),
+			"a submesh with no default of its own is still DefaultLit");
+		REQUIRE_MESSAGE(renderScene.Meshes[1].MaterialAsset != nullptr, "the second submesh is drawn");
+		CHECK_MESSAGE(renderScene.Meshes[1].MaterialAsset->GetHandle() == fixture.Materials[0],
+			"and it draws with the mesh's default, not the built-in");
+		(void)entity;
 	}
 
 	TEST_CASE("Renderer: a broken material handle gives the error material")

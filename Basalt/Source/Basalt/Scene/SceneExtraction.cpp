@@ -153,7 +153,11 @@ namespace Basalt
 				{
 					if (submeshIndex >= slots.size())
 					{
-						break;
+						// No slot for this submesh is not the end of the search: an
+						// imported mesh carries its materials as the mesh's own
+						// defaults and its entities list none (04 section 4.4.4), so
+						// leaving here drew every imported model in DefaultLit.
+						continue;
 					}
 					handle = slots[submeshIndex];
 				}
