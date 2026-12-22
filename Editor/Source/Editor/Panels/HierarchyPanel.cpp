@@ -38,6 +38,38 @@ namespace Basalt::Editor
 		const ImVec4 PrefabBlue = ImVec4(0.365f, 0.663f, 0.914f, 1.0f);
 		const ImVec4 InactiveHalf = ImVec4(0.5f, 0.5f, 0.5f, 0.5f);
 
+		// The active box of a hierarchy row, drawn by hand because its hit area has to go in
+		// ahead of the row's tree node while its pixels have to go in behind the node's hover
+		// background: an item cannot be split that way, so the box is a control with no
+		// drawing of its own and this is its drawing. The look is Dear ImGui's checkbox's --
+		// an outlined square, the row's hover colour under the mouse and a tick in the text
+		// colour -- so a row's box reads as the same kind of control as any other in the
+		// editor.
+		void DrawActiveBox(
+			ImDrawList* drawList, const ImVec2 boxMin, const ImVec2 boxMax, const bool isActive, const bool isHovered, const bool isHeld)
+		{
+			const float rounding = ImGui::GetStyle().FrameRounding;
+			if (isHeld)
+			{
+				drawList->AddRectFilled(boxMin, boxMax, ImGui::GetColorU32(ImGuiCol_ButtonActive), rounding);
+			}
+			else if (isHovered)
+			{
+				drawList->AddRectFilled(boxMin, boxMax, ImGui::GetColorU32(ImGuiCol_ButtonHovered), rounding);
+			}
+			drawList->AddRect(boxMin, boxMax, ImGui::GetColorU32(ImGuiCol_Text), rounding, 1.0f);
+			if (!isActive)
+			{
+				return;
+			}
+			// The tick keeps a sixth of the box as its margin, which is the proportion a
+			// Dear ImGui checkbox draws its own at, and a tick that ran to the border reads
+			// as a different control from the ones the inspector draws.
+			const float square = boxMax.x - boxMin.x;
+			const float pad = ImMax(1.0f, static_cast<float>(static_cast<int>(square / 6.0f)));
+			ImGui::RenderCheckMark(drawList, boxMin + ImVec2(pad, pad), ImGui::GetColorU32(ImGuiCol_Text), square - pad * 2.0f);
+		}
+
 		// The glyph of one entity. A light is drawn before a camera and an audio source,
 		// in 06-Renderer.md section 6.12.4's order, so that an entity which is several of
 		// those shows the same thing here as it does in the viewport; the rest of the table
@@ -162,6 +194,7 @@ namespace Basalt::Editor
 		}
 
 		m_GuideRows.clear();
+		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, TreeRows::RowSpacing());
 		for (const UUID& rootId : scene->GetRootEntities())
 		{
 			const Result<Entity> root = scene->FindEntityByUUID(rootId);
@@ -170,6 +203,7 @@ namespace Basalt::Editor
 			DrawEntityRow(context, *scene, root.GetValue(), 0, needle, shown);
 		}
 		DrawTreeLines();
+		ImGui::PopStyleVar();
 
 		// Dropping a row on the empty part of the panel makes it a root (section
 		// 10.3.3): it keeps its world transform and is appended last.
@@ -226,15 +260,7 @@ namespace Basalt::Editor
 		// collapsed. The flags themselves are the content browser's folder navigation's.
 		const ImGuiTreeNodeFlags flags = TreeRows::NodeFlags(!children.empty(), true);
 
-		// The selected row is filled, the way every list row in the editor is; the
-		// fill goes in before the label so the text stays on top of it.
 		const ImVec2 rowStart = ImGui::GetCursorScreenPos();
-		if (isSelected)
-		{
-			const ImVec2 rowEnd(rowStart.x + rowWidth, rowStart.y + rowHeight);
-			ImGui::GetWindowDrawList()->AddRectFilled(
-				rowStart, rowEnd, ImGui::GetColorU32(ImGuiCol_HeaderActive), ImGui::GetStyle().FrameRounding);
-		}
 
 		// The row's own geometry, from the tree-row layout the content browser's folder
 		// navigation uses too (ImGui/TreeRows.h): the arrow, the glyph immediately in front
@@ -253,56 +279,39 @@ namespace Basalt::Editor
 		TreeRows::Record(m_GuideRows, layout, depth, rowStart.y, rowStart.y + rowHeight, labelCentre,
 			children.empty() ? layout.GlyphX - TreeRows::IconGap : layout.NodeX - TreeRows::ArrowGap);
 
+		// The box is a font's height and a padding's worth of margin on each side, which is
+		// what keeps its tick from reading as a control of its own, and it is centred on the
+		// row rather than placed against the top of it: a tick a few pixels under the name it
+		// belongs to reads as belonging to the row below.
+		constexpr float kCheckPadY = 1.0F;
+		const float checkSize = ImGui::GetFontSize() + kCheckPadY * 2.0F;
+		const ImVec2 boxMin(rowStart.x + rowWidth - frameHeight - 4.0f, rowStart.y + (frameHeight - checkSize) * 0.5F);
+		const ImVec2 boxMax(boxMin.x + checkSize, boxMin.y + checkSize);
+
 		// The active flag lives at the right edge of the row, out of the way of the glyph
 		// and the name, which is where a control that applies to the whole row belongs.
-		// It is drawn before the row's tree node and *without* AllowOverlap, so the node --
-		// whose hit box spans the row -- yields the mouse to it: ImGui gives a click to the
-		// first item that claims the hover, and refuses later ones unless the hovered item
-		// asked to overlap. The node draws no background of its own (the selection fill
-		// above is the panel's), so the box stays on top.
+		// Only its hit area is submitted here, ahead of the node: ImGui gives a click to the
+		// first item that claims the hover and refuses later ones, so a box submitted after
+		// the row would never see the mouse -- and asking it to overlap does not work either,
+		// because an overlapping item is only allowed the hover it already had the frame
+		// before. What the box looks like is drawn after the node instead, because the node
+		// paints the whole row's hover background and would otherwise put the row's own
+		// highlight over the box wherever the mouse was.
 		ImGui::PushID(1);
-		bool active = isActive;
-		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 1.0f));
-		ImGui::SetCursorScreenPos(ImVec2(rowStart.x + rowWidth - frameHeight - 4.0f, rowStart.y + (rowHeight - frameHeight) * 0.5f - 1.0f));
-		// Almost every row is active, so the box must not shout: an outlined box with a tick
-		// in the text colour says "on" without spending the accent colour, which stays
-		// reserved for the selection. An inactive row reads differently on its own -- an
-		// empty box, a dimmed name and a dimmed glyph.
-		ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
-		ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-		ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
-		ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-		ImGui::PushStyleColor(ImGuiCol_CheckboxSelectedBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-		ImGui::PushStyleColor(ImGuiCol_CheckMark, ImGui::GetStyleColorVec4(ImGuiCol_Text));
-		if (ImGui::Checkbox("##active", &active))
-		{
-			const Result<uint64_t> pushed = PushCommand(context, CreateScope<SetActiveCommand>(id, active), CommandSource::UI);
-			if (!pushed.IsOk())
-			{
-				BS_CORE_WARN_TAG("Editor", "Setting active failed: {}", pushed.GetError().Message);
-			}
-		}
-		const bool checkboxHovered = ImGui::IsItemHovered();
-		if (checkboxHovered)
+		ImGui::SetCursorScreenPos(boxMin);
+		ImGui::InvisibleButton("##active", boxMax - boxMin);
+		const bool boxClicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+		const bool boxHovered = ImGui::IsItemHovered();
+		const bool boxHeld = ImGui::IsItemActive();
+		ImGui::PopID();
+		if (boxHovered)
 		{
 			ImGui::SetTooltip("Active -- an inactive entity is neither simulated nor drawn");
 		}
-		ImGui::PopStyleColor(5);
-		ImGui::PopStyleVar(2);
-		ImGui::PopID();
 
-		if (isPrefab) ImGui::PushStyleColor(ImGuiCol_Text, PrefabBlue);
-		if (!isActive && !isPrefab) ImGui::PushStyleColor(ImGuiCol_Text, InactiveHalf);
-		// The active box owns the last columns of the row, so the name is clipped short of
-		// it: a long name that ran under the box would read as two things at once, and a
-		// row the panel scrolls horizontally is a row nobody can scan.
-		const float activeSlot = frameHeight + 10.0f;
-		ImGui::PushClipRect(
-			ImVec2(rowStart.x - 1.0f, rowStart.y - 2.0f), ImVec2(rowStart.x + rowWidth - activeSlot, rowStart.y + rowHeight + 2.0f), true);
 		// The arrow's own padding, narrowed: at the style's default it would take a quarter
 		// of the panel to draw a triangle, and every level of depth costs another arrow.
 		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, TreeRows::ArrowStyle());
-		ImGui::SetNextItemAllowOverlap();
 		TreeRows::PlaceNode(rowStart, layout);
 		// No label of its own -- the id doubles as an empty one, because `##` hides it -- so
 		// the node contributes the arrow, the open state and the hit box, and nothing else. The glyph and the name are drawn below it.
@@ -312,6 +321,61 @@ namespace Basalt::Editor
 		// Read off the node before anything else is submitted on this line.
 		const bool rowClicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
 		const bool rowHovered = ImGui::IsItemHovered();
+
+		// The selected row is filled with the row's own box, taken off the node while the
+		// node is still the last item, and drawn here rather than before it: a tree node
+		// paints the row's hover background itself, so a fill that went in ahead of it
+		// showed only at the edges of a row that was both selected and under the mouse.
+		const ImVec2 rowMin = ImGui::GetItemRectMin();
+		const ImVec2 rowMax = ImGui::GetItemRectMax();
+		if (isSelected)
+		{
+			ImGui::GetWindowDrawList()->AddRectFilled(
+				rowMin, rowMax, ImGui::GetColorU32(ImGuiCol_HeaderActive), ImGui::GetStyle().FrameRounding);
+		}
+
+		// Almost every row is active, so the box must not shout: an outlined box with a tick
+		// in the text colour says "on" without spending the accent colour, which stays
+		// reserved for the selection. An inactive row reads differently on its own -- an
+		// empty box, a dimmed name and a dimmed glyph.
+		if (boxClicked)
+		{
+			const Result<uint64_t> pushed = PushCommand(context, CreateScope<SetActiveCommand>(id, !isActive), CommandSource::UI);
+			if (!pushed.IsOk())
+			{
+				BS_CORE_WARN_TAG("Editor", "Setting active failed: {}", pushed.GetError().Message);
+			}
+		}
+		DrawActiveBox(ImGui::GetWindowDrawList(), boxMin, boxMax, isActive, boxHovered, boxHeld);
+
+		// The glyph and the name are drawn here and not before the node, because a tree node
+		// paints the row's hover background itself and would cover whatever went in ahead of
+		// it -- and they are drawn and not submitted as items, because ImGui sizes a line
+		// from its last item and a name submitted after the node would leave the next row
+		// inside this one's highlight. The node stays the last item on the line and the row
+		// keeps its own height, and the name stays on top of the row.
+		if (isPrefab) ImGui::PushStyleColor(ImGuiCol_Text, PrefabBlue);
+		if (!isActive && !isPrefab) ImGui::PushStyleColor(ImGuiCol_Text, InactiveHalf);
+		// The active box owns the last columns of the row, so the name is clipped short of
+		// it: a long name that ran under the box would read as two things at once, and a
+		// row the panel scrolls horizontally is a row nobody can scan.
+		const float activeSlot = frameHeight + 10.0f;
+		ImGui::PushClipRect(
+			ImVec2(rowStart.x - 1.0f, rowStart.y - 2.0f), ImVec2(rowStart.x + rowWidth - activeSlot, rowStart.y + rowHeight + 2.0f), true);
+		ImGui::GetWindowDrawList()->AddText(labelPosition, ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
+		ImGui::PopClipRect();
+
+		// The glyph sits immediately in front of the name, which is where a person reads
+		// it from. It is tinted the way the name is, so an inactive entity's icon dims with
+		// the rest of the row.
+		EditorIcons& icons = context.GetIcons();
+		if (icons.IsReady())
+		{
+			const ImVec4 glyphTint = isPrefab ? PrefabBlue : (!isActive ? InactiveHalf : ImGui::GetStyleColorVec4(ImGuiCol_Text));
+			const float glyphSize = std::clamp(frameHeight - 4.0f, 12.0f, 18.0f);
+			icons.DrawAt(ImVec2(layout.GlyphX, TreeRows::GlyphTop(labelCentre, glyphSize)), IconForEntity(entity), glyphSize, glyphTint);
+		}
+		if (isPrefab || !isActive) ImGui::PopStyleColor();
 
 		// Drag a row to reparent it: onto a row the entity becomes that entity's last
 		// child, onto the empty part of the panel it becomes a root. Either way it
@@ -329,24 +393,8 @@ namespace Basalt::Editor
 			ImGui::EndDragDropSource();
 		}
 
-		// The glyph sits immediately in front of the name, which is where a person reads
-		// it from. It is tinted the way the name is, so an inactive entity's icon dims with
-		// the rest of the row.
-		EditorIcons& icons = context.GetIcons();
-		if (icons.IsReady())
-		{
-			const ImVec4 glyphTint = isPrefab ? PrefabBlue : (!isActive ? InactiveHalf : ImGui::GetStyleColorVec4(ImGuiCol_Text));
-			const float glyphSize = std::clamp(frameHeight - 4.0f, 12.0f, 18.0f);
-			icons.DrawAt(ImVec2(layout.GlyphX, TreeRows::GlyphTop(labelCentre, glyphSize)), IconForEntity(entity), glyphSize, glyphTint);
-		}
-
-		ImGui::SetCursorScreenPos(labelPosition);
-		ImGui::TextUnformatted(name.c_str());
-		ImGui::PopClipRect();
-		if (isPrefab || !isActive) ImGui::PopStyleColor();
-
 		// The right-click menu of the row.
-		if (ImGui::IsMouseReleased(ImGuiMouseButton_Right) && rowHovered && !checkboxHovered)
+		if (ImGui::IsMouseReleased(ImGuiMouseButton_Right) && rowHovered && !boxHovered)
 		{
 			if (!isSelected) context.GetSelection().Select(id);
 			ImGui::OpenPopup("##row-menu");
@@ -357,7 +405,7 @@ namespace Basalt::Editor
 			ImGui::EndPopup();
 		}
 
-		if (rowClicked && !checkboxHovered)
+		if (rowClicked && !boxHovered)
 		{
 			const bool control = ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl);
 			const bool shift = ImGui::IsKeyDown(ImGuiKey_LeftShift) || ImGui::IsKeyDown(ImGuiKey_RightShift);

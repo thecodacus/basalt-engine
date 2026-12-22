@@ -215,7 +215,6 @@ namespace Basalt::Editor
 	void ContentBrowserPanel::NavigateTo(const std::filesystem::path& folder)
 	{
 		m_Folder = folder;
-		m_TreeFolder = folder;
 		m_Selection.clear();
 		m_SearchText.clear();
 	}
@@ -337,9 +336,7 @@ namespace Basalt::Editor
 		if (!FileSystem::IsDirectory(m_Folder))
 		{
 			m_Folder = assetsDirectory;
-			m_TreeFolder = assetsDirectory;
 		}
-		if (!FileSystem::IsDirectory(m_TreeFolder)) m_TreeFolder = assetsDirectory;
 
 		// Section 10.3.5: at most two thumbnails are built per frame, in the order
 		// they become visible, which is the order the grid draws them below.
@@ -436,8 +433,12 @@ namespace Basalt::Editor
 		// The tree's lines are drawn once every folder row is recorded, because a rule can
 		// only be settled once the rows below it are known.
 		m_GuideRows.clear();
-		DrawTreeFolder(context, *assets, m_TreeFolder, 0, true);
+		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, TreeRows::RowSpacing());
+		// The root of the tree is the assets directory, wherever the grid happens to be: the
+		// row says "Assets", so clicking it has to go there.
+		DrawTreeFolder(context, *assets, assets->GetAssetsDirectory(), 0, true);
 		TreeRows::DrawLines(ImGui::GetWindowDrawList(), m_GuideRows);
+		ImGui::PopStyleVar();
 	}
 
 	void ContentBrowserPanel::DrawTreeFolder(
@@ -460,18 +461,9 @@ namespace Basalt::Editor
 		const std::string key = FileSystem::ToUtf8(folder);
 		const bool isCurrent = m_Folder == folder || (isRoot && m_Folder == assets.GetAssetsDirectory());
 		const float rowHeight = ImGui::GetFrameHeightWithSpacing();
-		const float rowWidth = ImGui::GetContentRegionAvail().x;
 		const ImVec2 rowStart = ImGui::GetCursorScreenPos();
 
 		ImGui::PushID(key.c_str());
-
-		// The folder the tree is showing is filled the way every selected row in the editor
-		// is, and the fill goes in before the label so the text stays on top of it.
-		if (isCurrent)
-		{
-			ImGui::GetWindowDrawList()->AddRectFilled(rowStart, ImVec2(rowStart.x + rowWidth, rowStart.y + rowHeight),
-				ImGui::GetColorU32(ImGuiCol_HeaderActive), ImGui::GetStyle().FrameRounding);
-		}
 
 		// The same row the hierarchy draws (ImGui/TreeRows.h): the arrow, the glyph
 		// immediately in front of the label, then the label, on a tree node submitted with
@@ -479,18 +471,6 @@ namespace Basalt::Editor
 		const TreeRows::Layout layout = TreeRows::LayoutRow(rowStart, depth);
 		const ImVec2 labelPosition = TreeRows::LabelPosition(rowStart, layout.LabelX);
 		const float labelCentre = TreeRows::TextCentreY(labelPosition.y);
-
-		EditorIcons& icons = context.GetIcons();
-		if (icons.IsReady())
-		{
-			// The folder being shown takes the text colour and the open glyph; the others
-			// sit back a little, because the tree is a way of getting somewhere and not the
-			// place to look.
-			const ImVec4 folderTint = isCurrent ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : ImVec4(0.63f, 0.63f, 0.63f, 1.0f);
-			const UiIcon icon = isCurrent ? UiIcon::FolderOpen : UiIcon::Folder;
-			const float glyph = std::max(10.0F, ImGui::GetFrameHeight() - 4.0F);
-			icons.DrawAt(ImVec2(layout.GlyphX, TreeRows::GlyphTop(labelCentre, glyph)), icon, glyph, folderTint);
-		}
 
 		TreeRows::Record(m_GuideRows, layout, depth, rowStart.y, rowStart.y + rowHeight, labelCentre,
 			hasChildren ? layout.NodeX - TreeRows::ArrowGap : layout.GlyphX - TreeRows::IconGap);
@@ -507,8 +487,34 @@ namespace Basalt::Editor
 		const bool rowClicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
 		if (rowClicked) NavigateTo(folder);
 
-		ImGui::SetCursorScreenPos(labelPosition);
-		ImGui::TextUnformatted(label.c_str());
+		// The folder the tree is showing is filled the way every selected row in the editor
+		// is, with the row's own box taken off the node while it is still the last item, and
+		// after it: a tree node paints the row's hover background itself, so a fill drawn
+		// before it showed only at the edges of a row that was both current and hovered.
+		const ImVec2 rowMin = ImGui::GetItemRectMin();
+		const ImVec2 rowMax = ImGui::GetItemRectMax();
+		if (isCurrent)
+		{
+			ImGui::GetWindowDrawList()->AddRectFilled(
+				rowMin, rowMax, ImGui::GetColorU32(ImGuiCol_HeaderActive), ImGui::GetStyle().FrameRounding);
+		}
+
+		// The glyph and the label are drawn after the node, and not submitted as items: a
+		// tree node paints the row's hover background itself and would cover anything drawn
+		// before it, while a label submitted as an item would decide the height of the line
+		// and leave the next folder a few pixels inside this row's fill.
+		EditorIcons& icons = context.GetIcons();
+		if (icons.IsReady())
+		{
+			// The folder being shown takes the text colour and the open glyph; the others
+			// sit back a little, because the tree is a way of getting somewhere and not the
+			// place to look.
+			const ImVec4 folderTint = isCurrent ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : ImVec4(0.63f, 0.63f, 0.63f, 1.0f);
+			const UiIcon icon = isCurrent ? UiIcon::FolderOpen : UiIcon::Folder;
+			const float glyph = std::max(10.0F, ImGui::GetFrameHeight() - 4.0F);
+			icons.DrawAt(ImVec2(layout.GlyphX, TreeRows::GlyphTop(labelCentre, glyph)), icon, glyph, folderTint);
+		}
+		ImGui::GetWindowDrawList()->AddText(labelPosition, ImGui::GetColorU32(ImGuiCol_Text), label.c_str());
 
 		// A folder is a drop target for assets and for other folders (section 10.3.5).
 		if (ImGui::BeginDragDropTarget())

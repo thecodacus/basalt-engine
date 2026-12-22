@@ -124,7 +124,6 @@ namespace Basalt::Editor
 			EditorAssetManager& assets, const std::filesystem::path& folder, std::string_view text) const;
 
 		std::filesystem::path m_Folder;
-		std::filesystem::path m_TreeFolder;
 		std::filesystem::path m_Selection;
 		// Every row's share of the tree's guide lines, recorded while the folders are drawn
 		// and drawn once the whole tree is known.

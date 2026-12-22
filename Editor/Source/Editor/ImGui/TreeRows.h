@@ -60,6 +60,11 @@ namespace Basalt::Editor
 		// after.
 		[[nodiscard]] ImVec2 ArrowStyle();
 
+		// The window's item spacing, which is the gap between two rows of a tree: a row is a
+		// frame height tall, so left alone its pitch would be the row and the spacing, and the
+		// spacing is this function's business rather than the caller's.
+		[[nodiscard]] ImVec2 RowSpacing();
+
 		// Puts the cursor where the row's tree node goes. It is a screen position and not
 		// `ImGui::SameLine`: SameLine's offset is measured from the window's origin, and a
 		// panel's rows live inside a docked child window, so an offset from the row would

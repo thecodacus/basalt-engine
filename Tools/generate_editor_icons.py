@@ -255,16 +255,21 @@ def audio_source():
 
 
 def sky_light():
-    """A sun behind a horizon line: an environment, not a lamp."""
+    """A sun behind a horizon line: an environment, not a lamp.
+
+    The whole composition sits low in the cell, on purpose: every stroke belongs above the
+    horizon, and a glyph whose ink is in the top two thirds of its cell draws high beside a
+    row of text whatever the row's own centring is.
+    """
     canvas = Canvas()
-    canvas.arc(16, 17, 8.0, 2.4, math.pi, 2.0 * math.pi)
-    canvas.rect(4, 17, 28, 19)
+    canvas.arc(16, 23, 8.0, 2.4, math.pi, 2.0 * math.pi)
+    canvas.rect(4, 23, 28, 25)
     for angle in (-math.pi * 0.75, -math.pi * 0.5, -math.pi * 0.25):
         canvas.segment(
             16 + math.cos(angle) * 11.0,
-            17 + math.sin(angle) * 11.0,
+            23 + math.sin(angle) * 11.0,
             16 + math.cos(angle) * 15.0,
-            17 + math.sin(angle) * 15.0,
+            23 + math.sin(angle) * 15.0,
             2.2,
         )
     return canvas

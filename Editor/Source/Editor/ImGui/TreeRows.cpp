@@ -21,7 +21,14 @@ namespace Basalt::Editor::TreeRows
 
 	ImGuiTreeNodeFlags NodeFlags(const bool hasChildren, const bool openByDefault)
 	{
-		ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+		// FramePadding: an unframed node is only as tall as its text, which is a third of a
+		// row shorter than every other row in the editor and leaves a tree's rows tight
+		// against each other with their highlights hanging over the row below. With it the
+		// node is a frame height tall -- the height `GetFrameHeight()` reports, the height a
+		// button, a checkbox or a selection fill in this editor is -- and its text is centred
+		// in it the way any widget's is.
+		ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow |
+			ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_FramePadding;
 		if (openByDefault) flags |= ImGuiTreeNodeFlags_DefaultOpen;
 		if (!hasChildren) flags |= ImGuiTreeNodeFlags_Leaf;
 		return flags;
@@ -32,6 +39,14 @@ namespace Basalt::Editor::TreeRows
 		return ImVec2(ArrowPadX, ImGui::GetStyle().FramePadding.y);
 	}
 
+	ImVec2 RowSpacing()
+	{
+		// The row is a frame height tall (TreeRows::NodeFlags), so the window's own item
+		// spacing is the gap between two rows and nothing has to be added to it.
+		const ImGuiStyle& style = ImGui::GetStyle();
+		return style.ItemSpacing;
+	}
+
 	void PlaceNode(const ImVec2& rowStart, const Layout& layout)
 	{
 		ImGui::SetCursorScreenPos(ImVec2(layout.NodeX, rowStart.y));
@@ -39,7 +54,13 @@ namespace Basalt::Editor::TreeRows
 
 	ImVec2 LabelPosition(const ImVec2& rowStart, const float labelX)
 	{
-		return ImVec2(labelX, rowStart.y + ImGui::GetCurrentWindowRead()->DC.CurrLineTextBaseOffset);
+		// The text is centred in the row's frame, which is where a framed widget puts its own
+		// text: a row is a frame height tall (TreeRows::NodeFlags), so its label sits half the
+		// frame's padding from the top. Reading the window's text baseline offset instead put
+		// the name at the top of the row, four pixels above the row's own centre and above the
+		// glyph drawn beside it.
+		const float centrePad = (ImGui::GetFrameHeight() - ImGui::GetFontSize()) * 0.5F;
+		return ImVec2(labelX, rowStart.y + centrePad);
 	}
 
 	float TextCentreY(const float labelTop)
