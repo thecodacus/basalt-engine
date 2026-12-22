@@ -139,6 +139,54 @@ TEST_SUITE("Editor")
 			ViewForAxis(ViewAxis::X, -90.0f, yaw, pitch);
 			CHECK(yaw == doctest::Approx(90.0f));
 		}
+
+		SUBCASE("the hit region is the widget the user sees, wherever the image sits")
+		{
+			// The viewport image is not at the window's origin: it sits beside the
+			// hierarchy and above the dock. These are the numbers of a 1264x784 editor at
+			// the default layout, which is the case that used to break -- a cursor was
+			// measured against the disc's centre in image coordinates while the widget was
+			// drawn at that centre plus the image origin, so the hit region trailed the
+			// widget up and to the left and nothing on the gizmo ever did anything.
+			constexpr float Radius = 44.0f;
+			constexpr float LabelRadius = 12.0f;
+			constexpr float Margin = 20.0f;
+			const glm::vec2 origin{ 258.0f, 110.0f };
+			const glm::vec2 imageSize{ 744.0f, 423.0f };
+			const ViewAxisScreen axes = ProjectViewAxes(45.0f, -30.0f);
+
+			// Where DrawOrientationGizmo puts the widget.
+			const glm::vec2 drawn = ViewAxisGizmoCentre(imageSize, Radius, Margin) + origin;
+
+			ViewAxis axis = ViewAxis::X;
+
+			// The middle of the disc, and every point of it inside the radius, orbits.
+			CHECK(HitTestViewAxisGizmoAtScreen(drawn, origin, imageSize, axes, Radius, LabelRadius, Margin, axis) == ViewGizmoHit::Orbit);
+			const glm::vec2 inside = drawn + glm::vec2{ 30.0f, -20.0f };
+			CHECK(glm::length(inside - drawn) < Radius);
+			CHECK(HitTestViewAxisGizmoAtScreen(inside, origin, imageSize, axes, Radius, LabelRadius, Margin, axis) == ViewGizmoHit::Orbit);
+
+			// Each end hits its own axis, in screen coordinates as well.
+			for (int index = 0; index < 3; ++index)
+			{
+				const ViewAxis wanted = static_cast<ViewAxis>(index);
+				const glm::vec2 end = ViewAxisEnd(drawn, Radius, axes, wanted);
+				const ViewGizmoHit hit = HitTestViewAxisGizmoAtScreen(end, origin, imageSize, axes, Radius, LabelRadius, Margin, axis);
+				CHECK(hit == ViewGizmoHit::Axis);
+				CHECK(axis == wanted);
+			}
+
+			// And the point the old code tested -- the centre without the image origin --
+			// is empty viewport, which is the bug in one line.
+			CHECK(HitTestViewAxisGizmoAtScreen(ViewAxisGizmoCentre(imageSize, Radius, Margin), origin, imageSize, axes, Radius, LabelRadius,
+					  Margin, axis) == ViewGizmoHit::None);
+
+			// An image at the origin behaves the same way, so the fix is the mapping and
+			// not a fudge for one layout.
+			const glm::vec2 zero{ 0.0f, 0.0f };
+			CHECK(HitTestViewAxisGizmoAtScreen(ViewAxisGizmoCentre(imageSize, Radius, Margin), zero, imageSize, axes, Radius, LabelRadius,
+					  Margin, axis) == ViewGizmoHit::Orbit);
+		}
 	}
 
 	TEST_CASE("Editor: the viewport takes the wheel only while the pointer is over it")

@@ -81,18 +81,27 @@ namespace Basalt::Editor
 		}
 
 		// Held, not pressed: these are modifiers the camera and the gizmo read for as
-		// long as the key is down, and Input::IsKeyPressed is true for one frame.
+		// long as the key is down.
+		//
+		// They come from ImGui's IO and not from Input::IsKeyDown, which answers about
+		// the *game*: every query in Input.cpp is gated on the game holding the keyboard,
+		// and the editor's own view never does, so Alt + left drag over the viewport asked
+		// a question whose answer was always no and orbiting never happened. The GLFW
+		// backend polls the modifier keys for ImGui on every key and mouse event
+		// (imgui_impl_glfw.cpp's UpdateKeyModifiers, because X11 does not put the held
+		// modifiers in the event flags), which is the state the rest of this panel's
+		// shortcuts already read.
 		bool IsAltDown()
 		{
-			return Input::IsKeyDown(KeyCode::LeftAlt) || Input::IsKeyDown(KeyCode::RightAlt);
+			return ImGui::GetIO().KeyAlt;
 		}
 		bool IsShiftDown()
 		{
-			return Input::IsKeyDown(KeyCode::LeftShift) || Input::IsKeyDown(KeyCode::RightShift);
+			return ImGui::GetIO().KeyShift;
 		}
 		bool IsCtrlDown()
 		{
-			return Input::IsKeyDown(KeyCode::LeftControl) || Input::IsKeyDown(KeyCode::RightControl);
+			return ImGui::GetIO().KeyCtrl;
 		}
 
 		// The ImGui key of a Basalt key code, for the shortcuts of section 10.3.12.
@@ -829,15 +838,20 @@ namespace Basalt::Editor
 
 		EditorCamera& camera = context.GetCamera();
 		const ImVec2 mouse = ImGui::GetMousePos();
-		const glm::vec2 centre =
+		const glm::vec2 imageLocal =
 			ViewAxisGizmoCentre(glm::vec2{ m_ImageWidth, m_ImageHeight }, OrientationGizmoRadius, OrientationGizmoMargin);
-		m_GizmoCentreX = centre.x + m_ImageX;
-		m_GizmoCentreY = centre.y + m_ImageY;
+		m_GizmoCentreX = imageLocal.x + m_ImageX;
+		m_GizmoCentreY = imageLocal.y + m_ImageY;
 
+		// The cursor is in screen coordinates and so is the centre the widget was drawn
+		// at, which is why the test goes through HitTestViewAxisGizmoAtScreen: measuring
+		// it against the image-local centre hit-tested a gizmo one image origin up and to
+		// the left of the one on screen, so dragging its disc or clicking an end did
+		// nothing at all wherever the viewport sat inside the window.
 		const ViewAxisScreen axes = ProjectViewAxes(camera.GetYaw(), camera.GetPitch());
 		ViewAxis axis = ViewAxis::X;
-		const ViewGizmoHit hit = HitTestViewAxisGizmo(
-			glm::vec2{ mouse.x, mouse.y } - centre, centre, OrientationGizmoRadius, OrientationLabelRadius, axes, axis);
+		const ViewGizmoHit hit = HitTestViewAxisGizmoAtScreen(glm::vec2{ mouse.x, mouse.y }, glm::vec2{ m_ImageX, m_ImageY },
+			glm::vec2{ m_ImageWidth, m_ImageHeight }, axes, OrientationGizmoRadius, OrientationLabelRadius, OrientationGizmoMargin, axis);
 		m_GizmoTookInput = hit != ViewGizmoHit::None;
 		if (!m_GizmoTookInput)
 		{

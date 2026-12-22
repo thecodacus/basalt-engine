@@ -62,6 +62,15 @@ namespace Basalt::Editor
 	[[nodiscard]] ViewGizmoHit HitTestViewAxisGizmo(
 		glm::vec2 cursor, glm::vec2 centre, float radius, float labelRadius, const ViewAxisScreen& axes, ViewAxis& axisOut);
 
+	// The same test for a cursor in the coordinates the widget is drawn in. The viewport
+	// draws its image inside a panel, so the gizmo's centre is `imageOrigin` plus the
+	// corner inset of `imageSize`, and a screen-space cursor has to be measured against
+	// that. Keeping the two together is the point of this overload: a caller that has
+	// the centre in image space and the cursor in screen space hit-tests a widget that
+	// is not the one on screen, and every click on it lands in empty viewport.
+	[[nodiscard]] ViewGizmoHit HitTestViewAxisGizmoAtScreen(glm::vec2 cursor, glm::vec2 imageOrigin, glm::vec2 imageSize,
+		const ViewAxisScreen& axes, float radius, float labelRadius, float margin, ViewAxis& axisOut);
+
 	// The orientation an axis click asks for: the camera looking at its subject from
 	// that axis, so clicking X is the right-hand view, Z the front and Y the top. The
 	// two vertical views keep the yaw the user turned to, because "from above" says

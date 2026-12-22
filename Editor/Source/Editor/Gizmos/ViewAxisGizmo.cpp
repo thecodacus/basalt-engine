@@ -108,6 +108,15 @@ namespace Basalt::Editor
 		return ViewGizmoHit::None;
 	}
 
+	ViewGizmoHit HitTestViewAxisGizmoAtScreen(const glm::vec2 cursor, const glm::vec2 imageOrigin, const glm::vec2 imageSize,
+		const ViewAxisScreen& axes, const float radius, const float labelRadius, const float margin, ViewAxis& axisOut)
+	{
+		// One coordinate space for both: the centre the widget is drawn at, in the same
+		// numbers the cursor arrives in.
+		const glm::vec2 centre = ViewAxisGizmoCentre(imageSize, radius, margin) + imageOrigin;
+		return HitTestViewAxisGizmo(cursor, centre, radius, labelRadius, axes, axisOut);
+	}
+
 	void ViewForAxis(const ViewAxis axis, const float currentYawDegrees, float& yawDegrees, float& pitchDegrees)
 	{
 		// Clicking an axis puts the camera on that axis looking back at the subject: X
