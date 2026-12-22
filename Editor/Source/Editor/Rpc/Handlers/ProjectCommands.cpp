@@ -224,15 +224,29 @@ namespace Basalt::Editor
 			if (project == nullptr) return RpcHandlerResult::Failed(MakeError(ErrorCode::InvalidState, "no project is open"));
 
 			const Json::Document& patch = params.at("Patch");
-			// The four identity fields are not settings and an agent cannot rename a
-			// project through this command, so a patch that names one is refused rather
-			// than quietly dropped: the caller meant something.
+			// Every key of the patch has to be a key of the settings document. A key
+			// outside it is a typo -- the usual one is a section written at the top
+			// level instead of under "Settings" -- and it used to be merged into the
+			// document, dropped by ProjectFile::FromJson on the way back and reported
+			// as a success that changed nothing.
+			const Json::Document known = project->GetFile().ToJson(/* omitDefaults */ false);
 			for (const auto& entry : patch.items())
 			{
-				if (!IsProjectIdentityKey(entry.key())) continue;
-				const std::string& identity = entry.key();
-				return RpcHandlerResult::Failed(
-					MakeError(ErrorCode::ValidationFailed, "'{}' is not a setting; it names the project file itself", identity));
+				// The four identity fields are not settings and an agent cannot rename a
+				// project through this command, so a patch that names one is refused rather
+				// than quietly dropped: the caller meant something.
+				if (IsProjectIdentityKey(entry.key()))
+				{
+					const std::string& identity = entry.key();
+					return RpcHandlerResult::Failed(
+						MakeError(ErrorCode::ValidationFailed, "'{}' is not a setting; it names the project file itself", identity));
+				}
+				if (known.contains(entry.key())) continue;
+				const std::string& unknown = entry.key();
+				return RpcHandlerResult::Failed(MakeError(ErrorCode::ValidationFailed,
+					"'{}' is not a project setting; a settings section goes under 'Settings', and project.getSettings shows the "
+					"fields that exist",
+					unknown));
 			}
 
 			const Result<Json::Document> merged = Json::MergePatch(MakeSettingsDocument(project->GetFile()), patch);

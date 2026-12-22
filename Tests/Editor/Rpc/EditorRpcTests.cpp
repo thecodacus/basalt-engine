@@ -816,6 +816,47 @@ TEST_CASE("Rpc: project.setSettings rejects invalid params")
 	CHECK(context.GetActiveProject()->GetName() == "TestProject");
 }
 
+TEST_CASE("Rpc: project.setSettings refuses a key that is not a setting")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// The classic agent mistake: a settings section written at the top level instead
+	// of under "Settings". It used to merge into the document, be dropped on the way
+	// back through ProjectFile::FromJson, and come back as a success that changed
+	// nothing at all.
+	Json::Document misplaced = Json::Document::object();
+	misplaced["Patch"] = Json::Document({
+		{ "Physics", Json::Document({ { "Gravity", -19.6 } }) }
+    });
+	const Basalt::Testing::RpcConnection::Reply first = fixture.Call("project.setSettings", &misplaced, 200);
+	CHECK(first.Status == 200);
+	CHECK_MESSAGE(
+		first.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed), "a top-level key that is not a setting is refused");
+	const std::string firstMessage = first.Parsed().value("error", Json::Document()).dump();
+	CHECK_MESSAGE(firstMessage.find("Settings") != std::string::npos, "and the message says where it belongs");
+
+	// A misspelled field inside Settings is the file format's own business (settings
+	// are read with defaults), but a misspelled *section* of the patch is the same
+	// mistake as above and is refused the same way.
+	Json::Document typo = Json::Document::object();
+	typo["Patch"] = Json::Document({
+		{ "Setings", Json::Document::object() }
+    });
+	const Basalt::Testing::RpcConnection::Reply second = fixture.Call("project.setSettings", &typo, 200, 2);
+	CHECK(second.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// And the real shape still works: the section under "Settings" is written.
+	Json::Document right = Json::Document::object();
+	right["Patch"] = Json::Document({
+		{ "Settings", Json::Document({ { "Physics", Json::Document({ { "Gravity", -19.6 } }) } }) }
+    });
+	const Basalt::Testing::RpcConnection::Reply third = fixture.Call("project.setSettings", &right, 200, 3);
+	REQUIRE_MESSAGE(third.Status == 200, third.Body.c_str());
+	CHECK(third.ResultJson()["UndoIndex"].get<std::uint64_t>() >= 1);
+}
+
 TEST_CASE("Rpc: project.new succeeds")
 {
 	HeadlessEditorFixture fixture;

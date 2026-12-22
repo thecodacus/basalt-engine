@@ -1,6 +1,7 @@
 #include "ProjectCommands.h"
 
 #include "../EditorContext.h"
+#include "Basalt/Core/Input.h"
 #include "Basalt/Core/Log.h"
 
 #include <algorithm>
@@ -243,6 +244,14 @@ namespace Basalt::Editor
 		project->SetFile(parsed.GetValue());
 		const Result<bool> written = project->Save();
 		if (written.IsError()) return MakeError(written.GetError().Code, "{}", written.GetError().Message);
+
+		// 03-CoreSystems.md section 3.6.3: the running game reads the project's input
+		// actions from Input, and they are handed over when the project opens. A change
+		// that adds, edits or removes an action has to hand them over again -- both
+		// here and on the way back through undo -- or the new action stays unknown to
+		// every script until the project is reopened.
+		const Result<std::vector<InputAction>> actions = ReadInputActions(project->GetFile());
+		if (actions.IsOk()) Input::SetActions(actions.GetValue());
 		return {};
 	}
 

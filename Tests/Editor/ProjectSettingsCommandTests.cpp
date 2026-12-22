@@ -236,6 +236,51 @@ TEST_SUITE("Editor")
 		}
 	}
 
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: an input action added through the settings reaches the running game")
+	{
+		Start({});
+
+		EditorContext& context = GetEditorLayer().GetContext();
+		CHECK_FALSE(Basalt::Input::HasAction("Sprint"));
+
+		// One undoable settings change that declares the action, which is what both the
+		// Project Settings panel and project.setSettings do (10-Editor.md 10.4.2).
+		Json::Document binding = Json::Document::object();
+		binding["Type"] = "Key";
+		binding["Key"] = "LeftShift";
+
+		Json::Document action = Json::Document::object();
+		action["Name"] = "Sprint";
+		action["Bindings"] = Json::Document::array({ binding });
+
+		Json::Document input = Json::Document::object();
+		input["Actions"] = Json::Document::array({ action });
+
+		Json::Document settings = MakeSettingsDocument(FileOf(*context.GetActiveProject()));
+		Json::Document newSettings = settings["Settings"];
+		newSettings["Input"] = std::move(input);
+
+		Json::Document changes = Json::Document::object();
+		changes["Settings"] = std::move(newSettings);
+
+		auto command = std::make_unique<SetProjectSettingsCommand>(std::move(settings), std::move(changes));
+		const Result<uint64_t> pushed = PushCommand(context, std::move(command), CommandSource::UI);
+		const std::string failureMessage = pushed.IsOk() ? std::string() : pushed.GetError().Message;
+		REQUIRE_MESSAGE(pushed.IsOk(), failureMessage.c_str());
+
+		// 03-CoreSystems.md section 3.6.3: the game reads the actions from Input, so
+		// the new one has to be there before the next play starts rather than after the
+		// project is reopened.
+		CHECK_MESSAGE(Basalt::Input::HasAction("Sprint"), "the action is live as soon as the settings change is");
+		CHECK_MESSAGE(Basalt::Input::GetActionValue("Sprint") == 0.0f, "and it is not held");
+
+		// Undo takes the settings back, and with them the action.
+		const Result<uint64_t> undone = context.GetUndoStack().Undo(context);
+		const std::string undoFailure = undone.IsOk() ? std::string() : undone.GetError().Message;
+		REQUIRE_MESSAGE(undone.IsOk(), undoFailure.c_str());
+		CHECK_FALSE(Basalt::Input::HasAction("Sprint"));
+	}
+
 	TEST_CASE("Editor: the dotted paths the settings panel edits read and write nested values")
 	{
 		Basalt::Json::Document document = Basalt::Json::Document::object();
