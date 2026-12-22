@@ -202,6 +202,8 @@ jobs:
 
       - name: Sample games
         if: hashFiles('Tests/Projects/Samples/*/*.bsproj') != ''
+        # `shopt` is a bash built-in and the job's default shell is `sh`.
+        shell: bash
         run: |
           shopt -s nullglob
           for project in Tests/Projects/Samples/*/*.bsproj; do
