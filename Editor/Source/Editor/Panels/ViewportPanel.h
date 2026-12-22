@@ -65,11 +65,17 @@ namespace Basalt::Editor
 	// gesture about a point under the cursor.
 	struct ViewportInputGate
 	{
+		// Keys: the pointer over the Viewport, or the Viewport holding the focus.
 		bool Camera = false;
+		// The mouse buttons, the pointer's movement and the wheel: only the pointer over
+		// the Viewport. ImGui delivers a button, a wheel notch and even a drag wherever
+		// the pointer happens to be, so a Viewport that merely holds the focus would
+		// otherwise orbit while the user drags a panel or scrolls the console.
+		bool Pointer = false;
 		bool Wheel = false;
 	};
 
-	[[nodiscard]] ViewportInputGate RouteViewportInput(bool hovered, bool focused, bool wantTextInput);
+	[[nodiscard]] ViewportInputGate RouteViewportInput(bool viewportHovered, bool focused, bool wantTextInput);
 
 	// Section 11.4.12's `Camera` for a capture.
 	enum class CaptureCamera

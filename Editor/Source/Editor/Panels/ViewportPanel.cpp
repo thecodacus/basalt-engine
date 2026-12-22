@@ -605,16 +605,18 @@ namespace Basalt::Editor
 		// time of section 10.3.1 -- arrives with the stats of RendererStats.
 	}
 
-	ViewportInputGate RouteViewportInput(const bool hovered, const bool focused, const bool wantTextInput)
+	ViewportInputGate RouteViewportInput(const bool viewportHovered, const bool focused, const bool wantTextInput)
 	{
 		// Section 10.1.1 step 4's third condition: the viewport has no text field of its
 		// own, so a text input that is active anywhere else belongs to another panel, and
 		// typing there must not fly the camera.
 		const bool anotherFieldIsTyping = wantTextInput && !focused;
+		const bool overViewport = viewportHovered && !anotherFieldIsTyping;
 
 		ViewportInputGate gate;
-		gate.Camera = (hovered || focused) && !anotherFieldIsTyping;
-		gate.Wheel = hovered && !anotherFieldIsTyping;
+		gate.Camera = (viewportHovered || focused) && !anotherFieldIsTyping;
+		gate.Pointer = overViewport;
+		gate.Wheel = overViewport;
 		return gate;
 	}
 
@@ -622,8 +624,11 @@ namespace Basalt::Editor
 	{
 		EditorCamera& camera = context.GetCamera();
 
-		const ViewportInputGate gate =
-			RouteViewportInput(ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow), ImGui::IsWindowFocused(), ImGui::GetIO().WantTextInput);
+		// m_PointerOver is this panel's own hover state, measured just above. Asking ImGui
+		// for `AnyWindow` here instead let every panel hand its mouse gestures to the
+		// viewport: scrolling the console dollied the camera, and dragging a hierarchy row
+		// orbited the view.
+		const ViewportInputGate gate = RouteViewportInput(m_PointerOver, ImGui::IsWindowFocused(), ImGui::GetIO().WantTextInput);
 		const bool active = gate.Camera;
 
 		// Section 10.3.1's orientation gizmo takes the mouse before the camera does:
@@ -635,13 +640,13 @@ namespace Basalt::Editor
 		ViewportInput input;
 		if (active && !gizmoTookInput)
 		{
-			input.RightMouse = ImGui::IsMouseDown(ImGuiMouseButton_Right);
-			input.LeftMouse = ImGui::IsMouseDown(ImGuiMouseButton_Left);
-			input.MiddleMouse = ImGui::IsMouseDown(ImGuiMouseButton_Middle);
+			input.RightMouse = gate.Pointer && ImGui::IsMouseDown(ImGuiMouseButton_Right);
+			input.LeftMouse = gate.Pointer && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+			input.MiddleMouse = gate.Pointer && ImGui::IsMouseDown(ImGuiMouseButton_Middle);
 			input.Alt = IsAltDown();
 			input.Shift = IsShiftDown();
 
-			input.MouseDelta = glm::vec2(ImGui::GetIO().MouseDelta.x, ImGui::GetIO().MouseDelta.y);
+			input.MouseDelta = gate.Pointer ? glm::vec2(ImGui::GetIO().MouseDelta.x, ImGui::GetIO().MouseDelta.y) : glm::vec2(0.0f, 0.0f);
 
 			// Section 10.3.13 counts notches; ImGui's wheel is one per notch on a wheel
 			// and a fraction on a trackpad, which the camera scales the same way. Only

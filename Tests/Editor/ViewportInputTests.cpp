@@ -144,22 +144,25 @@ TEST_SUITE("Editor")
 	TEST_CASE("Editor: the viewport takes the wheel only while the pointer is over it")
 	{
 		// Section 10.1.1 step 4: hovered or focused, and not while a text field elsewhere is
-		// typing. The wheel is stricter, because ImGui hands it to the focused window from
-		// anywhere in the application.
+		// typing. The wheel and the mouse buttons are stricter, because ImGui hands them to
+		// the focused window from anywhere in the application.
 		{
 			const ViewportInputGate over = RouteViewportInput(true, false, false);
 			CHECK(over.Camera);
 			CHECK(over.Wheel);
+			CHECK(over.Pointer);
 		}
 		{
 			const ViewportInputGate focused = RouteViewportInput(false, true, false);
 			CHECK_MESSAGE(focused.Camera, "a clicked-in viewport keeps the keys it was given");
 			CHECK_MESSAGE(!focused.Wheel, "but it does not zoom while the pointer scrolls another panel");
+			CHECK_MESSAGE(!focused.Pointer, "and it does not orbit while the pointer drags one");
 		}
 		{
 			const ViewportInputGate away = RouteViewportInput(false, false, false);
 			CHECK(!away.Camera);
 			CHECK(!away.Wheel);
+			CHECK(!away.Pointer);
 		}
 		{
 			// A text field in another panel takes the keys, and with them the viewport's
@@ -168,6 +171,7 @@ TEST_SUITE("Editor")
 			const ViewportInputGate typing = RouteViewportInput(true, false, true);
 			CHECK(!typing.Camera);
 			CHECK(!typing.Wheel);
+			CHECK(!typing.Pointer);
 		}
 		{
 			// Unless the viewport is the one with the focus, which is when the field being
@@ -175,6 +179,7 @@ TEST_SUITE("Editor")
 			const ViewportInputGate ownField = RouteViewportInput(true, true, true);
 			CHECK(ownField.Camera);
 			CHECK(ownField.Wheel);
+			CHECK(ownField.Pointer);
 		}
 	}
 }
