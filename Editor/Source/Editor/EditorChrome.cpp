@@ -115,8 +115,10 @@ namespace Basalt::Editor
 		// A fixed size rather than AlwaysAutoResize: the recent-project rows size
 		// themselves from the window's width, so letting the content drive the width made
 		// the window grow past the edge of the screen and clip the Remove buttons.
-		ImGui::SetNextWindowSize(ImVec2(560.0F, 400.0F), ImGuiCond_FirstUseEver);
-		ImGui::SetNextWindowSizeConstraints(ImVec2(440.0F, 260.0F), ImVec2(FLT_MAX, FLT_MAX));
+		// Tall enough that the list and the two operations are both on screen: the
+		// launcher is the first thing a person sees.
+		ImGui::SetNextWindowSize(ImVec2(600.0F, 540.0F), ImGuiCond_FirstUseEver);
+		ImGui::SetNextWindowSizeConstraints(ImVec2(440.0F, 320.0F), ImVec2(FLT_MAX, FLT_MAX));
 		if (!ImGui::Begin(LauncherWindow, nullptr))
 		{
 			ImGui::End();
@@ -127,7 +129,11 @@ namespace Basalt::Editor
 		ImGui::Separator();
 
 		// --- recent projects ---
+		// A list of its own, capped: a machine that has opened twenty projects used to
+		// push the two operations below the bottom of the window, where nothing would
+		// scroll to them.
 		ImGui::TextUnformatted("Recent projects");
+		ImGui::BeginChild("##recent-projects", ImVec2(0.0F, 220.0F), true, ImGuiWindowFlags_HorizontalScrollbar);
 		const std::vector<std::filesystem::path> recent = LoadRecentProjects();
 		if (recent.empty())
 		{
@@ -158,6 +164,7 @@ namespace Basalt::Editor
 			if (ImGui::SmallButton(removeLabel.c_str())) WarnFailedValue("Remove failed", ForgetProject(project));
 			if (!exists) ImGui::TextDisabled("missing");
 		}
+		ImGui::EndChild();
 
 		ImGui::Separator();
 
@@ -588,8 +595,9 @@ namespace Basalt::Editor
 		ImGui::TableSetupColumn(nullptr, ImGuiTableColumnFlags_WidthFixed, 84.0F);
 		ImGui::TableSetupColumn(nullptr, ImGuiTableColumnFlags_WidthStretch);
 		ImGui::TableSetupColumn(nullptr, ImGuiTableColumnFlags_WidthFixed, 86.0F);
-		ImGui::TableSetupScrollFreeze(0, 1);
-		ImGui::TableHeadersRow();
+		// No header row: every label is empty, and a header of empty cells drew a grey
+		// strip across the launcher above each field. The label of the row is in the
+		// first column, where a person reads it.
 		ImGui::TableNextRow();
 
 		ImGui::TableSetColumnIndex(0);
@@ -603,11 +611,11 @@ namespace Basalt::Editor
 		{
 			if (ImGui::Button("Browse…", ImVec2(-1.0F, 0.0F))) PickFolder(layer, forNewProject);
 		}
-		else
-		{
-			// An empty cell keeps the field and the button of the row above it in line.
-			ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetColumnWidth());
-		}
+		// The last cell stays empty when there is no Browse button: the table's fixed
+		// columns keep the row above it in line, and moving the cursor past the end of
+		// the window from inside it is the one thing Dear ImGui refuses -- it asserts
+		// that the code grew the window's boundaries without submitting an item, which
+		// took the whole editor down on the launcher.
 		ImGui::EndTable();
 	}
 
