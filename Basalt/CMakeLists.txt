@@ -95,6 +95,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Scripting/ScriptEngine.cpp
 	Source/Basalt/Scripting/ScriptEntity.cpp
 	Source/Basalt/Scripting/ScriptDebug.cpp
+	Source/Basalt/Scripting/ScriptUI.cpp
 	Source/Basalt/Scripting/ScriptLog.cpp
 	Source/Basalt/Scripting/ScriptInput.cpp
 	Source/Basalt/Scripting/ScriptMath.cpp

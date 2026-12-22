@@ -5507,6 +5507,66 @@ Stops every playing source and one-shot voice
 Audio.StopAll()
 ```
 
+## UI
+
+### UI.DrawText
+
+`DrawText(text: string, x: number, y: number, size?: number, color?: Color, font?: Asset, align?: string)`
+
+Draws `text` with its top-left at (`x`, `y`) in logical pixels. `size` is the logical-pixel height in [4, 512] and defaults to 32, `color` to white, `font` to the engine's default font and `align` to "Left"; "Center" and "Right" move the block so that `x` is its centre or its right edge. `\n` starts a new line.
+
+```lua
+UI.DrawText("Score: 0", 16, 16, 24, Color.White)
+```
+
+## UI
+
+### UI.MeasureText
+
+`MeasureText(text: string, size?: number, font?: Asset)`
+
+The size `text` would be drawn at, in logical pixels: the width of its widest line and `line count * line height`. Answered whether or not a frame is being drawn.
+
+```lua
+local width, height = UI.MeasureText("Score: 0", 24)
+```
+
+## UI
+
+### UI.DrawRect
+
+`DrawRect(x: number, y: number, width: number, height: number, color: Color)`
+
+Draws a filled rectangle whose top-left corner is (`x`, `y`) in logical pixels. `width` and `height` must not be negative.
+
+```lua
+UI.DrawRect(0, 0, 200, 40, Color(0, 0, 0, 0.5))
+```
+
+## UI
+
+### UI.DrawImage
+
+`DrawImage(texture: Asset, x: number, y: number, width: number, height: number, tint?: Color)`
+
+Draws the whole of a Texture2D into the rectangle at (`x`, `y`) with the given size, in logical pixels. `tint` defaults to white.
+
+```lua
+UI.DrawImage(Assets.Get("Textures/Hud.png"), 8, 8, 64, 64)
+```
+
+## UI
+
+### UI.GetScreenSize
+
+`GetScreenSize()`
+
+The size of the game view in logical pixels: the framebuffer divided by the window content scale. Nothing when no view is on screen.
+
+```lua
+local width, height = UI.GetScreenSize()
+```
+
 ## Debug
 
 ### Debug.DrawLine

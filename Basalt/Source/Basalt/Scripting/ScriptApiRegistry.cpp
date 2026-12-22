@@ -18,6 +18,7 @@
 #include "Basalt/Scripting/ScriptStorage.h"
 #include "Basalt/Scripting/ScriptTest.h"
 #include "Basalt/Scripting/ScriptTime.h"
+#include "Basalt/Scripting/ScriptUI.h"
 #include "Basalt/Scripting/ScriptValueTypes.h"
 
 #include <algorithm>
@@ -257,6 +258,7 @@ namespace Basalt::Scripting
 		DescribeScriptScene(registry);
 		DescribeScriptPhysics(registry);
 		DescribeScriptAudio(registry);
+		DescribeScriptUI(registry);
 		DescribeScriptDebug(registry);
 		DescribeScriptTest(registry);
 	}

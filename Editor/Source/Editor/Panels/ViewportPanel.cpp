@@ -125,6 +125,7 @@ namespace Basalt::Editor
 		// The Renderer facade's debug renderer points into m_Renderer, which is about to
 		// be destroyed with the panel, so clear it first.
 		Basalt::Renderer::SetDebugRenderer(nullptr);
+		Basalt::Renderer::SetOverlayRenderer(nullptr);
 	}
 
 	bool ViewportPanel::EnsureRenderer(EditorContext& context)
@@ -184,6 +185,9 @@ namespace Basalt::Editor
 		// reach it without the engine depending on the view. Register it for as long as
 		// this viewport lives; the next viewport to initialise replaces it.
 		Basalt::Renderer::SetDebugRenderer(&m_Renderer->GetDebug());
+		// The Lua `UI` module (09-Scripting.md section 9.6.16) draws through the frame's
+		// overlay renderer, for the same reason.
+		Basalt::Renderer::SetOverlayRenderer(&m_Renderer->GetOverlay());
 		return true;
 	}
 

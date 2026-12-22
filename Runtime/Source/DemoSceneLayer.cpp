@@ -77,6 +77,9 @@ namespace Basalt
 		// frame's debug renderer, which the Renderer facade exposes so the module can
 		// reach it without the engine depending on the view.
 		Basalt::Renderer::SetDebugRenderer(&m_Renderer->GetDebug());
+		// The Lua `UI` module (09-Scripting.md section 9.6.16) draws through the frame's
+		// overlay renderer, for the same reason.
+		Basalt::Renderer::SetOverlayRenderer(&m_Renderer->GetOverlay());
 
 		BuildScene();
 
@@ -89,6 +92,7 @@ namespace Basalt
 		// Clear the facade's debug renderer before the scene renderer it points into is
 		// destroyed, so a late `Debug.Draw*` cannot reach a freed renderer.
 		Basalt::Renderer::SetDebugRenderer(nullptr);
+		Basalt::Renderer::SetOverlayRenderer(nullptr);
 		m_Renderer.reset();
 		m_Assets.reset();
 	}

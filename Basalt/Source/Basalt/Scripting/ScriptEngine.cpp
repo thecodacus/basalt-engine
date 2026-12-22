@@ -22,6 +22,7 @@
 #include "ScriptStorage.h"
 #include "ScriptTest.h"
 #include "ScriptTime.h"
+#include "ScriptUI.h"
 #include "ScriptVM.h"
 #include "ScriptValueTypes.h"
 
@@ -355,6 +356,10 @@ namespace Basalt::Scripting
 		// the engine it plays on is handed to it through SetAudioEngine; one that is
 		// not running raises the message the section names.
 		BindScriptAudio(state, &GetApiRegistry(), this);
+		// Section 9.6.16's `UI`: the immediate-mode screen draws reach the frame's
+		// overlay renderer through the Renderer facade, while an `Asset` or a path
+		// argument is resolved through the engine's scene, as `Physics` does.
+		BindScriptUI(state, &GetApiRegistry(), this);
 		// Section 9.6.17's `Debug`: the four draw calls reach the frame's debug
 		// renderer through the Renderer facade, so the module holds no engine and is a
 		// no-op when none is registered.

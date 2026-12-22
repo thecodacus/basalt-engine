@@ -15,6 +15,7 @@
 #include "Basalt/Core/Result.h"
 #include "Basalt/Renderer/DebugRenderer.h"
 #include "Basalt/Renderer/MaterialRenderData.h"
+#include "Basalt/Renderer/OverlayRenderer.h"
 #include "Basalt/Renderer/PipelineCache.h"
 
 #include <nvrhi/nvrhi.h>
@@ -175,6 +176,14 @@ namespace Basalt
 		// registered, and every `Debug.Draw*` is then a no-op.
 		static void SetDebugRenderer(DebugRenderer* debug);
 		[[nodiscard]] static DebugRenderer* GetDebugRenderer();
+
+		// The overlay renderer of the frame's scene renderer (06-Renderer.md section
+		// 6.13.3 and 09-Scripting.md section 9.6.16), for exactly the reason the debug
+		// renderer above is here: the Lua `UI` module draws through it, the module
+		// lives in Scripting and the overlay belongs to a view layer. Non-owning; null
+		// when no scene renderer is registered, and every `UI.Draw*` is then a no-op.
+		static void SetOverlayRenderer(OverlayRenderer* overlay);
+		[[nodiscard]] static OverlayRenderer* GetOverlayRenderer();
 
 	private:
 		struct Impl;

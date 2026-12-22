@@ -762,7 +762,20 @@ namespace Basalt
 		// The frame's debug renderer, registered by the view layer that owns the
 		// SceneRenderer (06-Renderer.md section 6.6.8). Non-owning.
 		DebugRenderer* g_DebugRenderer = nullptr;
+
+		// The frame's overlay renderer, registered by the same view layer.
+		OverlayRenderer* g_OverlayRenderer = nullptr;
 	} // namespace
+
+	void Renderer::SetOverlayRenderer(OverlayRenderer* overlay)
+	{
+		g_OverlayRenderer = overlay;
+	}
+
+	OverlayRenderer* Renderer::GetOverlayRenderer()
+	{
+		return g_OverlayRenderer;
+	}
 
 	void Renderer::SetDebugRenderer(DebugRenderer* debug)
 	{
