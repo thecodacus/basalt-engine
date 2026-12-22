@@ -50,6 +50,16 @@ namespace
 
 TEST_SUITE("Editor")
 {
+	TEST_CASE("Export: the smoke test's deadline is the section's")
+	{
+		// max(60 s, frames x 0.2 s) -- section 12.6's rule, and arithmetic rather than
+		// a process, so it runs on Windows too, where the tests below do not.
+		CHECK(SmokeTestTimeout(0) == std::chrono::seconds{ 60 });
+		CHECK(SmokeTestTimeout(300) == std::chrono::seconds{ 60 });
+		CHECK(SmokeTestTimeout(301) == std::chrono::seconds{ 61 });
+		CHECK(SmokeTestTimeout(1000) == std::chrono::seconds{ 200 });
+	}
+
 	// A shell script cannot stand in for a runtime on Windows, where CreateProcess
 	// runs an executable and nothing else; the same checks run there against the
 	// [Slow] package tests instead.
@@ -127,14 +137,8 @@ TEST_SUITE("Editor")
 			CHECK(ran.GetValue().Summary == "the runtime produced no smoke test result (exit 139)");
 		}
 
-		SUBCASE("the deadline is the section's, and a run that overruns it is killed")
+		SUBCASE("a run that overruns its deadline is killed")
 		{
-			// max(60 s, frames x 0.2 s).
-			CHECK(SmokeTestTimeout(0) == std::chrono::seconds{ 60 });
-			CHECK(SmokeTestTimeout(300) == std::chrono::seconds{ 60 });
-			CHECK(SmokeTestTimeout(301) == std::chrono::seconds{ 61 });
-			CHECK(SmokeTestTimeout(1000) == std::chrono::seconds{ 200 });
-
 			// The kill itself, with a deadline short enough for a test: the loop lives
 			// in the shell, so killing the shell is enough. A runner that ignored the
 			// deadline would hang here rather than fail.
