@@ -158,6 +158,10 @@ namespace Basalt
 		static inline std::unordered_map<std::string, InjectedAction> s_InjectedActions;
 		static inline std::unordered_map<std::string, ActionFrameState> s_ActionFrameStates;
 		static inline std::unordered_map<std::string, bool> s_ActionDownLastFrame;
+		// Whether an injection held the action down on the previous frame. The
+		// injection is gone by the time its release is asked about, and the focus
+		// gate must not hide that release (03 section 3.6.3).
+		static inline std::unordered_map<std::string, bool> s_ActionInjectedLastFrame;
 
 		// Action names already warned about (once per name per session).
 		static inline std::unordered_set<std::string> s_WarnedActions;
@@ -232,6 +236,14 @@ namespace Basalt
 		{
 			const auto it = InputCollectorState::s_InjectedActions.find(name);
 			return it != InputCollectorState::s_InjectedActions.end() && it->second.FramesRemaining > 0;
+		}
+
+		// True while an injection holds the action or held it on the frame just
+		// past, which is when it reports the release.
+		bool WasInjectedActionHeld(std::string_view action)
+		{
+			const auto it = InputCollectorState::s_ActionInjectedLastFrame.find(std::string(action));
+			return it != InputCollectorState::s_ActionInjectedLastFrame.end() && it->second;
 		}
 
 		float GetInjectedActionValue(const std::string& name)
@@ -476,6 +488,8 @@ namespace Basalt
 			// IsActionPressed: Down now and not last frame, or any
 			// key/button binding has a PressedThisFrame edge; released is
 			// symmetric (03 section 3.6.3).
+			InputCollectorState::s_ActionInjectedLastFrame[action.Name] = injectedDown;
+
 			ActionFrameState& frameState = InputCollectorState::s_ActionFrameStates[action.Name];
 			frameState.Down = down;
 			frameState.Pressed = (down && !wasDown) || keyPressedEdge;
@@ -665,6 +679,7 @@ namespace Basalt
 				[](const CollectedEvent& event) { return event.Injected; }),
 			InputCollectorState::s_CollectedEvents.end());
 		InputCollectorState::s_InjectedActions.clear();
+		InputCollectorState::s_ActionInjectedLastFrame.clear();
 	}
 
 	bool Input::IsKeyDown(KeyCode key)
@@ -796,7 +811,7 @@ namespace Basalt
 		// events still apply; agent tests work regardless of focus). The
 		// frame state records the injection, because the countdown may have
 		// erased it by the time of the query.
-		if (it->second.InjectedDown) return it->second.Down;
+		if (WasInjectedActionHeld(action) || it->second.InjectedDown) return it->second.Down;
 		if (!InputCollectorState::s_GameHasFocus) return false;
 		return it->second.Down;
 	}
@@ -810,7 +825,7 @@ namespace Basalt
 		}
 		const auto it = InputCollectorState::s_ActionFrameStates.find(std::string(action));
 		if (it == InputCollectorState::s_ActionFrameStates.end()) return false;
-		if (it->second.InjectedDown) return it->second.Pressed;
+		if (WasInjectedActionHeld(action) || it->second.InjectedDown) return it->second.Pressed;
 		if (!InputCollectorState::s_GameHasFocus) return false;
 		return it->second.Pressed;
 	}
@@ -824,7 +839,7 @@ namespace Basalt
 		}
 		const auto it = InputCollectorState::s_ActionFrameStates.find(std::string(action));
 		if (it == InputCollectorState::s_ActionFrameStates.end()) return false;
-		if (it->second.InjectedDown) return it->second.Released;
+		if (WasInjectedActionHeld(action) || it->second.InjectedDown) return it->second.Released;
 		if (!InputCollectorState::s_GameHasFocus) return false;
 		return it->second.Released;
 	}
@@ -839,7 +854,7 @@ namespace Basalt
 		const auto it = InputCollectorState::s_ActionFrameStates.find(std::string(action));
 		if (it == InputCollectorState::s_ActionFrameStates.end()) return 0.0f;
 		// Injected actions are not focus-gated (03 section 3.6.3).
-		if (it->second.InjectedDown) return it->second.Value;
+		if (WasInjectedActionHeld(action) || it->second.InjectedDown) return it->second.Value;
 		if (!InputCollectorState::s_GameHasFocus) return 0.0f;
 		return it->second.Value;
 	}

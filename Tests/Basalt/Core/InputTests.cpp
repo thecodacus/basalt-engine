@@ -314,6 +314,55 @@ TEST_SUITE("Unit")
 		Input::BeginFrame();
 	}
 
+	TEST_CASE("Core: an injected action reports its press and its release")
+	{
+		// 03 section 3.6.3: an injected action is Down with its value for `frames`
+		// frames and the frame after the last reports the release. The press is an
+		// edge like any other, so a game that tests IsActionPressed sees it on the
+		// first of those frames and not on the ones after.
+		Basalt::Input::ClearInjected();
+		// The game does not have focus: the injection must still apply, which is the
+		// point of 03 section 3.6.3 (agent tests work regardless of focus).
+		Basalt::Input::SetViewport(glm::vec2(0.0f), glm::vec2(1280.0f, 720.0f), false);
+
+		Basalt::InputAction fire;
+		fire.Name = "Fire";
+		Basalt::InputBinding keyBinding;
+		keyBinding.Type = Basalt::InputBindingType::Key;
+		keyBinding.Key = Basalt::KeyCode::Space;
+		fire.Bindings = { keyBinding };
+		Basalt::Input::SetActions({ fire });
+
+		// A frame with nothing injected, so the press below is an edge and not a
+		// continuation of a previous frame.
+		Basalt::Input::BeginFrame();
+		CHECK_FALSE(Basalt::Input::IsActionDown("Fire"));
+		CHECK_FALSE(Basalt::Input::IsActionPressed("Fire"));
+
+		Basalt::Input::InjectAction("Fire", 1.0f, 3);
+		Basalt::Input::BeginFrame();
+		CHECK(Basalt::Input::IsActionDown("Fire"));
+		CHECK_MESSAGE(Basalt::Input::IsActionPressed("Fire"), "the first frame of an injection is a press");
+		CHECK(Basalt::Input::GetActionValue("Fire") == doctest::Approx(1.0f));
+
+		// Held: still down, no longer a press.
+		Basalt::Input::BeginFrame();
+		CHECK(Basalt::Input::IsActionDown("Fire"));
+		CHECK_FALSE(Basalt::Input::IsActionPressed("Fire"));
+		Basalt::Input::BeginFrame();
+		CHECK(Basalt::Input::IsActionDown("Fire"));
+
+		// The frame after the last one reports the release, once.
+		Basalt::Input::BeginFrame();
+		CHECK_FALSE(Basalt::Input::IsActionDown("Fire"));
+		CHECK_MESSAGE(Basalt::Input::IsActionReleased("Fire"), "the frame after the last is the release");
+		CHECK(Basalt::Input::GetActionValue("Fire") == doctest::Approx(0.0f));
+
+		Basalt::Input::ClearInjected();
+		Basalt::Input::SetActions({});
+		Basalt::Input::BeginFrame();
+	}
+
 	TEST_CASE("Core: input focus gating and injected gamepad edges")
 	{
 		// Focus gating (03 section 3.6.3): while the game has no focus the
