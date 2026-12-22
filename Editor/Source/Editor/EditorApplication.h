@@ -39,6 +39,14 @@ namespace Basalt::Editor
 
 		bool IsProjectOpen();
 
+	protected:
+		// The game view is the game's input viewport while it plays
+		// (10-Editor.md section 10.3.2): the image rectangle of section 10.3.1 in
+		// framebuffer pixels, and focus only while the pointer is over that window.
+		// Everything else -- a script field, the console, a panel -- belongs to the
+		// editor, and a key typed there must not move the player.
+		void ConfigureInputViewport(glm::vec2& origin, glm::vec2& size, bool& gameHasFocus) override;
+
 	private:
 		// Non-owning: the layer stack owns the layer, and ~Application pops it.
 		// This pointer exists so the destructor can pop the layer before the

@@ -3,6 +3,7 @@
 
 #include "Basalt/Platform/GlfwWindow.h"
 
+#include "Basalt/Core/Events/InputEvents.h"
 #include "Basalt/Core/Events/WindowEvents.h"
 #include "Basalt/Core/Log.h"
 
@@ -127,6 +128,17 @@ namespace Basalt
 		glfwSetWindowFocusCallback(m_Window, &GlfwWindow::FocusCallbackThunk);
 		glfwSetWindowContentScaleCallback(m_Window, &GlfwWindow::ContentScaleCallbackThunk);
 		glfwSetWindowIconifyCallback(m_Window, &GlfwWindow::IconifyCallbackThunk);
+
+		// The input callbacks (03 section 3.5.3). The editor installs ImGui's own on
+		// top of these with ImGui_ImplGlfw_InitForVulkan(window, true), which stores
+		// them and chains to them (10 section 10.1.5), so a key that types into a
+		// panel also reaches the game view's input -- which is what Input's viewport
+		// and focus gating decide about.
+		glfwSetKeyCallback(m_Window, &GlfwWindow::HandleKey);
+		glfwSetCharCallback(m_Window, &GlfwWindow::HandleChar);
+		glfwSetMouseButtonCallback(m_Window, &GlfwWindow::HandleMouseButton);
+		glfwSetCursorPosCallback(m_Window, &GlfwWindow::HandleCursorPos);
+		glfwSetScrollCallback(m_Window, &GlfwWindow::HandleScroll);
 	}
 
 	GlfwWindow::~GlfwWindow()
@@ -196,6 +208,86 @@ namespace Basalt
 		auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(window));
 		if (self == nullptr) return;
 		WindowMinimizeEvent event(iconified == GLFW_TRUE);
+		self->Dispatch(event);
+	}
+
+	void GlfwWindow::HandleKey(GLFWwindow* window, int key, int scancode, int action, int mods)
+	{
+		static_cast<void>(scancode);
+		auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(window));
+		if (self == nullptr) return;
+		// The KeyCode values equal GLFW's (03 section 3.6.2), so the conversion is a
+		// cast; a value outside the table is not a key the engine knows.
+		if (key < 0 || key >= static_cast<int>(KeyCodeCount)) return;
+		const KeyModifiers modifiers = static_cast<KeyModifiers>(mods);
+		if (action == GLFW_PRESS || action == GLFW_REPEAT)
+		{
+			// A held key arrives as one press and then repeats; the engine keeps both
+			// as KeyPressed and marks the repeats, so a text field sees one event per
+			// character typed and a game can tell a tap from a hold.
+			KeyPressedEvent event(static_cast<KeyCode>(key), action == GLFW_REPEAT, modifiers);
+			self->Dispatch(event);
+		}
+		else if (action == GLFW_RELEASE)
+		{
+			KeyReleasedEvent event(static_cast<KeyCode>(key), modifiers);
+			self->Dispatch(event);
+		}
+	}
+
+	void GlfwWindow::HandleChar(GLFWwindow* window, unsigned int codepoint)
+	{
+		auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(window));
+		if (self == nullptr) return;
+		KeyTypedEvent event(static_cast<char32_t>(codepoint));
+		self->Dispatch(event);
+	}
+
+	void GlfwWindow::HandleMouseButton(GLFWwindow* window, int button, int action, int mods)
+	{
+		auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(window));
+		if (self == nullptr) return;
+		if (button < 0 || button >= static_cast<int>(MouseButtonCount)) return;
+		const MouseButton mouse = static_cast<MouseButton>(button);
+		const KeyModifiers modifiers = static_cast<KeyModifiers>(mods);
+		if (action == GLFW_PRESS)
+		{
+			MouseButtonPressedEvent event(mouse, modifiers);
+			self->Dispatch(event);
+		}
+		else if (action == GLFW_RELEASE)
+		{
+			MouseButtonReleasedEvent event(mouse, modifiers);
+			self->Dispatch(event);
+		}
+	}
+
+	void GlfwWindow::HandleCursorPos(GLFWwindow* window, double xPos, double yPos)
+	{
+		auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(window));
+		if (self == nullptr) return;
+		// GLFW reports window (screen) coordinates and the engine's events carry
+		// framebuffer pixels (03 section 3.5.3), which is what a Retina display and a
+		// scaled desktop make them differ. A minimized window has no size to scale by.
+		int windowWidth = 0;
+		int windowHeight = 0;
+		int framebufferWidth = 0;
+		int framebufferHeight = 0;
+		glfwGetWindowSize(window, &windowWidth, &windowHeight);
+		glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
+		float scale = 1.0f;
+		if (windowWidth > 0 && windowHeight > 0) scale = static_cast<float>(framebufferWidth) / static_cast<float>(windowWidth);
+		MouseMovedEvent event(static_cast<float>(xPos) * scale, static_cast<float>(yPos) * scale);
+		self->Dispatch(event);
+	}
+
+	void GlfwWindow::HandleScroll(GLFWwindow* window, double xOffset, double yOffset)
+	{
+		auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(window));
+		if (self == nullptr) return;
+		// Wheel lines, +Y away from the user, which is the unit the events and
+		// Input::GetScrollDelta use (03 sections 3.5.3 and 3.6.3).
+		MouseScrolledEvent event(static_cast<float>(xOffset), static_cast<float>(yOffset));
 		self->Dispatch(event);
 	}
 

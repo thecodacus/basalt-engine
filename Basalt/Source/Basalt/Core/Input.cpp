@@ -53,6 +53,11 @@ namespace Basalt
 			// Injected events survive ClearInjected's bookkeeping (they are
 			// dropped by it); real events are never tagged.
 			bool Injected = false;
+			// A key held down arrives as one press and then repeats (GLFW's
+			// GLFW_REPEAT). The repeat keeps the key down but is not a new press:
+			// IsKeyPressed is an edge, and a game asking "did the player just press
+			// jump?" means the first time.
+			bool Repeat = false;
 			KeyCode Key = KeyCode::Space;
 			MouseButton Mouse = MouseButton::Left;
 			glm::vec2 Vector = glm::vec2(0.0f);
@@ -343,7 +348,7 @@ namespace Basalt
 			{
 				case CollectedEvent::Kind::KeyDown:
 					newState.KeysDown.set(static_cast<size_t>(event.Key));
-					newState.KeysPressedThisFrame.set(static_cast<size_t>(event.Key));
+					if (!event.Repeat) newState.KeysPressedThisFrame.set(static_cast<size_t>(event.Key));
 					break;
 				case CollectedEvent::Kind::KeyUp:
 					newState.KeysDown.reset(static_cast<size_t>(event.Key));
@@ -521,6 +526,7 @@ namespace Basalt
 			case EventType::KeyPressed:
 				collected.Type = CollectedEvent::Kind::KeyDown;
 				collected.Key = static_cast<const KeyPressedEvent&>(event).GetKey();
+				collected.Repeat = static_cast<const KeyPressedEvent&>(event).GetIsRepeat();
 				break;
 			case EventType::KeyReleased:
 				collected.Type = CollectedEvent::Kind::KeyUp;

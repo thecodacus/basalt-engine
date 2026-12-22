@@ -433,13 +433,18 @@ namespace Basalt::Editor
 		// itself ImGui would fit it to its content, which is one toolbar row until the
 		// scene image arrives.
 		ImGui::SetNextWindowSize(ImVec2(640.0f, 420.0f), ImGuiCond_FirstUseEver);
-		if (!ImGui::Begin("Viewport"))
+		if (!ImGui::Begin(kViewportWindowName.data()))
 		{
 			// Collapsed: the camera still needs the panel's size for its aspect, and
 			// the render still runs so the image is ready when it is opened again.
+			m_PointerOver = false;
 			ImGui::End();
 			return;
 		}
+
+		// The game view's focus for this frame, decided inside the window because that
+		// is the only place ImGui::IsWindowHovered has a window to compare against.
+		m_PointerOver = ImGui::IsWindowHovered(ImGuiHoveredFlags_None);
 
 		DrawToolbar(context);
 		UpdateCamera(context);

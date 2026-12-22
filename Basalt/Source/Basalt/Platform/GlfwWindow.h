@@ -56,6 +56,21 @@ namespace Basalt
 		bool IsHeadless() const override { return false; }
 		void* GetNativeWindow() const override { return m_Window; }
 
+		// The input callbacks of 03 section 3.5.3: a key, a character, a mouse
+		// button, the cursor position and the wheel become the engine's events and
+		// reach the window's callback like every other event does. They are registered
+		// on the window in the constructor.
+		//
+		// Public because GLFW cannot synthesize an OS event -- there is no API that
+		// posts a key -- so a test that has to cover the translation and the input
+		// pipeline behind it calls the very functions the OS path calls. They take
+		// GLFW's own argument values, which is what the OS delivers.
+		static void HandleKey(GLFWwindow* window, int key, int scancode, int action, int mods);
+		static void HandleChar(GLFWwindow* window, unsigned int codepoint);
+		static void HandleMouseButton(GLFWwindow* window, int button, int action, int mods);
+		static void HandleCursorPos(GLFWwindow* window, double xPos, double yPos);
+		static void HandleScroll(GLFWwindow* window, double xOffset, double yOffset);
+
 	private:
 		// The number of live GlfwWindows; glfwTerminate runs when the last
 		// one is destroyed and GLFW is initialised again by the next Create

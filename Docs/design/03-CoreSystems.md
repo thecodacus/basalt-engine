@@ -522,6 +522,12 @@ Each concrete event class also has `static EventType GetStaticType()`. Two helpe
 - macOS: before `glfwInit()`, `glfwInitVulkanLoader(vkGetInstanceProcAddr)` hands GLFW the loader the engine links directly (06 section 6.2.2). GLFW's own `dlopen("libvulkan.1.dylib")` search does not reach the Vulkan SDK lib directory the loader was linked from, so window creation would fail with `GLFW_API_UNAVAILABLE` ("Vulkan: Loader not found") even though the engine's own instance creation works.
 - Fullscreen = borderless: undecorated and sized to the monitor containing the window centre, at that monitor's video mode. No exclusive mode changes.
 - Cursor `Locked` → `GLFW_CURSOR_DISABLED` + `GLFW_RAW_MOUSE_MOTION` when `glfwRawMouseMotionSupported()`.
+- **Input callbacks:** the window registers `glfwSetKeyCallback`, `glfwSetCharCallback`, `glfwSetMouseButtonCallback`,
+  `glfwSetCursorPosCallback` and `glfwSetScrollCallback`, and turns each into the events of §3.5.3. A key held down arrives as one
+  `GLFW_PRESS` and then `GLFW_REPEAT`s; both become `KeyPressed`, the repeats marked `IsRepeat`. The cursor position arrives in window
+  coordinates and is scaled to framebuffer pixels by the window's own framebuffer ratio before the event is built. The editor installs
+  ImGui's own callbacks on top with `install_callbacks = true`, which chains to these (10-Editor.md §10.1.5), so nothing is lost by the
+  order.
 - `glfwTerminate()` runs when the last `GlfwWindow` is destroyed.
 
 **`HeadlessWindow`:**
@@ -635,7 +641,7 @@ Gamepad conventions:
 | `SetContentScale` / `GetContentScale` | `void SetContentScale(const glm::vec2&)` / `glm::vec2 GetContentScale()` | last reported scale, per axis; 1 until one arrives |
 
 **Rules:**
-- **Collection:** window events feed an internal `InputCollector` (keys, buttons, motion, scroll, typed text) during `PollEvents`. Gamepads are polled with `glfwGetGamepadState` in `BeginFrame`.
+- **Collection:** window events feed an internal `InputCollector` (keys, buttons, motion, scroll, typed text) during `PollEvents`. Gamepads are polled with `glfwGetGamepadState` in `BeginFrame`. A `KeyPressed` event with `IsRepeat` sets the key down but is **not** a new press: `IsKeyPressed` and the action's pressed edge are the first press only, so a game asking whether the player just jumped is not answered again every 30 ms of a hold. A repeat still reaches the layers as a `KeyPressed` event, which is what a text field wants.
 - **Snapshot:** `BeginFrame` produces the frame's `InputState` and keeps the previous one for gamepad and action edge detection. `KeysPressedThisFrame` is set if *any* press event arrived since the last snapshot. A key pressed and released within one frame therefore reports `IsKeyPressed == true`, `IsKeyReleased == true` and `IsKeyDown == false` for that frame.
 - **Focus gating:** while `gameHasFocus == false` (editor: game viewport unfocused, or not in play mode; runtime: window unfocused), all queries return "nothing pressed" and zero vectors, **but injected events still apply**. Agent tests work regardless of focus.
 - **Mouse coordinates:** `MousePosition` is in framebuffer pixels relative to the viewport set by `SetViewport`. The runtime sets the full framebuffer; the editor sets the game view's image rect. Positions outside the viewport are still reported and may be negative.

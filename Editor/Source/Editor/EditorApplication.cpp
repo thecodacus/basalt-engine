@@ -10,6 +10,7 @@
 #include "EditorContext.h"
 #include "EditorLayer.h"
 #include "ImGui/ImGuiLayer.h"
+#include "Panels/ViewportPanel.h"
 #include "Rpc/AgentCommandsDoc.h"
 #include "Rpc/BatchFile.h"
 
@@ -202,5 +203,35 @@ namespace Basalt::Editor
 	bool EditorApplication::IsProjectOpen()
 	{
 		return m_EditorLayer != nullptr && m_EditorLayer->GetContext().IsProjectOpen();
+	}
+
+	void EditorApplication::ConfigureInputViewport(glm::vec2& origin, glm::vec2& size, bool& gameHasFocus)
+	{
+		gameHasFocus = false;
+		EditorLayer* layer = m_EditorLayer;
+		ViewportPanel* viewport = layer != nullptr ? layer->GetViewportPanel() : nullptr;
+		if (viewport == nullptr) return;
+
+		// The panel measures the image in ImGui's logical coordinates and the input
+		// system works in framebuffer pixels, so a scaled desktop or a Retina display
+		// converts here -- the same ratio GlfwWindow applies to a cursor position.
+		const glm::vec4 image = viewport->GetImageRect();
+		if (image.z <= 0.0f || image.w <= 0.0f) return;
+
+		Window& window = GetWindow();
+		const int windowWidth = static_cast<int>(window.GetWidth());
+		const int windowHeight = static_cast<int>(window.GetHeight());
+		if (windowWidth <= 0 || windowHeight <= 0) return;
+		const float scale = static_cast<float>(window.GetFramebufferWidth()) / static_cast<float>(windowWidth);
+
+		origin = glm::vec2(image.x, image.y) * scale;
+		size = glm::vec2(image.z, image.w) * scale;
+
+		// Focus follows the pointer over the game view, and only in play mode: the
+		// panel measures it while it draws, so this reads the previous frame's answer,
+		// which is the lag a pointer has anyway. Injected input is unaffected by this
+		// flag (03-CoreSystems.md section 3.6.3), so an agent drives a game in a
+		// headless editor either way.
+		gameHasFocus = layer->GetContext().IsPlaying() && viewport->IsHovered();
 	}
 } // namespace Basalt::Editor

@@ -20,6 +20,7 @@ add_executable(BasaltTests
 	Basalt/FileSystem/FileSystemTests.cpp
 	Basalt/FileSystem/PakArchiveTests.cpp
 	Basalt/Platform/FileWatcherTests.cpp
+	Basalt/Platform/GlfwInputTests.cpp
 	Basalt/Platform/PlatformUtilsTests.cpp
 	Basalt/Platform/HeadlessWindowTests.cpp
 	Basalt/Physics/PhysicsBodyTests.cpp

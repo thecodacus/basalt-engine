@@ -196,12 +196,14 @@ namespace Basalt
 		// OnEvent, which dispatches them top-down through the layers.
 		m_Window->PollEvents();
 
-		// Step 4: input snapshot (01 section 1.6.3). The runtime's input
-		// viewport is the full framebuffer and focus follows the window;
-		// NOTE (M10): the editor sets the game view's image rect.
-		Input::SetViewport(glm::vec2(0.0f),
-			glm::vec2(static_cast<float>(m_Window->GetFramebufferWidth()), static_cast<float>(m_Window->GetFramebufferHeight())),
-			m_Window->IsFocused());
+		// Step 4: input snapshot (01 section 1.6.3). Step 4's default is the whole
+		// framebuffer with focus following the window, which is the runtime's rule;
+		// the editor overrides ConfigureInputViewport (03 section 3.6.3).
+		glm::vec2 viewportOrigin;
+		glm::vec2 viewportSize(static_cast<float>(m_Window->GetFramebufferWidth()), static_cast<float>(m_Window->GetFramebufferHeight()));
+		bool gameHasFocus = m_Window->IsFocused();
+		ConfigureInputViewport(viewportOrigin, viewportSize, gameHasFocus);
+		Input::SetViewport(viewportOrigin, viewportSize, gameHasFocus);
 		Input::BeginFrame();
 
 		// Step 5: drain cross-thread work in submission order.
@@ -346,6 +348,12 @@ namespace Basalt
 		}
 		for (std::function<void()>& function : queue)
 			function();
+	}
+
+	void Application::ConfigureInputViewport(glm::vec2& origin, glm::vec2& size, bool& gameHasFocus)
+	{
+		origin = glm::vec2(0.0f);
+		gameHasFocus = m_Window != nullptr && m_Window->IsFocused();
 	}
 
 	void Application::OnEvent(Event& event)

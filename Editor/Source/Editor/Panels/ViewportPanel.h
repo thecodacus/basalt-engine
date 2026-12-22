@@ -117,6 +117,11 @@ namespace Basalt::Editor
 		Basalt::Entity CameraEntity;
 	};
 
+	// The ImGui window title of the viewport, and what the input system looks for in
+	// ImGuiIO::HoveredWindow to decide the game has focus (10-Editor.md section
+	// 10.3.2). One constant, because the focus rule and the window have to agree.
+	inline constexpr std::string_view kViewportWindowName = "Viewport";
+
 	class ViewportPanel final : public EditorPanel
 	{
 	public:
@@ -165,6 +170,20 @@ namespace Basalt::Editor
 		// region; anything that renders the viewport without drawing a panel sets it
 		// itself, and the render defers a resize to the next frame (section 10.3.1).
 		void SetImageSize(uint32_t width, uint32_t height);
+
+		// The rectangle the scene image occupies, in ImGui's logical window
+		// coordinates and measured after the last frame that drew it: x, y, width,
+		// height. This is what the game's mouse coordinates are relative to while it
+		// plays (10-Editor.md section 10.3.2); a width or height of zero means the
+		// panel has not drawn an image yet.
+		[[nodiscard]] glm::vec4 GetImageRect() const { return { m_ImageX, m_ImageY, m_ImageWidth, m_ImageHeight }; }
+
+		// Whether the pointer was over this panel during the last frame it drew. This
+		// is the game view's focus (10-Editor.md section 10.3.2): a game only takes
+		// input while its own view is what the user is pointing at. Measured here and
+		// not where it is read because ImGui::IsWindowHovered compares against the
+		// window being drawn, which exists only inside OnImGuiRender.
+		[[nodiscard]] bool IsHovered() const { return m_PointerOver; }
 
 		// The gizmo mode of section 10.3.1's toolbar. Public because the ImGuizmo call
 		// and the keyboard shortcuts of section 10.3.12 read it.
@@ -257,6 +276,7 @@ namespace Basalt::Editor
 		// The screen rectangle of the scene image, which is what ImGuizmo hit-tests
 		// against (section 10.3.1's SetRect). A zero size while there is no image.
 		// Plain floats, not an ImVec2: no panel header includes imgui.h.
+		bool m_PointerOver = false;
 		float m_ImageX = 0.0f;
 		float m_ImageY = 0.0f;
 		float m_ImageWidth = 0.0f;

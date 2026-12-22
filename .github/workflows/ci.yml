@@ -143,7 +143,10 @@ jobs:
           git diff --exit-code -- Docs/ScriptingAPI.md
 
       - name: CTest Unit
-        run: ctest --test-dir build/ci-linux-gcc -L Unit -j 4 --output-on-failure
+        # Under Xvfb: the GLFW window input cases of 03-CoreSystems.md section
+        # 3.5.3 need a display server to create a window on, and they skip
+        # themselves when there is none, which would quietly stop covering them.
+        run: xvfb-run -a -s "-screen 0 1280x720x24" ctest --test-dir build/ci-linux-gcc -L Unit -j 4 --output-on-failure
 
       - name: Vulkan environment
         # Printed before the Gpu tests so a device problem names itself: the

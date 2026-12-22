@@ -143,6 +143,15 @@ namespace Basalt
 		// alive.
 		virtual void OnRunComplete() {}
 
+		// Step 4's input viewport (03-CoreSystems.md section 3.6.3): the rectangle in
+		// framebuffer pixels a game's mouse coordinates are measured from, and whether
+		// the game has input focus at all. The arguments arrive with the whole window
+		// filled in -- the runtime's rule, and what an override that changes nothing
+		// leaves alone; the editor overrides it to hand the game the game view's image
+		// rect and the focus rule of 10-Editor.md section 10.3.2, so a key typed into a
+		// panel does not drive the game.
+		virtual void ConfigureInputViewport(glm::vec2& origin, glm::vec2& size, bool& gameHasFocus);
+
 	private:
 		// A layer-stack change requested during a frame (03 section 3.5.1).
 		struct PendingLayerOperation
