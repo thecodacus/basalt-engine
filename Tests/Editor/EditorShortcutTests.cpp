@@ -29,6 +29,7 @@ using Basalt::TransformComponent;
 using Basalt::Editor::EditorCamera;
 using Basalt::Editor::EditorContext;
 using Basalt::Editor::EditorLayer;
+using Basalt::Editor::PlayState;
 using Basalt::Editor::ViewportInput;
 using Basalt::Testing::HeadlessEditorFixture;
 
@@ -131,6 +132,48 @@ TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the keyboard shortcuts select,
 		CHECK_MESSAGE(
 			context.GetCamera().GetYaw() == doctest::Approx(45.0f).epsilon(0.001f), "the selection is framed at the perspective yaw");
 		CHECK_MESSAGE(context.GetCamera().GetPitch() == doctest::Approx(-30.0f).epsilon(0.001f), "and at the perspective pitch");
+	}
+}
+
+TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: Ctrl+P is the play transport and Ctrl+Shift+P is the pause")
+{
+	Start({});
+
+	EditorLayer& layer = GetEditorLayer();
+	EditorContext& context = layer.GetContext();
+
+	const auto press = [&layer](KeyCode key, KeyModifiers modifiers)
+	{
+		KeyPressedEvent event(key, false, modifiers);
+		layer.OnEvent(event);
+	};
+
+	SUBCASE("Ctrl+P starts a session and stops it again")
+	{
+		CHECK_MESSAGE(context.GetPlayState() == PlayState::Edit, "the editor starts in the edit scene");
+		press(KeyCode::P, KeyModifiers::Control);
+		CHECK_MESSAGE(context.GetPlayState() == PlayState::Playing, "Ctrl+P plays");
+		press(KeyCode::P, KeyModifiers::Control);
+		CHECK_MESSAGE(context.GetPlayState() == PlayState::Edit, "and stops it");
+	}
+
+	// The Play menu names Ctrl+Shift+P as the pause. A branch on the key alone takes the
+	// shift too, and then the session stops instead of pausing -- and F6, which only
+	// steps a paused session, can never be reached from the keyboard.
+	SUBCASE("Ctrl+Shift+P pauses the running session instead of stopping it")
+	{
+		press(KeyCode::P, KeyModifiers::Control);
+		REQUIRE_MESSAGE(context.GetPlayState() == PlayState::Playing, "a session is running");
+
+		press(KeyCode::P, KeyModifiers::Control | KeyModifiers::Shift);
+		CHECK_MESSAGE(context.GetPlayState() == PlayState::Paused, "the session paused");
+		CHECK_MESSAGE(context.GetSession() != nullptr, "and its session survived");
+
+		press(KeyCode::P, KeyModifiers::Control | KeyModifiers::Shift);
+		CHECK_MESSAGE(context.GetPlayState() == PlayState::Playing, "the same key resumes it");
+
+		press(KeyCode::P, KeyModifiers::Control);
+		CHECK_MESSAGE(context.GetPlayState() == PlayState::Edit, "and Ctrl+P still stops it");
 	}
 }
 

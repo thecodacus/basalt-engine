@@ -1991,7 +1991,9 @@ namespace Basalt::Editor
 				}
 				// Section 10.9: Ctrl+P and Ctrl+Shift+P are the play transport, and they
 				// work whatever has focus, a text field excepted like the undo pair above.
-				else if (pressed.GetKey() == KeyCode::P)
+				// The shift test comes first: a branch on the key alone would take
+				// Ctrl+Shift+P as well, and the pause below would never run.
+				else if (pressed.GetKey() == KeyCode::P && !shift)
 				{
 					const Result<void> done = m_Context->IsPlaying() ? StopPlay() : StartPlay();
 					if (!done.IsOk()) BS_CORE_WARN_TAG("Editor", "{}", done.GetError().Message);
