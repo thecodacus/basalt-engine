@@ -5868,6 +5868,102 @@ TEST_CASE("Rpc: prefab.applyOverrides succeeds")
 	CHECK_MESSAGE(afterUndo.find("Mass") == std::string::npos, afterUndo.c_str());
 }
 
+TEST_CASE("Rpc: adding and removing a component on an instance claims it")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const std::string blockId = CreateBlockWithBody(fixture);
+	const std::string handle = CreateBlockPrefab(fixture, blockId);
+	const Entity block = EditEntity(context, Basalt::UUID::FromString(blockId).GetValue());
+	CHECK(PrefabRootComponents(fixture.GetAssets(), handle).contains("RigidBody"));
+
+	// Section 5.6.4: taking off a component the prefab has is a difference, and it
+	// used to be recorded by nothing -- so `prefab.applyOverrides` had no claim to
+	// write and the prefab kept the component the instance had removed.
+	Json::Document remove = Json::Document::object();
+	remove["Entity"] = blockId;
+	remove["Component"] = "RigidBody";
+	const Basalt::Testing::RpcConnection::Reply removed = fixture.Call("component.remove", &remove);
+	if (removed.Status != 200) CAPTURE(removed.Body);
+	REQUIRE(removed.Status == 200);
+	CHECK_MESSAGE(OverridesOf(EditEntity(context, Basalt::UUID::FromString(blockId).GetValue())).size() == 1, "the removal is claimed");
+
+	Json::Document apply = Json::Document::object();
+	apply["Entity"] = blockId;
+	REQUIRE(fixture.Call("prefab.applyOverrides", &apply).Status == 200);
+	WaitForImport(fixture, handle);
+	CHECK_MESSAGE(!PrefabRootComponents(fixture.GetAssets(), handle).contains("RigidBody"),
+		"and applying the overrides takes the component out of the prefab");
+
+	// Undoing the apply propagates the prefab back, which puts the component on the
+	// instance again; undoing the removal then has values to restore rather than a
+	// component to add twice.
+	REQUIRE(context.GetUndoStack().Undo(context));
+	REQUIRE(context.GetUndoStack().Undo(context));
+	CHECK_MESSAGE(EditEntity(context, Basalt::UUID::FromString(blockId).GetValue()).HasComponent<RigidBodyComponent>(),
+		"both undos leave the instance as it was");
+	CHECK_MESSAGE(block.IsValid(), "the entity is still there");
+	(void)block;
+}
+
+TEST_CASE("Rpc: an override on a child of an instance reaches the prefab")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const std::string blockId = CreateBlockWithBody(fixture);
+
+	// A child inside the instance, with a component of its own.
+	Json::Document child = Json::Document::object();
+	child["Name"] = "Part";
+	child["Parent"] = blockId;
+	const Basalt::Testing::RpcConnection::Reply made = fixture.Call("entity.create", &child);
+	if (made.Status != 200) CAPTURE(made.Body);
+	REQUIRE(made.Status == 200);
+	const std::string partId = made.ResultJson()["ID"].get<std::string>();
+
+	Json::Document add = Json::Document::object();
+	add["Entity"] = partId;
+	add["Component"] = "RigidBody";
+	REQUIRE(fixture.Call("component.add", &add).Status == 200);
+
+	const std::string handle = CreateBlockPrefab(fixture, blockId);
+
+	// The edit is made on the child, which is the entity an inspector or an agent
+	// selects; the claim lands on the child's own Prefab component.
+	Json::Document edit = Json::Document::object();
+	edit["Entity"] = partId;
+	edit["Component"] = "RigidBody";
+	Json::Document fields = Json::Document::object();
+	fields["Mass"] = 3.0;
+	edit["Fields"] = std::move(fields);
+	const Basalt::Testing::RpcConnection::Reply edited = fixture.Call("component.set", &edit);
+	if (edited.Status != 200) CAPTURE(edited.Body);
+	REQUIRE(edited.Status == 200);
+	CHECK_MESSAGE(OverridesOf(EditEntity(context, Basalt::UUID::FromString(partId).GetValue())).size() == 1, "the child claims the field");
+
+	Json::Document apply = Json::Document::object();
+	apply["Entity"] = blockId;
+	REQUIRE(fixture.Call("prefab.applyOverrides", &apply).Status == 200);
+	WaitForImport(fixture, handle);
+
+	// The value is in the prefab, on the entity the child came from.
+	bool found = false;
+	for (const Json::Document& entry :
+		fixture.GetAssets().GetAsset<Prefab>(Basalt::UUID::FromString(handle).GetValue())->GetDocument()["Entities"])
+	{
+		const Json::Document components = entry.value("Components", Json::Document());
+		const Json::Document* body = components.find("RigidBody") != components.end() ? &components["RigidBody"] : nullptr;
+		if (body != nullptr && body->contains("Mass") && (*body)["Mass"].get<double>() == doctest::Approx(3.0)) found = true;
+	}
+	CHECK_MESSAGE(found, "the child's override is written into the prefab");
+}
+
 TEST_CASE("Rpc: prefab.applyOverrides rejects invalid params")
 {
 	HeadlessEditorFixture fixture;

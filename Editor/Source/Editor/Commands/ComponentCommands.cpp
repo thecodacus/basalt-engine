@@ -9,6 +9,9 @@
 #include "Basalt/Scene/SceneSerializer.h"
 
 #include <algorithm>
+#include <array>
+#include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -20,17 +23,24 @@ namespace Basalt::Editor
 		// back to the prefab's own value gives the claim up. RecordChanges compares, so
 		// it is correct after both an edit and the undo of one. A scene with no project
 		// open has no instances either, so there is nothing to record.
-		void RecordInstanceOverride(EditorContext& context, Entity entity, const std::string& component, const Json::Document& fields)
+		void RecordInstanceOverride(EditorContext& context, Entity entity, std::span<const std::string> touched)
 		{
 			EditorAssetManager* assets = context.GetAssetManager();
 			if (assets == nullptr) return;
+			PrefabSystem::RecordChanges(*assets, entity, touched);
+		}
+
+		// The paths of one component's fields: `fields`' keys, each prefixed with the
+		// component's name.
+		std::vector<std::string> FieldPaths(const std::string& component, const Json::Document& fields)
+		{
 			std::vector<std::string> touched;
 			touched.reserve(fields.size());
 			for (const auto& [key, value] : fields.items())
 			{
 				touched.push_back(component + "." + key);
 			}
-			PrefabSystem::RecordChanges(*assets, entity, touched);
+			return touched;
 		}
 
 		// The descriptor of a component by its JSON name.
@@ -175,6 +185,11 @@ namespace Basalt::Editor
 			}
 			m_Clamped = patched.GetValue().ClampedFields;
 		}
+
+		// Section 5.6.4: a component the prefab does not have is an override of the
+		// entity's component list, so the claim has to be recorded or applying the
+		// overrides leaves the prefab without the component the instance gained.
+		RecordInstanceOverride(context, entity, std::array{ std::string{ m_Component } });
 		return {};
 	}
 
@@ -189,6 +204,8 @@ namespace Basalt::Editor
 		{
 			descriptor->Remove(entity);
 		}
+		// RecordChanges compares, so undoing the add drops the claim again.
+		RecordInstanceOverride(context, entity, std::array{ std::string{ m_Component } });
 		return {};
 	}
 
@@ -229,6 +246,11 @@ namespace Basalt::Editor
 		}
 
 		descriptor->Remove(entity);
+
+		// Section 5.6.4 again, in the other direction: taking off a component the prefab
+		// has is a difference, and without the claim `prefab.applyOverrides` had nothing
+		// to write and the prefab kept the component.
+		RecordInstanceOverride(context, entity, std::array{ std::string{ m_Component } });
 		return {};
 	}
 
@@ -239,17 +261,27 @@ namespace Basalt::Editor
 		const ComponentDescriptor* descriptor = nullptr;
 		BS_TRY_ASSIGN(descriptor, FindComponent(m_Component));
 
-		if (descriptor->Add == nullptr || descriptor->Add(entity) == nullptr)
+		// The component may already be back: undoing an apply of the instance's
+		// overrides propagates the prefab again, and the prefab can put the component
+		// there. Adding a second one is an assertion, so what is left to restore is
+		// the values.
+		void* storage = descriptor->TryGet(entity);
+		if (storage == nullptr)
 		{
-			return MakeError(ErrorCode::Unknown, "could not put {} back on {}", descriptor->Name, EntityLabel());
+			if (descriptor->Add == nullptr || descriptor->Add(entity) == nullptr)
+			{
+				return MakeError(ErrorCode::Unknown, "could not put {} back on {}", descriptor->Name, EntityLabel());
+			}
+			storage = descriptor->TryGet(entity);
 		}
-		const Result<PatchResult> patched =
-			ComponentRegistry::ApplyPatch(*descriptor, descriptor->TryGet(entity), m_Serialized, PatchSource::Editor);
+		const Result<PatchResult> patched = ComponentRegistry::ApplyPatch(*descriptor, storage, m_Serialized, PatchSource::Editor);
 		if (patched.IsError())
 		{
 			descriptor->Remove(entity);
 			return AsVoid(patched.GetError());
 		}
+		// The component is back, so the difference is gone and the claim goes with it.
+		RecordInstanceOverride(context, entity, std::array{ std::string{ m_Component } });
 		return {};
 	}
 
@@ -300,7 +332,7 @@ namespace Basalt::Editor
 		}
 		m_Clamped = patched.GetValue().ClampedFields;
 		m_NewFields = CaptureFields(*descriptor, storage, m_NewFields);
-		RecordInstanceOverride(context, entity, m_Component, m_NewFields);
+		RecordInstanceOverride(context, entity, FieldPaths(m_Component, m_NewFields));
 		return {};
 	}
 
@@ -320,7 +352,7 @@ namespace Basalt::Editor
 		}
 		// Undoing an edit that moved a value away from the prefab gives the claim back;
 		// undoing one that moved it back drops it. Comparing settles both.
-		RecordInstanceOverride(context, entity, m_Component, m_OldFields);
+		RecordInstanceOverride(context, entity, FieldPaths(m_Component, m_OldFields));
 		return {};
 	}
 
