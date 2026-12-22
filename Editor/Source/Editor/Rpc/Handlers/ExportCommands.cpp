@@ -129,7 +129,11 @@ namespace Basalt::Editor
 			// Section 11.4.20's flag J: the command answers now. Validation and the cook
 			// are the job's first step rather than part of the call, so no caller holds a
 			// request open across a fifteen-second cook.
-			bool begun = false;
+			//
+			// A shared cell rather than a local the step captures by reference: the step
+			// outlives this function, and a reference into its frame would dangle the
+			// moment it returned.
+			const auto begun = std::make_shared<bool>(false);
 
 			JobSpec spec;
 			spec.Kind = JobKind::Export;
@@ -139,11 +143,11 @@ namespace Basalt::Editor
 			spec.Phase = "Validate";
 			// The layer, not the context: the layer owns the context, so this cannot
 			// outlive it the way a reference into the project could.
-			spec.Step = [exporter, &layer, jobId, &begun, options]() -> std::optional<JobOutcome>
+			spec.Step = [exporter, &layer, jobId, begun, options]() -> std::optional<JobOutcome>
 			{
-				if (!begun)
+				if (!*begun)
 				{
-					begun = true;
+					*begun = true;
 					// A `false` here leaves the build inactive with a failure recorded,
 					// which the check below answers on this same tick.
 					exporter->StartBuild(options);
