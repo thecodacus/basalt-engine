@@ -33,6 +33,20 @@ namespace Basalt::Editor
 		return static_cast<std::uint64_t>(node->get<long long>());
 	}
 
+	std::string ReadSettingsString(const ProjectFile& file, std::initializer_list<std::string_view> keys)
+	{
+		const Json::Document* node = &file.Settings;
+		for (const std::string_view key : keys)
+		{
+			if (!node->is_object()) return {};
+			const auto found = node->find(std::string{ key });
+			if (found == node->end()) return {};
+			node = &found.value();
+		}
+		if (!node->is_string()) return {};
+		return node->get<std::string>();
+	}
+
 	namespace
 	{
 		// ^[A-Za-z][A-Za-z0-9_]{0,63}$ (03-CoreSystems.md section 3.6.3).

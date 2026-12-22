@@ -26,6 +26,8 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <future>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -114,6 +116,11 @@ namespace Basalt
 		// scenes section 12.2.1's load test reads.
 		Exporter(Editor::EditorContext& context, Editor::EditorLayer& layer);
 
+		// Waits for a signing command or smoke test that is still running. Cancelling
+		// an export cannot unstart those, and letting the worker outlive the exporter
+		// would leave it writing into a directory that is gone.
+		~Exporter();
+
 		// Section 12.2.1's rules, in order, in stages. False once every stage has run;
 		// calling it again does nothing. Main thread only.
 		bool RunPhase();
@@ -177,6 +184,39 @@ namespace Basalt
 		[[nodiscard]] Result<std::filesystem::path> LayoutPackage(
 			const std::filesystem::path& outputDirectory, const std::filesystem::path& runtimeDirectory = {});
 
+		// Section 12.2's pipeline as the job `export.build` drives, in three calls
+		// rather than one, because two of its steps can take minutes:
+		//
+		//   StartBuild  steps 1 to 8, main thread, and then the worker starts
+		//   TickBuild   polls the worker and runs step 11 when it is done
+		//   IsBuilding  false once the job is over, however it ended
+		//
+		// Steps 1 to 8 stay on the main thread because the cook reads the asset
+		// manager and the scenes the editor owns; steps 9 and 10 -- the signing command
+		// and the smoke test -- are the only ones with no bound on how long they take,
+		// so those are what the worker carries. Section 12.2 puts the cook on a worker
+		// too; until the asset manager can be imported from one, that is recorded as a
+		// divergence rather than pretended.
+		//
+		// `StartBuild` returns false when an export is already running or the project
+		// cannot be exported at all, in which case `GetBuildFailure` says why.
+		bool StartBuild(const ExportOptions& options);
+		// Main thread only, once per frame.
+		void TickBuild();
+		[[nodiscard]] bool IsBuilding() const { return m_Build.Active; }
+
+		// Valid once `IsBuilding` is false: the failure of the step that ended the
+		// job, empty when it succeeded.
+		[[nodiscard]] const Error* GetBuildFailure() const { return m_Build.Failure.has_value() ? &*m_Build.Failure : nullptr; }
+		// What the run produced. Meaningful once `IsBuilding` is false and there is
+		// no failure -- or when the smoke test failed, which still finalises the
+		// package so it can be inspected (section 12.2's Outcome).
+		[[nodiscard]] const ExportResult& GetBuildResult() const { return m_Build.Result; }
+
+		// The executable of a package: `<Name>` on Windows and Linux, and the bundle's
+		// `Contents/MacOS/<Name>` on macOS. Empty for a path that is not a package.
+		[[nodiscard]] static std::filesystem::path PackageExecutablePath(const std::filesystem::path& packagePath);
+
 	private:
 		enum class Phase
 		{
@@ -217,6 +257,33 @@ namespace Basalt
 			std::string FirstMessage;
 		};
 		[[nodiscard]] LoadTestResult LoadTestScene(const AssetHandle& scene) const;
+
+		// One run of section 12.2's pipeline. `Worker` carries steps 9 and 10 while
+		// the main thread goes back to the editor.
+		struct Build
+		{
+			bool Active = false;
+			ExportOptions Options;
+			// Where the package ends up, and `Staging` where it is built.
+			std::filesystem::path Output;
+			std::filesystem::path Staging;
+			ExportResult Result;
+			// Steps 9 and 10, off the main thread. Started before the worker runs, so
+			// a failure is still reported through `Failure`.
+			// Qualified: the member `Result` below hides the template name here.
+			std::shared_future<Basalt::Result<void>> Worker;
+			// The result the worker writes into, so it never holds a pointer into this
+			// exporter.
+			std::shared_ptr<ExportResult> SharedResult;
+			std::optional<Error> Failure;
+		};
+		Build m_Build;
+
+		// Steps 2 to 8 into the staging directory, and the worker's work as a lambda
+		// over what they produced.
+		Result<void> RunCookPhase(Build& build);
+		// Step 11: the staging directory replaces the previous package.
+		void Finalize(Build& build) const;
 
 		Editor::EditorContext& m_Context;
 		Editor::EditorLayer& m_Layer;

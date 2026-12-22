@@ -11,6 +11,7 @@
 #include "Basalt/Asset/ScriptAsset.h"
 #include "Basalt/Core/Input.h"
 #include "Basalt/Core/Log.h"
+#include "Basalt/Core/UUID.h"
 #include "Basalt/Core/Version.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/FileSystem/PakWriter.h"
@@ -26,12 +27,15 @@
 #include "Editor/Export/Cooker.h"
 #include "Editor/Export/GameManifest.h"
 #include "Editor/Export/Icons.h"
+#include "Editor/Export/PackageProcess.h"
 #include "Editor/Export/Packager.h"
 #include "Editor/Export/ScriptLiterals.h"
 #include "Editor/Project/Project.h"
 
 #include <cctype>
+#include <chrono>
 #include <fstream>
+#include <future>
 
 namespace Basalt
 {
@@ -102,6 +106,12 @@ namespace Basalt
 		{
 			constexpr std::string_view prefix = "assets://";
 			return path.starts_with(prefix) ? std::string(path.substr(prefix.size())) : std::string(path);
+		}
+
+		// Section 12.2's staging directory: `.staging-` and 8 random hex characters.
+		std::string StagingDirectoryName()
+		{
+			return ".staging-" + UUID().ToString().substr(0, 8);
 		}
 
 		// Section 12.1.1's `<Config>` is Dist or Release, and a source build has
@@ -726,6 +736,199 @@ namespace Basalt
 		if (const Result<void> written = WritePackageLayout(layout); written.IsError())
 			return Result<std::filesystem::path>(written.GetError());
 		return layout.PackagePath;
+	}
+
+	Exporter::~Exporter()
+	{
+		if (m_Build.Worker.valid()) m_Build.Worker.wait();
+	}
+
+	std::filesystem::path Exporter::PackageExecutablePath(const std::filesystem::path& packagePath)
+	{
+		if (packagePath.empty()) return {};
+		if (packagePath.extension() == ".app")
+		{
+			// Section 12.3.2: the bundle keeps the project's name in its executable,
+			// and the bundle's own `.app` is not part of it.
+			const std::string name = FileSystem::ToUtf8(packagePath.stem());
+			return packagePath / "Contents" / "MacOS" / FileSystem::FromUtf8(name);
+		}
+		const std::string name = FileSystem::ToUtf8(packagePath.filename());
+		// Section 12.3.1 and 12.3.3: the game is the runtime, renamed, next to the
+		// launcher.
+#ifdef _WIN32
+		return packagePath / FileSystem::FromUtf8(name + ".exe");
+#else
+		return packagePath / FileSystem::FromUtf8(name);
+#endif
+	}
+
+	bool Exporter::StartBuild(const ExportOptions& options)
+	{
+		if (m_Build.Active) return false;
+
+		m_Build = Build{};
+		m_Build.Active = true;
+		m_Build.Options = options;
+
+		Editor::Project* project = m_Context.GetActiveProject();
+		if (project == nullptr)
+		{
+			m_Build.Failure = MakeError(ErrorCode::InvalidState, "no project is open");
+			m_Build.Active = false;
+			return false;
+		}
+
+		// Step 1: section 12.2.1. Any E-code stops the export before anything is
+		// written, and the W-codes are what `ExportResult::Warnings` carries.
+		m_Phase = Phase::Project;
+		m_Messages.clear();
+		while (RunPhase())
+		{
+		}
+		for (const ExportMessage& message : m_Messages)
+			if (!message.Code.empty() && message.Code[0] == 'W') m_Build.Result.Warnings.push_back(message);
+		if (HasErrors())
+		{
+			std::string first;
+			for (const ExportMessage& message : m_Messages)
+			{
+				if (message.Code.empty() || message.Code[0] != 'E') continue;
+				if (!first.empty()) first += "; ";
+				first += message.Code + ": " + message.Message;
+			}
+			m_Build.Failure = MakeError(ErrorCode::ValidationFailed, "{}", first);
+			m_Build.Active = false;
+			return false;
+		}
+
+		// Section 12.2's staging: everything is written here and only `Finalize`
+		// moves it into place, so a failed export leaves the previous package alone.
+		const std::filesystem::path outputDirectory = options.OutputDirectory.empty()
+			? project->GetDirectory() / "Build" / FileSystem::FromUtf8(PlatformUtils::GetPlatformName())
+			: options.OutputDirectory;
+		m_Build.Output = outputDirectory;
+		m_Build.Staging = outputDirectory / FileSystem::FromUtf8(StagingDirectoryName());
+		if (const Result<void> created = FileSystem::CreateDirectories(m_Build.Staging); created.IsError())
+		{
+			m_Build.Failure = created.GetError();
+			m_Build.Active = false;
+			return false;
+		}
+
+		if (const Result<void> cooked = RunCookPhase(m_Build); cooked.IsError())
+		{
+			m_Build.Failure = cooked.GetError();
+			m_Build.Active = false;
+			std::error_code ignored;
+			std::filesystem::remove_all(m_Build.Staging, ignored);
+			m_Build.Staging.clear();
+			return false;
+		}
+		return true;
+	}
+
+	Result<void> Exporter::RunCookPhase(Build& build)
+	{
+		// Steps 2 to 6.
+		const Result<CookedPaks> cooked = CookPaks(build.Staging);
+		if (cooked.IsError()) return Result<void>(cooked.GetError());
+
+		build.Result.GamePakSize = cooked.GetValue().GamePakSize;
+		build.Result.EnginePakSize = cooked.GetValue().EnginePakSize;
+		build.Result.AssetCount = cooked.GetValue().AssetCount;
+
+		// Steps 7 and 8.
+		const Result<std::filesystem::path> package = LayoutPackage(build.Staging, build.Options.RuntimeDirectory);
+		if (package.IsError()) return Result<void>(package.GetError());
+		build.Result.PackagePath = package.GetValue();
+		build.Result.ExecutablePath = PackageExecutablePath(build.Result.PackagePath);
+
+		// Steps 9 and 10 on a worker: the two steps with no bound on how long they
+		// take. Everything they need is on disk by now, so the worker never touches
+		// the editor's state.
+		Editor::Project* project = m_Context.GetActiveProject();
+		const std::filesystem::path workingDirectory = project == nullptr ? std::filesystem::path{} : project->GetDirectory();
+		const std::string signing = ReadSettingsString(project->GetFile(), { "Export", "SigningCommand" });
+		const ExportOptions options = build.Options;
+		const std::filesystem::path staging = build.Staging;
+		const std::filesystem::path executable = build.Result.ExecutablePath;
+		// Shared rather than a pointer into the exporter: the worker outlives a job
+		// that was cancelled, and a dangling `ExportResult*` there would be a use of
+		// freed memory rather than a stale answer.
+		const auto result = std::make_shared<ExportResult>();
+		*result = build.Result;
+		m_Build.SharedResult = result;
+		build.Worker = std::async(std::launch::async,
+			[signing, executable, staging, options, result, workingDirectory]() -> Result<void>
+			{
+				// Step 9.
+				if (const Result<void> signedPackage = Editor::RunSigningCommand(signing, executable.parent_path(), workingDirectory);
+					signedPackage.IsError())
+					return signedPackage;
+
+				// Step 10; skipped when the caller asked for no smoke test.
+				if (options.SmokeTestFrames == 0) return {};
+
+				const Result<SmokeTestResult> smoke = Editor::RunSmokeTest(executable, staging / "smoke.log", options.SmokeTestFrames);
+				if (smoke.IsError()) return Result<void>(smoke.GetError());
+				result->SmokeTest = smoke.GetValue();
+				return {};
+			});
+		return {};
+	}
+
+	void Exporter::Finalize(Build& build) const
+	{
+		// `smoke.log` is deleted from the package before finalising (section 12.6).
+		std::error_code ignored;
+		std::filesystem::remove(build.Staging / "smoke.log", ignored);
+
+		// The package is `<Output>/<Name>` once it is done, wherever it was built.
+		const std::filesystem::path previous = build.Output / build.Result.PackagePath.filename();
+		std::filesystem::remove_all(previous, ignored);
+		if (const Result<void> created = FileSystem::CreateDirectories(build.Output); created.IsError()) return;
+		std::filesystem::rename(build.Staging / build.Result.PackagePath.filename(), previous, ignored);
+		std::filesystem::remove_all(build.Staging, ignored);
+
+		// The answers name the package, and the smoke test ran the copy that is now
+		// the final one.
+		build.Result.PackagePath = previous;
+		build.Result.ExecutablePath = PackageExecutablePath(previous);
+	}
+
+	void Exporter::TickBuild()
+	{
+		if (!m_Build.Active) return;
+		if (!m_Build.Worker.valid())
+		{
+			// Nothing to wait for: the run ended in `StartBuild` or the smoke test
+			// was skipped.
+			Finalize(m_Build);
+			m_Build.Active = false;
+			return;
+		}
+		if (m_Build.Worker.wait_for(std::chrono::seconds{ 0 }) != std::future_status::ready) return;
+
+		const Result<void> worker = m_Build.Worker.get();
+		m_Build.Result = *m_Build.SharedResult;
+		if (worker.IsError())
+		{
+			m_Build.Failure = worker.GetError();
+			m_Build.Active = false;
+			m_Build.SharedResult.reset();
+			std::error_code ignored;
+			std::filesystem::remove_all(m_Build.Staging, ignored);
+			m_Build.Staging.clear();
+			return;
+		}
+
+		// Section 12.2's Outcome: a failed smoke test still finalises the package so
+		// it can be inspected, and the job still fails.
+		Finalize(m_Build);
+		m_Build.Active = false;
+		if (m_Build.Result.SmokeTest.Ran && !m_Build.Result.SmokeTest.Passed)
+			m_Build.Failure = MakeError(ErrorCode::ValidationFailed, "Smoke test failed: {}", m_Build.Result.SmokeTest.Summary);
 	}
 
 	Exporter::RuntimeSearch Exporter::FindRuntimeDirectory() const

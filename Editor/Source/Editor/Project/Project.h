@@ -110,6 +110,10 @@ namespace Basalt::Editor
 	// type exists reads it here. 0 when the path is absent or is not a number.
 	[[nodiscard]] std::uint64_t ReadSettingsInteger(const ProjectFile& file, std::initializer_list<std::string_view> keys);
 
+	// The same for one string: `ReadSettingsString(project->GetFile(), { "Export",
+	// "SigningCommand" })`. Empty when the path is absent or is not a string.
+	[[nodiscard]] std::string ReadSettingsString(const ProjectFile& file, std::initializer_list<std::string_view> keys);
+
 	// The project's `Settings.Input.Actions`, decoded into the engine's own action
 	// table. `ValidationFailed` carries the JSON path of the first declaration section
 	// 3.6.4 refuses -- an unknown name, a missing or extra key, a threshold outside
