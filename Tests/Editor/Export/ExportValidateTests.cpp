@@ -145,7 +145,11 @@ TEST_SUITE("Editor")
 		// startup scene and the only build scene, and no scripts (12-Export.md section
 		// 12.2.1). Everything it reports is its own state.
 		const Json::Document first = fixture.Call("export.validate").ResultJson();
-		CHECK(first["Ok"].get<bool>() == false);
+		// Everything below is about the warnings a skeleton always produces. Whether
+		// it also has an error depends on the machine: section 12.1.1's runtime
+		// directory exists once the release preset has been built, and does not
+		// before, which is `E010` rather than anything the project did wrong.
+		CHECK(first["Ok"].get<bool>() == first["Errors"].empty());
 		bool noIcon = false;
 		bool company = false;
 		bool startupWarned = false;

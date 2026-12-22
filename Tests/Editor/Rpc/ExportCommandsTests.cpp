@@ -42,20 +42,27 @@ TEST_CASE("Rpc: export.validate succeeds")
 	CHECK(result["Errors"].is_array());
 	CHECK(result["Warnings"].is_array());
 
-	// A template project cannot be exported: 12-Export.md section 12.1.1's runtime
-	// directory does not exist in a source build until the dist and release presets
-	// fill it, so the answer is not `Ok` and the error says which runtime was missing.
-	CHECK(result["Ok"].get<bool>() == false);
-	bool missingRuntime = false;
+	// `Ok` means exactly "no code that stops an export fired", and which of those fire
+	// depends on the machine: a tree that has built the release preset has
+	// 12-Export.md section 12.1.1's runtime directory and a template project then
+	// only warns, while a tree that has not reports `E010` for the directory it could
+	// not find. Either way the two halves of the answer have to agree.
+	const bool ok = result["Ok"].get<bool>();
+	CHECK(ok == result["Errors"].empty());
 	for (const Json::Document& message : result["Errors"])
 	{
 		REQUIRE(message.contains("Code"));
 		REQUIRE(message.contains("Message"));
 		REQUIRE(message.contains("AssetPath"));
 		REQUIRE(message.contains("Line"));
-		if (message["Code"].get<std::string>() == "E010") missingRuntime = true;
 	}
-	CHECK(missingRuntime);
+	for (const Json::Document& message : result["Warnings"])
+	{
+		REQUIRE(message.contains("Code"));
+		REQUIRE(message.contains("Message"));
+	}
+	// A `project.new` skeleton has no icon and no company, so it warns either way.
+	CHECK(!result["Warnings"].empty());
 }
 
 TEST_CASE("Rpc: export.validate rejects invalid params")

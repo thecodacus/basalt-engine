@@ -28,6 +28,15 @@ if(CMAKE_BUILD_TYPE STREQUAL "Dist")
 	endif()
 endif()
 
+# Section 12.3.3: the exported Linux binary carries `RPATH=$ORIGIN` and links
+# libstdc++ and libgcc statically, which is what keeps one package running on a
+# machine whose libstdc++ is older than the build machine's. libvulkan.so.1,
+# libdl, libpthread and libm stay dynamic; X11/Wayland and the audio libraries are
+# loaded at runtime by GLFW and miniaudio.
+if(UNIX AND NOT APPLE)
+	target_link_options(BasaltRuntime PRIVATE "SHELL:-Wl,-rpath,\$ORIGIN" "-static-libstdc++" "-static-libgcc")
+endif()
+
 # The runtime file layout (02-RepoAndBuild.md section 2.2.6).
 bs_copy_runtime_files(BasaltRuntime)
 
@@ -48,9 +57,8 @@ if(CMAKE_BUILD_TYPE STREQUAL "Dist" OR CMAKE_BUILD_TYPE STREQUAL "Release")
 	# and the pak format the reader accepts, which is `PakFormatVersion` in
 	# Basalt/FileSystem/PakArchive.h -- a runtime that declares a newer format than
 	# the reader knows is refused (PakArchive.cpp).
-	file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/Runtimes/runtime.json"
-		CONTENT "{\n  \"EngineVersion\": \"${PROJECT_VERSION}\",\n  \"Platform\": \"${BS_PLATFORM_NAME}\",\n"
-			"  \"Config\": \"${CMAKE_BUILD_TYPE}\",\n  \"PakFormatVersion\": 1\n}\n")
+	set(BS_RUNTIME_JSON "{\n  \"EngineVersion\": \"${PROJECT_VERSION}\",\n  \"Platform\": \"${BS_PLATFORM_NAME}\",\n  \"Config\": \"${CMAKE_BUILD_TYPE}\",\n  \"PakFormatVersion\": 1\n}\n")
+	file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/Runtimes/runtime.json" CONTENT "${BS_RUNTIME_JSON}")
 
 	add_custom_command(TARGET BasaltRuntime POST_BUILD
 		COMMAND "${CMAKE_COMMAND}" -E make_directory "${BS_RUNTIME_DIRECTORY}"
