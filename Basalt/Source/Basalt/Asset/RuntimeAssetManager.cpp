@@ -12,7 +12,9 @@
 
 namespace Basalt
 {
-	RuntimeAssetManager::RuntimeAssetManager(GraphicsDevice* device) : m_Device(device)
+	RuntimeAssetManager::RuntimeAssetManager(GraphicsDevice* device, VirtualFileSystem* fileSystem)
+		: m_Device(device),
+		  m_FileSystem(fileSystem)
 	{
 	}
 
@@ -29,7 +31,7 @@ namespace Basalt
 		// does it for the editor and for a runtime that shares the manager.
 		if (!GetErrorAsset(AssetType::Material))
 		{
-			BuiltinAssets::Register(*this, m_Device);
+			BuiltinAssets::Register(*this, m_Device, m_FileSystem);
 		}
 
 		std::vector<Ref<PakArchive>> opened;

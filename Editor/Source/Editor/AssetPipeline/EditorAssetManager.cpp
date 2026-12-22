@@ -72,7 +72,8 @@ namespace Basalt::Editor
 		Shutdown();
 	}
 
-	Result<void> EditorAssetManager::Initialize(const Project& project, ThreadPool& pool, GraphicsDevice* device, ShaderLibrary* shaders)
+	Result<void> EditorAssetManager::Initialize(
+		const Project& project, ThreadPool& pool, GraphicsDevice* device, ShaderLibrary* shaders, VirtualFileSystem* fileSystem)
 	{
 		m_Project = &project;
 		m_AssetsDirectory = project.GetAssetsDirectory();
@@ -87,7 +88,7 @@ namespace Basalt::Editor
 		// section 4.8 always exist. Only when nobody registered them yet.
 		if (!GetErrorAsset(AssetType::Material))
 		{
-			BuiltinAssets::Register(*this, m_Device);
+			BuiltinAssets::Register(*this, m_Device, fileSystem);
 		}
 
 		// Step 2: the importers. One instance per asset type (section 4.4). The

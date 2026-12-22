@@ -33,11 +33,12 @@
 namespace Basalt
 {
 	class GraphicsDevice;
+	class VirtualFileSystem;
 	class AssetManagerBase;
 
 	namespace BuiltinAssets
 	{
-		void Register(AssetManagerBase& manager, GraphicsDevice* device);
+		void Register(AssetManagerBase& manager, GraphicsDevice* device, VirtualFileSystem* fileSystem);
 	}
 
 	// The base of the runtime and the editor asset managers.
@@ -175,7 +176,7 @@ namespace Basalt
 		void PreloadRecursive(AssetHandle handle, std::unordered_set<AssetHandle>& visited, uint32_t& failures);
 
 		// Built-ins register themselves before anything else (section 4.9).
-		friend void BuiltinAssets::Register(AssetManagerBase&, GraphicsDevice*);
+		friend void BuiltinAssets::Register(AssetManagerBase&, GraphicsDevice*, VirtualFileSystem*);
 
 		// Ordered by handle, so GetAllMetadata is stable for the editor.
 		std::map<AssetHandle, AssetMetadata> m_Metadata;

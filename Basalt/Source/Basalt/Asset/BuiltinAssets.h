@@ -25,6 +25,7 @@
 namespace Basalt
 {
 	class GraphicsDevice;
+	class VirtualFileSystem;
 
 	namespace BuiltinAssets
 	{
@@ -55,7 +56,11 @@ namespace Basalt
 		// once per manager, first thing at start-up. `device` uploads GPU data
 		// where there is any; null with --null-gpu, where the CPU description of
 		// the asset is all there is.
-		void Register(AssetManagerBase& manager, GraphicsDevice* device);
+		//
+		// `fileSystem` reads the engine's own font resource so the default font is
+		// baked rather than empty (section 4.9); null leaves it the error font,
+		// which is what a manager with no engine scheme mounted gets.
+		void Register(AssetManagerBase& manager, GraphicsDevice* device, VirtualFileSystem* fileSystem = nullptr);
 
 		// The handle of a built-in path such as "engine://Meshes/Cube", or 0.
 		// Used by the runtime pak reader, which resolves paths to handles.

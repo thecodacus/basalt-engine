@@ -13,6 +13,7 @@
 #include "Basalt/Asset/BuiltinMeshes.h"
 #include "Basalt/Asset/EnvironmentMap.h"
 #include "Basalt/Asset/Font.h"
+#include "Basalt/Asset/FontBaker.h"
 #include "Basalt/Asset/Material.h"
 #include "Basalt/Asset/Mesh.h"
 #include "Basalt/Asset/Prefab.h"
@@ -20,6 +21,7 @@
 #include "Basalt/Asset/Texture2D.h"
 #include "Basalt/Core/Assert.h"
 #include "Basalt/Core/Log.h"
+#include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Renderer/MeshGpu.h"
 
 #include <map>
@@ -110,7 +112,7 @@ namespace Basalt
 
 	namespace BuiltinAssets
 	{
-		void Register(AssetManagerBase& manager, GraphicsDevice* device)
+		void Register(AssetManagerBase& manager, GraphicsDevice* device, VirtualFileSystem* fileSystem)
 		{
 			// Section 4.8: the object each type falls back to. The mesh's error
 			// asset is a dedicated cube (ErrorCube) rather than one of the seven
@@ -255,13 +257,35 @@ namespace Basalt
 					AssetFlags::Builtin);
 			}
 
-			// NOTE (M14.4): the built-in font's atlas and its glyph and kerning
-			// tables come from the cooked blob of
-			// Basalt/Resources/Fonts/Inter-Regular.ttf, which
-			// Editor/AssetPipeline/FontImporter.cpp produces; until then this is
-			// the empty font of section 4.8's error asset.
+			// The default font is baked from the engine's own resource by the
+			// same baker the editor's font importer uses (section 4.4.7), so a
+			// project that names no font still gets text. A manager with no
+			// engine scheme mounted -- a test that builds one by hand -- keeps
+			// the error font, and a font that fails to bake logs once and does
+			// the same rather than taking the application down.
 			{
 				Ref<Font> font = CreateRef<Font>();
+				if (fileSystem != nullptr)
+				{
+					const Result<std::vector<uint8_t>> bytes = fileSystem->ReadBytes("engine://Resources/Fonts/Inter-Regular.ttf");
+					if (bytes.IsError())
+					{
+						BS_CORE_WARN_TAG("Asset", "the default font could not be read: {}", bytes.GetError().Message);
+					}
+					else
+					{
+						const FontBakeSettings settings;
+						const Result<Ref<Font>> baked = BakeFont(bytes.GetValue(), settings, "engine://Resources/Fonts/Inter-Regular.ttf");
+						if (baked.IsError())
+						{
+							BS_CORE_WARN_TAG("Asset", "the default font could not be baked: {}", baked.GetError().Message);
+						}
+						else
+						{
+							font = baked.GetValue();
+						}
+					}
+				}
 				errorAssets[AssetType::Font] = font;
 				manager.RegisterAsset(font,
 					MakeBuiltinMetadata(AssetHandle(BuiltinAssets::FontDefault), AssetType::Font, "engine://Fonts/DefaultFont"),

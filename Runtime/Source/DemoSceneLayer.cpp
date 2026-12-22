@@ -5,6 +5,7 @@
 #include "Basalt/Asset/RuntimeAssetManager.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/Window.h"
+#include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Renderer/Renderer.h"
 #include "Basalt/Renderer/SceneRenderer.h"
@@ -45,20 +46,21 @@ namespace Basalt
 		};
 	} // namespace
 
-	DemoSceneLayer::DemoSceneLayer(GraphicsDevice& device, Window& window) : Layer("DemoScene")
+	DemoSceneLayer::DemoSceneLayer(GraphicsDevice& device, Window& window, VirtualFileSystem& fileSystem) : Layer("DemoScene")
 	{
 		m_Device = &device;
 		m_Window = &window;
+		m_FileSystem = &fileSystem;
 	}
 
 	DemoSceneLayer::~DemoSceneLayer() = default;
 
 	void DemoSceneLayer::OnAttach()
 	{
-		m_Assets = std::make_unique<RuntimeAssetManager>(m_Device);
+		m_Assets = std::make_unique<RuntimeAssetManager>(m_Device, m_FileSystem);
 		// Section 4.9: the built-ins, mesh uploads included, are what the demo
 		// draws; no pak is mounted, which is the point of the flag.
-		BuiltinAssets::Register(*m_Assets, m_Device);
+		BuiltinAssets::Register(*m_Assets, m_Device, m_FileSystem);
 
 		m_OutputWidth = m_Window->GetFramebufferWidth();
 		m_OutputHeight = m_Window->GetFramebufferHeight();

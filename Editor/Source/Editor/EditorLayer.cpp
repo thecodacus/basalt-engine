@@ -118,7 +118,8 @@ namespace Basalt::Editor
 		// The shader library of 06-Renderer.md section 6.3, which EditorApplication
 		// built in Renderer::Initialize: the environment map's GPU stage runs the IBL
 		// passes of section 6.7 through it.
-		BS_RETURN_IF_ERROR(assets->Initialize(*opened.GetValue(), m_Pool, m_Device, Renderer::GetShaderLibrary()));
+		VirtualFileSystem* fileSystem = m_Context != nullptr ? m_Context->GetFileSystem() : nullptr;
+		BS_RETURN_IF_ERROR(assets->Initialize(*opened.GetValue(), m_Pool, m_Device, Renderer::GetShaderLibrary(), fileSystem));
 
 		// Taken before the move: a moved-from Result holds nothing, and the settings
 		// of section 10.7.1 are read from the project's directory below.

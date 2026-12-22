@@ -37,6 +37,7 @@
 namespace Basalt
 {
 	class GraphicsDevice;
+	class VirtualFileSystem;
 	class ShaderLibrary;
 	class ThreadPool;
 } // namespace Basalt
@@ -87,8 +88,8 @@ namespace Basalt::Editor
 		// map's GPU stage needs (01-Architecture.md section 1.6.1 step 12 gives the editor
 		// one). Null under --null-gpu and in the tests that import nothing the GPU has to
 		// process; an import that needs it then fails with a message instead of guessing.
-		[[nodiscard]] Result<void> Initialize(
-			const Project& project, ThreadPool& pool, GraphicsDevice* device, ShaderLibrary* shaders = nullptr);
+		[[nodiscard]] Result<void> Initialize(const Project& project, ThreadPool& pool, GraphicsDevice* device,
+			ShaderLibrary* shaders = nullptr, VirtualFileSystem* fileSystem = nullptr);
 
 		// Drops every loaded object and the scan state. The base's registry is
 		// cleared by rebuilding it through the built-ins on the next Initialize.

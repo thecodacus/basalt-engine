@@ -48,7 +48,7 @@ namespace Basalt
 		{
 			// M5.7's manual check (16-ImplementationPlan.md): a lit scene with no
 			// paks, blitted to the swapchain. Removed with the flag in M15.3.
-			Scope<DemoSceneLayer> layer = CreateScope<DemoSceneLayer>(*m_Device, GetWindow());
+			Scope<DemoSceneLayer> layer = CreateScope<DemoSceneLayer>(*m_Device, GetWindow(), m_FileSystem);
 			m_Layer = layer.get();
 			PushLayer(std::move(layer));
 		}

@@ -21,6 +21,7 @@
 namespace Basalt
 {
 	class GraphicsDevice;
+	class VirtualFileSystem;
 
 	class RuntimeAssetManager : public AssetManagerBase
 	{
@@ -28,7 +29,7 @@ namespace Basalt
 		// `device` uploads GPU resources during deserialization; null under
 		// --null-gpu, where the CPU-side fields are filled and the GPU handles
 		// stay null (section 4.10). Not owned.
-		explicit RuntimeAssetManager(GraphicsDevice* device = nullptr);
+		explicit RuntimeAssetManager(GraphicsDevice* device = nullptr, VirtualFileSystem* fileSystem = nullptr);
 		~RuntimeAssetManager() override;
 
 		RuntimeAssetManager(const RuntimeAssetManager&) = delete;
@@ -55,6 +56,9 @@ namespace Basalt
 		[[nodiscard]] bool FindEntry(AssetHandle handle) const;
 
 		GraphicsDevice* m_Device = nullptr;
+		// The application's file system, so the built-in default font can be baked
+		// from the engine's own resource (section 4.9).
+		VirtualFileSystem* m_FileSystem = nullptr;
 		// Mount order; the back is the winner.
 		std::vector<Ref<PakArchive>> m_Paks;
 		// Handle -> (pak index, entry index). Indices rather than pointers, so

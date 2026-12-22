@@ -30,11 +30,12 @@ namespace Basalt
 	class RuntimeAssetManager;
 	class SceneRenderer;
 	class Window;
+	class VirtualFileSystem;
 
 	class DemoSceneLayer : public Layer
 	{
 	public:
-		DemoSceneLayer(GraphicsDevice& device, Window& window);
+		DemoSceneLayer(GraphicsDevice& device, Window& window, VirtualFileSystem& fileSystem);
 		~DemoSceneLayer() override;
 
 		DemoSceneLayer(const DemoSceneLayer&) = delete;
@@ -52,6 +53,7 @@ namespace Basalt
 		// and both outlive the layer, which it pops before it tears the device
 		// down.
 		GraphicsDevice* m_Device = nullptr;
+		VirtualFileSystem* m_FileSystem = nullptr;
 		Window* m_Window = nullptr;
 
 		std::unique_ptr<RuntimeAssetManager> m_Assets;

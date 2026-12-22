@@ -4,6 +4,7 @@
 add_executable(BasaltTests
 	Basalt/TestMain.cpp
 	Basalt/Asset/AssetTests.cpp
+	Basalt/Asset/FontBakerTests.cpp
 	Basalt/Audio/AudioEngineTests.cpp
 	Basalt/Build/DependencyLinkTests.cpp
 	Basalt/Core/ApplicationTests.cpp

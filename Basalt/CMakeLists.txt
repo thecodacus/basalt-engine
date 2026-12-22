@@ -19,6 +19,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Asset/AssetManagerBase.cpp
 	Source/Basalt/Asset/AssetTypes.cpp
 	Source/Basalt/Asset/BuiltinAssets.cpp
+	Source/Basalt/Asset/FontBaker.cpp
 	Source/Basalt/Asset/BuiltinMeshes.cpp
 	Source/Basalt/Asset/AssetSerializer.cpp
 	Source/Basalt/Asset/EnvironmentMapBlob.cpp
