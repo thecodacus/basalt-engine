@@ -278,7 +278,10 @@ From M4.3 on, the `[Editor]` asset tests need `HeadlessEditorFixture`. M4.3 intr
 
 | ID | Task (deliverable) | Acceptance criteria | Tests that must pass |
 |---|---|---|---|
-| M16.1 | **Coverage audit.** Every test listed in [13-Testing.md §13.3](13-Testing.md) exists and passes. | A script (`Tools/ci/check_test_list.py`) compares the test names in the spec with the names doctest reports (`--list-test-cases`) and fails on any difference; it runs in CI. | all |
+| M16.1 | **Coverage audit.** Every test listed in [13-Testing.md §13.3](13-Testing.md) exists and passes. | A script (`Tools/ci/check_test_list.py`) compares the test names in the spec with the names doctest reports (`--list-test-cases`) and fails on any difference. *Status:* the script exists and measures both directions; the first
+measurement (2026-12-22) is 44 required rows with no test case and 156 test cases the tables do not
+list, so it is not wired into CI yet -- a gate that starts out red is ignored, and it goes in when
+the 44 have tests. | all |
 | M16.2 | **Fuzzing.** Fuzzers `SceneFuzzer` and `JsonRpcFuzzer`; the nightly fuzz job. | 10 minutes of fuzzing without crashes. | — |
 | M16.3 | **TSan.** The TSan preset and nightly job. | Clean on `Unit` and `Editor`. | — |
 | M16.4 | **Performance.** `--benchmark`, `perf.json`, `compare_perf.py`; meet the targets of [13-Testing.md §13.9](13-Testing.md). | p95 ≤ 16.6 ms on both reference GPUs. | — |
