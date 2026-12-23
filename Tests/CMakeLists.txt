@@ -181,6 +181,7 @@ add_executable(BasaltEditorTests
 	Editor/ImGui/FolderBrowserTests.cpp
 	Editor/ImGui/ImGuiRendererTests.cpp
 	Editor/Panels/FieldDefaultsTests.cpp
+	Editor/Commands/ComponentClipboardTests.cpp
 	Editor/ImGui/EditorLayoutFileTests.cpp
 	Editor/ImGui/ImGuiThemeTests.cpp
 	Common/ChildProcess.cpp

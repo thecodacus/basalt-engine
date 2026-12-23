@@ -4,6 +4,7 @@
 
 #include "../AssetPipeline/EditorAssetManager.h"
 #include "../Commands/CommandUtils.h"
+#include "../Commands/ComponentClipboard.h"
 #include "../Commands/ComponentCommands.h"
 #include "../Commands/CompositeCommand.h"
 #include "../Commands/HierarchyCommands.h"
@@ -502,6 +503,45 @@ namespace Basalt::Editor
 	{
 		ImGui::PushID(static_cast<int>(descriptor.Id));
 		const bool open = ImGui::CollapsingHeader(descriptor.Name.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+
+		// Section 10.3.4's header context menu. It is raised here, while the header is
+		// still the last item, because BeginPopupContextItem tests the last item's id: a
+		// menu begun after the fields could only be opened by right-clicking the
+		// component's last widget instead of its header.
+		if (ImGui::BeginPopupContextItem("##component-menu"))
+		{
+			// The three field operations each build one patch of the component's writable
+			// fields and write it the way a typed value is written, so each is one undo
+			// step and each is validated on the way in.
+			if (ImGui::MenuItem("Reset"))
+			{
+				PushFieldPatch(context, scene, entity, descriptor, targets, WritableFieldPatch(descriptor, nullptr));
+			}
+			if (ImGui::MenuItem("Copy Component"))
+			{
+				ComponentClipboard::Copy(descriptor, component);
+			}
+			// Only while the clipboard holds this same component type: one component's
+			// field values mean nothing on another's.
+			if (ComponentClipboard::Holds(descriptor.Name) && ImGui::MenuItem("Paste Component Values"))
+			{
+				PushFieldPatch(context, scene, entity, descriptor, targets, ComponentClipboard::Patch());
+			}
+
+			// Remove is hidden for the components every entity has.
+			const bool removable = (descriptor.Flags & (ComponentFlags::Required | ComponentFlags::Internal)) == ComponentFlags::None;
+			if (removable && ImGui::MenuItem("Remove"))
+			{
+				const Result<uint64_t> pushed =
+					PushCommand(context, CreateScope<RemoveComponentCommand>(entity.GetUUID(), descriptor.Name), CommandSource::UI);
+				if (!pushed.IsOk())
+				{
+					BS_CORE_WARN_TAG("Editor", "Removing {} failed: {}", descriptor.Name, pushed.GetError().Message);
+				}
+			}
+			ImGui::EndPopup();
+		}
+
 		if (open)
 		{
 			ImGui::Indent();
@@ -513,28 +553,8 @@ namespace Basalt::Editor
 				DrawField(context, scene, entity, descriptor, field, component, targets);
 			}
 			ImGui::Unindent();
-
-			// The context menu of section 10.3.4. Remove is hidden for the components
-			// every entity has.
-			if (ImGui::BeginPopupContextItem("##component-menu"))
-			{
-				// NOTE (M9.3): Reset needs a public way to build a default component
-				// instance, and Copy/Paste Component Values need a component clipboard
-				// of their own; both arrive with the prefab workflow that also writes
-				// the override paths.
-				const bool removable = (descriptor.Flags & (ComponentFlags::Required | ComponentFlags::Internal)) == ComponentFlags::None;
-				if (removable && ImGui::MenuItem("Remove"))
-				{
-					const Result<uint64_t> pushed =
-						PushCommand(context, CreateScope<RemoveComponentCommand>(entity.GetUUID(), descriptor.Name), CommandSource::UI);
-					if (!pushed.IsOk())
-					{
-						BS_CORE_WARN_TAG("Editor", "Removing {} failed: {}", descriptor.Name, pushed.GetError().Message);
-					}
-				}
-				ImGui::EndPopup();
-			}
 		}
+
 		ImGui::PopID();
 	}
 
@@ -584,7 +604,7 @@ namespace Basalt::Editor
 				bool held = std::get<bool>(value);
 				if (ImGui::Checkbox(label.c_str(), &held) && held != std::get<bool>(value))
 				{
-					EditField(context, scene, targets, descriptor, field.Name, Basalt::Json::Document(held), false);
+					EditField(context, scene, entity, targets, descriptor, field.Name, Basalt::Json::Document(held), false);
 				}
 				break;
 			}
@@ -622,7 +642,8 @@ namespace Basalt::Editor
 				if (ImGui::DragInt(label.c_str(), &current, 0.1f, min, max) && current != held)
 				{
 					// A drag is continuous, so it merges into one undo step.
-					EditField(context, scene, targets, descriptor, field.Name, Basalt::Json::Document(current), ImGui::IsItemActive());
+					EditField(
+						context, scene, entity, targets, descriptor, field.Name, Basalt::Json::Document(current), ImGui::IsItemActive());
 				}
 				break;
 			}
@@ -635,7 +656,8 @@ namespace Basalt::Editor
 				const float speed = field.Meta.Step > 0.0 ? static_cast<float>(field.Meta.Step) : 0.01f;
 				if (ImGui::DragFloat(label.c_str(), &current, speed, min, max) && current != held)
 				{
-					EditField(context, scene, targets, descriptor, field.Name, Basalt::Json::Document(current), ImGui::IsItemActive());
+					EditField(
+						context, scene, entity, targets, descriptor, field.Name, Basalt::Json::Document(current), ImGui::IsItemActive());
 				}
 				break;
 			}
@@ -684,7 +706,8 @@ namespace Basalt::Editor
 				}
 				if (changed)
 				{
-					EditField(context, scene, targets, descriptor, field.Name, VectorPatch(&components.x, count), ImGui::IsItemActive());
+					EditField(
+						context, scene, entity, targets, descriptor, field.Name, VectorPatch(&components.x, count), ImGui::IsItemActive());
 				}
 				break;
 			}
@@ -715,7 +738,8 @@ namespace Basalt::Editor
 												: ImGui::ColorEdit4(label.c_str(), &components.x, flags);
 				if (changed)
 				{
-					EditField(context, scene, targets, descriptor, field.Name, VectorPatch(&components.x, count), ImGui::IsItemActive());
+					EditField(
+						context, scene, entity, targets, descriptor, field.Name, VectorPatch(&components.x, count), ImGui::IsItemActive());
 				}
 				break;
 			}
@@ -771,7 +795,7 @@ namespace Basalt::Editor
 					array.push_back(edited.y);
 					array.push_back(edited.z);
 					array.push_back(edited.w);
-					EditField(context, scene, targets, descriptor, field.Name, array, ImGui::IsItemActive());
+					EditField(context, scene, entity, targets, descriptor, field.Name, array, ImGui::IsItemActive());
 				}
 				else
 				{
@@ -786,7 +810,7 @@ namespace Basalt::Editor
 				const bool submitted = ImGui::InputText(("##" + label).c_str(), &held, ImGuiInputTextFlags_EnterReturnsTrue);
 				if ((submitted || ImGui::IsItemDeactivatedAfterEdit()) && held != std::get<std::string>(value))
 				{
-					EditField(context, scene, targets, descriptor, field.Name, Basalt::Json::Document(held), false);
+					EditField(context, scene, entity, targets, descriptor, field.Name, Basalt::Json::Document(held), false);
 				}
 				break;
 			}
@@ -800,7 +824,7 @@ namespace Basalt::Editor
 					// An enum without names is still an integer the table can write.
 					if (ImGui::InputInt(label.c_str(), &current) && current != held)
 					{
-						EditField(context, scene, targets, descriptor, field.Name, Basalt::Json::Document(current), false);
+						EditField(context, scene, entity, targets, descriptor, field.Name, Basalt::Json::Document(current), false);
 					}
 					break;
 				}
@@ -826,7 +850,7 @@ namespace Basalt::Editor
 				}
 				if (current != held)
 				{
-					EditField(context, scene, targets, descriptor, field.Name, Basalt::Json::Document(current), false);
+					EditField(context, scene, entity, targets, descriptor, field.Name, Basalt::Json::Document(current), false);
 				}
 				break;
 			}
@@ -894,7 +918,7 @@ namespace Basalt::Editor
 		ImGui::SameLine();
 		if (ImGui::SmallButton(("×##entity" + std::string(field.Name)).c_str()) && held.IsValid())
 		{
-			EditField(context, scene, targets, descriptor, field.Name, Basalt::Json::Document(UUID::Invalid().ToString()), false);
+			EditField(context, scene, entity, targets, descriptor, field.Name, Basalt::Json::Document(UUID::Invalid().ToString()), false);
 		}
 
 		if (ImGui::BeginPopup(("##entity-picker" + std::string(field.Name)).c_str()))
@@ -914,8 +938,8 @@ namespace Basalt::Editor
 				const std::string name = PathOf(candidate);
 				if (ImGui::Selectable(name.c_str(), candidate.GetUUID() == held))
 				{
-					EditField(
-						context, scene, targets, descriptor, field.Name, Basalt::Json::Document(candidate.GetUUID().ToString()), false);
+					EditField(context, scene, entity, targets, descriptor, field.Name,
+						Basalt::Json::Document(candidate.GetUUID().ToString()), false);
 					ImGui::CloseCurrentPopup();
 				}
 			}
@@ -950,7 +974,7 @@ namespace Basalt::Editor
 		ImGui::SameLine();
 		if (ImGui::SmallButton(("×##asset" + std::string(field.Name)).c_str()) && held.IsValid())
 		{
-			EditField(context, scene, targets, descriptor, field.Name, Basalt::Json::Document(UUID::Invalid().ToString()), false);
+			EditField(context, scene, entity, targets, descriptor, field.Name, Basalt::Json::Document(UUID::Invalid().ToString()), false);
 		}
 
 		if (ImGui::BeginPopup(("##asset-picker" + std::string(field.Name)).c_str()))
@@ -972,7 +996,8 @@ namespace Basalt::Editor
 					if (!needle.empty() && Lower(metadata.Path).find(needle) == std::string::npos) continue;
 					if (ImGui::Selectable(metadata.Path.c_str(), handle.GetValue() == held.GetValue()))
 					{
-						EditField(context, scene, targets, descriptor, field.Name, Basalt::Json::Document(handle.ToString()), false);
+						EditField(
+							context, scene, entity, targets, descriptor, field.Name, Basalt::Json::Document(handle.ToString()), false);
 						ImGui::CloseCurrentPopup();
 					}
 				}
@@ -986,8 +1011,8 @@ namespace Basalt::Editor
 		ImGui::PopID();
 	}
 
-	void InspectorPanel::DrawScriptProperties(EditorContext& context, Scene& scene, Entity& /*entity*/,
-		const ComponentDescriptor& descriptor, void* component, const std::vector<Entity>& targets)
+	void InspectorPanel::DrawScriptProperties(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor,
+		void* component, const std::vector<Entity>& targets)
 	{
 		auto* const script = static_cast<Basalt::ScriptComponent*>(component);
 
@@ -1028,7 +1053,7 @@ namespace Basalt::Editor
 			const Basalt::Json::Document updated = DrawScriptPropertyWidget(name, *schema.Find(name), overridden ? *override : value);
 			if (!updated.is_null())
 			{
-				WriteScriptProperty(context, scene, targets, descriptor, *script, schema, name, updated);
+				WriteScriptProperty(context, scene, entity, targets, descriptor, *script, schema, name, updated);
 			}
 
 			// Section 10.3.4: an overridden value can be reset, which removes the
@@ -1036,14 +1061,14 @@ namespace Basalt::Editor
 			const std::string resetLabel = "Reset##" + name;
 			if (overridden && ImGui::SmallButton(resetLabel.c_str()))
 			{
-				WriteScriptProperty(context, scene, targets, descriptor, *script, schema, name, Basalt::Json::Document());
+				WriteScriptProperty(context, scene, entity, targets, descriptor, *script, schema, name, Basalt::Json::Document());
 			}
 			ImGui::PopID();
 		}
 		ImGui::PopID();
 	}
 
-	void InspectorPanel::WriteScriptProperty(EditorContext& context, Scene& scene, const std::vector<Entity>& targets,
+	void InspectorPanel::WriteScriptProperty(EditorContext& context, Scene& scene, Entity& entity, const std::vector<Entity>& targets,
 		const ComponentDescriptor& descriptor, const Basalt::ScriptComponent& script, const Basalt::ScriptPropertySchema& schema,
 		std::string_view name, const Basalt::Json::Document& value)
 	{
@@ -1061,23 +1086,22 @@ namespace Basalt::Editor
 		Basalt::Json::Document map = Basalt::Json::Document::object();
 		for (const auto& [key, held] : properties)
 			map[key] = held;
-		EditField(context, scene, targets, descriptor, "Properties", map, false);
+		EditField(context, scene, entity, targets, descriptor, "Properties", map, false);
 	}
 
-	void InspectorPanel::EditField(EditorContext& context, Scene& /*scene*/, const std::vector<Entity>& targets,
-		const ComponentDescriptor& descriptor, std::string_view fieldName, const Basalt::Json::Document& value, const bool continuous)
+	void InspectorPanel::PushFieldPatch(EditorContext& context, Scene& /*scene*/, Entity& entity, const ComponentDescriptor& descriptor,
+		const std::vector<Entity>& targets, const Basalt::Json::Document& patch)
 	{
-		Basalt::Json::Document patch = Basalt::Json::Document::object();
-		patch[std::string(fieldName)] = value;
+		// Nothing to write: a component whose every field is read-only or Custom.
+		if (patch.empty()) return;
 
 		if (targets.size() == 1)
 		{
-			Scope<SetComponentFieldsCommand> command =
-				CreateScope<SetComponentFieldsCommand>(targets.front().GetUUID(), descriptor.Name, patch, continuous);
+			Scope<SetComponentFieldsCommand> command = CreateScope<SetComponentFieldsCommand>(entity.GetUUID(), descriptor.Name, patch);
 			const Result<uint64_t> pushed = PushCommand(context, std::move(command), CommandSource::UI);
 			if (!pushed.IsOk())
 			{
-				BS_CORE_WARN_TAG("Editor", "Writing {}.{} failed: {}", descriptor.Name, fieldName, pushed.GetError().Message);
+				BS_CORE_WARN_TAG("Editor", "Writing {} failed: {}", descriptor.Name, pushed.GetError().Message);
 			}
 			return;
 		}
@@ -1085,13 +1109,21 @@ namespace Basalt::Editor
 		Scope<CompositeCommand> composite = CreateScope<CompositeCommand>("Edit " + descriptor.Name);
 		for (const Entity& target : targets)
 		{
-			composite->Add(CreateScope<SetComponentFieldsCommand>(target.GetUUID(), descriptor.Name, patch, continuous));
+			composite->Add(CreateScope<SetComponentFieldsCommand>(target.GetUUID(), descriptor.Name, patch));
 		}
 		const Result<uint64_t> pushed = PushCommand(context, std::move(composite), CommandSource::UI);
 		if (!pushed.IsOk())
 		{
-			BS_CORE_WARN_TAG("Editor", "Editing {}.{} failed: {}", descriptor.Name, fieldName, pushed.GetError().Message);
+			BS_CORE_WARN_TAG("Editor", "Editing {} failed: {}", descriptor.Name, pushed.GetError().Message);
 		}
+	}
+
+	void InspectorPanel::EditField(EditorContext& context, Scene& scene, Entity& entity, const std::vector<Entity>& targets,
+		const ComponentDescriptor& descriptor, std::string_view fieldName, const Basalt::Json::Document& value, const bool continuous)
+	{
+		Basalt::Json::Document patch = Basalt::Json::Document::object();
+		patch[std::string(fieldName)] = value;
+		PushFieldPatch(context, scene, entity, descriptor, targets, patch);
 	}
 
 	void InspectorPanel::DrawAddComponentButton(EditorContext& context, Scene& scene, Entity& entity)

@@ -20,6 +20,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/AssetPipeline/TextureAssets.cpp
 	Source/Editor/AssetPipeline/TextureImporter.cpp
 	Source/Editor/EditorApplication.cpp
+	Source/Editor/Commands/ComponentClipboard.cpp
 	Source/Editor/Commands/ComponentCommands.cpp
 	Source/Editor/Commands/AssetCommands.cpp
 	Source/Editor/Commands/CompositeCommand.cpp

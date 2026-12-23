@@ -46,15 +46,21 @@ namespace Basalt::Editor
 		// The change a widget makes: `value` for `fieldName` of `descriptor` on every
 		// target, through one command on the undo stack. The widgets call this, and so
 		// do the tests, which is how an inspector edit is covered without a window.
-		void EditField(EditorContext& context, Scene& scene, const std::vector<Entity>& targets, const ComponentDescriptor& descriptor,
-			std::string_view fieldName, const Basalt::Json::Document& value, bool continuous);
+		void EditField(EditorContext& context, Scene& scene, Entity& entity, const std::vector<Entity>& targets,
+			const ComponentDescriptor& descriptor, std::string_view fieldName, const Basalt::Json::Document& value, bool continuous);
+
+		// A whole patch of fields at once, which is how section 10.3.4's Reset and Paste
+		// Component Values write: the same command a typed value goes through, so both are
+		// undoable and both are validated on the way in. An empty patch writes nothing.
+		void PushFieldPatch(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor,
+			const std::vector<Entity>& targets, const Basalt::Json::Document& patch);
 
 		// One property's new value on the undo stack, checked against the schema first:
 		// a null removes the override again (section 11.4's rule, which section 5.2.6
 		// shares). Nothing is written for a value the script's property is not. Public
 		// for the same reason as EditField: this is how the editor's half of the
 		// script property schema is covered without a window.
-		void WriteScriptProperty(EditorContext& context, Scene& scene, const std::vector<Entity>& targets,
+		void WriteScriptProperty(EditorContext& context, Scene& scene, Entity& entity, const std::vector<Entity>& targets,
 			const ComponentDescriptor& descriptor, const Basalt::ScriptComponent& script, const Basalt::ScriptPropertySchema& schema,
 			std::string_view name, const Basalt::Json::Document& value);
 

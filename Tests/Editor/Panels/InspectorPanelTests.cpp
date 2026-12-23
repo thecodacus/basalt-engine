@@ -171,7 +171,8 @@ TEST_SUITE("Editor")
 			const Basalt::ScriptPropertySchema schema = SpinnerSchema();
 
 			InspectorPanel inspector;
-			inspector.WriteScriptProperty(Context, GetScene(), { cube }, *descriptor, script, schema, "Count", Basalt::Json::Document(7));
+			inspector.WriteScriptProperty(
+				Context, GetScene(), cube, { cube }, *descriptor, script, schema, "Count", Basalt::Json::Document(7));
 
 			const auto stored = script.Properties.find("Count");
 			REQUIRE_MESSAGE(stored != script.Properties.end(), "the override was written");
@@ -187,7 +188,8 @@ TEST_SUITE("Editor")
 			CHECK(script.Properties.at("Count") == 7);
 
 			// Section 10.3.4's reset: a null removes the override.
-			inspector.WriteScriptProperty(Context, GetScene(), { cube }, *descriptor, script, schema, "Count", Basalt::Json::Document());
+			inspector.WriteScriptProperty(
+				Context, GetScene(), cube, { cube }, *descriptor, script, schema, "Count", Basalt::Json::Document());
 			CHECK(script.Properties.find("Count") == script.Properties.end());
 		}
 
@@ -201,10 +203,11 @@ TEST_SUITE("Editor")
 
 			InspectorPanel inspector;
 			inspector.WriteScriptProperty(
-				Context, GetScene(), { cube }, *descriptor, script, schema, "Speed", Basalt::Json::Document("fast"));
+				Context, GetScene(), cube, { cube }, *descriptor, script, schema, "Speed", Basalt::Json::Document("fast"));
 			inspector.WriteScriptProperty(
-				Context, GetScene(), { cube }, *descriptor, script, schema, "Difficulty", Basalt::Json::Document("Impossible"));
-			inspector.WriteScriptProperty(Context, GetScene(), { cube }, *descriptor, script, schema, "Nope", Basalt::Json::Document(1));
+				Context, GetScene(), cube, { cube }, *descriptor, script, schema, "Difficulty", Basalt::Json::Document("Impossible"));
+			inspector.WriteScriptProperty(
+				Context, GetScene(), cube, { cube }, *descriptor, script, schema, "Nope", Basalt::Json::Document(1));
 
 			CHECK_MESSAGE(script.Properties.empty(), "nothing the schema refuses may be stored");
 			CHECK_FALSE(GetUndo().CanUndo());
@@ -238,7 +241,7 @@ TEST_SUITE("Editor")
 			patch.push_back(3.5f);
 
 			InspectorPanel inspector;
-			inspector.EditField(Context, GetScene(), { cube }, *transform, "Translation", patch, false);
+			inspector.EditField(Context, GetScene(), cube, { cube }, *transform, "Translation", patch, false);
 
 			const glm::vec3 moved = cube.GetComponent<Basalt::TransformComponent>().Translation;
 			CHECK(moved == glm::vec3(1.5f, 2.5f, 3.5f));
@@ -264,7 +267,7 @@ TEST_SUITE("Editor")
 			Context.GetSelection().Select(other.GetUUID(), Basalt::Editor::SelectionMode::Add);
 
 			InspectorPanel inspector;
-			inspector.EditField(Context, GetScene(), { cube, other }, *tag, "Tag", Document("Shared"), false);
+			inspector.EditField(Context, GetScene(), cube, { cube, other }, *tag, "Tag", Document("Shared"), false);
 
 			CHECK(cube.GetComponent<Basalt::TagComponent>().Tag == "Shared");
 			CHECK(other.GetComponent<Basalt::TagComponent>().Tag == "Shared");
