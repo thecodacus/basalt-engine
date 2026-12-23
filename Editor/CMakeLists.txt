@@ -112,6 +112,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/EditorChrome.cpp
 	Source/Editor/EditorSettings.cpp
 	Source/Editor/EntityFactory.cpp
+	Source/Editor/ExternalEditor.cpp
 	Source/Editor/SceneTemplate.cpp)
 
 bs_set_compiler_options(BasaltEditorLib)

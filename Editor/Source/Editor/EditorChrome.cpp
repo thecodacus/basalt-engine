@@ -15,6 +15,7 @@
 #include "Commands/EntityClipboard.h"
 #include "Commands/HierarchyCommands.h"
 #include "EditorContext.h"
+#include "EditorFolders.h"
 #include "EditorLayer.h"
 #include "EditorSettings.h"
 #include "EntityFactory.h"
@@ -24,6 +25,7 @@
 #include "PlaySession.h"
 #include "Project/Project.h"
 #include "Project/RecentProjects.h"
+#include "ResultWarnings.h"
 #include "Rpc/RpcDispatcher.h"
 #include "Rpc/RpcServer.h"
 #include "SceneTemplate.h"
@@ -73,17 +75,6 @@ namespace Basalt::Editor
 					break;
 			}
 			return "Edit";
-		}
-
-		void WarnFailed(const char* action, const Result<void>& result)
-		{
-			if (!result.IsOk()) BS_CORE_WARN_TAG("Editor", "{}: {}", action, result.GetError().Message);
-		}
-
-		template<typename TResult>
-		void WarnFailedValue(const char* action, const Result<TResult>& result)
-		{
-			if (!result.IsOk()) BS_CORE_WARN_TAG("Editor", "{}: {}", action, result.GetError().Message);
 		}
 
 		// Opens a dockable panel by the name it registers under (section 10.3). The View
@@ -629,15 +620,37 @@ namespace Basalt::Editor
 	void EditorChrome::DrawHelpMenu()
 	{
 		if (!ImGui::BeginMenu("Help")) return;
-		// NOTE (M9.8): there is no "open this folder" platform call yet, so both items
-		// name the folder in the log, where it can be opened by hand.
-		if (ImGui::MenuItem("Open Documentation Folder"))
+
+		// Section 10.3.10's two "open this folder" items. The documentation one is
+		// greyed rather than hidden when the build ships no documentation: a menu item
+		// that cannot act says so where the user is about to click it.
+		const std::filesystem::path docs = EditorFolders::DocumentationFolder();
+		if (!docs.empty())
 		{
-			BS_CORE_INFO_TAG("Editor", "Documentation folder: {}", FileSystem::ToUtf8(std::filesystem::current_path() / "Docs"));
+			if (ImGui::MenuItem("Open Documentation Folder"))
+			{
+				WarnFailed("Documentation folder", PlatformUtils::OpenWithDefaultApplication(docs));
+			}
 		}
+		else if (ImGui::MenuItem("Open Documentation Folder", nullptr, false, false))
+		{
+		}
+		if (ImGui::IsItemHovered() && docs.empty()) ImGui::SetTooltip("No documentation folder is installed with this build");
+
+		const std::filesystem::path logs = EditorFolders::LogsFolder();
 		if (ImGui::MenuItem("Open Logs Folder"))
 		{
-			BS_CORE_INFO_TAG("Editor", "Logs folder: {}", FileSystem::ToUtf8(std::filesystem::current_path() / "Logs"));
+			// Created here rather than at start-up: a first run has written no log yet,
+			// and the item should still open somewhere.
+			const Result<void> created = FileSystem::CreateDirectories(logs);
+			if (created.IsError())
+			{
+				WarnFailed("Logs folder", created);
+			}
+			else
+			{
+				WarnFailed("Logs folder", PlatformUtils::OpenWithDefaultApplication(logs));
+			}
 		}
 		ImGui::Separator();
 		if (ImGui::MenuItem("About")) m_OpenAbout = true;

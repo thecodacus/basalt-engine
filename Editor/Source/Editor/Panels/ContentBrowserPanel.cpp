@@ -7,13 +7,16 @@
 #include "../AssetPipeline/ThumbnailCache.h"
 #include "../EditorContext.h"
 #include "../EditorLayer.h"
+#include "../ExternalEditor.h"
 #include "../ImGui/ImGuiLayer.h"
 #include "../ImGui/ImGuiRendererNvrhi.h"
 #include "../ImGui/TreeRows.h"
+#include "../ResultWarnings.h"
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Events/WindowEvents.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scene/SceneSerializer.h"
 #include "Basalt/Serialization/JsonUtils.h"
@@ -607,9 +610,11 @@ namespace Basalt::Editor
 			}
 			else if (item.Type == AssetType::Script)
 			{
-				// NOTE (M9.8): `EditorSettings.ExternalScriptEditor`, and the OS default
-				// application when it is empty, arrive with the project settings.
-				BS_CORE_INFO_TAG("Editor", "Opening {} in the script editor", FileSystem::ToUtf8(item.Path));
+				// Section 10.3.5: the project's external editor, or the OS default one
+				// when the setting is empty. A double-click that does nothing tells the
+				// user nothing, so a command that cannot start is reported.
+				const Result<void> opened = OpenScriptInExternalEditor(context.GetSettings().ExternalScriptEditor, item.Path, /*line =*/1);
+				if (opened.IsError()) WarnFailed("Script editor", opened);
 			}
 		}
 
@@ -725,10 +730,14 @@ namespace Basalt::Editor
 		if (ImGui::MenuItem("Create Script")) CreateEntry(context, false, "New Script");
 
 		ImGui::Separator();
-		// NOTE (M9.4): "Show in Explorer/Finder/File Manager" needs
-		// PlatformUtils::OpenWithDefaultApplication, which arrives with the project
-		// settings of M9.8. Create Scene and Create Prefab need their documents, which
-		// arrive with their importers.
+		// Section 10.3.5's "Show in Explorer/Finder/File Manager": the folder being
+		// viewed, in the desktop's own file manager.
+		if (ImGui::MenuItem("Show in File Manager"))
+		{
+			WarnFailed("File manager", PlatformUtils::OpenWithDefaultApplication(m_Folder));
+		}
+		// Create Scene and Create Prefab need their documents, which arrive with their
+		// importers.
 		ImGui::EndPopup();
 	}
 

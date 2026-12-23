@@ -28,13 +28,17 @@
 #include <mach-o/dyld.h>
 #include <sys/sysctl.h>
 #include <sys/types.h>
-// getpid, fileno and fsync; Linux gets them through its own include block.
+// getpid, fileno and fsync.
 #include <unistd.h>
 
 #include <cstddef>
 #else
+#include <fcntl.h>
 #include <pthread.h>
+#include <spawn.h>
 #include <unistd.h>
+
+#include <vector>
 #endif
 
 namespace Basalt
@@ -423,6 +427,82 @@ namespace Basalt
 		return {};
 #else
 #error "unknown platform"
+#endif
+	}
+
+	const char* PlatformUtils::DefaultApplicationProgram()
+	{
+#if defined(BS_PLATFORM_LINUX)
+		return "xdg-open";
+#elif defined(BS_PLATFORM_MACOS)
+		return "open";
+#else
+		return "";
+#endif
+	}
+
+	Result<void> PlatformUtils::OpenWithDefaultApplication(const std::filesystem::path& path)
+	{
+		if (path.empty()) return MakeError(ErrorCode::InvalidArgument, "OpenWithDefaultApplication: the path is empty");
+
+		const std::filesystem::path absolute = std::filesystem::absolute(path);
+		if (!FileSystem::Exists(absolute))
+		{
+			return MakeError(ErrorCode::FileNotFound, "OpenWithDefaultApplication: '{}' does not exist", FileSystem::ToUtf8(absolute));
+		}
+
+#if defined(BS_PLATFORM_WINDOWS)
+		// The shell decides what "open" means and reports through its own return code:
+		// a value of 32 or less is a failure, and the desktop's own dialog for a broken
+		// association is the user's to answer, not ours to suppress.
+		const std::string utf8 = FileSystem::ToUtf8(absolute);
+		const std::wstring wide(utf8.begin(), utf8.end());
+		const HINSTANCE result = ::ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+		const auto code = reinterpret_cast<intptr_t>(result);
+		if (code <= 32)
+		{
+			return MakeError(ErrorCode::IoError, "OpenWithDefaultApplication: the shell refused '{}' (0x{:x})",
+				FileSystem::ToUtf8(absolute), static_cast<unsigned long>(code));
+		}
+		return {};
+#elif defined(BS_PLATFORM_MACOS)
+		// `open` is the documented way to hand a path to Launch Services from a program
+		// that is not a bundle; the Cocoa half would need a run loop to report a failure.
+		return PlatformMac::OpenWithDefaultApplication(absolute);
+#else
+		const char* program = DefaultApplicationProgram();
+		const std::string target = FileSystem::ToUtf8(absolute);
+
+		std::vector<char*> arguments;
+		arguments.push_back(const_cast<char*>(program));
+		arguments.push_back(const_cast<char*>(target.c_str()));
+		arguments.push_back(nullptr);
+
+		posix_spawn_file_actions_t actions;
+		posix_spawn_file_actions_init(&actions);
+		// A file manager writes its diagnostics somewhere and this process does not read
+		// them: the descriptors go to nothing rather than to our stderr.
+		posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+		posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
+		posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
+
+		posix_spawnattr_t attributes;
+		posix_spawnattr_init(&attributes);
+		// A new session, so the helper outlives this call and closes with its own
+		// window rather than with the editor's.
+		short flags = POSIX_SPAWN_SETSID;
+		posix_spawnattr_setflags(&attributes, flags);
+
+		pid_t child = 0;
+		const int status = ::posix_spawnp(&child, program, &actions, &attributes, arguments.data(), nullptr);
+		posix_spawn_file_actions_destroy(&actions);
+		posix_spawnattr_destroy(&attributes);
+
+		if (status != 0)
+		{
+			return MakeError(ErrorCode::IoError, "OpenWithDefaultApplication: could not start '{}' for '{}'", program, target);
+		}
+		return {};
 #endif
 	}
 } // namespace Basalt

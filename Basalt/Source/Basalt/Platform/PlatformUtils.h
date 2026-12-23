@@ -15,8 +15,10 @@
 // a user asset without hard-deleting it.
 //
 // GetUserDataDirectory and GetUserConfigDirectory land here with the editor's
-// recent-projects list (M9.8); the rest of section 3.14 (ShowMessageBox,
-// OpenWithDefaultApplication) arrives with the milestones that need it.
+// recent-projects list (M9.8), and OpenWithDefaultApplication with the content
+// browser's "Show in file manager", a script's external editor and the Help
+// menu's two "Open ... Folder" items -- three callers that all mean "hand this
+// path to the desktop". ShowMessageBox stays for the milestones that need it.
 
 #pragma once
 
@@ -91,6 +93,21 @@ namespace Basalt
 		// matching .trashinfo in Trash/info. A user asset is never hard-deleted, so
 		// this is what the editor's Delete uses.
 		[[nodiscard]] static Result<void> MoveToTrash(const std::filesystem::path& path);
+
+		// Hands `path` to the desktop: the file manager for a directory, the registered
+		// application for a file (03 section 3.14). Windows uses ShellExecute, macOS
+		// `open`, Linux `xdg-open`; the helper is started and not waited for, because a
+		// file manager is an interactive program.
+		//
+		// A path that does not exist is refused before anything starts -- the alternative
+		// is a desktop error dialog the caller cannot see and cannot close. The failure
+		// of the helper itself is reported rather than swallowed.
+		[[nodiscard]] static Result<void> OpenWithDefaultApplication(const std::filesystem::path& path);
+
+		// The program OpenWithDefaultApplication starts on this platform: "xdg-open" on
+		// Linux, "open" on macOS, empty on Windows where the shell call needs no program
+		// name. Exposed so a test can check a platform's handler without opening one.
+		static const char* DefaultApplicationProgram();
 	};
 
 #if defined(BS_PLATFORM_MACOS)
@@ -99,6 +116,7 @@ namespace Basalt
 	namespace PlatformMac
 	{
 		[[nodiscard]] Result<void> MoveToTrash(const std::filesystem::path& path);
+		[[nodiscard]] Result<void> OpenWithDefaultApplication(const std::filesystem::path& path);
 	} // namespace PlatformMac
 #endif
 } // namespace Basalt

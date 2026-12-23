@@ -11,7 +11,9 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
 
+#include <spawn.h>
 #include <string>
+#include <vector>
 
 namespace Basalt::PlatformMac
 {
@@ -32,6 +34,27 @@ namespace Basalt::PlatformMac
 		{
 			const std::string message = error != nullptr ? std::string{ error.localizedDescription.UTF8String } : std::string{};
 			return MakeError(ErrorCode::IoError, "MoveToTrash: {}", message.empty() ? "the Trash refused the item" : message);
+		}
+		return {};
+	}
+
+	// Hands `path` to Launch Services. `open` is the supported programmatic route and
+	// works for both files and directories; the Cocoa alternatives (NSWorkspace in a
+	// run loop, LSSharedFileList) either need an event loop or are deprecated.
+	Result<void> OpenWithDefaultApplication(const std::filesystem::path& path)
+	{
+		const std::string target = path.string(); // check-allow: string()
+		std::vector<char*> arguments;
+		std::string program = "open";
+		arguments.push_back(program.data());
+		arguments.push_back(const_cast<char*>(target.c_str()));
+		arguments.push_back(nullptr);
+
+		pid_t child = 0;
+		const int status = ::posix_spawnp(&child, program.c_str(), nullptr, nullptr, arguments.data(), nullptr);
+		if (status != 0)
+		{
+			return MakeError(ErrorCode::IoError, "OpenWithDefaultApplication: could not start open for '{}'", target);
 		}
 		return {};
 	}

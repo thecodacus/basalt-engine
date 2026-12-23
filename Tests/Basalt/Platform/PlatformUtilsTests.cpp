@@ -14,11 +14,15 @@
 #include "Common/TestUtils.h"
 
 #include <doctest.h>
+#include <sys/stat.h>
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
+#include <thread>
 
 using Basalt::FileSystem;
 using Basalt::PlatformUtils;
@@ -189,4 +193,81 @@ TEST_SUITE("Unit")
 		CHECK_MESSAGE(PlatformUtils::GetUserConfigDirectory().filename() == ".config", "and the config directory to ~/.config");
 #endif
 	}
+
+	TEST_CASE("Platform: opening a path with the default application refuses a path that is not there")
+	{
+		// Section 3.14's OpenWithDefaultApplication is what hands a path to the desktop:
+		// the content browser's "Show in File Manager" and the Help menu's two folder
+		// items all go through it. A path that does not exist is refused before anything
+		// starts, because the alternative is an error dialog the editor cannot close.
+		Basalt::Testing::TestEnvironment environment;
+		const std::filesystem::path missing = environment.GetTempDirectory() / "no-such-thing";
+		const Result<void> refused = PlatformUtils::OpenWithDefaultApplication(missing);
+		CHECK_FALSE(refused.IsOk());
+		CHECK(refused.GetError().Code == Basalt::ErrorCode::FileNotFound);
+
+		// An empty path is an argument error rather than a crash.
+		CHECK_FALSE(PlatformUtils::OpenWithDefaultApplication({}).IsOk());
+
+		// Every platform has a handler: xdg-open on Linux, open on macOS, and the shell
+		// itself on Windows, which needs no program name at all.
+#if defined(BS_PLATFORM_LINUX)
+		CHECK(std::string{ PlatformUtils::DefaultApplicationProgram() } == "xdg-open");
+#elif defined(BS_PLATFORM_MACOS)
+		CHECK(std::string{ PlatformUtils::DefaultApplicationProgram() } == "open");
+#else
+		CHECK(std::string{ PlatformUtils::DefaultApplicationProgram() }.empty());
+#endif
+	}
+
+#if defined(BS_PLATFORM_LINUX)
+	TEST_CASE("Platform: opening a path with the default application starts the desktop's handler")
+	{
+		// The refusal above is the half a test can assert anywhere. This is the other
+		// half, on the one platform where a handler can be impersonated: a stand-in
+		// xdg-open at the front of PATH records what it was asked to open, so the test
+		// proves the path reaches the helper and not merely that the call returned.
+		Basalt::Testing::TestEnvironment environment;
+		const std::filesystem::path folder = environment.GetTempDirectory() / "folder";
+		REQUIRE(FileSystem::CreateDirectories(folder).IsOk());
+
+		const std::filesystem::path fakeDirectory = environment.GetTempDirectory() / "bin";
+		REQUIRE(FileSystem::CreateDirectories(fakeDirectory).IsOk());
+		const std::filesystem::path script = fakeDirectory / "xdg-open";
+		const std::filesystem::path record = environment.GetTempDirectory() / "opened.txt";
+		{
+			std::ofstream file(script);
+			file << "#!/bin/sh\nprintf '%s' \"$1\" > " << FileSystem::ToUtf8(record) << "\n";
+		}
+		::chmod(FileSystem::ToUtf8(script).c_str(), 0755);
+
+		const std::string previousPath = std::getenv("PATH") != nullptr ? std::getenv("PATH") : "";
+		const std::string fakePath = FileSystem::ToUtf8(fakeDirectory) + ":" + previousPath;
+		::setenv("PATH", fakePath.c_str(), 1);
+		const Result<void> opened = PlatformUtils::OpenWithDefaultApplication(folder);
+		::setenv("PATH", previousPath.c_str(), 1);
+
+		REQUIRE_MESSAGE(opened.IsOk(), "the helper started");
+		// The helper runs in its own session, so the record appears a moment later. It is
+		// read with a plain stream rather than TestUtils' helper, which fails the case
+		// when the file is not there yet.
+		std::string written;
+		for (int attempt = 0; attempt < 300 && written.empty(); ++attempt)
+		{
+			std::ifstream file(record);
+			if (file)
+			{
+				std::ostringstream contents;
+				contents << file.rdbuf();
+				written = contents.str();
+				break;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+		REQUIRE_MESSAGE(!written.empty(), "the handler wrote what it was asked to open");
+		const std::filesystem::path openedPath = std::filesystem::path{ written };
+		CHECK_MESSAGE(std::filesystem::canonical(openedPath) == std::filesystem::canonical(folder),
+			"the handler was asked to open the folder that was passed to it");
+	}
+#endif
 }
