@@ -13,6 +13,7 @@
 #include "../EditorLayer.h"
 #include "../EntityFactory.h"
 #include "../ImGui/EditorTokens.h"
+#include "../ImGui/EmptyState.h"
 #include "../ImGui/TreeRows.h"
 #include "../Selection.h"
 #include "Basalt/Core/Events/InputEvents.h"
@@ -193,7 +194,13 @@ namespace Basalt::Editor
 			}
 		}
 
+		// The area the tree owns, measured before the rows: an empty state is drawn over
+		// the space its rows would have taken, and after them the cursor is somewhere else.
+		const ImVec2 treeTop = ImGui::GetCursorScreenPos();
+		const ImVec2 treeArea = ImGui::GetContentRegionAvail();
+
 		m_GuideRows.clear();
+		int drawnRoots = 0;
 		ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, TreeRows::RowSpacing());
 		for (const UUID& rootId : scene->GetRootEntities())
 		{
@@ -201,9 +208,32 @@ namespace Basalt::Editor
 			if (!root.IsOk()) continue;
 			if (!needle.empty() && !shown.contains(rootId)) continue;
 			DrawEntityRow(context, *scene, root.GetValue(), 0, needle, shown);
+			++drawnRoots;
 		}
 		DrawTreeLines();
 		ImGui::PopStyleVar();
+
+		// 20-EditorUX.md section 20.6.5: an empty scene and a search that matched nothing
+		// are different facts and say different things.
+		if (drawnRoots == 0)
+		{
+			const bool filtered = !needle.empty();
+			// Built before the struct: a `string_view` of a temporary is dangling by the
+			// end of the statement that made it.
+			const std::string noMatchTitle = "No entities match '" + m_Search + "'";
+			const EmptyState state{ .Icon = filtered ? UiIcon::Search : UiIcon::Empty,
+				.Title = filtered ? std::string_view{ noMatchTitle } : "This scene is empty",
+				.Line = filtered ? "Check the spelling, or clear the search." : "Create an entity, or drag a model or prefab here.",
+				.Button = filtered ? "Clear search" : "Create entity" };
+			if (DrawEmptyState(state, context.GetIcons(), treeTop, treeArea))
+			{
+				if (filtered) m_Search.clear();
+				// The same popup the panel's "+" opens; drawing it here would need the
+				// button to exist in an empty panel.
+				else
+					ImGui::OpenPopup("##hierarchy-create");
+			}
+		}
 
 		// Dropping a row on the empty part of the panel makes it a root (section
 		// 10.3.3): it keeps its world transform and is appended last. A prefab asset

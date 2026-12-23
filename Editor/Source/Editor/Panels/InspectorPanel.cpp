@@ -11,6 +11,7 @@
 #include "../Commands/PrefabCommands.h"
 #include "../EditorContext.h"
 #include "../ImGui/EditorTokens.h"
+#include "../ImGui/EmptyState.h"
 #include "../Selection.h"
 #include "Basalt/Asset/AssetManagerBase.h"
 #include "Basalt/Asset/AssetMetadata.h"
@@ -337,7 +338,16 @@ namespace Basalt::Editor
 		const Selection& selection = context.GetSelection();
 		if (selection.IsEmpty())
 		{
-			ImGui::TextDisabled("No entity is selected");
+			// 20-EditorUX.md section 20.6.5: an empty inspector says what to do rather
+			// than showing one dimmed line at the top of a blank panel.
+			DrawEmptyState(
+				EmptyState{
+					.Icon = UiIcon::Asset,
+					.Title = "Nothing selected",
+					.Line = "Select an entity or an asset to see its properties.",
+					.Button = "", // nothing to create here that a menu does not already have
+				},
+				context.GetIcons(), ImGui::GetCursorScreenPos(), ImGui::GetContentRegionAvail());
 			ImGui::End();
 			return;
 		}

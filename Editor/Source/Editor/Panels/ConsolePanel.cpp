@@ -1,6 +1,7 @@
 #include "ConsolePanel.h"
 
 #include "../EditorContext.h"
+#include "../ImGui/EmptyState.h"
 #include "Basalt/Core/Log.h"
 
 #include <imgui.h>
@@ -279,6 +280,33 @@ namespace Basalt::Editor
 
 		// Read inside the child: it is the window that scrolls.
 		const bool atBottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 2.0f;
+
+		// 20-EditorUX.md section 20.6.5 tells the two empties apart: nothing has been
+		// logged at all, and everything has been logged but the filters. The second one
+		// says how many records are hidden, because a console that looks silent while the
+		// game is spamming warnings reads as a broken console.
+		if (visible.empty())
+		{
+			const bool filteredOut = !m_Records.empty();
+			std::string line;
+			if (filteredOut)
+			{
+				line = std::to_string(m_Records.size()) + " messages are hidden by the current filters.";
+			}
+			else
+			{
+				line = "Log output from the editor and your scripts appears here.";
+			}
+
+			const EmptyState state{ .Icon = UiIcon::Console,
+				.Title = filteredOut ? "No messages match the filters" : "No messages",
+				.Line = line,
+				.Button = filteredOut ? "Reset filters" : "" };
+			if (DrawEmptyState(state, context.GetIcons(), ImGui::GetCursorScreenPos(), ImGui::GetContentRegionAvail()) && filteredOut)
+			{
+				m_Filter = ConsoleFilter{};
+			}
+		}
 
 		// The clipper draws only the rows that fit, which is what keeps a console full
 		// of records from costing a frame per row.

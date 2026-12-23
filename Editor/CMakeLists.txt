@@ -102,6 +102,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Rpc/RpcServer.cpp
 	Source/Editor/Jobs/JobManager.cpp
 	Source/Editor/ImGui/EditorIcons.cpp
+	Source/Editor/ImGui/EmptyState.cpp
 	Source/Editor/ImGui/FolderBrowser.cpp
 	Source/Editor/ImGui/TreeRows.cpp
 	Source/Editor/ImGui/ImGuiErrorRouting.cpp

@@ -359,7 +359,9 @@ This replaces 10-Editor.md §10.1.5's `ButtonState` (`Normal` / `Accent` / `On`)
 
 ### 20.6.5 Empty states
 
-A panel with nothing to show is never blank. It shows, centred, `space.6` padding:
+A panel with nothing to show is never blank. It shows, centred, `space.6` padding
+(`Editor/Source/Editor/ImGui/EmptyState.h` is the one helper every panel draws through, and
+its message wraps to the panel's width rather than running off it):
 - an icon (`size.iconLarge`, `text.disabled`);
 - a title in `type.heading` saying what is empty;
 - one line in `text.secondary` saying how to fill it;
