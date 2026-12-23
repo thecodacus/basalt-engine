@@ -28,7 +28,12 @@ namespace Basalt::Testing
 		void EnsureParentDirectory(const std::string& outputFile)
 		{
 			const std::filesystem::path path{ outputFile };
-			std::filesystem::create_directories(path.parent_path());
+			const std::filesystem::path parent = path.parent_path();
+			// A caller that names a bare file in the working directory has no parent
+			// to make, and create_directories("") throws "Invalid argument" rather
+			// than doing nothing -- which two of the death-test cases do.
+			if (parent.empty()) return;
+			std::filesystem::create_directories(parent);
 		}
 	} // namespace
 

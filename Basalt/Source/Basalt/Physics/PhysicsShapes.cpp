@@ -160,18 +160,25 @@ namespace Basalt
 		// Steps 4 and 5: a 0.005 m tolerance, doubled up to five times (0.16 m
 		// at the last retry). Each retry needs the cached result cleared, or
 		// Jolt hands back the error it already produced.
+		std::string lastError;
 		for (int attempt = 0; attempt <= 5; ++attempt)
 		{
 			settings.mHullTolerance = 0.005f * static_cast<float>(1u << attempt);
 			settings.ClearCachedResult();
 			const JPH::ShapeSettings::ShapeResult result = settings.Create();
 			if (!result.HasError()) return result.Get();
+			lastError = result.GetError();
 			if (attempt == 5)
 			{
-				// Step 6: a planar or degenerate mesh has no hull at all, so the
-				// collider becomes the box that encloses it. The half extents are
-				// floored at a millimetre because a zero half extent is not a
-				// shape Jolt will build.
+				// Step 6: a mesh no simplex can be built from -- collinear points,
+				// a mesh collapsed to one point -- gets the box that encloses it.
+				// The half extents are floored at a millimetre because a zero half
+				// extent is not a shape Jolt will build.
+				//
+				// Note that a *flat* mesh is not in this set: Jolt builds a perfectly
+				// good flat hull out of coplanar points, which the specification's
+				// "planar or degenerate" gets half wrong.
+				BS_CORE_WARN_TAG("Physics", "Convex hull for '{}' failed ({}); using bounding box", entityName, lastError);
 				glm::vec3 minimum = points[0];
 				glm::vec3 maximum = minimum;
 				for (const glm::vec3& point : points)

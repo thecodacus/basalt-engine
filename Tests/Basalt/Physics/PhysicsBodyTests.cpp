@@ -1,7 +1,9 @@
-// 07-Physics.md section 7.3.3's shape table, section 7.3.1's eligibility and
-// the non-convex-mesh rule, which is what M12.2's three named cases ask for:
-// `Physics: shape dimensions`, `Physics: collider without rigidbody is static`
-// and `Physics: non convex mesh on dynamic body is rejected`.
+// 07-Physics.md section 7.3.3's shape table, section 7.3.1's eligibility, the
+// non-convex-mesh rule and section 7.3.2 step 6's hull fallback, which is what
+// M12.2's four named cases ask for: `Physics: shape dimensions`,
+// `Physics: collider without rigidbody is static`,
+// `Physics: non convex mesh on dynamic body is rejected` and
+// `Physics: hull fallback`.
 //
 // The first two cases need a scene and a `PhysicsSystem`; the third is answered
 // by the shape factory itself, because what it returns is what a body would be
@@ -29,6 +31,7 @@
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <doctest.h>
 
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -82,6 +85,24 @@ namespace
 		return mesh;
 	}
 
+	// Points on a line. No simplex built from them has a volume, so no hull can
+	// be built, but they do span a metre of X -- which makes this a better test
+	// of the fallback than a mesh collapsed to a single point: the bounding box
+	// has to enclose something, and the two axes the mesh has no extent along
+	// have to be floored rather than left at zero.
+	Basalt::Ref<Basalt::Mesh> MakeCollinearMesh()
+	{
+		const std::vector<glm::vec3> positions{
+			{ -0.5f, 0.0f, 0.0f },
+            { -0.1f, 0.0f, 0.0f },
+            { 0.2f,  0.0f, 0.0f },
+            { 0.5f,  0.0f, 0.0f }
+		};
+		auto mesh = Basalt::CreateRef<Basalt::Mesh>();
+		mesh->SetData(positions, std::vector<Basalt::VertexAttributes>{}, { 0, 1, 2, 0, 2, 3 }, {}, {});
+		return mesh;
+	}
+
 	// The shape factory's answer as a Jolt class name, which keeps a failure
 	// readable instead of printing an address. Templated on the ref type because
 	// a compound hands back `RefConst` where the factory hands back `Ref`.
@@ -105,6 +126,60 @@ namespace
 	bool IsHullOrBox(const std::string& typeName)
 	{
 		return typeName == "ConvexHull" || typeName == "Box";
+	}
+
+	// A UV sphere with 102400 vertices, which is the mesh section 7.3.2 step 3's
+	// stride sampling exists for: the hull is built from at most 4096 of its
+	// points, and a mesh that small would never reach that path.
+	Basalt::Ref<Basalt::Mesh> MakeDenseSphereMesh(int rings = 320, int segments = 320)
+	{
+		std::vector<glm::vec3> positions;
+		positions.reserve(static_cast<size_t>(rings + 1) * static_cast<size_t>(segments + 1));
+		for (int ring = 0; ring <= rings; ++ring)
+		{
+			const float polar = glm::pi<float>() * static_cast<float>(ring) / static_cast<float>(rings);
+			for (int segment = 0; segment <= segments; ++segment)
+			{
+				const float azimuth = 2.0f * glm::pi<float>() * static_cast<float>(segment) / static_cast<float>(segments);
+				positions.emplace_back(
+					std::sin(polar) * std::cos(azimuth) * 0.5f, std::cos(polar) * 0.5f, std::sin(polar) * std::sin(azimuth) * 0.5f);
+			}
+		}
+		const int stride = segments + 1;
+		std::vector<uint32_t> indices;
+		indices.reserve(static_cast<size_t>(rings) * static_cast<size_t>(segments) * 6u);
+		for (int ring = 0; ring < rings; ++ring)
+		{
+			for (int segment = 0; segment < segments; ++segment)
+			{
+				const uint32_t lowerLeft = static_cast<uint32_t>(ring * stride + segment);
+				const uint32_t lowerRight = lowerLeft + 1;
+				const uint32_t upperLeft = lowerLeft + stride;
+				const uint32_t upperRight = upperLeft + 1;
+				indices.insert(indices.end(), { lowerLeft, upperLeft, lowerRight, lowerRight, upperLeft, upperRight });
+			}
+		}
+		auto mesh = Basalt::CreateRef<Basalt::Mesh>();
+		mesh->SetData(positions, std::vector<Basalt::VertexAttributes>{}, indices, {}, {});
+		return mesh;
+	}
+
+	// A flat quad in the XY plane. It looks like the mesh that should have no
+	// hull and it is not: Jolt builds a perfectly good *flat* hull out of four
+	// coplanar points. Kept because "a planar mesh falls back" is the claim the
+	// specification makes, and a test written from the sentence would assert the
+	// wrong thing.
+	Basalt::Ref<Basalt::Mesh> MakePlanarMesh()
+	{
+		const std::vector<glm::vec3> positions{
+			{ -0.5f, -0.5f, 0.0f },
+            { 0.5f,  -0.5f, 0.0f },
+            { 0.5f,  0.5f,  0.0f },
+            { -0.5f, 0.5f,  0.0f }
+		};
+		auto mesh = Basalt::CreateRef<Basalt::Mesh>();
+		mesh->SetData(positions, std::vector<Basalt::VertexAttributes>{}, { 0, 1, 2, 0, 2, 3 }, {}, {});
+		return mesh;
 	}
 } // namespace
 
@@ -366,5 +441,69 @@ TEST_SUITE("Unit")
 			const Basalt::ColliderShape built = Basalt::BuildMeshColliderShape(collider, nullptr, glm::vec3(1.0f), false, "NoMesh");
 			CHECK_MESSAGE(!built.HasShape(), "a collider with no mesh got a shape");
 		}
+	}
+
+	TEST_CASE("Physics: hull fallback")
+	{
+		Basalt::Testing::TestEnvironment env;
+		JoltGlobals globals;
+
+		// --- The dense sphere: section 7.3.2 step 3 strides it down to 4096
+		// points and step 4 builds a hull from them, with no retry and no
+		// fallback. A hull here is the whole of the assertion; the stride is an
+		// implementation detail the shape does not expose. ---
+		{
+			const auto sphere = MakeDenseSphereMesh();
+			Basalt::MeshColliderComponent collider;
+			collider.Convex = true;
+			const Basalt::ColliderShape built =
+				Basalt::BuildMeshColliderShape(collider, sphere.get(), glm::vec3(1.0f), false, "DenseSphere");
+			REQUIRE_MESSAGE(built.HasShape(), "a 100k-vertex sphere got no shape at all");
+			CHECK_MESSAGE(ShapeTypeName(built.Shape) == "ConvexHull", "the dense sphere did not become a convex hull");
+		}
+
+		// --- A flat quad is *not* the mesh that falls back. Jolt builds a flat
+		// hull out of four coplanar points, so section 7.3.2 step 6's "a planar or
+		// degenerate mesh" is half wrong; pinned here so the sentence is not
+		// repaired in the wrong direction later. ---
+		{
+			const auto plane = MakePlanarMesh();
+			Basalt::MeshColliderComponent collider;
+			collider.Convex = true;
+			const Basalt::ColliderShape built = Basalt::BuildMeshColliderShape(collider, plane.get(), glm::vec3(1.0f), false, "PlanarQuad");
+			CHECK_MESSAGE(built.HasShape(), "a flat quad got no shape at all");
+			CHECK_MESSAGE(ShapeTypeName(built.Shape) == "ConvexHull", "a flat quad fell back to a box; Jolt builds a flat hull");
+		}
+
+		// --- The collinear mesh: no hull encloses a volume, so step 6 hands back
+		// the box of the mesh's own bounds -- and says so. A collider that
+		// silently became something else is a physics bug nobody can find from
+		// the outside, which is why the specification asks for the warning and
+		// not only for the box. ---
+		{
+			const auto line = MakeCollinearMesh();
+			Basalt::MeshColliderComponent collider;
+			collider.Convex = true;
+			const Basalt::ColliderShape built =
+				Basalt::BuildMeshColliderShape(collider, line.get(), glm::vec3(1.0f), false, "CollinearLine");
+			REQUIRE_MESSAGE(built.HasShape(), "a degenerate mesh got no shape at all");
+			const std::string typeName = ShapeTypeName(built.Shape);
+			REQUIRE_MESSAGE(typeName == "Box", "the degenerate mesh did not fall back to a bounding box");
+
+			const auto* box = static_cast<const JPH::BoxShape*>(built.Shape.GetPtr());
+			const glm::vec3 halfExtents = Basalt::ToGlm(box->GetHalfExtent());
+			// doctest refuses an `&&` inside a macro, and splitting the claim into
+			// two CHECKs would let a box that is right in one half pass.
+			const bool flatAxesAreFloored = halfExtents.y > 0.0f && halfExtents.y <= 0.001f && halfExtents.z <= 0.001f;
+			CHECK_MESSAGE(std::fabs(halfExtents.x - 0.5f) < 0.01f, "the box does not enclose the line's extent");
+			CHECK_MESSAGE(flatAxesAreFloored, "an axis the mesh has no extent along was not floored at a millimetre");
+		}
+
+		// --- Exactly one warning, naming the mesh it fell back for. ---
+		const std::vector<Basalt::LogRecord> records = env.GetLogRecords(Basalt::LogLevel::Warn);
+		int hullWarnings = 0;
+		for (const Basalt::LogRecord& record : records)
+			if (record.Message.find("Convex hull for 'CollinearLine'") != std::string::npos) ++hullWarnings;
+		CHECK_MESSAGE(hullWarnings == 1, "the fallback did not warn exactly once about the mesh it fell back for");
 	}
 } // namespace TEST_SUITE

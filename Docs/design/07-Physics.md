@@ -363,6 +363,8 @@ Let `s = abs(worldScale)`, a component-wise absolute value. Negative scale mirro
 5. If the result has an error (for example, too many points on the hull), double `mHullTolerance` and retry, up to 5 retries (tolerance up to 0.16 m).
 6. If it still fails: fall back to a `BoxShape` of the scaled mesh AABB (half extents ≥ 0.001), and log `Warn` `"Convex hull for '<name>' failed (<error>); using bounding box"`.
 
+What reaches step 6 is a mesh no simplex can be built from -- collinear points, or a mesh collapsed to one -- where Jolt answers *"Could not find a suitable initial triangle because its area was too small"*. A **flat** mesh does not: Jolt builds a perfectly good flat hull out of four coplanar points, so a planar collider keeps its hull and logs nothing. The warning is not decoration. A collider that silently became a box is a physics bug nobody can find from outside the engine, and the mesh's name plus Jolt's own sentence are the only way to tell a scene that was always wrong from one that changed.
+
 **Non-convex mesh on a Dynamic body** (Jolt cannot simulate dynamic triangle meshes; the same rule is in [05-ECS-Scene.md §5.2.5](05-ECS-Scene.md)): log `Error` once, `"MeshCollider on '<name>' is non-convex but the body is Dynamic; using a convex hull"`, and build the convex hull instead. Kinematic and Static bodies use the triangle mesh as configured.
 
 **Shape caching:** none in 1.0. Shapes are rebuilt per body. Mesh-based shapes for the same (mesh handle, scale, convex) could be shared later. For the 1.0 target scenes this is not a bottleneck.
