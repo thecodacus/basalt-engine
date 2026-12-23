@@ -9,7 +9,7 @@ binary no longer contains the names (Docs/design/13-Testing.md section 13.8.3).
 Usage: python3 Tools/check_dist_symbols.py <path-to-map>
 
 Exits 1, printing each matching line, if any line matches the case-sensitive
-regex below and is not an MSVC string constant. Exits 0 otherwise.
+regex below and is not a string constant. Exits 0 otherwise.
 """
 
 import re
@@ -17,14 +17,16 @@ import sys
 
 FORBIDDEN = re.compile(r"ImGui|Editor[A-Z]|Importer|RpcServer|httplib|ImGuizmo|nfd_")
 
-# MSVC writes a string constant's COMDAT into the map's symbol column as
-# ??_C@<length>@<hash>@<text>@, which puts the text of the string in front of the
-# rule above. "Scripting.EditorTimeBudgetMs" is a manifest key (12-Export.md
-# section 12.4) that the runtime parses and does not act on; the code that reads it
-# is core code, and code that really did come from the editor is caught by its own
-# function symbol. A string is not a link on the editor, so it is not a violation of
-# the rule this script checks.
-STRING_CONSTANT = re.compile(r"\s\?\?_C@")
+# A string constant is data, and the text of a string is not a link to the code that
+# holds it, so a string that only reads like an editor symbol is not a violation of
+# the rule this script checks; code that really did come from the editor is caught by
+# its own function symbol. Every platform writes a string's name into the symbol
+# column in its own way:
+#   MSVC    ??_C@<length>@<hash>@<text>@  a COMDAT whose name is the text itself
+#   Mach-O  literal string: <text>        what `nm` reports for a literal pool entry
+# "Scripting.EditorTimeBudgetMs" is a manifest key (12-Export.md section 12.4) that the
+# runtime parses and does not act on; the code that reads it is core code.
+STRING_CONSTANT = re.compile(r"\s\?\?_C@|literal string: ")
 
 
 def main() -> int:

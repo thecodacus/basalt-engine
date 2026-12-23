@@ -100,10 +100,13 @@ TEST_SUITE("Slow")
 		// would own such a string still is.
 		SUBCASE("A string constant that only reads like an editor symbol passes")
 		{
+			// MSVC's COMDAT name and ld64's literal-pool entry, then a symbol that is
+			// really editor code: the strings pass and the function does not.
 			{
 				std::ofstream handle(map);
 				handle << " 0002:000413b0       ??_C@_0BD@NJOAJCML@EditorTimeBudgetMs@"
 					   << " 00000001404033b0     Basalt:GameManifest.cpp.obj\n"
+					   << " 0x1003E7E4E 0x00000013 [357] literal string: EditorTimeBudgetMs\n"
 					   << "                 0x0000000000401200"
 					   << "                Editor::RpcServer::Start\n";
 			}
