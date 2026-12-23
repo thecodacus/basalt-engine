@@ -184,6 +184,49 @@ namespace Basalt::Editor
 		return true;
 	}
 
+	bool IsValidBundleIdentifier(std::string_view identifier)
+	{
+		// Section 10.2.2's ^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$: at least two labels, and
+		// only the first one has to start with a letter. Written out rather than
+		// compiled, because a pattern is data and this file has no pattern engine.
+		const auto isLabelChar = [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'; };
+
+		std::size_t label = 0;
+		std::size_t start = 0;
+		while (true)
+		{
+			const std::size_t dot = identifier.find('.', start);
+			const std::size_t end = dot == std::string_view::npos ? identifier.size() : dot;
+			const std::string_view part = identifier.substr(start, end - start);
+			if (part.empty()) return false;
+			if (label == 0 && !(part.front() >= 'a' && part.front() <= 'z')) return false;
+			for (const char c : part)
+				if (!isLabelChar(c)) return false;
+			++label;
+			if (dot == std::string_view::npos) break;
+			start = dot + 1;
+		}
+		return label >= 2;
+	}
+
+	// Section 10.2.2's Export table, whose only field the exporter hands to a shell
+	// (section 12.2 step 9). Length is the rule, because a command of any shape is legal
+	// and a very long one is a mistake worth naming at load rather than at export.
+	Result<void> ValidateExportSettings(const Json::Document& settings)
+	{
+		const auto exportSection = settings.find("Export");
+		if (exportSection == settings.end() || !exportSection.value().is_object()) return {};
+		const auto command = exportSection.value().find("SigningCommand");
+		if (command == exportSection.value().end()) return {};
+
+		const Result<std::string> text = Json::ToString(command.value(), "Settings.Export.SigningCommand");
+		BS_RETURN_IF_ERROR(text);
+		if (text.GetValue().size() > MaxSigningCommandBytes)
+			return MakeError(ErrorCode::ValidationFailed, "Settings.Export.SigningCommand is {} bytes; the limit is {}",
+				text.GetValue().size(), MaxSigningCommandBytes);
+		return {};
+	}
+
 	namespace
 	{
 		// The seven default input actions of section 10.2.3. A binding is
@@ -320,6 +363,12 @@ namespace Basalt::Editor
 		{
 			const Result<std::string> bundle = Json::ToString(document["BundleIdentifier"], "BundleIdentifier");
 			BS_RETURN_IF_ERROR(bundle);
+			// Empty means "derive it at export"; anything else is the package's identity
+			// in the manifest and in Info.plist, so a name the platforms would refuse is
+			// refused here rather than at export.
+			if (!bundle.GetValue().empty() && !IsValidBundleIdentifier(bundle.GetValue()))
+				return MakeError(ErrorCode::ValidationFailed,
+					"BundleIdentifier '{}' is not a reverse-DNS identifier such as 'com.company.game'", bundle.GetValue());
 			file.BundleIdentifier = bundle.GetValue();
 		}
 		if (document.contains("Icon") && !document["Icon"].is_null())
@@ -348,7 +397,11 @@ namespace Basalt::Editor
 			for (const UUID handle : include.GetValue())
 				file.AlwaysInclude.push_back(handle);
 		}
-		if (document.contains("Settings") && document["Settings"].is_object()) file.Settings = document["Settings"];
+		if (document.contains("Settings") && document["Settings"].is_object())
+		{
+			file.Settings = document["Settings"];
+			BS_RETURN_IF_ERROR(ValidateExportSettings(file.Settings));
+		}
 
 		// 03-CoreSystems.md section 3.6.4 validates the input actions here, so a
 		// project file with an action the engine cannot read is refused at load

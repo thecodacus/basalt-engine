@@ -918,4 +918,90 @@ TEST_SUITE("Editor")
 		CHECK_MESSAGE(mixed.MaxOneShotVoices == 64, "a fractional voice count reads as unset");
 		CHECK_MESSAGE(mixed.MasterVolume == doctest::Approx(1.0F), "while a whole number reads as a volume");
 	}
+	TEST_CASE("Editor: the bundle identifier and the signing command are checked against section 10.2.2")
+	{
+		const auto WithProject = [](Basalt::Json::Document document)
+		{
+			document["Format"] = "Project";
+			document["Version"] = 1;
+			document["Name"] = "Constrained";
+			return Basalt::Editor::ProjectFile::FromJson(document);
+		};
+		const auto WithIdentifier = [WithProject](const std::string& identifier)
+		{
+			Basalt::Json::Document document = Basalt::Json::Document::object();
+			document["BundleIdentifier"] = identifier;
+			return WithProject(std::move(document));
+		};
+
+		// Section 10.2.2: empty means "derive it at export", so a project that leaves
+		// the field out and one that clears it are both fine.
+		CHECK(WithProject(Basalt::Json::Document::object()).IsOk());
+		const Result<Basalt::Editor::ProjectFile> cleared = WithIdentifier("");
+		CHECK_MESSAGE(cleared.IsOk(), "an empty identifier is not refused");
+		const bool stayedEmpty = cleared.IsOk() && cleared.GetValue().BundleIdentifier.empty();
+		CHECK_MESSAGE(stayedEmpty, "and the field stays empty");
+
+		for (const char* valid : { "com.example.game", "com.example-my.game2", "org.basalt.engine.tetris" })
+			CHECK_MESSAGE(WithIdentifier(valid).IsOk(), valid);
+
+		// The pattern is ^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$: two labels at least, the
+		// first starting with a lowercase letter, nothing else in a label.
+		for (const char* invalid :
+			{ "example", "Example.game", "com..game", "com.example.", "com.example_game", "com.example.game ", ".example.game" })
+		{
+			const Result<Basalt::Editor::ProjectFile> refused = WithIdentifier(invalid);
+			CHECK_MESSAGE(refused.IsError(), invalid);
+			if (refused.IsError())
+			{
+				CHECK(refused.GetError().Code == ErrorCode::ValidationFailed);
+				CHECK_MESSAGE(std::string{ refused.GetError().Message }.find("reverse-DNS") != std::string::npos,
+					"the reason names the shape: {}", invalid);
+			}
+		}
+
+		// A number is not an identifier, and it is refused the way every other key of
+		// the wrong type is: with the JSON path in the message.
+		Basalt::Json::Document wrongType = Basalt::Json::Document::object();
+		wrongType["BundleIdentifier"] = 7;
+		const Result<Basalt::Editor::ProjectFile> number = WithProject(std::move(wrongType));
+		CHECK_MESSAGE(number.IsError(), "a number is not an identifier");
+		if (number.IsError())
+			CHECK_MESSAGE(
+				std::string{ number.GetError().Message }.find("BundleIdentifier") != std::string::npos, "{}", number.GetError().Message);
+
+		// The signing command is the Export section's only field: any shape is legal,
+		// and the only rule is the length the exporter is willing to hand to a shell.
+		const auto WithSigning = [WithProject](Basalt::Json::Document command)
+		{
+			Basalt::Json::Document document = Basalt::Json::Document::object();
+			document["Settings"] = Basalt::Json::Document::object({
+				{ "Export", Basalt::Json::Document::object({ { "SigningCommand", std::move(command) } }) }
+            });
+			return WithProject(std::move(document));
+		};
+
+		CHECK_MESSAGE(WithSigning(Basalt::Json::Document("codesign --verify")).IsOk(), "a command of any shape is legal");
+		CHECK_MESSAGE(WithSigning(Basalt::Json::Document(std::string(Basalt::Editor::MaxSigningCommandBytes, 'x'))).IsOk(),
+			"4096 bytes is the limit");
+
+		const Result<Basalt::Editor::ProjectFile> tooLong =
+			WithSigning(Basalt::Json::Document(std::string(Basalt::Editor::MaxSigningCommandBytes + 1, 'x')));
+		CHECK_MESSAGE(tooLong.IsError(), "one byte more is not");
+		if (tooLong.IsError())
+		{
+			CHECK(tooLong.GetError().Code == ErrorCode::ValidationFailed);
+			CHECK_MESSAGE(std::string{ tooLong.GetError().Message }.find("Settings.Export.SigningCommand") != std::string::npos,
+				"the message names the path, not just the field");
+		}
+		CHECK_MESSAGE(WithSigning(Basalt::Json::Document(42)).IsError(), "a number is not a command line");
+
+		// A section the project does not have is not an error, and neither is one that
+		// holds something else.
+		Basalt::Json::Document notAnObject = Basalt::Json::Document::object();
+		notAnObject["Settings"] = Basalt::Json::Document::object({
+			{ "Export", Basalt::Json::Document("nope") }
+        });
+		CHECK_MESSAGE(WithProject(std::move(notAnObject)).IsOk(), "an Export section that is not an object is left to its reader");
+	}
 }

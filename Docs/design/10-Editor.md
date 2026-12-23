@@ -501,7 +501,7 @@ This chapter owns the file. The semantics of each section belong to the subsyste
 | `EngineVersion` | string | engine version that created it | semver. Informational; the editor logs `Warn` if the major version differs. |
 | `Company` | string | `"DefaultCompany"` | 1–64 chars from `[A-Za-z0-9 _-]`. Used in `user://` paths ([§3.8](03-CoreSystems.md)); export warns while it is the default (W006). |
 | `GameVersion` | string | `"0.1.0"` | `^\d{1,5}\.\d{1,5}\.\d{1,5}$` |
-| `BundleIdentifier` | string | `""` | empty = derived at export as `com.<company>.<name>` ([§12.4](12-Export.md)); otherwise reverse-DNS `^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$` |
+| `BundleIdentifier` | string | `""` | empty = derived at export as `com.<company>.<name>` ([§12.4](12-Export.md)); otherwise reverse-DNS `^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+$`, checked by `ProjectFile::FromJson` |
 | `Icon` | asset handle (Texture2D) or null | null | null = the engine's default icon; must be a square PNG ≥ 256×256 (E012) |
 | `StartupScene` | asset handle (Scene) | the `Main.scene` created by `project.new` | must be in `BuildScenes` (E002) |
 | `BuildScenes` | array of asset handles (Scene) | `[StartupScene]` | 1–256, unique |
@@ -593,7 +593,7 @@ A binding object has exactly the fields of the binding JSON schema in [§3.6.4](
 
 | Field | Type | Default | Range / meaning |
 |---|---|---|---|
-| `SigningCommand` | string | `""` | 0–4096 bytes. Empty = no signing step. Otherwise a shell command line that the exporter runs after laying out the package, with the quoted absolute package path appended as the last argument ([§12.2](12-Export.md) step 9, `RunSigningCommand`). A non-zero exit code or a 600 s timeout fails the export (`job.wait` → `JobFailed`). This is the hook behind Open Question Q7 ([17-OpenQuestions.md](17-OpenQuestions.md)). |
+| `SigningCommand` | string | `""` | 0–4096 bytes. Empty = no signing step. Otherwise a shell command line that the exporter runs after laying out the package, with the quoted absolute package path appended as the last argument ([§12.2](12-Export.md) step 9, `RunSigningCommand`). A non-zero exit code or a 600 s timeout fails the export (`job.wait` → `JobFailed`). `ProjectFile::FromJson` refuses a command longer than the limit, so the exporter is never handed one it cannot run; the panel draws it as `MaxSigningCommandBytes`. This is the hook behind Open Question Q7 ([17-OpenQuestions.md](17-OpenQuestions.md)). |
 
 **Validation:**
 - On load, any field outside its range or of the wrong type makes `OpenProject` fail with `ValidationFailed`, listing each JSON path and the reason. The editor never silently clamps a project file. The two exceptions are the ones the owning chapters define: `Collisions` symmetrisation, and unknown `Collisions` names (logged `Error`, entry ignored, [§7.9](07-Physics.md)).

@@ -11,6 +11,7 @@
 #include "Basalt/Core/Result.h"
 #include "Basalt/Serialization/JsonUtils.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <initializer_list>
@@ -21,6 +22,12 @@
 namespace Basalt::Editor
 {
 	inline constexpr const char* ProjectFormat = "Project";
+
+	// Section 10.2.2's Export table: the signing command is the section's only field,
+	// and this is the most the exporter will hand to a shell. The Project Settings
+	// panel sizes its buffer from it, so the field can never truncate a value that
+	// passed validation.
+	inline constexpr std::size_t MaxSigningCommandBytes = 4096;
 	inline constexpr uint32_t ProjectFileFormatVersion = 1;
 
 	// The top-level fields of section 10.2.2. Fields equal to their default are
@@ -48,8 +55,9 @@ namespace Basalt::Editor
 		[[nodiscard]] Json::Document ToJson(bool omitDefaults = true) const;
 
 		// Validates `Format`, `Version` and `Name`, then fills the fields.
-		// Fails with ValidationFailed for a bad name or a missing Name,
-		// VersionTooNew for a newer file version.
+		// Fails with ValidationFailed for a bad name or a missing Name, for a bundle
+		// identifier that is not a reverse-DNS name, for a signing command longer than
+		// MaxSigningCommandBytes, and VersionTooNew for a newer file version.
 		[[nodiscard]] static Result<ProjectFile> FromJson(const Json::Document& document);
 	};
 

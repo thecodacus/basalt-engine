@@ -49,11 +49,18 @@ namespace Basalt::Editor
 		// leaves the field. `buffer` is the field's storage and `capacity` its size.
 		void DrawTextField(EditorContext& context, const char* label, const char* path, char* buffer, size_t capacity) const;
 
-		// The text fields of the three sections. They outlive a frame because the
+		// Section 10.2.2's Export table: the signing command the exporter runs after the
+		// package is laid out (section 12.2 step 9). The buffer is a field's worth wider
+		// than the limit the project file enforces, so no project that opened can have
+		// its command truncated by an edit here.
+		void DrawExportSection(EditorContext& context);
+
+		// The text fields of the sections. They outlive a frame because the
 		// widgets are ImGui's, and the panel outlives the project they described.
 		char m_Company[128] = {};
 		char m_GameVersion[64] = {};
 		char m_BundleIdentifier[128] = {};
+		char m_SigningCommand[Basalt::Editor::MaxSigningCommandBytes + 1] = {};
 		char m_WindowTitle[160] = {};
 		char m_NewLayer[64] = {};
 		char m_NewAction[64] = {};

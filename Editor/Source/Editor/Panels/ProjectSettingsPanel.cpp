@@ -156,6 +156,17 @@ namespace Basalt::Editor
 		Commit(context, changes);
 	}
 
+	void ProjectSettingsPanel::DrawExportSection(EditorContext& context)
+	{
+		// The section's only field, and the one thing a user can set that play mode
+		// never reads: the exporter runs it after the package is laid out, so the
+		// command belongs to the build rather than to the editor.
+		ImGui::TextUnformatted("Signing command");
+		DrawTextField(context, "##SigningCommand", "Settings.Export.SigningCommand", m_SigningCommand, sizeof(m_SigningCommand));
+		ImGui::TextDisabled("Empty is no signing step.");
+		ImGui::TextDisabled("The package path is the last argument.");
+	}
+
 	void ProjectSettingsPanel::DrawInputSection(EditorContext& context, const ProjectFile& file)
 	{
 		// The project's own document, which is the one that carries the `Settings` key.
@@ -361,26 +372,30 @@ namespace Basalt::Editor
 		// defaults rather than the project's own values.
 		const Basalt::Json::Document settings = MakeSettingsDocument(file);
 
+		// Every text field is seeded once per project, so opening another one does not
+		// show the text of the one before it. This happens before any section is drawn
+		// rather than inside the Project header: the Window and Export fields are drawn
+		// by other headers, and a collapsed Project header would leave them showing the
+		// previous project.
+		const std::string projectPath = FileSystem::ToUtf8(project->GetFilePath());
+		if (m_SeededProject != projectPath)
+		{
+			m_SeededProject = projectPath;
+			const auto fill = [](char* buffer, size_t capacity, const std::string& text)
+			{ std::snprintf(buffer, capacity, "%s", text.c_str()); };
+			fill(m_Company, sizeof(m_Company), file.Company);
+			fill(m_GameVersion, sizeof(m_GameVersion), file.GameVersion);
+			fill(m_BundleIdentifier, sizeof(m_BundleIdentifier), file.BundleIdentifier);
+			fill(m_WindowTitle, sizeof(m_WindowTitle),
+				GetJsonPath(settings, "Settings.Window.Title").is_string()
+					? GetJsonPath(settings, "Settings.Window.Title").get<std::string>()
+					: file.Name);
+			fill(m_SigningCommand, sizeof(m_SigningCommand), ReadSettingsString(file, { "Export", "SigningCommand" }));
+		}
+
 		// --- the project's own fields (section 10.2.2's top level) ---
 		if (ImGui::CollapsingHeader("Project", ImGuiTreeNodeFlags_DefaultOpen))
 		{
-			// Seeded once per project, so opening another one does not show the text
-			// of the one before it.
-			const std::string projectPath = FileSystem::ToUtf8(project->GetFilePath());
-			if (m_SeededProject != projectPath)
-			{
-				m_SeededProject = projectPath;
-				const auto fill = [](char* buffer, size_t capacity, const std::string& text)
-				{ std::snprintf(buffer, capacity, "%s", text.c_str()); };
-				fill(m_Company, sizeof(m_Company), file.Company);
-				fill(m_GameVersion, sizeof(m_GameVersion), file.GameVersion);
-				fill(m_BundleIdentifier, sizeof(m_BundleIdentifier), file.BundleIdentifier);
-				fill(m_WindowTitle, sizeof(m_WindowTitle),
-					GetJsonPath(settings, "Settings.Window.Title").is_string()
-						? GetJsonPath(settings, "Settings.Window.Title").get<std::string>()
-						: file.Name);
-			}
-
 			ImGui::TextUnformatted("Company");
 			DrawTextField(context, "##Company", "Company", m_Company, sizeof(m_Company));
 			ImGui::TextUnformatted("Game version");
@@ -738,10 +753,7 @@ namespace Basalt::Editor
 			ImGui::TextDisabled("A game mutes itself when its window loses focus.");
 		}
 
-		// NOTE (M9.8): Export is the last Settings group of section 10.2.2 with no
-		// fields. Its consumers -- the exporter's signing and packaging hooks -- read the
-		// section directly, and a field with nothing to validate it against is worse than
-		// no field.
+		if (ImGui::CollapsingHeader("Export")) DrawExportSection(context);
 		if (ImGui::CollapsingHeader("Input")) DrawInputSection(context, file);
 		if (ImGui::CollapsingHeader("Rendering")) ImGui::TextDisabled("The quality presets follow the renderer's settings.");
 
