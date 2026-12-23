@@ -1,4 +1,4 @@
-# The nightly workflow (Docs/design/13-Testing.md section 13.8.4): the two jobs that
+# The nightly workflow (Docs/design/13-Testing.md section 13.8.4): the jobs that
 # are too slow, or too noisy, to run on every push -- fuzzing and ThreadSanitizer.
 # Failures here open issues but do not block a merge, which is what makes a nightly
 # the right place for a fuzzer that is expected to find things.
@@ -126,6 +126,71 @@ jobs:
             --title "nightly fuzz found a crash ($(date -u +%F))" \
             --body "The fuzz job of run $GITHUB_RUN_ID failed. The crashing inputs are in the run's artifacts." \
             --label fuzz || echo "::warning::the issue could not be opened"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  tsan:
+    name: tsan
+    runs-on: ubuntu-24.04
+    container: ghcr.io/${{ github.repository_owner }}/engine-ci:2026.12.5
+    env:
+      # Report the first race and stop, with both stacks: a run that carries on
+      # past its first report fills the log with the same race a thousand times and
+      # the second stack of the pair is what names the pair.
+      TSAN_OPTIONS: halt_on_error=1:report_thread_leaks=0:external_symbolizer_path=/usr/bin/llvm-symbolizer-18
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Check that ThreadSanitizer can run here
+        # TSan turns address-space layout randomisation off for itself at start-up,
+        # which is the personality() syscall. A sandbox or a container runtime that
+        # refuses it makes every TSan binary abort with a CHECK failure inside the
+        # runtime -- which reads exactly like a crash in the engine, and has
+        # previously sent someone looking for a race that was never reported.
+        # Find that out here, where the message can be honest, rather than in the
+        # middle of a test log.
+        run: |
+          set -eu
+          if ! setarch "$(uname -m)" -R true 2>/dev/null; then
+            echo "::error::this runner cannot run ThreadSanitizer: personality() is not permitted, so TSan cannot disable ASLR. Run this job where that syscall is allowed."
+            exit 1
+          fi
+
+      - name: Restore dependencies
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-linux-clang-${{ hashFiles('cmake/Dependencies.cmake') }}
+
+      - name: Configure and build
+        run: |
+          cmake --preset ci-linux-clang-tsan
+          cmake --build --preset ci-linux-clang-tsan --target BasaltTests BasaltEditorTests
+
+      - name: Run the CPU suites under ThreadSanitizer
+        # The Gpu, Slow and smoke-test labels stay out: TSan slows a program five to
+        # fifteen times, a GPU test does not fit inside a reasonable nightly, and
+        # the races worth finding here are the ones in the code every platform
+        # shares -- the RPC server's dispatch thread, the asset pipeline's job
+        # threads, the log ring buffer, the file watcher.
+        run: |
+          set -eu
+          # Selected by exclusion rather than inclusion: the CPU suites carry more
+          # than one doctest label (Unit, Project, Editor), and a list that has to be
+          # kept in step with the suite names is a list that quietly stops covering
+          # something. Gpu and Slow are the two that do not fit a nightly.
+          ctest --test-dir build/ci-linux-clang-tsan \
+            -LE "Gpu|Slow" -j 4 --output-on-failure --no-tests=error
+
+      - name: Open an issue for what it found
+        if: failure()
+        run: |
+          set -eu
+          gh issue create \
+            --title "nightly ThreadSanitizer found a race ($(date -u +%F))" \
+            --body "The tsan job of run $GITHUB_RUN_ID failed. See the job log for the two stacks." \
+            --label tsan || echo "::warning::the issue could not be opened"
         env:
           GH_TOKEN: ${{ github.token }}
 

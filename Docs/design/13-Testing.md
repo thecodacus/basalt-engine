@@ -1292,7 +1292,14 @@ Jobs:
    - compares the result with the previous nightly's artifact using `Tools/ci/compare_perf.py`;
    - a regression of more than 10% in CPU frame time, or in any pass's GPU time, creates an issue labelled `perf-regression` via `gh issue create`.
 5. **`fuzz`**, in the container: builds the `ci-linux-clang-fuzz` preset (libFuzzer + ASan) and runs `SceneFuzzer` and `JsonRpcFuzzer` for 10 minutes each, starting from the committed corpora. Crashing inputs are uploaded as artifacts and fail the job.
-6. **`tsan`**, in the container (added in M16): the `ci-linux-clang-tsan` preset; runs the `Unit` and `Editor` suites.
+6. **`tsan`**, in the container (added in M16): the `ci-linux-clang-tsan` preset, building `BasaltTests`
+   and `BasaltEditorTests` and then running every test that is not labelled `Gpu` or `Slow`
+   (`ctest -LE "Gpu|Slow"`). A TSan run is five to fifteen times slower than a normal one, so the GPU
+   suites do not fit a nightly and the races worth hunting nightly are the ones in code every
+   platform shares. TSan switches address-space layout randomisation off for itself at start-up with
+   the `personality()` syscall; a container or sandbox that refuses it makes every TSan binary abort
+   inside the runtime, which reads exactly like a crash in the engine, so the job checks that the
+   syscall is permitted first and fails with a message that says so.
 
 **Merge rule:** all `ci.yml` jobs must be green.
 - Branch protection on `main` requires `format`, `linux-gcc`, `linux-clang-asan`, `windows` and `macos`.
