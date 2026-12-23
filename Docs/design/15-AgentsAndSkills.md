@@ -662,7 +662,7 @@ status: active
 
 ## 15.4 `Docs/AgentGuide.md` (for game-building agents)
 
-**Generated parts** (by `BasaltEditor --generate-docs <dir>`, run as a post-build step of the `BasaltEditor` target):
+**Generated parts** (by `BasaltEditor --generate-docs <dir>` and `--generate-script-docs <dir>`; the `GenerateScriptDocs` build target runs the latter and CI compares the result with the committed file, and the editor test suite compares both):
 - `Docs/AgentCommands.md`: every RPC command with its description, params schema, result schema and an example;
 - `Docs/ScriptingAPI.md`: every `ScriptApiRegistry` entry grouped by module, with signature, doc and example.
 

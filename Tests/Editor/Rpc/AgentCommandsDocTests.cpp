@@ -17,6 +17,7 @@
 #include "Editor/Rpc/ScriptingApiDoc.h"
 
 #include <doctest.h>
+#include <spdlog/fmt/fmt.h>
 
 #include <cstdint>
 #include <filesystem>
@@ -210,5 +211,71 @@ TEST_SUITE("Editor")
 		REQUIRE_MESSAGE(stubText.IsOk(), "opening the fixture's project wrote the stubs");
 		CHECK(Contains(stubText.GetValue(), "---@meta"));
 		CHECK(Contains(stubText.GetValue(), "Input.IsKeyDown"));
+	}
+
+	TEST_CASE("Editor: the committed references are the ones the registry renders")
+	{
+		// Docs/AgentCommands.md and Docs/ScriptingAPI.md are the contract an agent reads
+		// instead of the registry (10-Editor.md section 10.1.4, 09-Scripting.md section
+		// 9.5.6, 15-AgentsAndSkills.md section 15.4), and both are generated. A command
+		// registered without the file being regenerated leaves every agent reading an API
+		// the editor does not answer, and nothing else in the build would notice -- so the
+		// checked-in files are compared with what this running editor writes, byte for
+		// byte. Regenerate with `--generate-docs` and `--generate-script-docs`.
+		Basalt::Testing::HeadlessEditorFixture fixture;
+		fixture.Start();
+		REQUIRE_MESSAGE(fixture.IsRunning(), "the headless editor is running");
+
+		const std::filesystem::path directory = fixture.GetProjectDirectory() / "Generated";
+		EditorLayer::DocsOptions options;
+		options.Requested = true;
+		options.AgentRequested = true;
+		options.ScriptRequested = true;
+		options.OutputDirectory = directory;
+		fixture.GetEditorLayer().SetDocsOptions(options);
+		for (int frame = 0; frame < 300 && !fixture.GetEditorLayer().IsDocsComplete(); ++frame)
+			fixture.Tick(1);
+		REQUIRE_MESSAGE(fixture.GetEditorLayer().IsDocsComplete(), "the layer wrote the files");
+
+		const std::filesystem::path docsDirectory = FileSystem::FromUtf8(BS_TEST_DOCS_DIR);
+
+		// The first line that differs, or an empty string when the two agree: a diff of
+		// two references longer than a page is not a test failure message.
+		const auto FirstDifference = [](const std::string& rendered, const std::string& checkedIn) -> std::string
+		{
+			std::string_view here = rendered;
+			std::string_view there = checkedIn;
+			for (std::size_t line = 1;; ++line)
+			{
+				const std::size_t hereEnd = here.find('\n');
+				const std::size_t thereEnd = there.find('\n');
+				const std::string_view hereLine = here.substr(0, hereEnd);
+				const std::string_view thereLine = there.substr(0, thereEnd);
+				if (hereLine != thereLine)
+					return fmt::format(
+						"line {} is not what the registry renders:\n  generated: {}\n  committed: {}", line, hereLine, thereLine);
+				if (hereEnd == std::string_view::npos || thereEnd == std::string_view::npos) return {};
+				here.remove_prefix(hereEnd + 1);
+				there.remove_prefix(thereEnd + 1);
+			}
+		};
+
+		for (const std::string_view name : { AgentCommandsFileName, ScriptingApiFileName })
+		{
+			const std::filesystem::path generated = directory / FileSystem::FromUtf8(name);
+			const std::filesystem::path committed = docsDirectory / FileSystem::FromUtf8(name);
+			const Result<std::string> rendered = FileSystem::ReadText(generated);
+			REQUIRE_MESSAGE(rendered.IsOk(), "the editor wrote the reference");
+			const Result<std::string> checkedIn = FileSystem::ReadText(committed);
+			if (checkedIn.IsError())
+			{
+				FAIL_CHECK(fmt::format("{} could not be read: {}", FileSystem::ToUtf8(committed), checkedIn.GetError().Message));
+			}
+
+			const std::string difference = FirstDifference(rendered.GetValue(), checkedIn.GetValue());
+			CHECK_MESSAGE(difference.empty(),
+				fmt::format("{} is not what the registry renders -- regenerate it with the editor's docs flags. {}",
+					FileSystem::ToUtf8(committed), difference));
+		}
 	}
 }

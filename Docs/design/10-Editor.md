@@ -192,7 +192,7 @@ The RPC command named in the last column calls the operation directly, so its pa
 | `--export-config <Dist\|Release>` | Choice | `Dist` | Runtime configuration packaged by `--export`. Requires `--export`. |
 | `--coverage` | Flag | off | With `--run-tests`: count script API calls and fail the run if any `ScriptApiRegistry` entry is uncovered ([§9.8.2](09-Scripting.md), [§13.4](13-Testing.md)). Requires `--run-tests`. |
 | `--generate-script-docs <dir>` | NewPath | — | Batch mode: write `ScriptingAPI.md` and `engine.d.lua` from `ScriptApiRegistry` into the directory, then exit ([§9.7](09-Scripting.md)). Needs no project; normally run with `--headless --null-gpu`. Mutually exclusive with the other batch modes. |
-| `--generate-docs <dir>` | NewPath | — | Batch mode: write the generated documentation into the directory, then exit: `AgentCommands.md` (every `CommandRegistry` entry sorted by method: description, params schema, result schema, and the command's `Example`, [§11.2.1](11-AgentControl.md)) plus the two files of `--generate-script-docs` (`ScriptingAPI.md`, `engine.d.lua`). Needs no project; normally run with `--headless --null-gpu`. Runs as a post-build step of the `BasaltEditor` target with `<dir>` = `Docs/` ([§15.4](15-AgentsAndSkills.md)). |
+| `--generate-docs <dir>` | NewPath | — | Batch mode: write the generated agent command reference into the directory, then exit: `AgentCommands.md` (every `CommandRegistry` entry sorted by method: description, params schema, result schema, and the command's `Example`, [§11.2.1](11-AgentControl.md)). Each flag writes its own file: `--generate-script-docs` is the scripting reference ([§9.7](09-Scripting.md)). Needs no project; normally run with `--headless --null-gpu`. |
 | `--coverage-report <path>` | NewPath | none (no file) | Write the `ScriptApiCoverage` JSON of [§13.6.1](13-Testing.md) after the run, whether or not the gate passed. Requires `--coverage`. |
 | `--benchmark <frames>` | Integer [1, 100000] | — | Batch mode: the performance run of [§13.9](13-Testing.md) (steps below). Requires `--project` and a GPU (not `--null-gpu`). |
 | `--benchmark-report <path>` | NewPath | `<Project>/.basalt/perf.json` | Where `--benchmark` writes its `PerfReport` JSON (below). Requires `--benchmark`. |
@@ -234,8 +234,8 @@ The RPC command named in the last column calls the operation directly, so its pa
 - `--test-filter` accepts a glob over test names (`*`, `?`) or `tag:<Tag>` ([§9.8.2](09-Scripting.md)).
 - The default `--test-report` path is `<Project>/.basalt/test-results/junit.xml`, as in [§9.8.2](09-Scripting.md).
 
-**NOTE (implementation, M10.10):** `--generate-docs <dir>` is implemented; `--run-tests`, `--export`,
-`--generate-script-docs` and `--benchmark` are not. Four points about what exists:
+**NOTE (implementation).** All six batch modes are implemented, and the two generated references are
+checked against the code that generates them. Four points:
 
 - The run needs no project, and neither does the document: `AgentCommands.md` is rendered from the
   `CommandRegistry`, which the layer builds whether or not a project is open. The write happens in the
@@ -244,11 +244,14 @@ The RPC command named in the last column calls the operation directly, so its pa
   (`BuildAgentCommandsMarkdown`), so a test can render a registry of its own and check every rule of the
   file without running an editor.
 - The file's **Example** is the command's *params*. [§11.2.1](11-AgentControl.md) says an `Example` is
-  `{ "Params": ..., "Result": ... }`, and the registry stores the params alone; 84 commands would have to
-  grow a result each before the file could claim otherwise. The header of the generated file says so, and
+  `{ "Params": ..., "Result": ... }`, and the registry stores the params alone; every command would have
+  to grow a result each before the file could claim otherwise. The header of the generated file says so, and
   the section is called "Example params" rather than "Example".
-- The post-build step of [§15.4](15-AgentsAndSkills.md) is not wired yet: it would write `ScriptingAPI.md`
-  too, and that document belongs to M11 with the rest of the scripting API.
+- The committed `Docs/AgentCommands.md` and `Docs/ScriptingAPI.md` are the generated files and nothing
+  edits them by hand. `Editor: the committed references are the ones the registry renders` writes both
+  from a running editor and compares them with the checked-in copies line by line, and CI regenerates
+  `ScriptingAPI.md` with the `GenerateScriptDocs` target and fails on any diff. A command registered
+  without the file being regenerated therefore fails a test rather than misleading every agent.
 
 **Exit codes** (the meanings of [§1.9.3](01-Architecture.md), applied to the editor):
 

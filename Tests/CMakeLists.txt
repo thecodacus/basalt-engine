@@ -290,7 +290,12 @@ target_link_libraries(BasaltEditorTests PRIVATE basaltctl_core)
 
 target_compile_definitions(BasaltEditorTests PRIVATE
 	# The path of the CLI executable, for the exit-code tests, which run it.
-	BS_ENGINECTL_EXECUTABLE="$<TARGET_FILE:basaltctl>")
+	BS_ENGINECTL_EXECUTABLE="$<TARGET_FILE:basaltctl>"
+	# The repository's Docs directory, where the two generated references live.
+	# `Editor: the committed references are the ones the registry renders` reads the
+	# checked-in files and compares them with what a running editor writes, so a command
+	# added without regenerating fails a test rather than misleading every agent.
+	BS_TEST_DOCS_DIR="${CMAKE_SOURCE_DIR}/Docs")
 # The stub editor of 13-Testing.md section 13.6's "Enginectl: endpoint discovery
 # and start": the smallest program that is an editor from basaltctl's point of
 # view, so that section 11.5.5's spawn-and-wait algorithm is tested as an algorithm
