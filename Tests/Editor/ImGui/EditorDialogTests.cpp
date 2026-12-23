@@ -9,6 +9,7 @@
 // shape of EditorChrome::SpendDialogRequest stays explained and a Dear ImGui upgrade
 // that changed it would show up here rather than as five dead menu items.
 
+#include "Common/ImGuiTestContext.h"
 #include "Editor/ImGui/ModalDialog.h"
 
 #include <doctest.h>
@@ -51,17 +52,7 @@ TEST_SUITE("Editor")
 {
 	TEST_CASE("Editor: a popup is only the popup its own window opened")
 	{
-		ImGui::CreateContext();
-		ImGuiIO& io = ImGui::GetIO();
-		io.IniFilename = nullptr;
-		io.DisplaySize = ImVec2(800.0F, 600.0F);
-
-		// This test draws no pixels and has no backend, and with
-		// IMGUI_DISABLE_OBSOLETE_FUNCTIONS the atlas cannot be rasterised by hand any more.
-		// RendererHasTextures is the path ImGui leaves for a context that does not upload a
-		// legacy texture: ImGui builds the atlas itself and does not insist that somebody
-		// uploaded it, which is what a headless frame needs.
-		io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+		Basalt::Testing::BeginImGuiTestContext(800.0F, 600.0F);
 
 		// The id of a named widget is hashed with the id stack of the window that is
 		// current when the name is asked for, so the same string in two windows names two
@@ -114,11 +105,7 @@ TEST_SUITE("Editor")
 
 	TEST_CASE("Editor: Escape closes a modal dialog")
 	{
-		ImGui::CreateContext();
-		ImGuiIO& io = ImGui::GetIO();
-		io.IniFilename = nullptr;
-		io.DisplaySize = ImVec2(800.0F, 600.0F);
-		io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+		Basalt::Testing::BeginImGuiTestContext(800.0F, 600.0F);
 
 		constexpr const char* Dialog = "Dialog###BasaltEscape";
 		bool drawn = false;

@@ -6,7 +6,8 @@
 // The frame part is the only check that catches a panel that draws itself wrong —
 // an id stack that does not balance, a cursor moved past the window — which no
 // command test can see. Dear ImGui reports those through its recoverable-error
-// path, so the test collects them through the context's error callback.
+// path, which the editor routes into the log as an Error (20-EditorUX.md section
+// 20.13.3), so the test reads the log rather than inventing a second channel.
 
 #include "Editor/Panels/InspectorPanel.h"
 
@@ -18,6 +19,7 @@
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scripting/ScriptProperties.h"
+#include "Common/ImGuiTestContext.h"
 #include "Common/TestEnvironment.h"
 #include "Editor/Commands/CommandUtils.h"
 #include "Editor/Commands/PrefabCommands.h"
@@ -61,13 +63,6 @@ namespace
 			return true;
 		}();
 		(void)once;
-	}
-
-	// Collects Dear ImGui's recoverable errors for one frame.
-	void CollectImGuiError(ImGuiContext*, void* userData, const char* message)
-	{
-		auto* errors = static_cast<std::vector<std::string>*>(userData);
-		errors->emplace_back(message);
 	}
 
 	// The schema of 09-Scripting.md section 9.2.2's example: one property of every
@@ -124,28 +119,12 @@ namespace
 		UndoStack& GetUndo() { return Context.GetUndoStack(); }
 	};
 
-	// Runs one Dear ImGui frame with both panels drawing, and returns the errors
-	// Dear ImGui reported while they did.
-	std::vector<std::string> DrawOneFrame(EditorContext& context)
+	// Runs one Dear ImGui frame with both panels drawing. Dear ImGui's
+	// recoverable-error messages go to the log as Errors under the tag "ImGui", so
+	// the caller reads them from there.
+	void DrawOneFrame(EditorContext& context)
 	{
-		ImGui::CreateContext();
-		ImGuiIO& io = ImGui::GetIO();
-		io.IniFilename = nullptr;
-		io.DisplaySize = ImVec2(800.0f, 600.0f);
-		// The errors are collected, not asserted on: a failing frame still has to
-		// finish so the test can report every problem at once.
-		io.ConfigErrorRecoveryEnableAssert = false;
-		// The engine's backend declares that it uploads the atlas itself
-		// (ImGuiRendererNvrhi.cpp); without the flag Dear ImGui expects the legacy
-		// GetTexData path, which this build does not have, and reports a missing font
-		// texture every frame.
-		io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-		io.Fonts->AddFontDefault();
-
-		std::vector<std::string> errors;
-		ImGuiContext* ui = ImGui::GetCurrentContext();
-		ui->ErrorCallback = &CollectImGuiError;
-		ui->ErrorCallbackUserData = &errors;
+		Basalt::Testing::BeginImGuiTestContext(800.0f, 600.0f);
 
 		ImGui::NewFrame();
 		HierarchyPanel hierarchy;
@@ -154,6 +133,14 @@ namespace
 		inspector.OnImGuiRender(context);
 		ImGui::EndFrame();
 		ImGui::DestroyContext();
+	}
+
+	// The ImGui errors one frame logged, since the fixture's construction.
+	std::vector<std::string> ImGuiErrorsOf(const Basalt::Testing::TestEnvironment& environment)
+	{
+		std::vector<std::string> errors;
+		for (const Basalt::LogRecord& record : environment.GetLogRecords(Basalt::LogLevel::Error))
+			if (record.Tag == "ImGui") errors.push_back(record.Message);
 		return errors;
 	}
 
@@ -230,7 +217,8 @@ TEST_SUITE("Editor")
 			// draw, which is the fallback that must not blank the panel.
 			cube.GetOrAddComponent<Basalt::ScriptComponent>().Properties["Speed"] = 2.5;
 			Context.GetSelection().Select(cube.GetUUID());
-			const std::vector<std::string> errors = DrawOneFrame(Context);
+			DrawOneFrame(Context);
+			const std::vector<std::string> errors = ImGuiErrorsOf(Environment);
 			const std::string first = errors.empty() ? std::string{} : errors.front();
 			CHECK_MESSAGE(errors.empty(), "the panels reported an ImGui error: " << first);
 		}

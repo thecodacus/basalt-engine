@@ -8,6 +8,7 @@
 
 #include "Basalt/Core/Base.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Common/ImGuiTestContext.h"
 #include "Common/TestEnvironment.h"
 #include "Editor/ImGui/EditorIcons.h"
 
@@ -86,11 +87,7 @@ TEST_SUITE("Editor")
 
 	TEST_CASE("FolderBrowser: the picker opens as a popup and Escape cancels it")
 	{
-		ImGui::CreateContext();
-		ImGuiIO& io = ImGui::GetIO();
-		io.IniFilename = nullptr;
-		io.DisplaySize = ImVec2(800.0F, 600.0F);
-		io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+		Basalt::Testing::BeginImGuiTestContext(800.0F, 600.0F);
 
 		struct Fixture : Basalt::Testing::TestEnvironment
 		{
@@ -128,6 +125,7 @@ TEST_SUITE("Editor")
 		// Escape is the picker's Cancel. It is not Dear ImGui's to decide -- a modal is left
 		// open on purpose -- so the browser says it for itself, and the answer is the same one
 		// its Cancel button gives: nothing chosen, and closed.
+		ImGuiIO& io = ImGui::GetIO();
 		io.AddKeyEvent(ImGuiKey_Escape, true);
 		ImGui::NewFrame();
 		ImGui::Begin("##Host");

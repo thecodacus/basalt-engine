@@ -10,6 +10,8 @@
 
 #include "Editor/Panels/ConsolePanel.h"
 
+#include "Common/ImGuiTestContext.h"
+
 #include <doctest.h>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -164,14 +166,7 @@ TEST_CASE("Editor: the console's long lines make the record list scroll")
 	// stays the panel's width, the line is cut off, and there is no scrollbar to reach
 	// the rest of it. ImGui runs headless here: a context with no window and no GPU
 	// still lays items out, which is all this needs.
-	ImGui::CreateContext();
-	ImGuiIO& io = ImGui::GetIO();
-	io.IniFilename = nullptr;
-	io.DisplaySize = ImVec2{ 400.0f, 300.0f };
-	// The engine's backend uploads the atlas itself, so Dear ImGui is told not to
-	// expect the legacy GetTexData path (InspectorPanelTests.cpp does the same).
-	io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-	io.Fonts->AddFontDefault();
+	Basalt::Testing::BeginImGuiTestContext(400.0f, 300.0f);
 
 	const float panelWidth = 400.0f;
 	const std::string longMessage =

@@ -1,3 +1,4 @@
+#include "ImGuiErrorRouting.h"
 #include "ImGuiLayer.h"
 
 #include "Basalt/Core/Log.h"
@@ -73,6 +74,10 @@ namespace Basalt::Editor
 		// No layout file until a project is open (section 10.1): the launcher saves
 		// nothing, and EditorLayer::OpenProject points this at the project's own file.
 		io.IniFilename = nullptr;
+
+		// 20-EditorUX.md section 20.13.3: ImGui's recoverable errors are Errors in the
+		// log from here on, which is what makes a test whose frames produced one fail.
+		InstallImGuiErrorRouting();
 
 		// The engine window installed its own GLFW callbacks, and ImGui chains to
 		// them (10 section 10.1.5).

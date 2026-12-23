@@ -104,6 +104,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/ImGui/EditorIcons.cpp
 	Source/Editor/ImGui/FolderBrowser.cpp
 	Source/Editor/ImGui/TreeRows.cpp
+	Source/Editor/ImGui/ImGuiErrorRouting.cpp
 	Source/Editor/ImGui/ImGuiLayer.cpp
 	Source/Editor/ImGui/ImGuiRendererNvrhi.cpp
 	Source/Editor/Project/Project.cpp

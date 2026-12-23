@@ -179,6 +179,7 @@ add_executable(BasaltEditorTests
 	Editor/AssetPipeline/EditorAssetPipelineTests.cpp
 	Editor/ImGui/EditorDialogTests.cpp
 	Editor/ImGui/FolderBrowserTests.cpp
+	Editor/ImGui/ImGuiErrorRoutingTests.cpp
 	Editor/ImGui/ImGuiRendererTests.cpp
 	Editor/Panels/FieldDefaultsTests.cpp
 	Editor/Commands/ComponentClipboardTests.cpp
