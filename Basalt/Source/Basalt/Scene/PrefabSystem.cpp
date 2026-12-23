@@ -744,6 +744,15 @@ namespace Basalt
 		return document;
 	}
 
+	Result<Json::Document> PrefabSystem::CreateEmptyPrefabDocument(const std::string_view rootName)
+	{
+		// A scene of one entity, because 5.6.2's document is written from a subtree and
+		// the empty prefab is the smallest subtree there is.
+		Scene scratch;
+		const Entity root = scratch.CreateEntity(rootName);
+		return CreatePrefabDocument(scratch, root);
+	}
+
 	void PrefabSystem::CreatePrefabInstance(Scene& scene, Entity root, AssetHandle prefab)
 	{
 		std::vector<Entity> subtree;

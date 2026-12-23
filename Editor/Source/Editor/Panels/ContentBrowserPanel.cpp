@@ -926,11 +926,9 @@ namespace Basalt::Editor
 
 		if (extension == ".prefab")
 		{
-			// Section 10.3.5: an empty prefab is one root entity named after the file, so
-			// the document is what 5.6.2 would write for a scene holding nothing else.
-			Scene scratch;
-			const Entity root = scratch.CreateEntity(fileStem);
-			const Result<Basalt::Json::Document> document = PrefabSystem::CreatePrefabDocument(scratch, root);
+			// Section 10.3.5: an empty prefab is one root entity named after the file,
+			// which is the document `asset.create` of a Prefab defaults to as well.
+			const Result<Basalt::Json::Document> document = PrefabSystem::CreateEmptyPrefabDocument(fileStem);
 			if (document.IsError())
 			{
 				m_LastError = document.GetError().Message;

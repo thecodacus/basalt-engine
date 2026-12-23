@@ -75,6 +75,11 @@ namespace Basalt
 		// caller creates the asset with it and then calls CreatePrefabInstance.
 		[[nodiscard]] static Result<Json::Document> CreatePrefabDocument(Scene& scene, Entity root);
 
+		// Section 11.4.7's default for `asset.create` of a Prefab, and section 10.3.5's
+		// "Create > Prefab": an empty prefab is one root entity named after the file, and
+		// nothing else. The document is 5.6.2's for a scene holding that entity alone.
+		[[nodiscard]] static Result<Json::Document> CreateEmptyPrefabDocument(std::string_view rootName);
+
 		// Section 5.6.2's step 3: turn `root`'s subtree into an instance of `prefab`.
 		static void CreatePrefabInstance(Scene& scene, Entity root, AssetHandle prefab);
 

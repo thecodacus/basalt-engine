@@ -22,8 +22,9 @@ namespace Basalt::Editor
 	// command has to be deterministic on redo (section 10.4.1 rule 7), and the asset a
 	// redo writes is the asset that existed when the command was made.
 	//
-	// NOTE (M10.5): section 10.4.2 also says prefabs propagate. Prefab documents have no
-	// reader yet, so a Material is the only type that reaches this command.
+	// Section 10.4.2's "prefabs propagate": when the asset is a prefab, every instance of
+	// it in the edit scene is refreshed from the document that was just written, the way
+	// ApplyPrefabOverridesCommand refreshes them. Undo propagates too.
 	class SetAssetDataCommand final : public EditorCommand
 	{
 	public:

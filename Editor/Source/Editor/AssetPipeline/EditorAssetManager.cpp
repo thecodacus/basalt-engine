@@ -239,6 +239,32 @@ namespace Basalt::Editor
 		return id;
 	}
 
+	void EditorAssetManager::FinishImport(const AssetHandle handle)
+	{
+		// A write that lands while an import of the same asset is running defers its
+		// reload, so the handle can be waiting on a job that read the bytes before this
+		// one. Wait for what is in flight, pump, and go again while a reload is still
+		// queued behind it. The bound keeps a caller from spinning forever on an asset
+		// something else keeps re-importing.
+		for (int pass = 0; pass < 8; ++pass)
+		{
+			for (const std::unique_ptr<ImportJob>& slot : m_Jobs)
+			{
+				if (slot == nullptr || slot->Handle != handle || slot->Finished || slot->Pending == nullptr) continue;
+				slot->Pending->wait();
+			}
+			PumpImports();
+
+			const bool busy = HasRunningImport(handle);
+			bool queued = false;
+			for (const AssetHandle pending : m_ReloadRequested)
+			{
+				if (pending == handle) queued = true;
+			}
+			if (!busy && !queued) return;
+		}
+	}
+
 	void EditorAssetManager::PumpImports()
 	{
 		bool swept = false;
@@ -1834,7 +1860,10 @@ namespace Basalt::Editor
 				m_ReloadRequested.push_back(target);
 			else
 				ImportAsyncInternal(target, true);
-			PumpImports();
+			// Finished here rather than on a later pump: a caller that writes a document
+			// and then reads the asset -- propagating a prefab into its instances in the
+			// same command, say -- has to see the bytes it just wrote.
+			FinishImport(target);
 		}
 		return {};
 	}

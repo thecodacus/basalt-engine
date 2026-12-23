@@ -169,6 +169,17 @@ namespace Basalt::Editor
 		// Main thread only.
 		void PumpImports();
 
+		// Waits for the import of `handle` that is in flight to finish and completes
+		// it here, so the asset holds the bytes on disk when this returns.
+		//
+		// `PumpImports` only takes a job whose worker has already answered, which is
+		// fine for a frame loop and not for a caller that writes a file and reads the
+		// asset straight after: a prefab written by `SetAssetData` and propagated into
+		// its instances in the same call would otherwise propagate the document the
+		// previous import read. Only the types `SetAssetData` writes reach this, and
+		// their imports parse a small JSON file.
+		void FinishImport(AssetHandle handle);
+
 		// The per-frame call (section 4.3.1): starts an import for every asset
 		// the last scan registered and that has never been imported, then runs
 		// the main-thread steps of the jobs in flight. The editor layer calls it
@@ -215,7 +226,9 @@ namespace Basalt::Editor
 		// existing one and reloads it in place. A `Scene` document is checked for
 		// its `Format` and written as it stands; its import arrives with section
 		// 4.4.5's importer.
-		// NOTE (M9): Prefab and Folder take their documents with prefab authoring.
+		// A `Prefab` document is written by type like a scene's, and `SetAssetData` then
+		// waits for the import it starts -- see `FinishImport`. A `Folder` writes no file,
+		// so its caller makes the directory and the type is refused here.
 		[[nodiscard]] Result<AssetHandle> CreateAsset(AssetType type, std::string_view assetsRelativePath, const Json::Document& data);
 		[[nodiscard]] Result<void> SetAssetData(AssetHandle handle, const Json::Document& data);
 

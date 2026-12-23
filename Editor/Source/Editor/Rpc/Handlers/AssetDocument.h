@@ -21,8 +21,9 @@ namespace Basalt::Editor
 	[[nodiscard]] bool HasReadableDocument(AssetType type);
 
 	// The asset's file as `{ Data: object }`, with every field the file omits at its
-	// default. Fails with `Unsupported` for a Prefab -- prefab authoring (section 5.6)
-	// has no reader and the engine cannot itself write such a file -- `ValidationFailed`
-	// for a type with no document, and whatever the read itself answered.
+	// default: a Material through the codec that fills them, and a Scene or a Prefab as
+	// the file's own document plus the two header keys a reader needs. Fails with
+	// `ValidationFailed` for a type with no document, and with whatever the read itself
+	// answered.
 	[[nodiscard]] Result<Json::Document> ReadAssetDocument(const EditorAssetManager& assets, const AssetMetadata& metadata);
 } // namespace Basalt::Editor

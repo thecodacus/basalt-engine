@@ -4458,13 +4458,16 @@ TEST_CASE("Rpc: asset.create succeeds")
 	CHECK(created.ResultJson()["Handle"].is_null());
 	CHECK(std::filesystem::is_directory(fixture.GetProjectDirectory() / "Assets" / "Materials" / "Pieces"));
 
-	// A prefab is not something this build can author.
+	// Section 11.4.7's table lists Prefab beside Material: with no `Data` it is the default
+	// document, one root entity named after the file -- the file the content browser's
+	// "Create Prefab" writes, and the one `asset.getData` below reads back.
 	Json::Document prefab = Json::Document::object();
 	prefab["Type"] = "Prefab";
 	prefab["Path"] = "Prefabs/Block.prefab";
-	const Basalt::Testing::RpcConnection::Reply refused = fixture.Call("asset.create", &prefab, 200, 6);
-	// Section 11.3.5 maps the engine's `Unsupported` onto `InvalidState`.
-	CHECK(refused.ErrorCode() == static_cast<int>(RpcErrorCode::InvalidState));
+	const Basalt::Testing::RpcConnection::Reply madePrefab = fixture.Call("asset.create", &prefab, 200, 6);
+	if (madePrefab.Status != 200) CAPTURE(madePrefab.Body);
+	CHECK(madePrefab.Status == 200);
+	CHECK(std::filesystem::exists(fixture.GetProjectDirectory() / "Assets" / "Prefabs" / "Block.prefab"));
 }
 
 TEST_CASE("Rpc: asset.create rejects invalid params")
@@ -5922,6 +5925,105 @@ TEST_CASE("Rpc: prefab.instantiate rejects invalid params")
 	extra["Prefab"] = "Prefabs/Block.prefab";
 	extra["Depth"] = 2;
 	CHECK(fixture.Call("prefab.instantiate", &extra).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
+// Section 11.4.7's `asset.create` table lists Prefab beside Material and Folder, and
+// gives the prefab's default: a prefab document whose default is "one root entity named
+// after the file" -- the same file the content browser's "Create Prefab" writes.
+TEST_CASE("Rpc: asset.create writes the prefab document section 11.4.7 defaults to")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Json::Document params = Json::Document::object();
+	params["Type"] = "Prefab";
+	params["Path"] = "Prefabs/Crate.prefab";
+	const Basalt::Testing::RpcConnection::Reply created = fixture.Call("asset.create", &params);
+	if (created.Status != 200) CAPTURE(created.Body);
+	REQUIRE(created.Status == 200);
+
+	const std::filesystem::path file = fixture.GetAssets().GetAssetsDirectory() / "Prefabs" / "Crate.prefab";
+	REQUIRE_MESSAGE(std::filesystem::exists(file), "asset.create did not write the prefab");
+	const Result<Json::Document> parsed = Json::ParseFile(file);
+	REQUIRE_MESSAGE(parsed.IsOk(), "the file asset.create wrote does not parse");
+	const Json::Document& document = parsed.GetValue();
+	CHECK_EQ(document.at("Format").get<std::string>(), "Prefab");
+	REQUIRE_EQ(document.at("Entities").size(), 1u);
+	// Named after the file, and the document's Root is that entity.
+	CHECK_EQ(document.at("Entities")[0].at("Name").get<std::string>(), "Crate");
+	CHECK_EQ(document.at("Root").get<std::string>(), document.at("Entities")[0].at("ID").get<std::string>());
+
+	// Section 11.4.7's `asset.getData` answers with the document, so what was written is
+	// what a caller reads back -- the same reader `asset.setData` patches.
+	Json::Document read = Json::Document::object();
+	read["Asset"] = created.ResultJson()["Handle"].get<std::string>();
+	const Basalt::Testing::RpcConnection::Reply got = fixture.Call("asset.getData", &read);
+	if (got.Status != 200) CAPTURE(got.Body);
+	REQUIRE(got.Status == 200);
+	CHECK_EQ(got.ResultJson().at("Data").at("Format").get<std::string>(), "Prefab");
+	CHECK_EQ(got.ResultJson().at("Data").at("Entities")[0].at("Name").get<std::string>(), "Crate");
+
+	// A document that names no Format is refused rather than written: the importer would
+	// refuse it, and a caller is better told at the call.
+	Json::Document nameless = Json::Document::object();
+	nameless["Type"] = "Prefab";
+	nameless["Path"] = "Prefabs/Nameless.prefab";
+	nameless["Data"] = Json::Document::object();
+	const Basalt::Testing::RpcConnection::Reply refused = fixture.Call("asset.create", &nameless);
+	if (refused.ErrorCode() != static_cast<int>(RpcErrorCode::ValidationFailed)) CAPTURE(refused.Body);
+	CHECK_MESSAGE(refused.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed),
+		"a document with no Format is a validation error, not a written file");
+	CHECK_FALSE(std::filesystem::exists(fixture.GetAssets().GetAssetsDirectory() / "Prefabs" / "Nameless.prefab"));
+}
+
+// Section 10.4.2 and 11.4.7's `asset.setData`: "writes the file, hot reloads it, and
+// propagates prefabs". An instance reads the fields it has not overridden from the
+// prefab's document, so writing that document changes the instance even though the
+// scene is not what was edited -- and undoing the write takes it back.
+TEST_CASE("Rpc: asset.setData on a prefab propagates into its instances")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const std::string blockId = CreateBlockWithBody(fixture);
+	const std::string handle = CreateBlockPrefab(fixture, blockId);
+
+	const Entity instance = EditEntity(context, Basalt::UUID::FromString(blockId).GetValue());
+	REQUIRE_MESSAGE(instance.HasComponent<RigidBodyComponent>(), "the instance carries the prefab's component");
+	const float before = instance.GetComponent<RigidBodyComponent>().Mass;
+
+	// Read the document the way a caller does, change one value the prefab owns, and
+	// write it back: a field the instance has not overridden.
+	Json::Document read = Json::Document::object();
+	read["Asset"] = handle;
+	const Basalt::Testing::RpcConnection::Reply got = fixture.Call("asset.getData", &read);
+	if (got.Status != 200) CAPTURE(got.Body);
+	REQUIRE(got.Status == 200);
+	Json::Document document = got.ResultJson().at("Data");
+	document["Entities"][0]["Components"]["RigidBody"]["Mass"] = 7.5;
+
+	Json::Document params = Json::Document::object();
+	params["Asset"] = handle;
+	params["Data"] = std::move(document);
+	const Basalt::Testing::RpcConnection::Reply written = fixture.Call("asset.setData", &params);
+	if (written.Status != 200) CAPTURE(written.Body);
+	REQUIRE_MESSAGE(written.Status == 200, "asset.setData refused a prefab");
+	CHECK(written.ResultJson()["UndoIndex"].is_number());
+
+	const Entity afterWrite = EditEntity(context, Basalt::UUID::FromString(blockId).GetValue());
+	REQUIRE_MESSAGE(afterWrite.HasComponent<RigidBodyComponent>(), "propagation left the component off the instance");
+	CHECK_MESSAGE(
+		afterWrite.GetComponent<RigidBodyComponent>().Mass == doctest::Approx(7.5f), "the instance took the value the prefab now holds");
+
+	// Undo writes the old document and propagates that, so the instance goes back.
+	REQUIRE(context.GetUndoStack().Undo(context));
+	const Entity afterUndo = EditEntity(context, Basalt::UUID::FromString(blockId).GetValue());
+	REQUIRE_MESSAGE(afterUndo.HasComponent<RigidBodyComponent>(), "the undo left the component off the instance");
+	CHECK_MESSAGE(afterUndo.GetComponent<RigidBodyComponent>().Mass == doctest::Approx(before),
+		"and put the instance's mass back to what the old prefab said");
 }
 
 TEST_CASE("Rpc: prefab.applyOverrides succeeds")

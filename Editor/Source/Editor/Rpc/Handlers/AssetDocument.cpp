@@ -56,6 +56,27 @@ namespace Basalt::Editor
 			result["Data"] = std::move(document);
 			return result;
 		}
+
+		// A prefab file is JSON as it stands too, and section 11.4.7's `asset.setData`
+		// names Prefab beside Material, so the same "read what a write would patch" rule
+		// applies: the file's own document, with the two header keys a reader needs.
+		Result<Json::Document> ReadPrefabData(const EditorAssetManager& assets, const std::string& path)
+		{
+			const Result<std::string> text = FileSystem::ReadText(assets.GetAssetsDirectory() / std::filesystem::path(path));
+			if (text.IsError()) return MakeError(text.GetError().Code, "cannot read '{}'", path);
+
+			const Result<Json::Document> parsed = Json::Parse(text.GetValue(), path);
+			if (parsed.IsError()) return MakeError(parsed.GetError().Code, "{}", parsed.GetError().Message);
+			if (!parsed.GetValue().is_object()) return MakeError(ErrorCode::CorruptAsset, "'{}' is not a prefab document", path);
+
+			Json::Document document = parsed.GetValue();
+			if (!document.contains("Format")) document["Format"] = "Prefab";
+			if (!document.contains("Version")) document["Version"] = SceneSerializer::CurrentVersion;
+
+			Json::Document result = Json::Document::object();
+			result["Data"] = std::move(document);
+			return result;
+		}
 	} // namespace
 
 	Result<Json::Document> ReadAssetDocument(const EditorAssetManager& assets, const AssetMetadata& metadata)
@@ -67,10 +88,7 @@ namespace Basalt::Editor
 			case AssetType::Scene:
 				return ReadSceneData(assets, metadata.Path);
 			case AssetType::Prefab:
-				// Prefab documents arrive with prefab authoring (section 5.6), which has no
-				// reader yet, so there is no way to answer with the content of a file the
-				// engine cannot itself create.
-				return MakeError(ErrorCode::Unsupported, "prefab documents are not supported yet");
+				return ReadPrefabData(assets, metadata.Path);
 			default:
 				return MakeError(ErrorCode::ValidationFailed,
 					"'{}' is a {} asset; only a Material, a Prefab or a Scene has content to read", metadata.Path,

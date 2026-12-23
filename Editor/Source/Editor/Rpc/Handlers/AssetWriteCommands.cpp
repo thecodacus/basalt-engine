@@ -17,6 +17,7 @@
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/Scene/PrefabSystem.h"
 #include "Basalt/Serialization/JsonUtils.h"
 
 #include <chrono>
@@ -268,7 +269,11 @@ namespace Basalt::Editor
 			const std::string type = params.at("Type").get<std::string>();
 			const std::string path = params.at("Path").get<std::string>();
 			const bool overwrite = params.contains("Overwrite") ? params.at("Overwrite").get<bool>() : false;
-			const Json::Document data = params.contains("Data") ? params.at("Data") : Json::Document::object();
+			// Whether the caller sent `Data` at all is not the same question as whether it
+			// is empty: an empty object is what a caller that named no `Data` gets, and
+			// for a prefab that one takes the default while one it did send is refused.
+			const bool hasData = params.contains("Data");
+			Json::Document data = hasData ? params.at("Data") : Json::Document::object();
 
 			const std::filesystem::path folder = assets->GetAssetsDirectory() / FileSystem::FromUtf8(path);
 			if (!assets->IsInsideAssetsDirectory(folder))
@@ -288,15 +293,31 @@ namespace Basalt::Editor
 				return RpcHandlerResult::Ok(std::move(result));
 			}
 
-			if (type != "Material")
+			// Section 11.4.7's table: a Material takes material fields and a Prefab takes a
+			// prefab document, whose default is one root entity named after the file -- the
+			// same document the content browser's "Create Prefab" writes.
+			const Basalt::AssetType assetType = type == "Prefab" ? Basalt::AssetType::Prefab : Basalt::AssetType::Material;
+			if (assetType == Basalt::AssetType::Prefab)
 			{
-				// Section 5.6's prefab authoring has no reader or writer in this build, so a
-				// prefab cannot be created, read or replaced -- the same answer
-				// `asset.getData` gives for one.
-				return RpcHandlerResult::Failed(MakeError(ErrorCode::Unsupported, "prefab authoring is not implemented yet"));
+				if (!hasData)
+				{
+					const Result<Json::Document> empty = PrefabSystem::CreateEmptyPrefabDocument(
+						FileSystem::ToUtf8(std::filesystem::path(FileSystem::FromUtf8(path)).stem()));
+					if (empty.IsError()) return RpcHandlerResult::Failed(empty.GetError());
+					data = empty.GetValue();
+				}
+				else if (!data.contains("Format"))
+				{
+					return RpcHandlerResult::Failed(MakeError(
+						ErrorCode::ValidationFailed, "a prefab document names its Format; the importer refuses one that does not"));
+				}
+			}
+			else if (type != "Material")
+			{
+				return RpcHandlerResult::Failed(MakeError(ErrorCode::ValidationFailed, "'{}' is not a type asset.create makes", type));
 			}
 
-			const Result<AssetHandle> created = assets->CreateAsset(AssetType::Material, path, data);
+			const Result<AssetHandle> created = assets->CreateAsset(assetType, path, data);
 			if (created.IsError())
 			{
 				// Section 11.3.5 maps `AlreadyExists` onto `ValidationFailed`; `Overwrite` is
