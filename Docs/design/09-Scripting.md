@@ -644,10 +644,11 @@ Two userdata types carry entity references. Both are plain value types private t
 **Return `nil` (or `false`, or an empty table)** for *lookups* whose miss is a normal outcome:
 - `Scene.FindByName`/`FindByID` → `nil`; `FindAll*` → `{}`;
 - `Assets.Get` → `nil` (plus `Warn` once per path);
-- `e:GetComponent` → `nil`; `e:GetParent` → `nil`; `e:GetScript` → `nil`;
+- the field shorthand `e.<Component>` → `nil` when the entity does not carry it. **`e:GetComponent(name)` raises** instead, and the two are not interchangeable: the shorthand is a read, and the method is how a script asks for something it is about to use, where a silent `nil` becomes `e:GetComponent('RigidBody').AddForce(...)`;
+- `e:GetParent` → `nil` for a root; `e:GetScript` → `nil`;
 - `Physics.Raycast` miss → `nil`;
 - `Storage.Get` with no default → `nil`;
-- `e:Destroy()` on an already-destroyed entity → `false`.
+- `Scene.Destroy(entity)` → `false` when nothing was queued. **Not** `entity:Destroy()` on an already-destroyed entity: that entity is destroyed, so the raise bullet above owns it.
 
 **Implementation:**
 - Binding functions report errors by calling `ScriptRaise(fmt, args...)`, which throws `ScriptException` (derived from `std::runtime_error`). sol2's trampoline catches it and converts it into a Lua error with that message.
