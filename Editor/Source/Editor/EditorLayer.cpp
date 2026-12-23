@@ -27,6 +27,7 @@
 #include "Commands/HierarchyCommands.h"
 #include "EditorCamera.h"
 #include "EditorContext.h"
+#include "ImGui/EditorLayoutFile.h"
 #include "ImGui/ImGuiLayer.h"
 #include "Panels/AgentActivityPanel.h"
 #include "Panels/ConsolePanel.h"
@@ -148,6 +149,11 @@ namespace Basalt::Editor
 		// A project that has never been closed has no file, and one whose file is
 		// unreadable is ignored -- either way the project's startup scene decides.
 		m_EditorState = LoadEditorStateOrDefaults(projectDirectory);
+
+		// Section 10.1: the window layout belongs to the project, so opening one points
+		// Dear ImGui at its file and loads what it holds. Before this the editor forgot
+		// where every panel was every time it was closed.
+		UseLayoutFile(projectDirectory / ".basalt" / "layout.ini");
 
 		m_Context->SetEditScene(CreateRef<Scene>("Untitled"));
 		OpenStartupScene();

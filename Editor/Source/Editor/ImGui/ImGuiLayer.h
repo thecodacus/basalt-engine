@@ -140,5 +140,9 @@ namespace Basalt::Editor
 		// window that does not exist yet cannot be docked.
 		int m_FramesDrawn = 0;
 		bool m_DockLayoutBuilt = false;
+		// Whether the session has already asked whether the project's layout file holds an
+		// arrangement; only the first frame does, so "Reset Layout" still rebuilds the
+		// defaults afterwards.
+		bool m_DockLayoutConsulted = false;
 	};
 } // namespace Basalt::Editor

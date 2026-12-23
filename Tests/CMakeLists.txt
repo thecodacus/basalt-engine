@@ -180,6 +180,7 @@ add_executable(BasaltEditorTests
 	Editor/ImGui/EditorDialogTests.cpp
 	Editor/ImGui/FolderBrowserTests.cpp
 	Editor/ImGui/ImGuiRendererTests.cpp
+	Editor/ImGui/EditorLayoutFileTests.cpp
 	Editor/ImGui/ImGuiThemeTests.cpp
 	Common/ChildProcess.cpp
 	Common/EngineTestArgs.cpp

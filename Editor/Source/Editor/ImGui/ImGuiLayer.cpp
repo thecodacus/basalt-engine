@@ -13,6 +13,9 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cstring>
+#include <fstream>
+#include <string>
 #include <utility>
 // The dock builder of 10 section 10.3's default layout lives in ImGui's internal
 // header: ImGui exposes no public way to ask for a dock node id.
@@ -67,10 +70,8 @@ namespace Basalt::Editor
 #if defined(BS_PLATFORM_MACOS)
 		io.ConfigMacOSXBehaviors = true;
 #endif
-		// No ini file until a project is open: 10 section 10.1.5 stores the
-		// layout in the project's settings instead.
-		// NOTE (M9.8): point IniFilename at <Project>/.basalt/imgui.ini when the
-		// project opens, and load the dock layout with it.
+		// No layout file until a project is open (section 10.1): the launcher saves
+		// nothing, and EditorLayer::OpenProject points this at the project's own file.
 		io.IniFilename = nullptr;
 
 		// The engine window installed its own GLFW callbacks, and ImGui chains to
@@ -286,6 +287,31 @@ namespace Basalt::Editor
 		ImGuizmo::BeginFrame();
 	}
 
+	// Whether the layout file ImGui points at already holds a dock arrangement. The file
+	// is a few kilobytes and is read once, on the first frame, to answer exactly this.
+	bool HasSavedDockLayout()
+	{
+		const char* file = ImGui::GetIO().IniFilename;
+		if (file == nullptr) return false;
+
+		std::ifstream stream(file, std::ios::binary);
+		if (!stream) return false;
+		// Read a line at a time rather than with an istreambuf_iterator pair, which GCC
+		// 13's -Wnull-dereference reports inside <streambuf>.
+		std::string contents;
+		std::string line;
+		while (std::getline(stream, line))
+		{
+			contents.append(line);
+			contents.push_back('\n');
+		}
+
+		// [Docking][Data] holds the node tree; an empty one is the same as none.
+		const std::size_t marker = contents.find("[Docking][Data]");
+		if (marker == std::string::npos) return false;
+		return contents.find_first_not_of(" \r\n\t", marker + std::strlen("[Docking][Data]")) != std::string::npos;
+	}
+
 	bool ImGuiLayer::BuildDockLayout(const unsigned int rootId)
 	{
 		// The four regions of 10 section 10.3, keyed by the window title each panel
@@ -402,7 +428,18 @@ namespace Basalt::Editor
 		// Built once, on the first frame and before any panel is drawn: ImGui applies a
 		// dock request recorded for a window that does not exist yet when that window is
 		// created, so every panel starts in its region.
-		if (m_DockLayoutBuilt == false) m_DockLayoutBuilt = BuildDockLayout(dockSpaceId);
+		//
+		// Not when the project's layout file already describes a dock arrangement: the
+		// builder would dock every panel into the defaults and the arrangement the user
+		// left would be gone before they saw it (section 10.1's io.IniFilename).
+		if (m_DockLayoutBuilt == false)
+		{
+			// Consulted once per session, so View's "Reset Layout" rebuilds the defaults
+			// even in a project whose file holds an arrangement.
+			const bool honourSavedLayout = !m_DockLayoutConsulted && HasSavedDockLayout();
+			m_DockLayoutConsulted = true;
+			m_DockLayoutBuilt = honourSavedLayout || BuildDockLayout(dockSpaceId);
+		}
 		ImGui::DockSpace(dockSpaceId, ImVec2(0.0F, 0.0F), ImGuiDockNodeFlags_None);
 		ImGui::End();
 	}
