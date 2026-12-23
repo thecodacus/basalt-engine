@@ -24,6 +24,12 @@ namespace Basalt::Editor
 	class FolderBrowser
 	{
 	public:
+		// The picker's popup name, which is also its ImGui id. It is public because a
+		// caller that raises the picker has to open the popup under the same name the
+		// browser begins it under; a second copy of the string here would be a second
+		// popup, and the browser would draw nothing.
+		static constexpr const char* WindowTitle = "Choose a folder";
+
 		// Opens at `start`, which may name a file (its directory is used), a folder, or
 		// nothing at all (the working directory).
 		void Open(const std::filesystem::path& start);
@@ -62,6 +68,8 @@ namespace Basalt::Editor
 		std::vector<FolderRow> m_Rows;
 		int m_Selected = -1;
 		bool m_Open = false;
+		// Whether the popup has been raised for this opening. See `Draw`.
+		bool m_Raised = false;
 		bool m_HaveResult = false;
 	};
 } // namespace Basalt::Editor

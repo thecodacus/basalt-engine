@@ -11,19 +11,36 @@
 #pragma once
 
 #include "Basalt/Core/Base.h"
+#include "Basalt/Serialization/JsonUtils.h"
 #include "ImGui/FolderBrowser.h"
 #include "UnsavedChangesPrompt.h"
 
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
+#include <future>
 #include <string>
 
 namespace Basalt::Editor
 {
+	class EditorContext;
 	class EditorLayer;
 
 	class EditorChrome
 	{
 	public:
+		// Whose folder the picker is answering for. The browser is one instance and its
+		// popup belongs to the window that raised it, so only that window draws it; a
+		// second window drawing the same browser would raise a second popup with an id of
+		// its own and the two would fight over one answer.
+		enum class PickerOwner : uint8_t
+		{
+			NewProject,
+			OpenProject,
+			Launcher,
+			Export
+		};
+
 		// Section 10.3's status bar height. The dockspace is laid out inside what is
 		// left of the viewport, so the panels never cover it.
 		static constexpr float StatusBarHeight = 22.0F;
@@ -51,6 +68,16 @@ namespace Basalt::Editor
 		// does not come from a menu: a popup id belongs to the window that opens it.
 		void DrawUnsavedChanges(EditorLayer& layer);
 
+		// Section 10.3's File > Export: `OutputDir` is the folder the picker answered
+		// with, empty for the exporter's own default, and everything else is the
+		// defaults of section 11.4.20. The export itself is the `export.build` job, not
+		// a copy of the pipeline, so a build started from the menu is the build an agent
+		// gets -- one at a time, with the same validation and the same smoke test.
+		//
+		// Public because the menu item and the folder picker's answer are two frames
+		// apart, and a test can only reach the answer.
+		void StartExport(EditorLayer& layer, const std::filesystem::path& outputDirectory);
+
 		// What the close request of section 10.6.3 raises. The layer calls these from
 		// its event handler, which has no ImGui window to open a popup from.
 		void RequestQuitWithUnsavedChanges(std::string sceneName) { m_Unsaved.Request(std::move(sceneName)); }
@@ -66,10 +93,14 @@ namespace Basalt::Editor
 		// One row of a project dialog or of the launcher: a label, a path or name field
 		// and the folder picker's button. `withBrowse` is false for a field that has
 		// nothing to browse to, but the column still has to line up.
-		void DrawPathField(
-			const char* id, const char* label, char* field, size_t capacity, EditorLayer& layer, bool forNewProject, bool withBrowse);
-		void PickFolder(EditorLayer& layer, bool forNewProject);
-		void DrawFolderPicker(EditorLayer& layer);
+		void DrawPathField(const char* id, const char* label, char* field, size_t capacity, EditorLayer& layer, PickerOwner owner,
+			bool forNewProject, bool withBrowse);
+		void PickFolder(EditorLayer& layer, PickerOwner owner, bool forNewProject);
+		// Whose folder the picker is answering for. The browser is one instance and its
+		// popup belongs to the window that raised it, so only that window draws it; a
+		// second window drawing the same browser would raise a second popup with an id of
+		// its own and the two would fight over one answer.
+		void DrawFolderPicker(EditorLayer& layer, PickerOwner owner);
 
 		void DrawNewProjectDialog(EditorLayer& layer);
 		void DrawOpenProjectDialog(EditorLayer& layer);
@@ -92,6 +123,12 @@ namespace Basalt::Editor
 		void DrawHelpMenu();
 		void DrawAboutDialog();
 
+		// --- File > Export ---
+		// Where the picker starts: the project's Build directory when it exists.
+		[[nodiscard]] static std::filesystem::path DefaultExportDirectory(EditorContext& context);
+		// Reads the `export.build` answer once it exists.
+		void PollExportAnswer(EditorLayer& layer);
+
 		UnsavedChangesPrompt m_Unsaved;
 
 		// The text fields of the four dialogs, seeded when the dialog opens. ImGui's
@@ -108,6 +145,19 @@ namespace Basalt::Editor
 		FolderBrowser m_FolderBrowser;
 		// Which field the picker fills: the new project's directory or the file to open.
 		bool m_PickingForNewProject = true;
+		// Who raised it, and who therefore draws it. `None` when it is not up.
+		PickerOwner m_PickerOwner = PickerOwner::NewProject;
+		bool m_PickerUp = false;
+		// File > Export asked for a folder. Raised by the menu item, spent by the menu
+		// bar's own draw for the same reason the dialogs are spent where they are drawn.
+		bool m_ExportRequested = false;
+		// The `export.build` the menu started, and its answer. The reply carries the job
+		// id, or the error that stopped it -- `Busy` when an export is already running.
+		bool m_ExportPending = false;
+		// The job it started, watched until it finishes.
+		std::string m_ExportJobId;
+		std::future<Json::Document> m_ExportAnswer;
+		uint64_t m_ExportRequestIds = 0;
 		// The Combo's index into "Empty\0Default 3D".
 		int m_NewSceneTemplate = 0;
 		char m_SaveScenePath[512] = {};

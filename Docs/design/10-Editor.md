@@ -446,6 +446,11 @@ An engine texture has no history in the backend's command list, and NVRHI refuse
 - Results: `NFD_OKAY` → use the path; `NFD_CANCEL` → do nothing; `NFD_ERROR` → log Error with `NFD_GetError()` and show it in the status bar.
 - Uses: Open Project… (filter name "Basalt Project", spec `bsproj`), New Project… (folder picker for the parent directory) and Export… (folder picker for `OutputDir`, then the same job as `export.build` with its defaults, §11.4.20).
 - **A folder dialog has a second half.** `ImGuiLayer::TryPickNativeFolder(title, start, out)` is the platform half and returns false when NFD has no backend -- which is every headless and container Linux process, and every process §10.9 drives. `ImGui/FolderBrowser` is the editor's own modal folder browser for that case: a path field (Enter navigates), a list of sub-folders with folder glyphs (dot-folders hidden, `..` first, single-click selects, double-click enters) and "Choose this folder". It is a peer of the dialog, not a fallback of last resort: an agent with no desktop has to be able to choose a folder too.
+- **One browser, one raiser.** The browser is a single instance and its popup is raised by the window that draws it, on the first frame after
+  `Open` rather than on every frame: Dear ImGui resolves a popup's id against the id stack of the window that is current when it is asked for,
+  so a `OpenPopup` from a Browse button and a `BeginPopupModal` from the browser named two different popups and the button did nothing at all,
+  and re-raising it every frame re-opened the picker the moment its answer closed it. The chrome therefore tracks which window raised the
+  browser and only that window draws it.
 
 **Tests** (in `BasaltEditorTests`, `Gpu` suite):
 - `ImGuiRenderer: golden frame`: given a fixed ImGui frame (a window with text, a coloured button and an image), when it is rendered through the backend into an offscreen target, then it matches the golden image.
@@ -766,9 +771,16 @@ when that window is created -- so every panel is created in its region and the v
 The menu bar and the status bar are `EditorChrome`, which the layer draws around the panels: the menu bar first,
 then the status bar's strip is taken out of the viewport's work area so the dockspace lays the panels out above it, then the panels, then the
 dialogs and the status bar. The Entity menu and the hierarchy's create menu share `EntityFactory`, which turns one `BuiltinEntity` into one
-scene-format document; the menu pushes it through `CreateEntityCommand`, so a created entity is undoable like any other edit. `Export…` is shown
-but refuses: the export pipeline has no editor entry point yet. `Project Settings` and `Editor Preferences` wait for the panels of §10.3.7 and
-§10.3.9, and Copy, Paste, Duplicate and Delete wait for the hierarchy's clipboard to be reachable from outside the panel.
+scene-format document; the menu pushes it through `CreateEntityCommand`, so a created entity is undoable like any other edit.
+
+**`Export…`** raises the folder picker of §10.3.11 over the project's `Build` directory and submits `export.build` ([§11.4.20](11-AgentControl.md))
+with its defaults, `OutputDir` being the folder that was picked. It is the same job an agent gets -- the same validation, the same cook and the
+same smoke test, refused with `Busy` while another export runs -- because it goes through the same dispatcher rather than a second copy of the
+pipeline. The reply carries the job id and the job is then watched until it finishes: a failure opens no dialog of its own, it is logged as
+`Export failed: <message>` under the `Editor` tag like every other menu action, which is where the Console panel reads it from.
+
+`Project Settings` and `Editor Preferences` wait for the panels of §10.3.7 and §10.3.9, and Copy, Paste, Duplicate and Delete wait for the
+hierarchy's clipboard to be reachable from outside the panel.
 
 **Main menu bar:**
 
@@ -1064,6 +1076,11 @@ so "the next project, here" is one button instead of a typed path. **Every path 
 when the platform has no dialog of its own (§10.1.5). The File menu's New Project… and Open Project… are the same two dialogs
 (`DrawNewProjectDialog`, `DrawOpenProjectDialog`) with the same rows. It is presentation over `LoadRecentProjects` /
 `RememberProject` / `ForgetProject`, which the suite covers.
+
+**Escape cancels every dialog** (20-EditorUX.md §20.4's "Escape = Cancel"). `ImGui/ModalDialog.h`'s `CloseModalOnEscape()` is called after
+every `BeginPopupModal`, and Dear ImGui does not do this itself: `NavUpdateCancelRequest` closes the top of the popup stack only when the
+window on it is **not** modal, so a modal that wants Escape has to say so. The six chrome dialogs and the folder browser all call it, and the
+unsaved-changes window of §10.6.3 dismisses on it as on Cancel.
 
 ### 10.3.12 Keyboard shortcuts (complete list for 1.0)
 

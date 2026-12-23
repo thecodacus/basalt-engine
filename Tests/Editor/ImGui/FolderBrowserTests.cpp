@@ -9,8 +9,10 @@
 #include "Basalt/Core/Base.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Common/TestEnvironment.h"
+#include "Editor/ImGui/EditorIcons.h"
 
 #include <doctest.h>
+#include <imgui.h>
 
 #include <filesystem>
 #include <fstream>
@@ -80,5 +82,73 @@ TEST_SUITE("Editor")
 		// caller copy the answer into its field exactly once.
 		CHECK_FALSE(browser.TakeResult(out));
 		CHECK_FALSE(browser.IsOpen());
+	}
+
+	TEST_CASE("FolderBrowser: the picker opens as a popup and Escape cancels it")
+	{
+		ImGui::CreateContext();
+		ImGuiIO& io = ImGui::GetIO();
+		io.IniFilename = nullptr;
+		io.DisplaySize = ImVec2(800.0F, 600.0F);
+		io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+
+		struct Fixture : Basalt::Testing::TestEnvironment
+		{
+			Fixture() { std::filesystem::create_directories(GetTempDirectory() / "Roots"); }
+			std::filesystem::path GetRoot() const { return GetTempDirectory() / "Roots"; }
+		};
+		Fixture fixture;
+		std::filesystem::create_directories(fixture.GetRoot() / "Beta");
+
+		FolderBrowser browser;
+		browser.Open(fixture.GetRoot());
+		Basalt::Editor::EditorIcons icons;
+
+		// The picker is a modal, and a modal nobody raised draws nothing at all:
+		// `BeginPopupModal` answers false for a popup that was never opened, and `Draw`
+		// reads that as "somebody closed it". So a Browse button that opens the browser and
+		// gets nothing back is exactly what this pins.
+		for (int frame = 0; frame < 2; ++frame)
+		{
+			ImGui::NewFrame();
+			ImGui::Begin("##Host");
+			browser.Draw(icons);
+			const bool begun = ImGui::IsPopupOpen(FolderBrowser::WindowTitle, ImGuiPopupFlags_AnyPopupId);
+			ImGui::End();
+			ImGui::EndFrame();
+			const std::string which = std::to_string(frame);
+			CHECK_MESSAGE(begun, "the picker is a popup that is open on frame " << which);
+			CHECK_MESSAGE(browser.IsOpen(), "and the browser knows it is open");
+			if (!browser.IsOpen()) break;
+		}
+
+		std::filesystem::path picked;
+		CHECK_FALSE(browser.TakeResult(picked));
+
+		// Escape is the picker's Cancel. It is not Dear ImGui's to decide -- a modal is left
+		// open on purpose -- so the browser says it for itself, and the answer is the same one
+		// its Cancel button gives: nothing chosen, and closed.
+		io.AddKeyEvent(ImGuiKey_Escape, true);
+		ImGui::NewFrame();
+		ImGui::Begin("##Host");
+		browser.Draw(icons);
+		ImGui::End();
+		ImGui::EndFrame();
+		io.AddKeyEvent(ImGuiKey_Escape, false);
+		// The popup is gone at once; the browser learns of it on the next `Draw`, which is
+		// the same frame a caller would ask it again.
+		CHECK_MESSAGE(!ImGui::IsPopupOpen(FolderBrowser::WindowTitle, ImGuiPopupFlags_AnyPopupId), "Escape closes the picker");
+		CHECK_FALSE(browser.TakeResult(picked));
+
+		// A frame after it closed draws nothing and stays closed, which is the path a caller
+		// depends on: `DrawFolderPicker` asks every dialog for it once a frame.
+		ImGui::NewFrame();
+		ImGui::Begin("##Host");
+		browser.Draw(icons);
+		ImGui::End();
+		ImGui::EndFrame();
+		CHECK_FALSE(browser.IsOpen());
+
+		ImGui::DestroyContext();
 	}
 }

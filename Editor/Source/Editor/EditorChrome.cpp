@@ -9,6 +9,7 @@
 #include "Basalt/Core/Version.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Scene/Scene.h"
+#include "Basalt/Serialization/JsonUtils.h"
 #include "Commands/CommandUtils.h"
 #include "Commands/HierarchyCommands.h"
 #include "EditorContext.h"
@@ -16,6 +17,7 @@
 #include "EditorSettings.h"
 #include "EntityFactory.h"
 #include "ImGui/ImGuiLayer.h"
+#include "ImGui/ModalDialog.h"
 #include "Panels/EditorPanel.h"
 #include "PlaySession.h"
 #include "Project/Project.h"
@@ -184,8 +186,8 @@ namespace Basalt::Editor
 			if (!newest.empty()) CopyToField(newest, m_OpenProjectPath, sizeof(m_OpenProjectPath));
 		}
 
-		DrawPathField("NewProject", "Name", m_NewProjectName, sizeof(m_NewProjectName), layer, true, false);
-		DrawPathField("NewDirectory", "Directory", m_NewProjectPath, sizeof(m_NewProjectPath), layer, true, true);
+		DrawPathField("NewProject", "Name", m_NewProjectName, sizeof(m_NewProjectName), layer, PickerOwner::Launcher, true, false);
+		DrawPathField("NewDirectory", "Directory", m_NewProjectPath, sizeof(m_NewProjectPath), layer, PickerOwner::Launcher, true, true);
 		if (ImGui::Button("New Project", ImVec2(120.0F, 0.0F)))
 		{
 			const std::filesystem::path directory = FileSystem::FromUtf8(m_NewProjectPath);
@@ -196,7 +198,7 @@ namespace Basalt::Editor
 
 		ImGui::SameLine();
 
-		DrawPathField("OpenProject", "Project", m_OpenProjectPath, sizeof(m_OpenProjectPath), layer, false, true);
+		DrawPathField("OpenProject", "Project", m_OpenProjectPath, sizeof(m_OpenProjectPath), layer, PickerOwner::Launcher, false, true);
 		ImGui::TextDisabled("A .bsproj file, or the folder that holds one.");
 		if (ImGui::Button("Open Project", ImVec2(120.0F, 0.0F)))
 		{
@@ -205,14 +207,21 @@ namespace Basalt::Editor
 			WarnFailed("Open Project failed", opened);
 		}
 
-		DrawFolderPicker(layer);
+		DrawFolderPicker(layer, PickerOwner::Launcher);
 
 		ImGui::End();
 	}
 
 	void EditorChrome::DrawMenu(EditorLayer& layer)
 	{
-		if (!ImGui::BeginMainMenuBar()) return;
+		PollExportAnswer(layer);
+		if (!ImGui::BeginMainMenuBar())
+		{
+			// Answer the picker even when the menu bar did not draw, or the browser stays
+			// open with nobody left to draw it.
+			DrawFolderPicker(layer, PickerOwner::Export);
+			return;
+		}
 
 		EditorContext& context = layer.GetContext();
 		const bool projectOpen = context.IsProjectOpen();
@@ -269,6 +278,18 @@ namespace Basalt::Editor
 
 		// --- Help ---
 		DrawHelpMenu();
+
+		// File > Export asks for a folder before it builds. The picker is raised and
+		// drawn here rather than in a dialog because §10.3 gives it no dialog of its own:
+		// pick a directory and the build starts.
+		if (m_ExportRequested)
+		{
+			m_ExportRequested = false;
+			m_PickerOwner = PickerOwner::Export;
+			m_PickerUp = true;
+			m_FolderBrowser.Open(DefaultExportDirectory(context));
+		}
+		DrawFolderPicker(layer, PickerOwner::Export);
 
 		ImGui::EndMainMenuBar();
 		static_cast<void>(projectOpen);
@@ -455,11 +476,10 @@ namespace Basalt::Editor
 			m_OpenSaveSceneAs = true;
 		}
 		ImGui::Separator();
-		// NOTE (M9.8): the export pipeline of 11-ExportAndRuntime.md has no editor
-		// entry point yet, so the item is shown but refuses.
-		if (ImGui::MenuItem("Export…", nullptr, false, false))
-		{
-		}
+		// Section 10.3: Export… is a folder picker for `OutputDir`, then the same job as
+		// `export.build` with its defaults. The request is spent by `DrawMenu` rather
+		// than here, because the picker's popup belongs to the window that raises it.
+		if (ImGui::MenuItem("Export…", nullptr, false, projectOpen)) m_ExportRequested = true;
 		ImGui::Separator();
 		if (ImGui::MenuItem("Exit")) WarnFailed("Exit failed", layer.RequestQuit(true));
 
@@ -592,8 +612,8 @@ namespace Basalt::Editor
 	// One labelled row: the label, the field taking whatever is left, and the button.
 	// A table rather than SameLine, because the label column has to line up between the
 	// rows of a dialog and a field's own width does not do that.
-	void EditorChrome::DrawPathField(
-		const char* id, const char* label, char* field, size_t capacity, EditorLayer& layer, bool forNewProject, bool withBrowse)
+	void EditorChrome::DrawPathField(const char* id, const char* label, char* field, size_t capacity, EditorLayer& layer, PickerOwner owner,
+		bool forNewProject, bool withBrowse)
 	{
 		if (!ImGui::BeginTable(id, 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX | ImGuiTableFlags_NoPadInnerX))
 		{
@@ -616,7 +636,7 @@ namespace Basalt::Editor
 		ImGui::TableSetColumnIndex(2);
 		if (withBrowse)
 		{
-			if (ImGui::Button("Browse…", ImVec2(-1.0F, 0.0F))) PickFolder(layer, forNewProject);
+			if (ImGui::Button("Browse…", ImVec2(-1.0F, 0.0F))) PickFolder(layer, owner, forNewProject);
 		}
 		// The last cell stays empty when there is no Browse button: the table's fixed
 		// columns keep the row above it in line, and moving the cursor past the end of
@@ -629,9 +649,10 @@ namespace Basalt::Editor
 	// Section 10.3.11's folder picker, both halves of it. The platform's dialog when the
 	// platform has one -- it blocks, and it is the dialog a person on a desktop expects
 	// -- and the editor's own browser when it does not.
-	void EditorChrome::PickFolder(EditorLayer& layer, bool forNewProject)
+	void EditorChrome::PickFolder(EditorLayer& layer, PickerOwner owner, bool forNewProject)
 	{
 		m_PickingForNewProject = forNewProject;
+		m_PickerOwner = owner;
 		const std::filesystem::path start =
 			forNewProject ? FileSystem::FromUtf8(m_NewProjectPath) : FileSystem::FromUtf8(m_OpenProjectPath);
 		ImGuiLayer* ui = layer.GetImGuiLayer();
@@ -644,17 +665,123 @@ namespace Basalt::Editor
 				CopyToField(picked, m_OpenProjectPath, sizeof(m_OpenProjectPath));
 			return;
 		}
+		m_PickerUp = true;
 		m_FolderBrowser.Open(start);
 	}
 
-	// Draws the picker while it is open and copies its answer into the field it was
-	// opened for. Every dialog and the launcher call this once a frame.
-	void EditorChrome::DrawFolderPicker(EditorLayer& layer)
+	// Where File > Export starts the picker: the project's own Build directory when it
+	// exists and the project directory when it does not, which is where a first export
+	// is going to land anyway.
+	std::filesystem::path EditorChrome::DefaultExportDirectory(EditorContext& context)
 	{
-		if (!m_FolderBrowser.IsOpen()) return;
+		Editor::Project* project = context.GetActiveProject();
+		if (project == nullptr) return {};
+		const std::filesystem::path build = project->GetDirectory() / "Build";
+		if (std::filesystem::is_directory(build)) return build;
+		return project->GetDirectory();
+	}
+
+	// Section 11.4.20's `export.build`, submitted through the same dispatcher an agent
+	// uses, so a build started from the menu is refused with `Busy` while another one is
+	// running rather than queued behind it.
+	void EditorChrome::StartExport(EditorLayer& layer, const std::filesystem::path& outputDirectory)
+	{
+		PollExportAnswer(layer);
+
+		EditorContext& context = layer.GetContext();
+		if (context.GetActiveProject() == nullptr)
+		{
+			WarnFailed("Export failed", MakeError(ErrorCode::InvalidState, "no project is open"));
+			return;
+		}
+
+		Json::Document params = Json::Document::object();
+		if (!outputDirectory.empty()) params["OutputDir"] = FileSystem::ToUtf8(std::filesystem::absolute(outputDirectory));
+
+		PendingRequest request;
+		request.Id = Json::Document(static_cast<int64_t>(++m_ExportRequestIds));
+		request.Method = "export.build";
+		request.Params = std::move(params);
+		request.ClientName = "editor-menu";
+		request.Deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(RpcDispatcher::DefaultTimeoutMs);
+		m_ExportAnswer = layer.GetRpcDispatcher()->Enqueue(std::move(request));
+		m_ExportPending = true;
+	}
+
+	// Two frames of waiting, both of them quiet. The reply to `export.build` arrives a
+	// frame or two later on the main thread's own queue, and the job then runs for as
+	// long as the cook takes. Neither is polled by anything else in a windowed editor --
+	// an agent asks -- so the menu is the only one who would notice an export that died
+	// in validation, which is exactly what happened the first time this was tried.
+	void EditorChrome::PollExportAnswer(EditorLayer& layer)
+	{
+		EditorContext& context = layer.GetContext();
+
+		if (!m_ExportJobId.empty())
+		{
+			for (const JobRecord* record : context.GetJobs().List(true))
+			{
+				if (record->Id.ToString() != m_ExportJobId) continue;
+				if (!record->IsFinished()) return;
+				m_ExportJobId.clear();
+				if (record->State == JobState::Failed)
+				{
+					WarnFailed("Export failed", MakeError(ErrorCode::InvalidState, "{}", record->Error.Message));
+					return;
+				}
+				std::string package;
+				if (record->Result.contains("PackagePath") && record->Result["PackagePath"].is_string())
+					package = record->Result["PackagePath"].get<std::string>();
+				BS_CORE_INFO("Export finished: {}", package);
+				return;
+			}
+			// The record is gone from the list: the manager keeps finished jobs, so a
+			// record it no longer knows about is not one to wait for.
+			m_ExportJobId.clear();
+			return;
+		}
+
+		if (!m_ExportPending) return;
+		if (m_ExportAnswer.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+		m_ExportPending = false;
+
+		const Json::Document response = m_ExportAnswer.get();
+		m_ExportAnswer = {};
+		if (response.contains("error"))
+		{
+			const Json::Document& error = response["error"];
+			std::string message = "an export could not be started";
+			if (error.contains("message") && error["message"].is_string()) message = error["message"].get<std::string>();
+			WarnFailed("Export failed", MakeError(ErrorCode::InvalidState, "{}", message));
+			return;
+		}
+
+		if (response.contains("result") && response["result"].contains("JobID") && response["result"]["JobID"].is_string())
+			m_ExportJobId = response["result"]["JobID"].get<std::string>();
+		BS_CORE_INFO("Export job {} started from the File menu", m_ExportJobId);
+	}
+
+	// Draws the picker while it is open and answers for whoever raised it. Every window
+	// that can raise it calls this once a frame; only the window that raised it draws it,
+	// because the popup belongs to that window and a second window drawing the same
+	// browser would raise a second popup with an id of its own.
+	void EditorChrome::DrawFolderPicker(EditorLayer& layer, PickerOwner owner)
+	{
+		if (owner != m_PickerOwner || !m_PickerUp) return;
+		if (!m_FolderBrowser.IsOpen())
+		{
+			m_PickerUp = false;
+			return;
+		}
 		m_FolderBrowser.Draw(layer.GetContext().GetIcons());
 		std::filesystem::path picked;
 		if (!m_FolderBrowser.TakeResult(picked)) return;
+		m_PickerUp = false;
+		if (owner == PickerOwner::Export)
+		{
+			StartExport(layer, picked);
+			return;
+		}
 		if (m_PickingForNewProject)
 			CopyToField(picked, m_NewProjectPath, sizeof(m_NewProjectPath));
 		else
@@ -672,9 +799,11 @@ namespace Basalt::Editor
 	{
 		SpendDialogRequest(NewProjectDialog, m_OpenNewProject);
 		if (!ImGui::BeginPopupModal(NewProjectDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+		CloseModalOnEscape();
 
-		DrawPathField("DlgNewName", "Name", m_NewProjectName, sizeof(m_NewProjectName), layer, true, false);
-		DrawPathField("DlgNewDirectory", "Directory", m_NewProjectPath, sizeof(m_NewProjectPath), layer, true, true);
+		DrawPathField("DlgNewName", "Name", m_NewProjectName, sizeof(m_NewProjectName), layer, PickerOwner::NewProject, true, false);
+		DrawPathField(
+			"DlgNewDirectory", "Directory", m_NewProjectPath, sizeof(m_NewProjectPath), layer, PickerOwner::NewProject, true, true);
 		ImGui::TextDisabled("The project is created under that directory.");
 
 		if (ImGui::Button("Create", ImVec2(120.0F, 0.0F)))
@@ -690,7 +819,7 @@ namespace Basalt::Editor
 		ImGui::SameLine();
 		if (ImGui::Button("Cancel", ImVec2(120.0F, 0.0F))) ImGui::CloseCurrentPopup();
 
-		DrawFolderPicker(layer);
+		DrawFolderPicker(layer, PickerOwner::NewProject);
 
 		ImGui::EndPopup();
 	}
@@ -699,8 +828,10 @@ namespace Basalt::Editor
 	{
 		SpendDialogRequest(OpenProjectDialog, m_OpenOpenProject);
 		if (!ImGui::BeginPopupModal(OpenProjectDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+		CloseModalOnEscape();
 
-		DrawPathField("DlgOpenProject", "Project", m_OpenProjectPath, sizeof(m_OpenProjectPath), layer, false, true);
+		DrawPathField(
+			"DlgOpenProject", "Project", m_OpenProjectPath, sizeof(m_OpenProjectPath), layer, PickerOwner::OpenProject, false, true);
 		ImGui::TextDisabled("A .bsproj file, or the folder that holds one.");
 		// Section 10.3.11 asks for a .bsproj file dialog. A folder answers the same
 		// question -- OpenProject takes the folder that holds one -- and it is the half
@@ -715,7 +846,7 @@ namespace Basalt::Editor
 		ImGui::SameLine();
 		if (ImGui::Button("Cancel", ImVec2(120.0F, 0.0F))) ImGui::CloseCurrentPopup();
 
-		DrawFolderPicker(layer);
+		DrawFolderPicker(layer, PickerOwner::OpenProject);
 
 		ImGui::EndPopup();
 	}
@@ -724,6 +855,7 @@ namespace Basalt::Editor
 	{
 		SpendDialogRequest(NewSceneDialog, m_OpenNewScene);
 		if (!ImGui::BeginPopupModal(NewSceneDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+		CloseModalOnEscape();
 
 		ImGui::SetNextItemWidth(280.0F);
 		ImGui::InputText("Scene name", m_NewSceneName, sizeof(m_NewSceneName));
@@ -749,6 +881,7 @@ namespace Basalt::Editor
 	{
 		SpendDialogRequest(SaveSceneAsDialog, m_OpenSaveSceneAs);
 		if (!ImGui::BeginPopupModal(SaveSceneAsDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+		CloseModalOnEscape();
 
 		ImGui::SetNextItemWidth(280.0F);
 		ImGui::InputText("Path", m_SaveScenePath, sizeof(m_SaveScenePath));
@@ -823,8 +956,11 @@ namespace Basalt::Editor
 			const Result<void> quit = layer.RequestQuit(true);
 			if (quit.IsError()) BS_CORE_WARN_TAG("Editor", "{}", quit.GetError().Message);
 		}
-		else if (cancel)
+		else if (cancel || ImGui::IsKeyPressed(ImGuiKey_Escape))
 		{
+			// Escape is Cancel, the answer every other dialog of the editor gives to the
+			// same key. It is a window rather than a modal, so ImGui would not do it here
+			// either: only a non-modal popup closes on Escape by itself.
 			m_Unsaved.Dismiss();
 		}
 
@@ -835,6 +971,7 @@ namespace Basalt::Editor
 	{
 		SpendDialogRequest(AboutDialog, m_OpenAbout);
 		if (!ImGui::BeginPopupModal(AboutDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+		CloseModalOnEscape();
 
 		ImGui::TextUnformatted("Basalt Editor");
 		ImGui::TextUnformatted((std::string("Basalt ") + EngineVersionString + " editor").c_str());

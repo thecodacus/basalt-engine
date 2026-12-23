@@ -2,6 +2,7 @@
 
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "ModalDialog.h"
 
 #include <imgui.h>
 // imgui_stdlib.h declares the std::string overloads of InputText and needs imgui.h
@@ -15,8 +16,6 @@ namespace Basalt::Editor
 {
 	namespace
 	{
-		constexpr const char* WindowTitle = "Choose a folder";
-
 		// The row that goes up one level. It is a real entry rather than a separate
 		// button so that the list reads as one column of folders.
 		constexpr std::string_view ParentEntry = "..";
@@ -96,6 +95,9 @@ namespace Basalt::Editor
 		m_Selected = -1;
 		m_PathText = FileSystem::ToUtf8(folder);
 		m_Open = true;
+		// The popup is raised on the first `Draw` after this, not here: it has to be
+		// raised from the window that begins it.
+		m_Raised = false;
 		Refresh();
 		ImGui::SetNextWindowSize(ImVec2(520.0F, 420.0F), ImGuiCond_FirstUseEver);
 	}
@@ -122,13 +124,34 @@ namespace Basalt::Editor
 	{
 		if (!m_Open) return;
 
+		// The popup is raised here rather than by whoever opened the browser, for the same
+		// reason the chrome's dialogs raise theirs where they are drawn: a popup's id is
+		// resolved against the id stack of the window that is current when it is asked for,
+		// so an `OpenPopup` from a Browse button's window and a `BeginPopupModal` from here
+		// name two different popups -- the button appears to do nothing and the picker never
+		// appears at all. Raising it in the same call that begins it is the one place the two
+		// ids cannot disagree.
+		//
+		// Once, not every frame. Raising it again after it has been answered would re-open
+		// the picker the moment the answer closed it, which is what a Cancel button does:
+		// the browser would reopen under the user's finger.
+		if (!m_Raised)
+		{
+			m_Raised = true;
+			ImGui::OpenPopup(WindowTitle);
+		}
+
 		if (!ImGui::BeginPopupModal(WindowTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
 		{
-			// The modal was closed by something other than a button -- Escape, or the
-			// window manager.
+			// The modal was closed by something other than a button -- the window manager,
+			// or the Escape below.
 			m_Open = false;
 			return;
 		}
+
+		// Escape is Cancel here too. ImGui will not do it for us: a modal is left open on
+		// purpose, so every dialog says for itself what the key means.
+		CloseModalOnEscape();
 
 		// The path, editable: pasting a path is faster than clicking through five levels,
 		// and the field is the one part of the browser an agent can drive without a mouse.
