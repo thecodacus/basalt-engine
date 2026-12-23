@@ -1021,9 +1021,11 @@ matrix as the lower triangle of a checkbox grid. Each cell is one `WithCollision
 which writes the pair on **both** sides: §7.9 symmetrises by union and a layer with no `Collisions` entry collides with everything, so a pair
 can only be excluded by naming it on both layers, and switching a pair off materialises the keyless layer's whole list first. A value the
 section's ranges refuse never reaches the file: the widget's range is the section's range and `SetProjectSettingsCommand` validates the merged
-document again. The project document still does not reach a running simulation -- `RuntimeContext::Settings` is a `ProjectSettings` that no
-milestone has defined yet, so `Scene::OnRuntimeStart` builds the engine's defaults with the scene's gravity override (§7.9's owner is the
-`ProjectSettings` struct, not this panel).
+document again. **The project's physics settings do reach a running simulation**: `RuntimeSessionOptions::Physics` carries a `PhysicsSettings`,
+`RuntimeSession` points `RuntimeContext::Physics` at it, `EditorLayer::StartPlay` fills it from the project document's `Settings.Physics` with
+`ReadPhysicsSettings` (§7.9, which reads the collision matrix too), and the scene's own `Settings.Gravity` overrides the project's on top --
+so the gravity, the five layers and the matrix of `FeatureTest.bsproj` are what a game played here runs with, exactly as the packed build runs.
+What is still unreachable is the rest of the project document: `RuntimeContext::Settings` is a `ProjectSettings` no milestone has defined.
 
 **Implementation notes (Scripting):** the three numbers a play session is configured with -- `SoftMemoryLimitMB`, `HardMemoryLimitMB` and
 `EditorTimeBudgetMs` -- are fields in the **Scripting** section, and `EditorLayer::StartPlay` hands them to the session it creates through
