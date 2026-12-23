@@ -15,7 +15,12 @@ Both directions are reported:
 
 Usage:
     python3 Tools/ci/check_test_list.py [--basalt <path>] [--editor <path>]
-                                        [--spec <path>] [--json <path>]
+                                        [--spec <path>] [--json <path>] [--missing-only]
+
+`--missing-only` is what CI runs. The `extra` direction is documentation debt
+rather than a defect -- the cases exist and pass, the table simply has not caught
+up -- so gating on it would turn every commit that adds a test red. It is still
+printed, and still the thing a reader should go and write.
 
 The binaries are found beside this script's repository root under
 `build/debug/bin`, which is where `Tools/run_all_tests.sh` puts them. A binary
@@ -96,6 +101,12 @@ def main() -> int:
     parser.add_argument("--editor", type=Path, default=REPOSITORY / "build/debug/bin/BasaltEditorTests")
     parser.add_argument("--spec", type=Path, default=REPOSITORY / "Docs/design/13-Testing.md")
     parser.add_argument("--json", type=Path, default=None, help="write the report here as well")
+    parser.add_argument(
+        "--missing-only",
+        action="store_true",
+        help="fail only on rows of the table with no test case, and report the undocumented "
+        "cases without failing on them",
+    )
     arguments = parser.parse_args()
 
     binaries = {"BasaltTests": arguments.basalt, "BasaltEditorTests": arguments.editor}
@@ -127,7 +138,9 @@ def main() -> int:
     for binary, names in actual.items():
         extra = sorted(names - wanted)
         report[binary] = {"missing": missing_names, "extra": extra}
-        failed = failed or bool(missing_names) or bool(extra)
+        failed = failed or bool(missing_names)
+        if not arguments.missing_only:
+            failed = failed or bool(extra)
 
         print(f"{binary}: {len(names)} reported, {len(required[binary])} rows in its section")
         for name in extra:
@@ -143,6 +156,12 @@ def main() -> int:
             f"error: {total_missing} required test case(s) and {total_extra} undocumented test case(s)",
             file=sys.stderr,
         )
+    elif total_extra:
+        # Reached only with --missing-only: the table's contract is that every
+        # behaviour has a row, and the undocumented cases are that contract not
+        # yet written down. They are reported every run so the number is visible,
+        # but they do not stop a commit that added a test.
+        print(f"OK: every row of the table has a test. {total_extra} test case(s) are still undocumented.")
     else:
         print("OK: the test list matches 13-Testing.md section 13.3.")
 

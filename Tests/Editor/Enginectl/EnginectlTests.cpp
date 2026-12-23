@@ -940,35 +940,93 @@ TEST_SUITE("Editor")
 			}
 		}
 
-		SUBCASE("the three protocol revisions are served, and a fourth is refused")
+		fixture.Stop();
+	}
+
+	// 13-Testing.md "Enginectl: mcp protocol revisions", and 11-AgentControl.md
+	// section 11.10's first and third bullets. It was a SUBCASE of the tools-list case
+	// until the coverage audit found the name it is required under does not exist: a
+	// doctest SUBCASE is not a test case, so `--list-test-cases` never reported it and
+	// the row of 13.3.3 had nothing behind it.
+	TEST_CASE("Enginectl: mcp protocol revisions")
+	{
+		using Basalt::Testing::HeadlessEditorFixture;
+
+		HeadlessEditorFixture fixture;
+		fixture.Start();
+		REQUIRE_MESSAGE(fixture.IsRunning(), "the headless editor is running");
+		fixture.Tick(2);
+
+		Basaltctl::McpSession session;
+		session.Project = Basalt::FileSystem::ToUtf8(fixture.GetProjectDirectory());
+		const auto OnEditorThread = [&fixture](const std::function<void()>& work) { RunWhileTicking(fixture, work); };
+
+		const auto RoundTrip = [&](const std::string& line)
 		{
-			const nlohmann::json discover = RoundTrip(R"({"jsonrpc":"2.0","id":3,"method":"server/discover"})");
-			CHECK(At(At(discover, "result"), "protocolVersion") == Basaltctl::ModernRevision);
-			CHECK(At(At(At(discover, "result"), "serverInfo"), "name") == "basaltctl");
-			CHECK(At(At(At(At(discover, "result"), "capabilities"), "tools"), "listChanged") == false);
+			std::string answer;
+			OnEditorThread([&] { answer = Basaltctl::HandleLine(session, line); });
+			return nlohmann::json::parse(answer, nullptr, false);
+		};
 
-			for (const char* revision : { Basaltctl::LegacyRevision, Basaltctl::OldestRevision })
-			{
-				const std::string line =
-					std::string("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"") + revision +
-					"\"}}";
-				const nlohmann::json answer = RoundTrip(line);
-				INFO("initialize request: " << line);
-				REQUIRE_MESSAGE(answer.is_object(), "the initialize answer is JSON");
-				CHECK(At(At(answer, "result"), "protocolVersion") == revision);
-			}
+		// The modern era's hello, and the first request, which is what attaches.
+		const nlohmann::json discover = RoundTrip(R"({"jsonrpc":"2.0","id":1,"method":"server/discover"})");
+		INFO("attach error: " << session.AttachError);
+		REQUIRE_MESSAGE(session.Attached, "the session attached to the running editor");
+		REQUIRE_MESSAGE(At(At(discover, "result"), "protocolVersion") == Basaltctl::ModernRevision, discover.dump());
+		CHECK(At(At(At(discover, "result"), "serverInfo"), "name") == "basaltctl");
+		CHECK(At(At(At(At(discover, "result"), "capabilities"), "tools"), "listChanged") == false);
 
-			// An `initialize` naming a revision nobody speaks gets the modern legacy one.
-			const nlohmann::json unknown =
-				RoundTrip(R"({"jsonrpc":"2.0","id":5,"method":"initialize","params":{"protocolVersion":"1999-01-01"}})");
-			CHECK(At(At(unknown, "result"), "protocolVersion") == Basaltctl::LegacyRevision);
+		// Section 11.5.6: the two legacy handshake revisions are answered with what was
+		// asked for. Each one is its own session, because `initialize` selects legacy
+		// semantics for the rest of the process and the second would not be a fresh
+		// handshake.
+		for (const char* revision : { Basaltctl::LegacyRevision, Basaltctl::OldestRevision })
+		{
+			Basaltctl::McpSession legacy;
+			legacy.Project = session.Project;
+			const std::string line =
+				std::string("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"") + revision +
+				"\"}}";
+			std::string answer;
+			OnEditorThread([&] { answer = Basaltctl::HandleLine(legacy, line); });
+			const nlohmann::json reply = nlohmann::json::parse(answer, nullptr, false);
+			INFO("initialize request: " << line);
+			REQUIRE_MESSAGE(reply.is_object(), "the initialize answer is JSON");
+			CHECK_MESSAGE(At(At(reply, "result"), "protocolVersion") == revision,
+				std::string("a legacy handshake does not negotiate ").append(revision));
+			// The acknowledgement is a notification, so nothing is answered.
+			CHECK_MESSAGE(Basaltctl::HandleLine(legacy, R"({"jsonrpc":"2.0","method":"notifications/initialized"})").empty(),
+				"notifications/initialized is not answered");
+			// And the session then serves the tools, which is what the handshake is for.
+			std::string listing;
+			OnEditorThread([&] { listing = Basaltctl::HandleLine(legacy, R"({"jsonrpc":"2.0","id":3,"method":"tools/list"})"); });
+			CHECK_MESSAGE(!nlohmann::json::parse(listing, nullptr, false).contains("error"),
+				std::string("a legacy session cannot list tools after negotiating ").append(revision));
+		}
 
-			// A modern request carrying a version this server does not speak is -32022.
-			const nlohmann::json refused = RoundTrip(
-				R"({"jsonrpc":"2.0","id":6,"_meta":{"io.modelcontextprotocol/protocolVersion":"1999-01-01"},"method":"tools/list"})");
-			CHECK(At(At(refused, "error"), "code") == Basaltctl::UnsupportedProtocolVersion);
-			CHECK(At(At(At(refused, "error"), "data"), "requested") == "1999-01-01");
-			CHECK(At(At(At(refused, "error"), "data"), "supported").size() == 3);
+		// An `initialize` naming a revision nobody speaks gets the modern legacy one.
+		const nlohmann::json unknown =
+			RoundTrip(R"({"jsonrpc":"2.0","id":4,"method":"initialize","params":{"protocolVersion":"1999-01-01"}})");
+		CHECK(At(At(unknown, "result"), "protocolVersion") == Basaltctl::LegacyRevision);
+
+		// A modern request carrying a version this server does not speak is -32022, and
+		// the error says what it does speak and what was asked for.
+		const nlohmann::json refused =
+			RoundTrip(R"({"jsonrpc":"2.0","id":5,"_meta":{"io.modelcontextprotocol/protocolVersion":"1999-01-01"},"method":"tools/list"})");
+		CHECK(At(At(refused, "error"), "code") == Basaltctl::UnsupportedProtocolVersion);
+		CHECK(At(At(At(refused, "error"), "data"), "requested") == "1999-01-01");
+		CHECK(At(At(At(refused, "error"), "data"), "supported").size() == 3);
+
+		// Each of the three supported revisions is served when a modern request names it.
+		for (const char* revision : { Basaltctl::ModernRevision, Basaltctl::LegacyRevision, Basaltctl::OldestRevision })
+		{
+			const std::string line =
+				std::string("{\"jsonrpc\":\"2.0\",\"id\":6,\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"") + revision +
+				"\"},\"method\":\"ping\"}";
+			std::string answer;
+			OnEditorThread([&] { answer = Basaltctl::HandleLine(session, line); });
+			const nlohmann::json reply = nlohmann::json::parse(answer, nullptr, false);
+			CHECK_MESSAGE(!reply.contains("error"), std::string("a modern request naming ").append(revision).append(" was refused"));
 		}
 
 		fixture.Stop();
