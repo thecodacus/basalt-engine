@@ -352,6 +352,40 @@ TEST_SUITE("Editor")
 			CHECK(ParseArgs({ "--help" }, none).SubcommandKind == Basaltctl::Subcommand::Help);
 		}
 
+		SUBCASE("the flags whose parameter is an enum take the spellings a person types")
+		{
+			const std::vector<CommandSchema> none;
+
+			// `basaltctl logs --level warn` is the spelling the repository's own examples
+			// use, and `MinLevel`'s schema is an enum of identifiers: it used to be sent
+			// verbatim and refused with "must be one of the listed values".
+			CHECK(ParseArgs({ "logs", "--level", "warn" }, none).Level == "Warn");
+			CHECK(ParseArgs({ "logs", "--level", "WARNING" }, none).Level == "Warn");
+			CHECK(ParseArgs({ "logs", "--level", "error" }, none).Level == "Error");
+			CHECK(ParseArgs({ "logs", "--level", "fatal" }, none).Level == "Critical");
+			CHECK(ParseArgs({ "logs", "--level", "debug" }, none).Level == "Trace");
+			// The schema's own spelling still parses, and an unknown one is passed through
+			// for the editor's schema to name.
+			CHECK(ParseArgs({ "logs", "--level", "Warn" }, none).Level == "Warn");
+			CHECK(ParseArgs({ "logs", "--level", "chatty" }, none).Level == "chatty");
+			// Without the flag there is no level, and `LevelSet` is what keeps the default
+			// out of the request.
+			CHECK_FALSE(ParseArgs({ "logs" }, none).LevelSet);
+
+			// `events --type` collected positionals that were never sent, so the filter was
+			// silently ignored.
+			const ParseResult events = ParseArgs({ "events", "--type", "scriptError", "--type", "job" }, none);
+			CHECK(events.SubcommandKind == Basaltctl::Subcommand::Events);
+			CHECK(events.Params.at("Types").size() == 2);
+			CHECK(events.Params.at("Types")[0].get<std::string>() == "ScriptError");
+			CHECK(events.Params.at("Types")[1].get<std::string>() == "JobFinished");
+
+			// `--level` belongs to logs and events, and is not a type filter there.
+			const ParseResult both = ParseArgs({ "events", "--type", "undo", "--level", "warn" }, none);
+			CHECK(both.Params.at("Types").size() == 1);
+			CHECK(both.Level == "Warn");
+		}
+
 		SUBCASE("start, new and stop carry the child process's flags")
 		{
 			const std::vector<CommandSchema> none;
@@ -1015,20 +1049,42 @@ TEST_SUITE("Editor")
 			CHECK(uris == Basaltctl::ResourceUris());
 
 			// A URI this server does not serve is the client's mistake (-32602); a URI it
-			// does serve whose document is not generated in this build is the build's
+			// does serve whose document the editor cannot answer for is the build's
 			// (-32002). The two must not look alike.
 			const nlohmann::json typo =
 				RoundTrip(R"({"jsonrpc":"2.0","id":6,"method":"resources/read","params":{"uri":"engine://docs/nope"}})");
 			CHECK(At(At(typo, "error"), "code") == -32602);
 
-			const nlohmann::json unbuilt =
-				RoundTrip(R"({"jsonrpc":"2.0","id":7,"method":"resources/read","params":{"uri":"engine://docs/commands"}})");
-			// The documents are generated in M10.10; until then the URI is known and the
-			// file is not there.
-			const int code = At(At(unbuilt, "error"), "code").get<int>();
-			INFO("read answer: " << unbuilt.dump());
-			const bool served = At(unbuilt, "result").contains("contents");
-			if (!served) CHECK_MESSAGE(code == -32002, "the read reports a missing document");
+			// Section 11.5.6: the documents are served by `engine.docs`, so all three come
+			// back as the running editor answers them -- not as files beside the project.
+			const struct
+			{
+				const char* Uri;
+				const char* Heading;
+			} documents[] = {
+				{ "engine://docs/agent-guide",   "# Basalt agent guide"         },
+				{ "engine://docs/scripting-api", "# Basalt scripting reference" },
+				{ "engine://docs/commands",      "# Basalt agent commands"      },
+			};
+
+			int id = 7;
+			for (const auto& document : documents)
+			{
+				const std::string request = std::string(R"({"jsonrpc":"2.0","id":)") + std::to_string(++id) +
+					std::string(R"(,"method":"resources/read","params":{"uri":)") + '\"' + document.Uri + "\"}}";
+				const nlohmann::json read = RoundTrip(request);
+				const bool answered = read.contains("result");
+				REQUIRE_MESSAGE(answered, document.Uri << " is served: " << read.dump());
+				const nlohmann::json& contents = At(At(read, "result"), "contents");
+				const bool hasParts = contents.is_array();
+				const bool notEmpty = hasParts && !contents.empty();
+				REQUIRE_MESSAGE(notEmpty, "the read carries a content array");
+				CHECK(At(contents[0], "uri").get<std::string>() == document.Uri);
+				CHECK(At(contents[0], "mimeType").get<std::string>() == "text/markdown");
+				const std::string text = At(contents[0], "text").get<std::string>();
+				CHECK_MESSAGE(text.size() > 2048, document.Uri << " is not a stub");
+				CHECK_MESSAGE(text.find(document.Heading) != std::string::npos, document.Uri << " is the document it claims to be");
+			}
 		}
 
 		fixture.Stop();

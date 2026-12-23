@@ -32,6 +32,83 @@ namespace Basaltctl
 			return lowered;
 		}
 
+		// A parameter whose schema is an enum of identifiers: the CLI has to turn what a
+		// person typed into one of them, because the server validates the value against the
+		// schema and nothing else. `--level warn` is what every example in the repository
+		// says and it used to be refused with "must be one of the listed values"; so was
+		// `--type scriptError`, which is the spelling the events themselves use.
+		//
+		// Matching is case-insensitive on the whole identifier, and `Aliases` covers the
+		// handful of everyday spellings that are not. The list mirrors the schema in
+		// Docs/AgentCommands.md; a value it does not know is passed through untouched, and
+		// the editor's own error names the accepted ones.
+		nlohmann::json CanonicalEnum(const std::vector<std::string>& values,
+			const std::vector<std::pair<std::string, std::string>>& aliases, const std::string& typed)
+		{
+			const std::string lowered = Lower(typed);
+			for (const auto& [spelling, canonical] : aliases)
+			{
+				if (Lower(spelling) == lowered)
+				{
+					return nlohmann::json(canonical);
+				}
+			}
+			for (const std::string& value : values)
+			{
+				if (Lower(value) == lowered)
+				{
+					return nlohmann::json(value);
+				}
+			}
+			return nlohmann::json(typed);
+		}
+
+		// `log.poll`'s MinLevel (Docs/AgentCommands.md) and the everyday words for it.
+		nlohmann::json CanonicalLogLevel(const std::string& typed)
+		{
+			static const std::vector<std::string> Levels = { "Trace", "Info", "Warn", "Error", "Critical" };
+			static const std::vector<std::pair<std::string, std::string>> Aliases = {
+				{ "warning",  "Warn"     },
+				{ "warnings", "Warn"     },
+				{ "err",      "Error"    },
+				{ "error",    "Error"    },
+				{ "fatal",    "Critical" },
+				{ "debug",    "Trace"    },
+				{ "verbose",  "Trace"    },
+				{ "all",      "Trace"    },
+			};
+			return CanonicalEnum(Levels, Aliases, typed);
+		}
+
+		// `events.poll`'s Types.
+		nlohmann::json CanonicalEventType(const std::string& typed)
+		{
+			static const std::vector<std::string> Types = {
+				"ScriptError",
+				"PlayStateChanged",
+				"SceneChanged",
+				"ProjectChanged",
+				"AssetImported",
+				"AssetFailed",
+				"AssetRemoved",
+				"JobFinished",
+				"TestFinished",
+				"UndoStackChanged",
+			};
+			static const std::vector<std::pair<std::string, std::string>> Aliases = {
+				{ "script",  "ScriptError"      },
+				{ "play",    "PlayStateChanged" },
+				{ "scene",   "SceneChanged"     },
+				{ "project", "ProjectChanged"   },
+				{ "import",  "AssetImported"    },
+				{ "asset",   "AssetImported"    },
+				{ "job",     "JobFinished"      },
+				{ "test",    "TestFinished"     },
+				{ "undo",    "UndoStackChanged" },
+			};
+			return CanonicalEnum(Types, Aliases, typed);
+		}
+
 		// Section 11.5.3: the verb may be written as in the method or in kebab-case.
 		std::string ToCamel(const std::string& text)
 		{
@@ -269,13 +346,18 @@ namespace Basaltctl
 				{
 					if (word == "--level")
 					{
-						result.Level = rest[++index];
+						// Stored in the schema's spelling, so the parameter sent is one
+						// the editor's schema accepts whatever the caller typed.
+						const nlohmann::json level = CanonicalLogLevel(rest[++index]);
+						result.Level = level.is_string() ? level.get<std::string>() : rest[index];
 						result.LevelSet = true;
 					}
 					else
 					{
-						// `events.poll`'s filter is a list of event types.
-						result.Positional.push_back(rest[++index]);
+						// `events.poll`'s filter is a list of event types, and the flags
+						// are repeatable: every `--type` adds one entry.
+						if (!result.Params.contains("Types")) result.Params["Types"] = nlohmann::json::array();
+						result.Params["Types"].push_back(CanonicalEventType(rest[++index]));
 					}
 					continue;
 				}
