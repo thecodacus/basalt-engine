@@ -180,6 +180,12 @@ namespace Basalt::Editor
 		void SetDebugView(Basalt::DebugViewMode mode) { m_DebugView = mode; }
 		[[nodiscard]] Basalt::DebugViewMode GetDebugView() const { return m_DebugView; }
 
+		// Section 20-EditorUX.md 20.8.3's Re-meter: takes the exposure the scene meters
+		// to right now and holds it. The lock itself is asked for through the settings of
+		// section 10.7.1 (`Viewport.Exposure`); this is for a user who wants the held
+		// number to be a different one, and for a scene that has just opened.
+		void RequestExposureRemeter() { m_ExposureRemeterFrames = ExposureRemeterFrames; }
+
 		// The size of the image area in pixels. OnImGuiRender sets it from the content
 		// region; anything that renders the viewport without drawing a panel sets it
 		// itself, and the render defers a resize to the next frame (section 10.3.1).
@@ -214,6 +220,8 @@ namespace Basalt::Editor
 		// is no icon atlas at all. Both paths return the same click.
 		bool ToolButton(EditorContext& context, const char* id, UiIcon icon, const char* word, const char* tooltip,
 			EditorIcons::ButtonState state = EditorIcons::ButtonState::Normal);
+		// Section 20.8.3's Exposure control: the two modes, the EV offset and Re-meter.
+		void DrawExposureControl(EditorContext& context);
 		void DrawImage(EditorContext& context);
 		// Section 10.3.1's Stats overlay: the frame's times, draw calls and triangles over
 		// the image's top-left corner. Does nothing unless the toolbar's Stats button is on.
@@ -296,6 +304,39 @@ namespace Basalt::Editor
 		// Section 6.12.4's grid. Held so View > Show Grid and G can turn it off: the
 		// renderer owns the pass, the setting of section 10.7.1 says when it draws.
 		ViewportGridPass* m_Grid = nullptr;
+
+		// Section 20.8.3's locked exposure, and the state that decides what a frame's
+		// exposure is:
+		//
+		//   - `m_HaveLockedExposure` says the held number below is one this panel metered
+		//     rather than one that happens to be zero. Until it is true a Locked view
+		//     draws the scene's own auto exposure, because the alternative is a frame
+		//     metered at nothing.
+		//   - `m_LockedExposureLog2` is log2 of that held multiplier (06-Renderer.md
+		//     6.10.3's `ExposureBuffer[1]`), which is what the renderer's Manual mode is
+		//     asked to reproduce.
+		//   - `m_ExposureRemeterFrames` counts the frames left before the next metering.
+		//     The read-back is two frames behind (6.15), so a number taken the frame a
+		//     request arrives is the *previous* view's.
+		//   - `m_ExposureScene` is the scene the last metering belongs to, so opening a
+		//     scene meters the new one instead of holding the old one's number.
+		// Section 6.15's read-back lags two frames; three is the first frame whose
+		// read-back is the current view's own.
+		static constexpr uint32_t ExposureRemeterFrames = 3;
+
+		bool m_HaveLockedExposure = false;
+		// The mode of the frame before this one, so that choosing Locked meters the
+		// scene the user is looking at however the choice arrived -- a menu, an RPC, a
+		// settings file -- and not only through the menu.
+		bool m_WasLocked = false;
+		float m_LockedExposureLog2 = 0.0f;
+		uint32_t m_ExposureRemeterFrames = 0;
+		Basalt::Scene* m_ExposureScene = nullptr;
+
+		// Section 20.8.3, applied to `out` before the frame is rendered. Only the edit
+		// view is locked: while a session runs the viewport shows the game (20.1 principle
+		// 6), and the game's own auto exposure is part of what it shows.
+		void ApplyExposureView(EditorContext& context, Basalt::RenderScene& out);
 
 		// A shared_ptr, not a unique_ptr: the panel is created in EditorLayer.cpp,
 		// which does not know the renderer's type, and shared_ptr destroys an

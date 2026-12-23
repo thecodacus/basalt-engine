@@ -810,6 +810,7 @@ hierarchy's clipboard to be reachable from outside the panel.
   - a Debug View combo (`Lit`, `Normals`, `AmbientOcclusion`, `ShadowCascades`, `Overdraw`, `Wireframe`: the `DebugViewMode` names of [§6.17](06-Renderer.md); the combo shows "AO" as the label for `AmbientOcclusion`);
   - Stats overlay toggle;
   - while a session is running (`Playing` or `Paused`), an **Editor overlays** toggle (§10.3.1's play-mode gate). It is not drawn in `Edit`, where it changes nothing.
+- At the right end of that row, [§20.8.3](20-EditorUX.md#2083-exposure-in-the-edit-view)'s **Exposure** control: an **Auto** / **Locked** combo whose popover holds an **EV offset** slider (−5 to +5 EV, step 0.1, default 0) and a **Re-meter** button. The EV offset and Re-meter are only drawn enabled while Locked, because neither does anything in Auto.
 - **The stats overlay** sits over the scene image's top-left corner while its toggle is on: three lines of text on a dark plate, read from the renderer's `RendererStats` — the editor's own frame time and the renderer's `GpuFrameMs` ("CPU 4.21 ms   GPU 3.10 ms"), the draw calls, and the triangles. It takes no pointer and does not affect the panel's layout. [§10.3.8](#1038-render-stats)'s window stays the detailed one.
 - The scene image fills the rest of the panel. The render target is resized to the panel's content size × content scale when that size changes; recreation is deferred to the next frame.
 - **The orientation gizmo** sits in the image's top-right corner: a dark disc 64 px in radius with 20 px of margin from the corner, holding the three world axes as lines out to a 44 px radius, each ending in a 12 px round label lettered X, Y and Z in red, green and blue. The directions come from the camera's own basis, so the tripod turns with the view; an axis that points straight at the viewer is drawn pointing down, where a camera pitched slightly down would have put it. Its geometry and its hit test are `Gizmos/ViewAxisGizmo.h`, which needs no window, and its drawing is the Viewport window's draw list.
@@ -817,6 +818,10 @@ hierarchy's clipboard to be reachable from outside the panel.
 **NOTE (implementation, M9.5):** the panel does not render inside `OnImGuiRender`. `ImGuiLayer::End` owns the one GPU frame of an editor frame — `GraphicsDevice::BeginFrame` acquires a swapchain image and calling it twice per frame would acquire two — so the layer takes a frame-render callback, `EditorLayer` registers the viewport's `RenderView` on it, and it runs after the frame opens and before ImGui's draw list is submitted. The panel therefore shows the image the frame produced, not the one a frame ago. The callback is null under `--headless` and `--null-gpu`, where no view renders (§10.1.1 step 7).
 
 **Editor overlays in play mode.** What the editor draws over the scene is the editor's, and an exported game draws none of it: an operator who presses Play to see the game is looking for the game. So while a session runs the viewport hides the **grid**, the **entity and frame icons**, the **selection outline**, [§6.12.4](06-Renderer.md)'s **collider wireframes and light ranges**, the **transform gizmo**, the **orientation gizmo** and the **stats overlay**. `EditorSettings::ShowEditorOverlaysInPlay` (§10.7.1) puts all of them back, and defaults to false. The toolbar button and the Play menu's "Editor Overlays in Play" item are the two controls for it.
+
+**The exposure lock.** `EditorSettings::Viewport.Exposure` decides what the edit view does with the frame's exposure, and `ViewportPanel::ApplyExposureView` is the whole of it. **Auto** — the default — leaves the frame's `PostProcess` exactly as the scene wrote it, auto adaptation included. **Locked** asks the renderer for §6.10.3's `Manual` mode with `ExposureCompensation` zeroed and `ManualExposure` set to `-(log2(held) + ExposureEvOffset)`, which reproduces the multiplier the scene metered to and then keeps it. The held number is the renderer's own exposure read-back ([§6.15](06-Renderer.md)), taken three frames after the meter is asked for so the read-back of two frames has landed; asking for it is what choosing the mode, opening a scene and pressing **Re-meter** all do. Auto keeps no held number, so locking again after a different scene or a different light rig meters again rather than resuming.
+
+The lock is a view and not an edit: `ApplyExposureView` writes the frame's extracted `RenderScene`, never the scene's `PostProcessComponent`, so nothing is undoable, nothing is saved and nothing reaches the runtime. Play mode ignores the setting entirely and uses the scene's own.
 
 What the game itself draws stays: the scene's lights and meshes, world text a script wrote, and [§6.6](06-Renderer.md)'s debug lines. So does the 2 px orange border and the "No primary camera" text — the border says a session is running, and the text says why the image is black, and neither is in the scene.
 
@@ -1543,7 +1548,8 @@ Location: `<Project>/.basalt/EditorSettings.json` ([§3.11](03-CoreSystems.md) f
   "ShowColliders": false,
   "ShowEditorOverlaysInPlay": false,
   "Gizmo": { "Mode": "Translate", "LocalSpace": false, "SnapEnabled": false, "TranslateSnap": 0.5, "RotateSnap": 15.0, "ScaleSnap": 0.1 },
-  "Camera": { "FlySpeed": 5.0, "BoostMultiplier": 3.0, "LookSensitivity": 0.15, "OrbitSensitivity": 0.3, "FieldOfView": 60.0 }
+  "Camera": { "FlySpeed": 5.0, "BoostMultiplier": 3.0, "LookSensitivity": 0.15, "OrbitSensitivity": 0.3, "FieldOfView": 60.0 },
+  "Viewport": { "ExposureMode": "Auto", "ExposureEvOffset": 0.0 }
 }
 ```
 
@@ -1557,12 +1563,14 @@ Location: `<Project>/.basalt/EditorSettings.json` ([§3.11](03-CoreSystems.md) f
 | `ShowEditorOverlaysInPlay` | bool | false | draws the editor's own visualisation inside a running session (§10.3.1) |
 | `Gizmo` | `GizmoState` | as §10.3.1 | ranges as §10.3.1 |
 | `Camera` | subset of `EditorCameraSettings` | as §10.3.13 | ranges as §10.3.13 |
+| `Viewport` | `ViewportSubset` | `Auto`, 0.0 | `ExposureMode` is `Auto` or `Locked` (§10.3.1); `ExposureEvOffset` is −5 to +5 EV |
 
 **Implementation notes (M9.8):**
 - `EditorSettings.h` holds the struct, `GizmoState` and `GizmoMode` (which §10.1.2 puts in the context, so §10.7.1 can persist them and the View menu can reach them), `LoadEditorSettings` and `SaveEditorSettings`. `EditorContext::GetSettings()` is the copy the panels read, and `EditorLayer::OpenProject` fills it from the project and `CloseProject` writes it back.
 - The read is field by field: a key the file does not hold keeps its default, so a file an older editor wrote opens, and `Clamp` puts a value outside a range back inside it rather than refusing to start. A file whose `Format` is not `EditorSettings`, or that cannot be parsed, is moved to `EditorSettings.json.bad`, logged as `Warn`, and answered with the defaults.
 - `FontSize` reaches the theme through `ImGuiLayer::SetFontSize`, which clamps to 10–24 and restyles only when the size changed; `EditorLayer::OpenProject` pushes the loaded value in, and the preferences panel pushes every edit.
 - `ShowGrid` and `ShowIcons` are applied by `ViewportPanel` to the grid and icon passes every frame, which is also where `G` toggles the grid (§10.3.12). `ShowColliders` is read by the same `ViewportPanel` and passes through `EditorDebugDrawOptions::ShowAllColliders`, so it turns §6.12.4's wireframes on for every collider instead of only the selection. The View menu and the preferences panel draw the one setting; the View menu writes it straight into `EditorContext::GetSettings()` and the panel calls `Apply`, which is what saves the file.
+- `Viewport.Exposure` and `Viewport.ExposureEvOffset` are §20.8.3's control and are applied by the same `ViewportPanel` every frame through `ApplyExposureView` (§10.3.1). The held exposure is not a setting: it is metered, lives in the panel, and is metered again when the mode is chosen, a scene opens or **Re-meter** is pressed.
 - `ShowEditorOverlaysInPlay` is applied by the same `ViewportPanel`, through one predicate that `BuildView`, `DrawStatsOverlay`, `DrawGizmo` and the orientation gizmo all consult (§10.3.1). The preferences panel and the Play menu draw the setting; the viewport's toolbar offers it as a button while a session runs.
 
 An invalid file is renamed to `EditorSettings.json.bad` and defaults are used, with `Warn` "EditorSettings.json was invalid and has been reset (<reason>)". With no project open, defaults are used and nothing is written.

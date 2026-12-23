@@ -13,9 +13,11 @@
 #include "Basalt/Asset/AssetMetadata.h"
 #include "Basalt/Asset/BuiltinAssets.h"
 #include "Basalt/Asset/BuiltinMeshes.h"
+#include "Basalt/Asset/Material.h"
 #include "Basalt/Core/ThreadPool.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Renderer/Renderer.h"
+#include "Basalt/Renderer/SceneRenderer.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scene/TransformSystem.h"
@@ -32,8 +34,10 @@
 #include <nvrhi/nvrhi.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <string>
 
 using Basalt::AssetHandle;
@@ -472,4 +476,200 @@ TEST_CASE("Editor: the viewport's stats overlay names the frame it measured")
 	const std::string zeros = Basalt::Editor::StatsOverlay::BuildText(Basalt::RendererStats{}, -1.0f);
 	CHECK_MESSAGE(zeros.find("CPU 0.00 ms   GPU 0.00 ms") != std::string::npos, "a negative time prints as zero");
 	CHECK_MESSAGE(zeros.find("Draw calls 0") != std::string::npos, "and a frame that has not run says so");
+}
+
+namespace
+{
+	// Section 20.8.3's test asset manager. The editor's manager keeps its registry
+	// protected (04-AssetSystem.md 4.3.1), and two materials that emit a known grey are
+	// the only way to build a frame whose luminance is a number the test chose: the
+	// built-in lit material's brightness depends on the lights of whatever scene it is
+	// dropped into, and an auto exposure test cannot have that depend on the fixture.
+	class ExposureTestAssetManager final : public Basalt::Editor::EditorAssetManager
+	{
+	public:
+		template<typename T>
+		Basalt::AssetHandle Register(
+			const Basalt::Ref<T>& asset, Basalt::AssetType type, const std::string& path, Basalt::AssetHandle handle)
+		{
+			Basalt::AssetMetadata metadata;
+			metadata.Handle = handle;
+			metadata.Type = type;
+			metadata.Path = path;
+			RegisterAsset(asset, metadata);
+			return handle;
+		}
+	};
+
+	// One emissive plane: a stretched built-in cube, black albedo, and a material that
+	// emits `emissive` and reflects nothing. 6.10.3's histogram is fed by geometry and
+	// not by the clear colour -- the clear is divided by the exposure, so a frame made
+	// of nothing but the background has no fixed point -- so a known luminance has to
+	// come from a surface.
+	void AddEmissivePlane(Basalt::Scene& scene, const char* name, const glm::vec3& translation, float rotationDegrees, float emissive,
+		Basalt::AssetHandle material)
+	{
+		Basalt::Entity plane = scene.CreateEntity(name);
+		Basalt::TransformComponent& transform = plane.GetOrAddComponent<Basalt::TransformComponent>();
+		transform.Translation = translation;
+		transform.Scale = glm::vec3(40.0f, 40.0f, 0.2f);
+		transform.Rotation = glm::angleAxis(glm::radians(rotationDegrees), glm::vec3(0.0f, 1.0f, 0.0f));
+		scene.NotifyTransformChanged(plane);
+
+		Basalt::MeshComponent& mesh = plane.AddComponent<Basalt::MeshComponent>();
+		mesh.Mesh = Basalt::AssetHandle(Basalt::BuiltinAssets::MeshCube);
+		mesh.Materials = { material };
+	}
+
+	Basalt::AssetHandle RegisterEmissiveMaterial(Basalt::Editor::EditorAssetManager& assets, Basalt::AssetHandle handle, float emissive)
+	{
+		Basalt::Ref<Basalt::Material> material = Basalt::CreateRef<Basalt::Material>();
+		Basalt::MaterialParameters parameters;
+		parameters.BaseColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+		parameters.Metallic = 0.0f;
+		parameters.Roughness = 1.0f;
+		parameters.Emissive = glm::vec3(emissive);
+		material->SetParameters(parameters);
+		return static_cast<ExposureTestAssetManager&>(assets).Register(
+			material, Basalt::AssetType::Material, std::format("Materials/Exposure{}", static_cast<int>(emissive * 100.0f)), handle);
+	}
+
+	// The exposure the panel's renderer last read back, i.e. ExposureBuffer[0] two
+	// frames ago (06-Renderer.md 6.15).
+	float ExposureOf(const ViewportPanel& panel)
+	{
+		const Basalt::SceneRenderer* renderer = panel.GetSceneRenderer();
+		return renderer == nullptr ? -1.0f : renderer->GetStats().Exposure;
+	}
+} // namespace
+
+TEST_CASE("UI: exposure locked holds")
+{
+	// 20-EditorUX.md 20.8.3. The renderer's auto exposure re-meters every time the
+	// camera moves, which in the edit view means the brightness changes while someone is
+	// trying to judge a light by it. Locked meters once and holds; this is the case that
+	// says so, and its other half -- that Auto really does move -- is what makes "held"
+	// mean something rather than "this test's exposure never worked".
+	GpuTestContext gpu;
+	REQUIRE_MESSAGE(gpu.GetDevice() != nullptr, "no GPU");
+
+	Basalt::VirtualFileSystem fileSystem;
+	REQUIRE(MountEngineDirectory(fileSystem));
+	const Result<void> initialized = Basalt::Renderer::Initialize(gpu.GetGraphicsDevice(), fileSystem);
+	if (initialized.IsError()) FAIL(initialized.GetError().Message);
+	REQUIRE(initialized.IsOk());
+
+	Basalt::ThreadPool pool(2);
+	EditorContext context(pool, &gpu.GetGraphicsDevice());
+
+	const Result<Basalt::Ref<Basalt::Editor::Project>> project =
+		Basalt::Editor::Project::New(gpu.GetTempDirectory() / "ExposureProject", "ExposureProject");
+	if (project.IsError()) FAIL(project.GetError().Message);
+	REQUIRE(project.IsOk());
+
+	auto assets = std::make_unique<ExposureTestAssetManager>();
+	const Result<void> initialised = assets->Initialize(*project.GetValue(), pool, &gpu.GetGraphicsDevice());
+	if (initialised.IsError()) FAIL(initialised.GetError().Message);
+	REQUIRE(initialised.IsOk());
+	Basalt::BuiltinAssets::Register(*assets, &gpu.GetGraphicsDevice());
+	const Basalt::AssetHandle bright = RegisterEmissiveMaterial(*assets, Basalt::AssetHandle(900), 1.0f);
+	const Basalt::AssetHandle dim = RegisterEmissiveMaterial(*assets, Basalt::AssetHandle(901), 0.02f);
+	context.SetActiveProject(project.GetValue(), std::move(assets));
+
+	// Two planes on opposite sides of the origin, both facing it: the camera turns from
+	// one to the other and the frame's luminance goes from 1.0 to 0.02, which is the
+	// 5.6 stops 6.10.3's key value turns into a 49x exposure difference.
+	Ref<Scene> scene = Basalt::CreateRef<Scene>("Exposure");
+	AddEmissivePlane(*scene, "Bright", glm::vec3(0.0f, 0.0f, -6.0f), 0.0f, 1.0f, bright);
+	AddEmissivePlane(*scene, "Dim", glm::vec3(0.0f, 0.0f, 6.0f), 180.0f, 0.02f, dim);
+	// 20 per second, the top of 6.4.3's range: at the default 1.5 the adaptation needs
+	// about seventy frames to cover five stops and the case below would be a timing
+	// test rather than an exposure test.
+	Basalt::PostProcessComponent& postProcess = scene->CreateEntity("Post").AddComponent<Basalt::PostProcessComponent>();
+	postProcess.AdaptationSpeed = 20.0f;
+	context.SetEditScene(scene);
+
+	ViewportPanel panel;
+	panel.SetImageSize(ImageWidth, ImageHeight);
+
+	// The scene's clock is what publishes RenderScene::DeltaTime (5.1.2), and an edit
+	// scene whose clock never moved holds its exposure wherever it started.
+	const auto renderFrames = [&](int count)
+	{
+		gpu.CaptureFrames(
+			count,
+			[&]
+			{
+				scene->OnUpdateEditor(Basalt::Timestep(1.0f / 60.0f));
+				panel.RenderView(context);
+			},
+			[&] { return panel.GetImage(); }, ImageWidth, ImageHeight, nvrhi::ResourceStates::RenderTarget);
+	};
+
+	SUBCASE("Auto re-meters when the camera turns to a darker scene")
+	{
+		context.GetCamera().SetPose(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f, 0.0f, 1.0f);
+		renderFrames(60);
+		const float onBright = ExposureOf(panel);
+
+		context.GetCamera().SetPose(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f, 180.0f, 1.0f);
+		renderFrames(60);
+		const float onDim = ExposureOf(panel);
+
+		CHECK_MESSAGE(std::abs(onBright - 0.183f) < 0.05f,
+			"the exposure over a 1.0 frame settled at " << onBright << ", not the 0.183 the key value asks for");
+		CHECK_MESSAGE(onDim > onBright * 4.0f, "turning to a 0.02 frame moved the exposure from " << onBright << " to " << onDim);
+	}
+
+	SUBCASE("Locked holds it while the camera turns")
+	{
+		context.GetCamera().SetPose(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f, 0.0f, 1.0f);
+		renderFrames(60);
+		context.GetSettings().Viewport.Exposure = Basalt::ViewExposureMode::Locked;
+		// Three frames is how long the panel waits before it meters: the read-back it
+		// latches is two frames behind (6.15), and the frames before that are the ones
+		// the view is still adapting under.
+		renderFrames(6);
+		const float held = ExposureOf(panel);
+		REQUIRE_MESSAGE(held > 0.0f, "a locked view metered nothing");
+
+		context.GetCamera().SetPose(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f, 180.0f, 1.0f);
+		renderFrames(60);
+		const float afterTheTurn = ExposureOf(panel);
+
+		CHECK_MESSAGE(std::abs(afterTheTurn - held) < 0.001f,
+			"the locked exposure moved from " << held << " to " << afterTheTurn << " when the camera turned");
+
+		// Held is not frozen: the camera still turns, and a lock that stopped the frames
+		// would pass this case by drawing nothing at all.
+		context.GetCamera().SetPose(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f, 0.0f, 1.0f);
+		renderFrames(60);
+		CHECK_MESSAGE(std::abs(ExposureOf(panel) - held) < 0.001f, "and it holds on the way back");
+	}
+
+	SUBCASE("The EV offset shifts the lock by the stops it says")
+	{
+		context.GetCamera().SetPose(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f, 0.0f, 1.0f);
+		renderFrames(60);
+		context.GetSettings().Viewport.Exposure = Basalt::ViewExposureMode::Locked;
+		renderFrames(6);
+		const float held = ExposureOf(panel);
+		REQUIRE_MESSAGE(held > 0.0f, "a locked view metered nothing");
+
+		// One stop up is twice the multiplier, and the renderer answers with the number
+		// it drew under rather than with the setting, so this is the offset and the
+		// renderer's Manual mode together and not the slider alone.
+		context.GetSettings().Viewport.ExposureEvOffset = 1.0f;
+		renderFrames(6);
+		const float up = ExposureOf(panel);
+		CHECK_MESSAGE(std::abs(up - held * 2.0f) < held * 0.02f, "one stop up moved the exposure from " << held << " to " << up);
+
+		context.GetSettings().Viewport.ExposureEvOffset = -1.0f;
+		renderFrames(6);
+		const float down = ExposureOf(panel);
+		CHECK_MESSAGE(std::abs(down - held * 0.5f) < held * 0.02f, "one stop down moved it to " << down);
+	}
+
+	gpu.GetGraphicsDevice().WaitIdle();
+	Basalt::Renderer::Shutdown();
 }

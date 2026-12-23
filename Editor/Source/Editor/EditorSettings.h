@@ -38,6 +38,18 @@ namespace Basalt
 		float ScaleSnap = 0.1f;
 	};
 
+	// Section 20-EditorUX.md 20.8.3's two ways the edit view can take its exposure.
+	// The renderer's own `ExposureMode` is Auto/Manual and says what a frame does with
+	// its own `PostProcess`; this says what the *edit view* does with that. Locked is
+	// implemented as Manual with the numbers the scene was metered at, so the scene's
+	// component is never written (20.8.3: the lock is a view, not an edit).
+	enum class ViewExposureMode : uint8_t
+	{
+		Auto = 0,
+		Locked = 1,
+	};
+	BS_REFLECT_ENUM(ViewExposureMode, "Auto", "Locked")
+
 	// Section 10.7.1's file. Every field's default is the table's, and `Clamp` puts
 	// a value read from a hand-edited file back inside its range.
 	struct EditorSettings
@@ -69,6 +81,14 @@ namespace Basalt
 		bool ShowEditorOverlaysInPlay = false;
 
 		GizmoState Gizmo;
+
+		// The section 20.8.3 subset section 10.7.1 persists.
+		struct ViewportSubset
+		{
+			ViewExposureMode Exposure = ViewExposureMode::Auto;
+			// Section 20.8.3's EV offset while Locked, in stops, -5 to +5.
+			float ExposureEvOffset = 0.0f;
+		} Viewport;
 
 		// The section 10.3.13 subset section 10.7.1 persists.
 		struct CameraSubset

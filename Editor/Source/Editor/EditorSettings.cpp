@@ -18,6 +18,8 @@ namespace Basalt
 
 		Camera.FlySpeed = std::clamp(Camera.FlySpeed, 0.1f, 200.0f);
 		Camera.FieldOfView = std::clamp(Camera.FieldOfView, 10.0f, 120.0f);
+
+		Viewport.ExposureEvOffset = std::clamp(Viewport.ExposureEvOffset, -5.0f, 5.0f);
 	}
 
 	Json::Document EditorSettings::ToJson() const
@@ -37,6 +39,10 @@ namespace Basalt
 		camera["OrbitSensitivity"] = Json::FromFloat(Camera.OrbitSensitivity);
 		camera["FieldOfView"] = Json::FromFloat(Camera.FieldOfView);
 
+		Json::Document viewport = Json::Document::object();
+		viewport["ExposureMode"] = std::string(Reflection::EnumName(Viewport.Exposure));
+		viewport["ExposureEvOffset"] = Json::FromFloat(Viewport.ExposureEvOffset);
+
 		Json::Document document = Json::Document::object();
 		document["Format"] = Format;
 		document["Version"] = FormatVersion;
@@ -49,6 +55,7 @@ namespace Basalt
 		document["ShowColliders"] = ShowColliders;
 		document["ShowEditorOverlaysInPlay"] = ShowEditorOverlaysInPlay;
 		document["Gizmo"] = std::move(gizmo);
+		document["Viewport"] = std::move(viewport);
 		document["Camera"] = std::move(camera);
 		return document;
 	}
@@ -113,6 +120,20 @@ namespace Basalt
 			field = parsed;
 			return {};
 		}
+		Result<void> ReadExposureMode(const Json::Document& viewport, ViewExposureMode& field)
+		{
+			const Json::Document* value = Json::FindMember(viewport, "ExposureMode");
+			if (value == nullptr) return {};
+			const Result<std::string> read = Json::ToString(*value, "Viewport/ExposureMode");
+			if (read.IsError()) return MakeError(read.GetError().Code, "{}", read.GetError().Message);
+			ViewExposureMode parsed = ViewExposureMode::Auto;
+			if (!Reflection::EnumFromName(read.GetValue(), parsed))
+			{
+				return MakeError(ErrorCode::ValidationFailed, "Viewport/ExposureMode: '{}' is not an exposure mode", read.GetValue());
+			}
+			field = parsed;
+			return {};
+		}
 	} // namespace
 
 	Result<EditorSettings> EditorSettings::FromJson(const Json::Document& document)
@@ -155,6 +176,12 @@ namespace Basalt
 			BS_RETURN_IF_ERROR(ReadInto(*gizmo, "TranslateSnap", settings.Gizmo.TranslateSnap));
 			BS_RETURN_IF_ERROR(ReadInto(*gizmo, "RotateSnap", settings.Gizmo.RotateSnap));
 			BS_RETURN_IF_ERROR(ReadInto(*gizmo, "ScaleSnap", settings.Gizmo.ScaleSnap));
+		}
+
+		if (const Json::Document* viewport = Json::FindMember(document, "Viewport"); viewport != nullptr)
+		{
+			BS_RETURN_IF_ERROR(ReadExposureMode(*viewport, settings.Viewport.Exposure));
+			BS_RETURN_IF_ERROR(ReadInto(*viewport, "ExposureEvOffset", settings.Viewport.ExposureEvOffset));
 		}
 
 		if (const Json::Document* camera = Json::FindMember(document, "Camera"); camera != nullptr)

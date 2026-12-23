@@ -34,6 +34,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <optional>
 
@@ -281,6 +282,11 @@ namespace Basalt::Editor
 			out.Camera.NearClip = view.GetSettings().NearClip;
 			out.Camera.FarClip = view.GetSettings().FarClip;
 		}
+
+		// Section 20.8.3: what the edit view does with the frame's exposure. It has to
+		// be here, after the scene and the camera are settled and before the frame is
+		// recorded, because the number a Locked view holds is a property of this view.
+		ApplyExposureView(context, out);
 
 		// Section 10.3's View menu and section 10.7.1's toggles: the passes are the
 		// renderer's, so the panel is what applies the setting every frame. A capture
@@ -708,6 +714,71 @@ namespace Basalt::Editor
 		{
 			m_ShowStats = !m_ShowStats;
 		}
+
+		DrawExposureControl(context);
+	}
+
+	void ViewportPanel::DrawExposureControl(EditorContext& context)
+	{
+		// Section 20.8.3's Exposure control. It is words rather than a glyph because the
+		// two modes are a choice the user has to be able to read at a glance -- the icon
+		// table of 20.3 has no sun, and a glyph that meant "exposure" would have to be
+		// hovered to be understood.
+		const ViewExposureMode mode = context.GetSettings().Viewport.Exposure;
+		const float width = 112.0f;
+		// Section 20.8.3's right-aligned group. The row it belongs to already carries the
+		// gizmo modes, the camera speed and the debug view, so an item simply placed after
+		// them lands wherever the last of them ended -- a place that moves with the panel
+		// and with the width of a two-word label. Pinned to the right edge it stays where
+		// the spec puts it, and a panel too narrow for both falls back to the end of the
+		// row rather than drawing over the stats button.
+		const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
+		const ImVec2 cursor = ImGui::GetCursorScreenPos();
+		if (ImGui::GetContentRegionAvail().x >= width + spacing)
+		{
+			ImGui::SetCursorScreenPos(ImVec2(cursor.x + ImGui::GetContentRegionAvail().x - width, cursor.y));
+		}
+		ImGui::SetNextItemWidth(width);
+		// The arrow is the Debug view combo's own style: a combo without one reads as a
+		// label, and this is a choice the row's other combos also show as a choice.
+		const bool opened = ImGui::BeginCombo("##exposure", mode == ViewExposureMode::Locked ? "Locked" : "Auto");
+		if (!opened)
+		{
+			// The tooltip carries the reason the mode exists, which is the only place a
+			// two-word control can say it.
+			if (ImGui::IsItemHovered())
+			{
+				ImGui::SetTooltip("Edit-view exposure: %s\n%s", mode == ViewExposureMode::Locked ? "Locked" : "Auto",
+					mode == ViewExposureMode::Locked ? "Held at the metered value; the camera no "
+													   "longer re-meters the view"
+													 : "The scene's own PostProcess, adapting as the game does");
+			}
+			return;
+		}
+
+		for (const ViewExposureMode candidate : { ViewExposureMode::Auto, ViewExposureMode::Locked })
+		{
+			const bool selected = mode == candidate;
+			const std::string name{ Reflection::EnumName(candidate) };
+			const bool picked = ImGui::Selectable(name.c_str(), selected);
+			if (selected) ImGui::SetItemDefaultFocus();
+			if (picked && candidate != mode) context.GetSettings().Viewport.Exposure = candidate;
+		}
+
+		// Section 20.8.3's EV offset, which only a locked view can use -- the slider says
+		// so rather than being drawn as though it did something in Auto.
+		ImGui::Separator();
+		ImGui::BeginDisabled(mode != ViewExposureMode::Locked);
+		ImGui::Text("EV offset");
+		float offset = context.GetSettings().Viewport.ExposureEvOffset;
+		ImGui::SetNextItemWidth(-1.0f);
+		if (ImGui::SliderFloat("##exposureEv", &offset, -5.0f, 5.0f, "%+.1f EV"))
+		{
+			context.GetSettings().Viewport.ExposureEvOffset = offset;
+		}
+		if (ImGui::Button("Re-meter")) RequestExposureRemeter();
+		ImGui::EndDisabled();
+		ImGui::EndCombo();
 	}
 
 	ViewportInputGate RouteViewportInput(const bool viewportHovered, const bool focused, const bool wantTextInput)
@@ -818,6 +889,70 @@ namespace Basalt::Editor
 		list.AddRectFilled(origin - ImVec2{ OverlayPadding, OverlayPadding }, origin + textSize + ImVec2{ OverlayPadding, OverlayPadding },
 			IM_COL32(12, 12, 16, 170), 4.0f);
 		list.AddText(origin, IM_COL32(228, 228, 234, 255), text.c_str());
+	}
+
+	void ViewportPanel::ApplyExposureView(EditorContext& context, Basalt::RenderScene& out)
+	{
+		// Section 20.8.3. Auto is the scene's own `PostProcess`, untouched: that is the
+		// "what you see is what you get" default of 20.1 principle 6. Locked asks the
+		// renderer for Manual mode with numbers that reproduce the multiplier the scene
+		// metered to, and holds them while the camera moves -- which is the whole point,
+		// because an auto exposure that re-meters as the user turns the camera is an
+		// exposure they cannot judge a light by.
+		//
+		// The lock is a view and not an edit: `out` is this frame's extracted copy, so
+		// nothing is written to the scene's PostProcess component and nothing to undo.
+		Scene* scene = context.GetActiveScene();
+		if (scene != nullptr && scene != m_ExposureScene)
+		{
+			// A scene that just opened meters itself: its first frame snaps the auto
+			// exposure (6.10.3's Reset), and holding the previous scene's number would
+			// show the new one under somebody else's exposure.
+			m_ExposureScene = scene;
+			RequestExposureRemeter();
+		}
+
+		const ViewExposureMode mode = context.GetSettings().Viewport.Exposure;
+		if (context.IsPlaying() || mode != ViewExposureMode::Locked)
+		{
+			// Auto keeps no held number: a lock asked for later meters again rather than
+			// resuming one taken before a different scene or a different light rig.
+			m_HaveLockedExposure = false;
+			m_WasLocked = false;
+			return;
+		}
+
+		if (!m_WasLocked)
+		{
+			m_WasLocked = true;
+			// Section 20.8.3: choosing the mode meters the scene on screen.
+			RequestExposureRemeter();
+		}
+
+		if (m_ExposureRemeterFrames > 0)
+		{
+			--m_ExposureRemeterFrames;
+			if (m_ExposureRemeterFrames == 0 && m_Renderer != nullptr)
+			{
+				// The metering is the auto exposure's own result, read back two frames
+				// later (6.15) -- the same number the frame is being displayed under.
+				const float metered = m_Renderer->GetStats().Exposure;
+				if (std::isfinite(metered) && metered > 0.0f)
+				{
+					m_LockedExposureLog2 = std::log2(metered);
+					m_HaveLockedExposure = true;
+				}
+			}
+		}
+		if (!m_HaveLockedExposure) return;
+
+		// Section 6.10.3 step 4's Manual mode computes `ExposureCompensation -
+		// ManualExposure`. Zeroing the scene's compensation and putting the whole answer
+		// into ManualExposure keeps the held number independent of it: a scene whose
+		// compensation someone edits while the view is locked stays locked.
+		out.PostProcess.Exposure = Basalt::ExposureMode::Manual;
+		out.PostProcess.ExposureCompensation = 0.0f;
+		out.PostProcess.ManualExposure = -(m_LockedExposureLog2 + context.GetSettings().Viewport.ExposureEvOffset);
 	}
 
 	void ViewportPanel::DrawImage(EditorContext& context)
