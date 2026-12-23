@@ -15,6 +15,8 @@
 #include "Basalt/Audio/EngineAudioVfs.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/Time.h"
+#include "Basalt/FileSystem/PakArchive.h"
+#include "Basalt/FileSystem/PakWriter.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/Scene.h"
@@ -22,7 +24,9 @@
 
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <format>
 #include <memory>
@@ -82,6 +86,31 @@ namespace
 		spec.SampleRate = 48000;
 		return spec;
 	}
+	// Reads a mounted file into memory, the way an importer would when it cooks a
+	// pak. A `std::istreambuf_iterator` is what one writes by instinct and what
+	// GCC's -Wnull-dereference reports against, so the loop says so.
+	bool ReadWholeFile(const std::filesystem::path& path, std::vector<uint8_t>& out)
+	{
+		std::FILE* const file = std::fopen(path.string().c_str(), "rb");
+		if (file == nullptr)
+		{
+			return false;
+		}
+		std::uint8_t buffer[8192];
+		for (;;)
+		{
+			const std::size_t got = std::fread(buffer, 1, sizeof(buffer), file);
+			out.insert(out.end(), buffer, buffer + got);
+			if (got < sizeof(buffer))
+			{
+				break;
+			}
+		}
+		const bool ok = std::ferror(file) == 0;
+		std::fclose(file);
+		return ok;
+	}
+
 	// The root-mean-square of an interleaved stereo f32 mix.
 	float MixRms(const std::span<const float> mix)
 	{
@@ -628,5 +657,68 @@ TEST_SUITE("Unit")
 			}
 		}
 		CHECK_MESSAGE(warns == 1, "the stream error warns once, with the path");
+	}
+
+	// 13-Testing.md "Audio: pak VFS": a clip that arrives from a pak rather than
+	// from a directory. Section 4.6.3 stores audio uncompressed, and this is the
+	// case that proves the streaming path survives the trip through the archive.
+	TEST_CASE("Audio: pak VFS")
+	{
+		Basalt::Testing::TestEnvironment env;
+
+		std::vector<uint8_t> wav;
+		REQUIRE_MESSAGE(
+			ReadWholeFile(std::filesystem::path(BS_TEST_DATA_DIR) / "Audio" / "Sine440_1s.wav", wav), "the sine clip is readable");
+		REQUIRE_MESSAGE(wav.size() > 0, "and is not empty");
+
+		Basalt::PakInput input;
+		input.Handle = 0x000000000000B001ULL;
+		input.Type = static_cast<uint32_t>(Basalt::AssetType::AudioClip);
+		input.Path = "Audio/Sine440_1s.wav";
+		input.Blob = wav;
+		// Stored, not compressed: 04 section 4.6.3.
+		input.Store = true;
+
+		const std::filesystem::path pakPath = env.GetTempDirectory() / "AudioPak.pak";
+		REQUIRE_MESSAGE(Basalt::PakWriter::Write(pakPath, std::span<const Basalt::PakInput>(&input, 1)).IsOk(), "the pak writes");
+
+		// The pak is mounted as the same scheme the directory mount uses, so nothing
+		// downstream can tell where the bytes came from -- that is the point.
+		const auto opened = Basalt::PakArchive::Open(pakPath);
+		REQUIRE_MESSAGE(opened.IsOk(), "the pak opens");
+
+		Basalt::VirtualFileSystem fileSystem;
+		REQUIRE_MESSAGE(fileSystem.MountPak("assets", opened.GetValue()).IsOk(), "the pak mounts as assets://");
+
+		// Read it back through the mount before playing it, so a case that passes
+		// because the bytes were never the pak's is impossible: the archive has to
+		// serve the identical file.
+		const auto roundTripped = fileSystem.ReadBytes("assets://Audio/Sine440_1s.wav");
+		REQUIRE_MESSAGE(roundTripped.IsOk(), "the mounted pak serves the clip");
+		const bool identical = std::equal(roundTripped.GetValue().begin(), roundTripped.GetValue().end(), wav.begin(), wav.end());
+		CHECK_MESSAGE(identical, "the pak serves different bytes than the file it was packed from");
+
+		TestAssetManager assets(nullptr);
+		AudioEngine engine;
+		REQUIRE(engine.Initialize(HeadlessSpec(fileSystem)).IsOk());
+
+		const std::string path = "assets://Audio/Sine440_1s.wav";
+		auto clip = std::make_shared<AudioClip>();
+		clip->SetData(path, AudioClip::LoadMode::Decompress, 1.0f, 1, 44100);
+		const Basalt::AssetHandle handle(0x000000000000B001ULL);
+		assets.RegisterClip(clip, path, handle);
+
+		AudioSourceComponent component;
+		component.Clip = handle;
+		component.Spatial = false;
+		component.PlayOnStart = true;
+
+		{
+			AudioSourceInstance source(engine, assets, component, "PakSource");
+			engine.Update(0.1f);
+			CHECK_MESSAGE(MixRms(engine.GetLastHeadlessMix()) > 0.0f, "a clip packed into a pak does not produce signal");
+		}
+
+		engine.Shutdown();
 	}
 }
