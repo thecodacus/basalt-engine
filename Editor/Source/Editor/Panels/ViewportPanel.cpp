@@ -26,6 +26,7 @@
 #include "Basalt/Renderer/SceneRenderer.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Serialization/JsonUtils.h"
+#include "StatsOverlay.h"
 
 #include <ImGuizmo.h>
 #include <glm/gtc/type_ptr.hpp>
@@ -495,6 +496,7 @@ namespace Basalt::Editor
 		DrawToolbar(context);
 		UpdateCamera(context);
 		DrawImage(context);
+		DrawStatsOverlay();
 		DrawGizmo(context);
 
 		ImGui::End();
@@ -647,8 +649,6 @@ namespace Basalt::Editor
 		{
 			m_ShowStats = !m_ShowStats;
 		}
-		// NOTE (M9.5 gizmo): the overlay itself -- triangles, batches and the frame
-		// time of section 10.3.1 -- arrives with the stats of RendererStats.
 	}
 
 	ViewportInputGate RouteViewportInput(const bool viewportHovered, const bool focused, const bool wantTextInput)
@@ -728,6 +728,35 @@ namespace Basalt::Editor
 		}
 
 		camera.OnUpdate(Basalt::Timestep(ImGui::GetIO().DeltaTime), input);
+	}
+
+	// Section 10.3.1's Stats overlay. Drawn with the window's draw list over the image's
+	// top-left corner rather than with widgets: it sits on pixels, must not take the
+	// pointer away from the camera, and must not push the panel's layout around.
+	void ViewportPanel::DrawStatsOverlay()
+	{
+		if (!m_ShowStats || m_ImageWidth <= 0.0f || m_ImageHeight <= 0.0f) return;
+
+		// The frame's CPU time, measured between two calls of this panel exactly as
+		// section 10.3.8's panel measures its own.
+		const auto now = std::chrono::steady_clock::now();
+		if (m_HaveOverlayFrame)
+		{
+			m_OverlayCpuMs = std::chrono::duration<float, std::milli>(now - m_LastOverlayFrame).count();
+		}
+		m_LastOverlayFrame = now;
+		m_HaveOverlayFrame = true;
+
+		const SceneRenderer* renderer = GetSceneRenderer();
+		if (renderer == nullptr) return;
+
+		const std::string text = StatsOverlay::BuildText(renderer->GetStats(), m_OverlayCpuMs);
+		ImDrawList& list = *ImGui::GetWindowDrawList();
+		const ImVec2 origin{ m_ImageX + OverlayMargin, m_ImageY + OverlayMargin };
+		const ImVec2 textSize = ImGui::CalcTextSize(text.c_str());
+		list.AddRectFilled(origin - ImVec2{ OverlayPadding, OverlayPadding }, origin + textSize + ImVec2{ OverlayPadding, OverlayPadding },
+			IM_COL32(12, 12, 16, 170), 4.0f);
+		list.AddText(origin, IM_COL32(228, 228, 234, 255), text.c_str());
 	}
 
 	void ViewportPanel::DrawImage(EditorContext& context)

@@ -24,11 +24,13 @@
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
+#include "Editor/Panels/StatsOverlay.h"
 #include "Editor/Project/Project.h"
 
 #include <doctest.h>
 #include <nvrhi/nvrhi.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -333,4 +335,27 @@ TEST_CASE_FIXTURE(Basalt::Testing::HeadlessEditorFixture, "Editor: the frame loo
 	const glm::vec2 logical = renderer->GetOverlay().GetLogicalSize();
 	CHECK_MESSAGE(logical.x > 0.0f, "the overlay never began, so a script's UI has nowhere to draw");
 	CHECK_MESSAGE(logical.y > 0.0f, "and UI.GetScreenSize would answer 0x0");
+}
+
+TEST_CASE("Editor: the viewport's stats overlay names the frame it measured")
+{
+	Basalt::RendererStats stats;
+	stats.DrawCalls = 42;
+	stats.Triangles = 128340;
+	stats.GpuFrameMs = 3.5f;
+
+	const std::string text = Basalt::Editor::StatsOverlay::BuildText(stats, 4.25f);
+	CHECK_MESSAGE(text.find("CPU 4.25 ms") != std::string::npos, "the frame's CPU time is on it");
+	CHECK_MESSAGE(text.find("GPU 3.50 ms") != std::string::npos, "and the GPU time the renderer read back");
+	CHECK_MESSAGE(text.find("Draw calls 42") != std::string::npos, "and the draw calls");
+	CHECK_MESSAGE(text.find("Triangles 128340") != std::string::npos, "and the triangles");
+	// Three lines, drawn over the image: a fourth would push the overlay past a short
+	// viewport, and the numbers of section 10.3.8's panel belong there and not here.
+	CHECK_MESSAGE(std::count(text.begin(), text.end(), '\n') == 2, "the overlay is three lines");
+
+	// A renderer that has not drawn a frame yet reports zeros, and a negative time is a
+	// caller's bug; both have to print something rather than "-nan ms" over the scene.
+	const std::string zeros = Basalt::Editor::StatsOverlay::BuildText(Basalt::RendererStats{}, -1.0f);
+	CHECK_MESSAGE(zeros.find("CPU 0.00 ms   GPU 0.00 ms") != std::string::npos, "a negative time prints as zero");
+	CHECK_MESSAGE(zeros.find("Draw calls 0") != std::string::npos, "and a frame that has not run says so");
 }

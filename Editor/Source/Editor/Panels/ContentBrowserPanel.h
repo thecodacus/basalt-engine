@@ -12,10 +12,9 @@
 // letterboxed 256 px copy of itself, cached as a PNG under `Cache/Thumbnails` and
 // at most two built per frame in the order they become visible.
 //
-// NOTE (M9.4b): the rendered thumbnails. Meshes, materials, prefabs and environment
-// maps are meant to be drawn offscreen by a ThumbnailRenderer; until it lands those
-// items draw the icon their type has, which is also what a texture that has not been
-// built yet draws.
+// Section 10.3.5's rendered types -- meshes, materials, prefabs, environment maps --
+// are drawn offscreen by the ThumbnailRenderer the ThumbnailCache owns, two frames
+// apart, and a cell whose render could not be issued falls back to its type's icon.
 
 #pragma once
 

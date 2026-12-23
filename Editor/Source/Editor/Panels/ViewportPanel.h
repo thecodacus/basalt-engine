@@ -12,15 +12,10 @@
 // and it runs after that frame opens. It is called RenderView, not RenderScene,
 // because the engine already has a RenderScene.
 //
-// NOTE (M9.6): the world-space icons and the collider and light debug draw. The
-// picking, the readback and the outline are pass hooks of the renderer
-// (section 6.12.1 to 6.12.3), not drawing of this panel.
 // NOTE (M9.5 gizmo): a drag over several selected entities moves them all by the
 // same world delta in one CompositeCommand (section 10.3.1). That needs a
 // composite that merges into the entry before it, so for now the drag writes the
 // active entity only.
-// NOTE (M9.7): the game view of section 10.3.2, the Simulate toggle and the
-// status bar's play state.
 
 #pragma once
 
@@ -36,6 +31,7 @@
 #include <glm/glm.hpp>
 #include <nvrhi/nvrhi.h>
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -223,6 +219,9 @@ namespace Basalt::Editor
 		bool ToolButton(EditorContext& context, const char* id, UiIcon icon, const char* word, const char* tooltip,
 			EditorIcons::ButtonState state = EditorIcons::ButtonState::Normal);
 		void DrawImage(EditorContext& context);
+		// Section 10.3.1's Stats overlay: the frame's times, draw calls and triangles over
+		// the image's top-left corner. Does nothing unless the toolbar's Stats button is on.
+		void DrawStatsOverlay();
 		// Section 10.3.1's gizmo: ImGuizmo over the image's rectangle, editing the
 		// active entity's world matrix, and the undoable write back to its Transform.
 		void DrawGizmo(EditorContext& context);
@@ -307,10 +306,20 @@ namespace Basalt::Editor
 		// Section 10.3.1's Debug View combo and Stats overlay toggle.
 		Basalt::DebugViewMode m_DebugView = Basalt::DebugViewMode::Lit;
 		bool m_ShowStats = false;
+		// The overlay's CPU time: the wall time between two frames of this panel, measured
+		// the way section 10.3.8's panel measures its own.
+		std::chrono::steady_clock::time_point m_LastOverlayFrame{};
+		bool m_HaveOverlayFrame = false;
+		float m_OverlayCpuMs = 0.0f;
 
 		// Section 10.3.1's orientation gizmo: the disc's radius and the radius of the
 		// round label at each axis end, and the margin from the image's corner. The hit
 		// test and the drawing agree on these because they are the same three numbers.
+		// Where the stats overlay sits over the image, and how much dark plate is behind
+		// its text so it reads against a bright sky as well as a dark scene.
+		static constexpr float OverlayMargin = 10.0f;
+		static constexpr float OverlayPadding = 6.0f;
+
 		static constexpr float OrientationGizmoRadius = 44.0f;
 		static constexpr float OrientationLabelRadius = 12.0f;
 		static constexpr float OrientationGizmoMargin = 20.0f;
