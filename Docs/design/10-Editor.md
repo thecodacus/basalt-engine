@@ -1025,6 +1025,17 @@ document again. The project document still does not reach a running simulation -
 milestone has defined yet, so `Scene::OnRuntimeStart` builds the engine's defaults with the scene's gravity override (§7.9's owner is the
 `ProjectSettings` struct, not this panel).
 
+**Implementation notes (Scripting):** the three numbers a play session is configured with -- `SoftMemoryLimitMB`, `HardMemoryLimitMB` and
+`EditorTimeBudgetMs` -- are fields in the **Scripting** section, and `EditorLayer::StartPlay` hands them to the session it creates through
+`ReadScriptingSettings` (`Editor/Source/Editor/Project/Project.h`). Without that the exported game enforced limits play mode did not, and a
+script that leaked was invisible until it was too late. The reader clamps to the ranges of section 9.9 with one Warn each and lifts a hard
+limit that does not exceed the soft one to soft + 128, so the panel's fields and the session's limits cannot disagree; `RuntimeTimeBudgetMs` is
+not a field, because the editor's own budget is what a play session runs on and Dist always disables the watchdog (section 9.9).
+
+**Implementation notes (Test):** the **Test** section draws `Seed` as a 64-bit drag field over 0 -- 2^53-1, because play mode and the
+exporter both seed the script VM with it (`--smoke-test` reads the value the exporter writes as `SmokeTestSeed`). `DefaultTimeoutFrames` is
+named in a disabled line instead of drawn: nothing reads it yet.
+
 ### 10.3.8 Render Stats
 
 Shows the values of `stats.get` (§11.4.18), refreshed every frame:

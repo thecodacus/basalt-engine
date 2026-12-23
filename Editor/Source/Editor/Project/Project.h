@@ -110,6 +110,26 @@ namespace Basalt::Editor
 	// type exists reads it here. 0 when the path is absent or is not a number.
 	[[nodiscard]] std::uint64_t ReadSettingsInteger(const ProjectFile& file, std::initializer_list<std::string_view> keys);
 
+	// 09-Scripting.md section 9.9's `Settings.Scripting`, read into the three numbers
+	// a session is configured with. A value outside its range is clamped with one Warn
+	// rather than refused, because the project opened long before a play started and
+	// section 10.2.2 validates the sections at load.
+	//
+	// A hard limit that does not exceed the soft one is raised to soft + 128, which is
+	// what section 9.9 says happens, so a session never runs with a hard limit the soft
+	// one can never be reached under.
+	struct ScriptingProjectSettings
+	{
+		std::uint32_t SoftMemoryLimitMB = 512;
+		std::uint32_t HardMemoryLimitMB = 1024;
+		// The watchdog budget of one top-level call, which in the editor is
+		// `EditorTimeBudgetMs` of section 9.9. A game reads `RuntimeTimeBudgetMs` out of
+		// its `game.json` instead.
+		std::uint32_t TimeBudgetMs = 2000;
+	};
+
+	[[nodiscard]] ScriptingProjectSettings ReadScriptingSettings(const ProjectFile& file);
+
 	// The same for one string: `ReadSettingsString(project->GetFile(), { "Export",
 	// "SigningCommand" })`. Empty when the path is absent or is not a string.
 	[[nodiscard]] std::string ReadSettingsString(const ProjectFile& file, std::initializer_list<std::string_view> keys);

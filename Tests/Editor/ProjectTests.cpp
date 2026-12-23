@@ -777,4 +777,65 @@ TEST_SUITE("Editor")
 		CHECK_MESSAGE(Holds(text, "---@field"), "a property is a field, so it is assignable from the editor");
 		CHECK_MESSAGE(text.size() > 4096, "the whole registry is in the stubs, not a sample of it");
 	}
+
+	TEST_CASE("Editor: the project's scripting settings are read and clamped to section 9.9")
+	{
+		// 09-Scripting.md section 9.9. The editor's play session is configured from
+		// these, so a project that asks for the impossible gets the section's own
+		// answer rather than a session that behaves differently from the exported game.
+		const auto WithScripting = [](Basalt::Json::Document scripting)
+		{
+			Basalt::Editor::ProjectFile file;
+			file.Name = "Limits";
+			file.Settings = Basalt::Json::Document::object();
+			file.Settings["Scripting"] = std::move(scripting);
+			return file;
+		};
+
+		Basalt::Editor::ProjectFile empty;
+		empty.Name = "Empty";
+		empty.Settings = Basalt::Json::Document::object();
+		const Basalt::Editor::ScriptingProjectSettings defaults = Basalt::Editor::ReadScriptingSettings(empty);
+		CHECK_MESSAGE(defaults.SoftMemoryLimitMB == 512, "a project that says nothing gets section 9.9's defaults");
+		CHECK_MESSAGE(defaults.HardMemoryLimitMB == 1024, "for the hard limit");
+		CHECK_MESSAGE(defaults.TimeBudgetMs == 2000, "and for the budget");
+
+		Basalt::Json::Document scripting = Basalt::Json::Document::object();
+		scripting["SoftMemoryLimitMB"] = 256;
+		scripting["HardMemoryLimitMB"] = 512;
+		scripting["EditorTimeBudgetMs"] = 7500;
+		const Basalt::Editor::ScriptingProjectSettings inRange = Basalt::Editor::ReadScriptingSettings(WithScripting(scripting));
+		CHECK_MESSAGE(inRange.SoftMemoryLimitMB == 256, "the project's own numbers are used");
+		CHECK_MESSAGE(inRange.HardMemoryLimitMB == 512, "for the hard limit");
+		CHECK_MESSAGE(inRange.TimeBudgetMs == 7500, "and for the budget");
+
+		// Below the soft floor and above the hard ceiling: clamped to the range.
+		scripting = Basalt::Json::Document::object();
+		scripting["SoftMemoryLimitMB"] = 1;
+		scripting["HardMemoryLimitMB"] = 100000;
+		scripting["EditorTimeBudgetMs"] = 5;
+		const Basalt::Editor::ScriptingProjectSettings clamped = Basalt::Editor::ReadScriptingSettings(WithScripting(scripting));
+		CHECK_MESSAGE(clamped.SoftMemoryLimitMB == 64, "the soft limit's floor is 64 MiB");
+		CHECK_MESSAGE(clamped.HardMemoryLimitMB == 16384, "the hard limit's ceiling is 16384 MiB");
+		CHECK_MESSAGE(clamped.TimeBudgetMs == 100, "the budget's floor is 100 ms");
+
+		// Section 9.9's one correction: a hard limit that cannot be reached above the
+		// soft one is raised to soft + 128 rather than left to make the soft limit
+		// unreachable.
+		scripting = Basalt::Json::Document::object();
+		scripting["SoftMemoryLimitMB"] = 512;
+		scripting["HardMemoryLimitMB"] = 512;
+		const Basalt::Editor::ScriptingProjectSettings equal = Basalt::Editor::ReadScriptingSettings(WithScripting(scripting));
+		CHECK_MESSAGE(equal.HardMemoryLimitMB == 640, "a hard limit equal to the soft one becomes soft + 128");
+
+		// A key that is not a number is the section's default, not zero: a session with
+		// a zero soft limit would report every allocation as over it.
+		scripting = Basalt::Json::Document::object();
+		scripting["SoftMemoryLimitMB"] = "lots";
+		scripting["EditorTimeBudgetMs"] = true;
+		const Basalt::Editor::ScriptingProjectSettings typed = Basalt::Editor::ReadScriptingSettings(WithScripting(scripting));
+		CHECK_MESSAGE(typed.SoftMemoryLimitMB == 512, "a field of the wrong type reads as unset");
+		CHECK_MESSAGE(typed.TimeBudgetMs == 2000, "and so does another");
+		CHECK_MESSAGE(typed.HardMemoryLimitMB == 1024, "and an untouched sibling keeps its default");
+	}
 }

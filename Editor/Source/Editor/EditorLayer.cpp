@@ -1571,6 +1571,14 @@ namespace Basalt::Editor
 		{
 			sessionOptions.Scripts.StoragePath = project->GetDirectory() / ".basalt" / "Storage.json";
 			sessionOptions.Scripts.Vfs = context.GetFileSystem();
+			// Section 9.9: the project's memory limits and the watchdog budget belong to
+			// the session too, so a game that spins or runs out of memory behaves here the
+			// way it will in the exported build -- GameLayer reads the same three numbers
+			// out of `game.json` (12-Export.md section 12.4).
+			const ScriptingProjectSettings scripting = ReadScriptingSettings(project->GetFile());
+			sessionOptions.Scripts.SoftMemoryLimitBytes = static_cast<std::size_t>(scripting.SoftMemoryLimitMB) * 1024 * 1024;
+			sessionOptions.Scripts.HardMemoryLimitBytes = static_cast<std::size_t>(scripting.HardMemoryLimitMB) * 1024 * 1024;
+			sessionOptions.Scripts.TimeBudgetMs = scripting.TimeBudgetMs;
 			// Section 7.9: the project's `Settings.Physics` reaches the running
 			// simulation through the session's context. A project with no physics
 			// section keeps the engine defaults, which is what a hand-built

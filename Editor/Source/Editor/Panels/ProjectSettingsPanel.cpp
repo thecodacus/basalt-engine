@@ -77,6 +77,14 @@ namespace Basalt::Editor
 			const Basalt::Json::Document value = Basalt::Editor::GetJsonPath(document, key);
 			return value.is_number_integer() ? value.get<int>() : fallback;
 		}
+
+		// The same read for a key whose range is wider than an int -- `Settings.Test.Seed`
+		// runs to 2^53, and narrowing it here would show the project a seed it does not hold.
+		int64_t GetInt64Or(const Basalt::Json::Document& document, const char* key, int64_t fallback)
+		{
+			const Basalt::Json::Document value = Basalt::Editor::GetJsonPath(document, key);
+			return value.is_number_integer() ? value.get<int64_t>() : fallback;
+		}
 	} // namespace
 
 	bool ProjectSettingsPanel::Commit(EditorContext& context, const Basalt::Json::Document& changes) const
@@ -101,6 +109,16 @@ namespace Basalt::Editor
 		Basalt::Json::Document changes = MakeSettingsDocument(file);
 		const Basalt::Json::Document current = GetJsonPath(changes, path);
 		if (current.is_number_integer() && current.get<int>() == value) return;
+
+		WithJsonPath(changes, path, Basalt::Json::Document(value));
+		Commit(context, changes);
+	}
+
+	void ProjectSettingsPanel::CommitInt64(EditorContext& context, const ProjectFile& file, const char* path, int64_t value) const
+	{
+		Basalt::Json::Document changes = MakeSettingsDocument(file);
+		const Basalt::Json::Document current = GetJsonPath(changes, path);
+		if (current.is_number_integer() && current.get<int64_t>() == value) return;
 
 		WithJsonPath(changes, path, Basalt::Json::Document(value));
 		Commit(context, changes);
@@ -610,11 +628,55 @@ namespace Basalt::Editor
 			}
 		}
 
-		// NOTE (M9.8): Input, Rendering, Audio, Scripting, Test and Export are the
-		// other Settings groups of section 10.2.2. Their consumers -- the input
-		// actions of 03-CoreSystems.md section 3.6.4, the renderer's quality presets
-		// and the exporter -- arrive with their own milestones, and a field with
-		// nothing to validate it against is worse than no field.
+		// --- Scripting (section 9.9) ---
+		// The three numbers a play session is configured with. `GameLayer` reads the
+		// same ones out of an exported build's game.json, so what play mode enforces
+		// is what the game will enforce.
+		if (ImGui::CollapsingHeader("Scripting"))
+		{
+			// One field per key. The value starts at what the document holds and the
+			// command skips a write that changes nothing, so dragging past the current
+			// number pushes one undo step and not forty.
+			const auto scriptingInt = [this, &settings, &file, &context](
+										  const char* label, const char* key, int fallback, int lowest, int highest)
+			{
+				const std::string path = std::string{ "Settings.Scripting." } + key;
+				int value = GetIntOr(GetJsonPath(settings, "Settings.Scripting"), key, fallback);
+				ImGui::SetNextItemWidth(120.0F);
+				ImGui::PushID(key);
+				if (ImGui::DragInt(label, &value, 1.0F, lowest, highest)) CommitInt(context, file, path.c_str(), value);
+				ImGui::PopID();
+			};
+			// One field per row: the panel is 340 px wide at its default and two fields
+			// with their labels do not fit beside each other without the second label
+			// running off the edge.
+			ImGui::TextDisabled("Applied to the next play.");
+			scriptingInt("Soft limit MB##Scripting", "SoftMemoryLimitMB", 512, 64, 8192);
+			scriptingInt("Hard limit MB##Scripting", "HardMemoryLimitMB", 1024, 128, 16384);
+			scriptingInt("Time budget ms##Scripting", "EditorTimeBudgetMs", 2000, 100, 60000);
+			ImGui::TextDisabled("A game reads its own budget from game.json.");
+		}
+
+		// --- Test (section 9.8.2's seed) ---
+		// `Seed` is the one Test key with a consumer: play mode and the exporter both
+		// seed the script VM with it. `DefaultTimeoutFrames` has none yet, so it stays
+		// a line rather than a field.
+		if (ImGui::CollapsingHeader("Test"))
+		{
+			int64_t seed = GetInt64Or(GetJsonPath(settings, "Settings.Test"), "Seed", 1);
+			int64_t lowest = 0;
+			int64_t highest = (int64_t{ 1 } << 53) - 1;
+			ImGui::SetNextItemWidth(160.0F);
+			ImGui::TextDisabled("Applied to the next play.");
+			if (ImGui::DragScalar("Seed##Test", ImGuiDataType_S64, &seed, 1.0, &lowest, &highest, "%lld"))
+				CommitInt64(context, file, "Settings.Test.Seed", seed);
+			ImGui::TextDisabled("A test file's own timeout wins over the default one.");
+		}
+
+		// NOTE (M9.8): Audio and Export are the other Settings groups of section
+		// 10.2.2. Their consumers -- the audio engine's mixer and the exporter's
+		// signing hook -- are the ones left, and a field with nothing to validate it
+		// against is worse than no field.
 		if (ImGui::CollapsingHeader("Input")) DrawInputSection(context, file);
 		if (ImGui::CollapsingHeader("Rendering")) ImGui::TextDisabled("The quality presets follow the renderer's settings.");
 

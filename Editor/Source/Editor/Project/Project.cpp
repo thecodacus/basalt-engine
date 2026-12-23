@@ -34,6 +34,49 @@ namespace Basalt::Editor
 		return static_cast<std::uint64_t>(node->get<long long>());
 	}
 
+	namespace
+	{
+		// One `Settings.Scripting` integer, clamped to section 9.9's range with one Warn
+		// when the project asked for something outside it. `fallback` is the section's
+		// default and `absent` the value `ReadSettingsInteger` gives a key that is not
+		// there, which is also outside every range, so it reads as "not set".
+		std::uint32_t ReadClampedSetting(const ProjectFile& file, std::initializer_list<std::string_view> keys, std::uint64_t fallback,
+			std::uint64_t lowest, std::uint64_t highest, std::string_view name)
+		{
+			const std::uint64_t value = ReadSettingsInteger(file, keys);
+			if (value == 0) return static_cast<std::uint32_t>(fallback);
+			if (value < lowest || value > highest)
+			{
+				BS_CORE_WARN_TAG("Editor", "Settings.{}: {} is outside [{}, {}]; using {}", name, value, lowest, highest,
+					value < lowest ? lowest : highest);
+				return static_cast<std::uint32_t>(value < lowest ? lowest : highest);
+			}
+			return static_cast<std::uint32_t>(value);
+		}
+	} // namespace
+
+	ScriptingProjectSettings ReadScriptingSettings(const ProjectFile& file)
+	{
+		ScriptingProjectSettings settings;
+		settings.SoftMemoryLimitMB = ReadClampedSetting(
+			file, { "Scripting", "SoftMemoryLimitMB" }, settings.SoftMemoryLimitMB, 64, 8192, "Scripting.SoftMemoryLimitMB");
+		settings.HardMemoryLimitMB = ReadClampedSetting(
+			file, { "Scripting", "HardMemoryLimitMB" }, settings.HardMemoryLimitMB, 128, 16384, "Scripting.HardMemoryLimitMB");
+		if (settings.HardMemoryLimitMB <= settings.SoftMemoryLimitMB)
+		{
+			// Section 9.9: the hard limit has to be reachable above the soft one.
+			BS_CORE_WARN_TAG("Editor", "Settings.Scripting.HardMemoryLimitMB: {} does not exceed the soft limit of {}; using {}",
+				settings.HardMemoryLimitMB, settings.SoftMemoryLimitMB, settings.SoftMemoryLimitMB + 128);
+			settings.HardMemoryLimitMB = settings.SoftMemoryLimitMB + 128;
+		}
+		// The editor's own session, so the budget is section 9.9's `EditorTimeBudgetMs`;
+		// `RuntimeTimeBudgetMs` belongs to a game, which reads it out of `game.json`
+		// (12-Export.md section 12.4) rather than out of a project file.
+		settings.TimeBudgetMs = ReadClampedSetting(
+			file, { "Scripting", "EditorTimeBudgetMs" }, settings.TimeBudgetMs, 100, 60000, "Scripting.EditorTimeBudgetMs");
+		return settings;
+	}
+
 	std::string ReadSettingsString(const ProjectFile& file, std::initializer_list<std::string_view> keys)
 	{
 		const Json::Document* node = &file.Settings;
