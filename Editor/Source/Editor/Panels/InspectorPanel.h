@@ -18,6 +18,7 @@
 #include <glm/glm.hpp>
 
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -79,7 +80,12 @@ namespace Basalt::Editor
 
 		// One row of a vector field: the coloured axis letter and its DragFloat, whose
 		// value lands in m_AxisValues.
-		void DrawAxisRow(const std::string& label, int axis, float value, bool readOnly);
+		// One axis of a vector field: the coloured letter, then the value. `axisDefault`
+		// is the field's own default for this axis and may be empty; clicking the letter
+		// puts the axis back on it (section 10.3.4), and `resetToDefault` says it happened
+		// so the caller can write the field the same way a drag writes it.
+		void DrawAxisRow(
+			const std::string& label, int axis, float value, bool readOnly, std::optional<float> axisDefault, bool& resetToDefault);
 
 		// One reflected field.
 		void DrawField(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor,

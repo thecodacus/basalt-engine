@@ -19,6 +19,7 @@
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scripting/ScriptProperties.h"
 #include "Basalt/Serialization/JsonUtils.h"
+#include "FieldDefaults.h"
 
 #include <imgui.h>
 // imgui_stdlib.h declares the std::string overloads of InputText and needs
@@ -668,7 +669,12 @@ namespace Basalt::Editor
 				bool changed = false;
 				for (int index = 0; index < count; ++index)
 				{
-					DrawAxisRow(label, index, components[index], readOnly);
+					bool resetToDefault = false;
+					const std::optional<float> axisDefault = AxisDefaultOf(field, index);
+					DrawAxisRow(label, index, components[index], readOnly, axisDefault, resetToDefault);
+					// A click writes the default into the value the row already reported, so
+					// the patch below is the same one a drag produces and undo sees one step.
+					if (resetToDefault && axisDefault.has_value()) m_AxisValues[static_cast<size_t>(index)] = *axisDefault;
 					const float edited = m_AxisValues[static_cast<size_t>(index)];
 					if (edited != components[index])
 					{
@@ -680,9 +686,6 @@ namespace Basalt::Editor
 				{
 					EditField(context, scene, targets, descriptor, field.Name, VectorPatch(&components.x, count), ImGui::IsItemActive());
 				}
-				// NOTE (M9.3): clicking an axis label resets it to the field's default;
-				// the default lives inside the descriptor's static instance, which the
-				// reflection API does not hand out yet.
 				break;
 			}
 			case FieldType::Color3:
@@ -746,7 +749,11 @@ namespace Basalt::Editor
 				bool changed = false;
 				for (int index = 0; index < 3; ++index)
 				{
-					DrawAxisRow(label, index, degrees[index], readOnly);
+					bool resetToDefault = false;
+					// A quaternion field has no per-axis default the degrees share: the
+					// identity is (0, 0, 0), and clicking a degree label puts it there.
+					DrawAxisRow(label, index, degrees[index], readOnly, 0.0f, resetToDefault);
+					if (resetToDefault) m_AxisValues[static_cast<size_t>(index)] = 0.0f;
 					const float edited = m_AxisValues[static_cast<size_t>(index)];
 					if (edited != degrees[index])
 					{
@@ -841,13 +848,18 @@ namespace Basalt::Editor
 		if (readOnly) ImGui::EndDisabled();
 	}
 
-	void InspectorPanel::DrawAxisRow(const std::string& label, int axis, float value, bool /*readOnly*/)
+	void InspectorPanel::DrawAxisRow(
+		const std::string& label, int axis, float value, bool /*readOnly*/, std::optional<float> axisDefault, bool& resetToDefault)
 	{
 		static constexpr const char* AxisLetters = "XYZW";
 		const char letter = AxisLetters[axis];
 		ImGui::PushStyleColor(ImGuiCol_Text, axis == 0 ? AxisX : axis == 1 ? AxisY : AxisZ);
 		ImGui::Text("%c", letter);
 		ImGui::PopStyleColor();
+		// Section 10.3.4: clicking the letter puts the axis back on the field's default.
+		// The letter is an item like any other, so the click is read off it here and the
+		// caller writes the field the same way it writes a drag.
+		if (axisDefault.has_value() && ImGui::IsItemClicked()) resetToDefault = true;
 		ImGui::SameLine();
 		ImGui::SetNextItemWidth(-1.0f);
 		float current = value;
