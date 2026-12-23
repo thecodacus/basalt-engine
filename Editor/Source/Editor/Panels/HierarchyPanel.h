@@ -11,6 +11,7 @@
 #include "EditorPanel.h"
 
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 
@@ -22,6 +23,19 @@ namespace Basalt
 
 namespace Basalt::Editor
 {
+	// Which entities the hierarchy's search field shows (10-Editor.md section 10.3.3):
+	// everything that matches, its ancestors -- so the row is reachable in the tree --
+	// and, under a match, its whole subtree.
+	//
+	// A free function and not a member of the panel because the panel cannot be drawn in
+	// a test without a scene, a context and a window, and the filter is the part that can
+	// be wrong: it decides whether the tree hides anything at all, and therefore whether
+	// 20-EditorUX.md section 20.6.5's "no entities match" state can ever appear.
+	//
+	// An empty needle matches everything, which is represented by an empty set; callers
+	// test the needle first, as the panel does.
+	[[nodiscard]] std::unordered_set<UUID> SearchMatches(Scene& scene, std::string_view needle);
+
 	class HierarchyPanel final : public EditorPanel
 	{
 	public:

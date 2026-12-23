@@ -869,7 +869,9 @@ Mapping to ImGuizmo (API verified against: ImGuizmo `master` (`5b473bc`) — `sr
 ### 10.3.3 Scene Hierarchy
 
 **Contents:**
-- A search field (substring, case-insensitive, on `Name`; matching entities and their ancestors are shown).
+- A search field (substring, case-insensitive, on `Name`; a match shows its whole subtree, and its
+  ancestors are shown so the row is reachable. `HierarchyPanel.h`'s `SearchMatches` is the filter, and
+  `Hierarchy: search shows a match, its ancestors and its subtree` is what holds it.)
 - A "+" button opening the Entity create menu (the same items as the Entity menu).
 - A tree of root entities in `RelationshipComponent` order. A row reads, left to right: the tree's **guide lines**, the expand arrow, the entity's **type icon**, the name, and at the right edge the **active checkbox**.
   - The type icon is the glyph of §6.12.4 for an entity with a light, camera or audio source -- the same picture the viewport draws for it, in the same order of precedence -- and `Mesh`, `Text`, `Prefab`, `Scene`, `Script` or `Empty` for the rest. It is tinted the way the name is.

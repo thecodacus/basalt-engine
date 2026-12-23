@@ -220,6 +220,7 @@ add_executable(BasaltEditorTests
 	Editor/Export/ExportSmokeTests.cpp
 	Editor/Export/ExportValidateTests.cpp
 	Editor/Panels/HierarchyDragTests.cpp
+	Editor/Panels/HierarchySearchTests.cpp
 	Editor/Panels/InspectorPanelTests.cpp
 	Editor/Panels/SelectionTests.cpp
 	Editor/PlayModeTests.cpp

@@ -124,16 +124,26 @@ namespace Basalt::Editor
 			return false;
 		}
 
-		// The UUIDs a non-empty search shows: the matches and every entity on the way
-		// to one, so a matching child stays under the parents that lead to it.
-		void CollectShown(Scene& scene, Entity& entity, const std::string& needle, std::unordered_set<UUID>& shown)
+		// One subtree of the search. `insideMatch` says an ancestor matched, so everything
+		// under it is shown whatever its own name is; the answer says whether this subtree
+		// keeps anything at all, which is what its parent needs to know to stay reachable.
+		//
+		// Both directions matter and one walk carries them: down, because a match shows its
+		// subtree, and up, because a match's parent has to be in the tree for the row to be
+		// anywhere. Inserting unconditionally -- what this walk used to do -- put every root
+		// in the set, which is every row.
+		bool CollectShown(Entity& entity, const std::string& needle, std::unordered_set<UUID>& shown, const bool insideMatch)
 		{
-			shown.insert(entity.GetUUID());
+			const bool matches = !insideMatch && Lower(entity.GetName()).find(needle) != std::string::npos;
+			bool descendantKept = false;
 			for (Entity child : entity.GetChildren())
 			{
-				const bool childMatches = Lower(child.GetName()).find(needle) != std::string::npos;
-				if (childMatches || shown.contains(child.GetUUID())) CollectShown(scene, child, needle, shown);
+				if (CollectShown(child, needle, shown, insideMatch || matches)) descendantKept = true;
 			}
+
+			const bool keep = matches || insideMatch || descendantKept;
+			if (keep) shown.insert(entity.GetUUID());
+			return keep;
 		}
 
 		// The rows in draw order, which is the order a Shift-click ranges over.
@@ -155,6 +165,21 @@ namespace Basalt::Editor
 			}
 		}
 	} // namespace
+
+	std::unordered_set<UUID> SearchMatches(Scene& scene, const std::string_view needle)
+	{
+		std::unordered_set<UUID> shown;
+		if (needle.empty()) return shown;
+
+		for (const UUID& rootId : scene.GetRootEntities())
+		{
+			const Result<Entity> root = scene.FindEntityByUUID(rootId);
+			if (!root.IsOk()) continue;
+			Entity rootEntity = root.GetValue();
+			CollectShown(rootEntity, Lower(std::string{ needle }), shown, false);
+		}
+		return shown;
+	}
 
 	void HierarchyPanel::OnImGuiRender(EditorContext& context)
 	{
@@ -182,17 +207,7 @@ namespace Basalt::Editor
 		ImGui::InputTextWithHint("##hierarchy-search", "Search entities", &m_Search);
 
 		const std::string needle = Lower(m_Search);
-		std::unordered_set<UUID> shown;
-		if (!needle.empty())
-		{
-			for (const UUID& rootId : scene->GetRootEntities())
-			{
-				const Result<Entity> root = scene->FindEntityByUUID(rootId);
-				if (!root.IsOk()) continue;
-				Entity rootEntity = root.GetValue();
-				CollectShown(*scene, rootEntity, needle, shown);
-			}
-		}
+		const std::unordered_set<UUID> shown = SearchMatches(*scene, needle);
 
 		// The area the tree owns, measured before the rows: an empty state is drawn over
 		// the space its rows would have taken, and after them the cursor is somewhere else.
