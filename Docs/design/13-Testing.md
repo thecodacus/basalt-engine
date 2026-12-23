@@ -364,6 +364,7 @@ Each row is one doctest test case. The suite is in brackets after the name. Colu
 | `Prefab: propagation updates non-overridden fields` [Unit] | two instances, one overriding `RigidBody.Mass` | `Mass` is changed in the prefab | the non-overriding instance takes the new value; the overriding one keeps its own |
 | `Prefab: propagation adds and removes components and entities` [Unit] | an instance | an `AudioSource` and a child entity are added to the prefab, then removed | they appear on the instance, then disappear |
 | `Prefab: apply revert and unpack` [Unit] | an instance with overrides | apply, then revert, then unpack | apply writes the instance values into the prefab; revert restores the prefab values; unpack removes `PrefabComponent` from the whole subtree |
+| `Scene: reverting one override path leaves the instance's other claims` [Unit] | an instance of a child with a `RigidBody` claiming `RigidBody.Mass` and an added `AudioSource` | revert only `RigidBody.Mass`, then revert with no paths | the first puts the prefab's mass back and leaves the `AudioSource` claim and the component itself; the second clears every claim |
 | `Prefab: nested instances are unpacked on create` [Unit] | a subtree containing a prefab instance | a prefab is created from it | the inner instance is unpacked and one `Warn` is logged |
 | `Prefab: runtime instantiate calls OnCreate after subtree exists` [Unit] | a prefab whose child script looks up its parent and siblings in `OnCreate` | it is instantiated at runtime | the lookups succeed |
 

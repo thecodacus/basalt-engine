@@ -833,7 +833,8 @@ namespace Basalt
 		return document;
 	}
 
-	int PrefabSystem::RevertOverrides(Scene& scene, AssetManagerBase& assets, AssetHandle prefabHandle, Entity entity)
+	int PrefabSystem::RevertOverrides(
+		Scene& scene, AssetManagerBase& assets, AssetHandle prefabHandle, Entity entity, std::span<const std::string> paths)
 	{
 		if (entity.TryGetComponent<PrefabComponent>() == nullptr) return 0;
 		const Entity root = InstanceRootOf(entity);
@@ -850,7 +851,15 @@ namespace Basalt
 				foreign.push_back(instance);
 				continue;
 			}
-			marker->Overrides.clear();
+			if (paths.empty())
+			{
+				marker->Overrides.clear();
+				continue;
+			}
+			// One field's claim comes off and the rest of the instance's stay: the list
+			// stays sorted and unique because nothing is added to it.
+			std::erase_if(marker->Overrides,
+				[&paths](const std::string& path) { return std::find(paths.begin(), paths.end(), path) != paths.end(); });
 		}
 		// The section destroys them after clearing, so a claim never decides their fate.
 		for (const Entity& instance : foreign)

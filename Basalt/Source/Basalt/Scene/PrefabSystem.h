@@ -93,7 +93,13 @@ namespace Basalt
 		// instance, destroy the entities its subtree holds without a PrefabComponent,
 		// and propagate to that instance alone. Returns 0 when `entity` is not an
 		// instance.
-		static int RevertOverrides(Scene& scene, AssetManagerBase& assets, AssetHandle prefab, Entity entity);
+		//
+		// `paths` narrows it to the override paths of 05-ECS-Scene.md section 5.6.4:
+		// only those claims come off, and everything else the instance claims stays.
+		// Empty means every claim, which is the whole of section 5.6.5's revert; the
+		// inspector's "Revert to Prefab" on one field is the other case.
+		static int RevertOverrides(
+			Scene& scene, AssetManagerBase& assets, AssetHandle prefab, Entity entity, std::span<const std::string> paths = {});
 
 		// Section 5.6.5's unpack: the Prefab component comes off `root`'s whole
 		// subtree, and the entities become ordinary ones.

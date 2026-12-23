@@ -19,6 +19,7 @@
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/EulerAngles.h"
+#include "Basalt/Scene/PrefabSystem.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scripting/ScriptProperties.h"
 #include "Basalt/Serialization/JsonUtils.h"
@@ -44,6 +45,16 @@ namespace Basalt::Editor
 {
 	namespace
 	{
+		// Whether the pointer is inside a rectangle drawn between `min` and `max`, with
+		// a couple of pixels of slack top and bottom: a label's box is the text's, and a
+		// pointer a pixel off the glyph is still on the row. Section 10.3.4's right-click
+		// names the label, so the row has to be one target rather than two.
+		bool PointerIsInBox(const ImVec2& min, const ImVec2& max)
+		{
+			const ImVec2 mouse = ImGui::GetIO().MousePos;
+			return mouse.x >= min.x && mouse.x <= max.x && mouse.y >= min.y - 2.0f && mouse.y <= max.y + 2.0f;
+		}
+
 		// How many components a type's JSON array holds. Section 9.2.2 gives the
 		// array lengths; the enumerators are not counts.
 		std::size_t PropertyComponentCount(Basalt::ScriptPropertyType type)
@@ -662,6 +673,30 @@ namespace Basalt::Editor
 			return;
 		}
 
+		// Section 10.3.4's override affordance: the label in the bold face and a
+		// two-pixel bar at the left of the row. The widget is drawn without a label of
+		// its own when there is one to draw, so the row still shows the name once.
+		const bool overridden = IsOverriddenField(entity, descriptor.Name, field.Name);
+		ImFont* labelFont = nullptr;
+		std::string widgetLabel = label;
+		bool labelHovered = false;
+		if (overridden)
+		{
+			labelFont = BoldLabelFont();
+			if (labelFont != nullptr) ImGui::PushFont(labelFont, 0.0f);
+			const ImVec2 labelMin = ImGui::GetCursorScreenPos();
+			ImGui::TextUnformatted(label.c_str());
+			if (labelFont != nullptr) ImGui::PopFont();
+			// The box is measured rather than read off the cursor: after a Text the
+			// cursor is not sitting at the end of the glyphs, so a box built from it has
+			// no width and nothing on the label is ever a target.
+			const ImVec2 textSize = ImGui::CalcTextSize(label.c_str());
+			labelHovered =
+				PointerIsInBox(labelMin, ImVec2(labelMin.x + textSize.x + 4.0f, labelMin.y + ImGui::GetTextLineHeightWithSpacing()));
+			ImGui::SameLine();
+			widgetLabel = "##" + label;
+		}
+
 		const Basalt::FieldValue value = field.Get(component);
 		const float labelWidth = std::max(ImGui::CalcTextSize(label.c_str()).x + 8.0f, ImGui::GetContentRegionAvail().x * 0.4f);
 		ImGui::SetNextItemWidth(labelWidth);
@@ -671,7 +706,7 @@ namespace Basalt::Editor
 			case FieldType::Bool:
 			{
 				bool held = std::get<bool>(value);
-				if (ImGui::Checkbox(label.c_str(), &held) && held != std::get<bool>(value))
+				if (ImGui::Checkbox(widgetLabel.c_str(), &held) && held != std::get<bool>(value))
 				{
 					EditField(context, scene, entity, targets, descriptor, field.Name, Basalt::Json::Document(held), false);
 				}
@@ -708,7 +743,7 @@ namespace Basalt::Editor
 				int current = held;
 				// The speed is 0.1 per pixel (section 10.3.4); ImGui reads it as a
 				// double, so the literal stays one.
-				if (ImGui::DragInt(label.c_str(), &current, 0.1f, min, max) && current != held)
+				if (ImGui::DragInt(widgetLabel.c_str(), &current, 0.1f, min, max) && current != held)
 				{
 					// A drag is continuous, so it merges into one undo step.
 					EditField(
@@ -723,7 +758,7 @@ namespace Basalt::Editor
 				const float min = field.Meta.Min.has_value() ? static_cast<float>(*field.Meta.Min) : -FLT_MAX;
 				const float max = field.Meta.Max.has_value() ? static_cast<float>(*field.Meta.Max) : FLT_MAX;
 				const float speed = field.Meta.Step > 0.0 ? static_cast<float>(field.Meta.Step) : 0.01f;
-				if (ImGui::DragFloat(label.c_str(), &current, speed, min, max) && current != held)
+				if (ImGui::DragFloat(widgetLabel.c_str(), &current, speed, min, max) && current != held)
 				{
 					EditField(
 						context, scene, entity, targets, descriptor, field.Name, Basalt::Json::Document(current), ImGui::IsItemActive());
@@ -803,8 +838,8 @@ namespace Basalt::Editor
 					value);
 
 				ImGuiColorEditFlags flags = ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR;
-				const bool changed = count == 3 ? ImGui::ColorEdit3(label.c_str(), &components.x, flags)
-												: ImGui::ColorEdit4(label.c_str(), &components.x, flags);
+				const bool changed = count == 3 ? ImGui::ColorEdit3(widgetLabel.c_str(), &components.x, flags)
+												: ImGui::ColorEdit4(widgetLabel.c_str(), &components.x, flags);
 				if (changed)
 				{
 					EditField(
@@ -891,7 +926,7 @@ namespace Basalt::Editor
 				if (names.empty())
 				{
 					// An enum without names is still an integer the table can write.
-					if (ImGui::InputInt(label.c_str(), &current) && current != held)
+					if (ImGui::InputInt(widgetLabel.c_str(), &current) && current != held)
 					{
 						EditField(context, scene, entity, targets, descriptor, field.Name, Basalt::Json::Document(current), false);
 					}
@@ -907,7 +942,7 @@ namespace Basalt::Editor
 				const size_t previewIndex =
 					options.empty() ? 0 : static_cast<size_t>(std::clamp<int32_t>(held, 0, static_cast<int32_t>(options.size() - 1)));
 				const char* preview = options.empty() ? "..." : options[previewIndex].c_str();
-				if (ImGui::BeginCombo(label.c_str(), preview))
+				if (ImGui::BeginCombo(widgetLabel.c_str(), preview))
 				{
 					for (size_t candidate = 0; candidate < options.size(); ++candidate)
 					{
@@ -924,10 +959,10 @@ namespace Basalt::Editor
 				break;
 			}
 			case FieldType::EntityRef:
-				DrawEntityPicker(context, scene, entity, descriptor, field, component, targets);
+				DrawEntityPicker(context, scene, entity, descriptor, field, component, targets, labelFont);
 				break;
 			case FieldType::AssetRef:
-				DrawAssetPicker(context, scene, entity, descriptor, field, component, targets);
+				DrawAssetPicker(context, scene, entity, descriptor, field, component, targets, labelFont);
 				break;
 			case FieldType::BVec3:
 			case FieldType::UUIDList:
@@ -937,8 +972,67 @@ namespace Basalt::Editor
 				break;
 		}
 
+		if (overridden) DrawOverrideMark(context, entity, descriptor.Name, field.Name, labelHovered);
+
 		ImGui::PopID();
 		if (readOnly) ImGui::EndDisabled();
+	}
+
+	bool InspectorPanel::IsOverriddenField(Basalt::Entity& entity, std::string_view component, std::string_view fieldName) const
+	{
+		if (!entity.HasComponent<PrefabComponent>()) return false;
+		// Section 5.6.4's grammar: "<Component>.<Field>". The Script component's
+		// properties are their own paths and their own widget, so they are not here.
+		const std::string path = std::string(component) + "." + std::string(fieldName);
+		return Basalt::PrefabSystem::IsOverridden(entity, path);
+	}
+
+	ImFont* InspectorPanel::BoldLabelFont()
+	{
+		// The theme loads the bold face second (ImGuiLayer::LoadFonts); when its file
+		// could not be resolved there is only the regular one, and a bold label then
+		// falls back to it rather than to a null font.
+		ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+		return (atlas != nullptr && atlas->Fonts.Size > 1 && atlas->Fonts[1] != nullptr) ? atlas->Fonts[1] : nullptr;
+	}
+
+	void InspectorPanel::DrawOverrideMark(
+		EditorContext& context, Basalt::Entity& entity, std::string_view component, std::string_view fieldName, bool labelHovered) const
+	{
+		const std::string path = std::string(component) + "." + std::string(fieldName);
+
+		// Section 10.3.4's bar: two pixels in the gutter the row already has, so it sits
+		// to the left of the label without moving anything.
+		const ImVec2 itemMin = ImGui::GetItemRectMin();
+		const float barX = std::max(itemMin.x - 6.0f, ImGui::GetWindowPos().x + 2.0f);
+		ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(barX, itemMin.y + 1.0f),
+			ImVec2(barX + 2.0f, itemMin.y + ImGui::GetTextLineHeightWithSpacing() - 1.0f),
+			ImGui::GetColorU32(ImVec4(0.36f, 0.56f, 0.95f, 1.0f)));
+
+		// And its right-click: this one field's claim goes back to the prefab, or the
+		// instance's value goes into it. Both take a single path, which is the whole
+		// difference between this and the bar's Apply All and Revert All. The item Dear
+		// ImGui tracks is the widget, whose rectangle starts after the label, so the
+		// caller passes whether the pointer was on the name: the section names the label,
+		// and a row is one target rather than two.
+		if (ImGui::IsMouseReleased(ImGuiMouseButton_Right) && (ImGui::IsItemHovered() || labelHovered))
+		{
+			ImGui::OpenPopup("##prefabOverride");
+		}
+		if (ImGui::BeginPopup("##prefabOverride"))
+		{
+			if (ImGui::MenuItem("Revert to Prefab"))
+			{
+				PushPrefabCommand(context, CreateScope<RevertPrefabOverridesCommand>(entity.GetUUID(), std::vector<std::string>{ path }),
+					"Reverting overrides");
+			}
+			if (ImGui::MenuItem("Apply to Prefab"))
+			{
+				PushPrefabCommand(context, CreateScope<ApplyPrefabOverridesCommand>(entity.GetUUID(), std::vector<std::string>{ path }),
+					"Applying overrides");
+			}
+			ImGui::EndPopup();
+		}
 	}
 
 	void InspectorPanel::DrawAxisRow(
@@ -963,10 +1057,14 @@ namespace Basalt::Editor
 	}
 
 	void InspectorPanel::DrawEntityPicker(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor,
-		const FieldDescriptor& field, void* component, const std::vector<Entity>& targets)
+		const FieldDescriptor& field, void* component, const std::vector<Entity>& targets, ImFont* labelFont)
 	{
 		const UUID held = std::get<UUID>(field.Get(component));
+		// Section 10.3.4's bold label for an overridden field: the picker draws its own
+		// label, so the face comes to it rather than the label being drawn twice.
+		if (labelFont != nullptr) ImGui::PushFont(labelFont, 0.0f);
 		ImGui::Text("%s", LabelOf(field).c_str());
+		if (labelFont != nullptr) ImGui::PopFont();
 		ImGui::SameLine();
 
 		std::string currentName = "None";
@@ -1018,13 +1116,15 @@ namespace Basalt::Editor
 	}
 
 	void InspectorPanel::DrawAssetPicker(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor,
-		const FieldDescriptor& field, void* component, const std::vector<Entity>& targets)
+		const FieldDescriptor& field, void* component, const std::vector<Entity>& targets, ImFont* labelFont)
 	{
 		(void)scene;
 		(void)entity;
 		const UUID held = std::get<UUID>(field.Get(component));
 
+		if (labelFont != nullptr) ImGui::PushFont(labelFont, 0.0f);
 		ImGui::Text("%s", LabelOf(field).c_str());
+		if (labelFont != nullptr) ImGui::PopFont();
 		ImGui::SameLine();
 
 		// The button shows the asset's path, or "None".

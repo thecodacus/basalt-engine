@@ -26,6 +26,10 @@
 #include <unordered_set>
 #include <vector>
 
+// Dear ImGui's font handle, as a parameter of the two pickers below. Forward declared
+// because this header has no reason to include ImGui.
+struct ImFont;
+
 namespace Basalt
 {
 	class Entity;
@@ -83,6 +87,15 @@ namespace Basalt::Editor
 		// Section 10.3.4's bar above the component sections: which prefab this entity
 		// belongs to, and the four things one does with that fact.
 		void DrawPrefabBar(EditorContext& context, Entity& entity) const;
+
+		// Section 10.3.4's per-field affordance: whether this field is one of the
+		// instance's claims (05-ECS-Scene.md section 5.6.4's "<Component>.<Field>"), the
+		// bold face an overridden label is drawn in, and the bar and right-click that
+		// go with it.
+		[[nodiscard]] bool IsOverriddenField(Entity& entity, std::string_view component, std::string_view fieldName) const;
+		[[nodiscard]] static ImFont* BoldLabelFont();
+		void DrawOverrideMark(
+			EditorContext& context, Entity& entity, std::string_view component, std::string_view fieldName, bool labelHovered) const;
 		void PushPrefabCommand(EditorContext& context, auto command, const char* what) const;
 
 		// The header row: the active checkbox, the name, the tag and the UUID.
@@ -120,9 +133,9 @@ namespace Basalt::Editor
 
 		// The pickers of the AssetHandle and EntityRef widgets.
 		void DrawAssetPicker(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor,
-			const FieldDescriptor& field, void* component, const std::vector<Entity>& targets);
+			const FieldDescriptor& field, void* component, const std::vector<Entity>& targets, ImFont* labelFont = nullptr);
 		void DrawEntityPicker(EditorContext& context, Scene& scene, Entity& entity, const ComponentDescriptor& descriptor,
-			const FieldDescriptor& field, void* component, const std::vector<Entity>& targets);
+			const FieldDescriptor& field, void* component, const std::vector<Entity>& targets, ImFont* labelFont = nullptr);
 
 		// Section 10.3.4: the search boxes of the Add Component and asset picker
 		// popups.

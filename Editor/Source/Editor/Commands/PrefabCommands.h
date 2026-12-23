@@ -99,7 +99,9 @@ namespace Basalt::Editor
 	class RevertPrefabOverridesCommand : public EntityCommandBase
 	{
 	public:
-		explicit RevertPrefabOverridesCommand(UUID entityID);
+		// `paths` are override paths of 05-ECS-Scene.md section 5.6.4; empty is the
+		// whole instance, one path is the one field section 10.3.4's right-click offers.
+		RevertPrefabOverridesCommand(UUID entityID, std::vector<std::string> paths = {});
 
 		[[nodiscard]] Result<void> Execute(EditorContext& context) override;
 		[[nodiscard]] Result<void> Undo(EditorContext& context) override;
@@ -109,6 +111,7 @@ namespace Basalt::Editor
 		// Set on the first Execute, so an undo propagates to the same prefab the
 		// revert took its values from.
 		AssetHandle m_Prefab = AssetHandle::Invalid();
+		std::vector<std::string> m_Paths;
 		std::vector<std::pair<UUID, std::vector<std::string>>> m_PreviousOverrides;
 		std::vector<Json::Document> m_Destroyed;
 	};

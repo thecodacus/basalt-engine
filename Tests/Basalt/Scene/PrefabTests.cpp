@@ -651,6 +651,42 @@ TEST_SUITE("Unit")
 			"and the root's transform stops counting as instance-local");
 	}
 
+	// Section 10.3.4's right-click on one overridden field reverts that field alone,
+	// which is 05-ECS-Scene.md section 5.6.5's revert narrowed by path: the rest of what
+	// the instance claims stays claimed.
+	TEST_CASE("Scene: reverting one override path leaves the instance's other claims")
+	{
+		Basalt::Testing::TestEnvironment environment;
+		PrefabFixture fixture;
+
+		const Entity root = fixture.Instantiate();
+		Entity child = ChildOf(root);
+		REQUIRE_MESSAGE(child.IsValid(), "the prefab's child came across");
+
+		// The prefab states a mass the instance disagrees with, plus a component the
+		// prefab does not have at all.
+		fixture.sourceChild.GetComponent<RigidBodyComponent>().Mass = 1.0f;
+		fixture.Refresh();
+		child.GetComponent<RigidBodyComponent>().Mass = 42.0f;
+		child.AddComponent<AudioSourceComponent>();
+		const std::vector<std::string> touched = { "RigidBody.Mass", "AudioSource" };
+		PrefabSystem::RecordChanges(fixture.assets, child, touched);
+		CHECK_MESSAGE(OverridesOf(child).size() == 2, "the instance claims both");
+
+		// One field goes back to the prefab; the component stays the instance's own.
+		const std::vector<std::string> massPath = { "RigidBody.Mass" };
+		PrefabSystem::RevertOverrides(fixture.scene, fixture.assets, fixture.prefabHandle, root, massPath);
+		CHECK_MESSAGE(CloseTo(child.GetComponent<RigidBodyComponent>().Mass, 1.0f), "the reverted field takes the prefab's value");
+		const std::vector<std::string> left = { "AudioSource" };
+		CHECK_MESSAGE(OverridesOf(child) == left, "and only that claim comes off");
+		CHECK_MESSAGE(child.HasComponent<AudioSourceComponent>(), "the component the instance added is still there");
+
+		// An empty list is the whole of section 5.6.5's revert, which is what it was
+		// before the paths existed.
+		PrefabSystem::RevertOverrides(fixture.scene, fixture.assets, fixture.prefabHandle, root);
+		CHECK_MESSAGE(OverridesOf(child).empty(), "reverting with no paths clears every claim");
+	}
+
 	TEST_CASE("Prefab: nested instances are unpacked on create")
 	{
 		Basalt::Testing::TestEnvironment environment;

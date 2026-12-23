@@ -325,7 +325,9 @@ namespace Basalt::Editor
 
 	// --- revert overrides ---
 
-	RevertPrefabOverridesCommand::RevertPrefabOverridesCommand(UUID entityID) : EntityCommandBase(entityID)
+	RevertPrefabOverridesCommand::RevertPrefabOverridesCommand(UUID entityID, std::vector<std::string> paths)
+		: EntityCommandBase(entityID),
+		  m_Paths(std::move(paths))
 	{
 	}
 
@@ -365,7 +367,7 @@ namespace Basalt::Editor
 			}
 		}
 
-		PrefabSystem::RevertOverrides(*editScene, *assets, prefab, entity);
+		PrefabSystem::RevertOverrides(*editScene, *assets, prefab, entity, m_Paths);
 		return {};
 	}
 
