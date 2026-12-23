@@ -32,6 +32,7 @@ add_executable(BasaltTests
 	Basalt/Physics/PhysicsSystemTests.cpp
 	Basalt/Reflection/ReflectionTests.cpp
 	Basalt/Project/GameManifestTests.cpp
+	Basalt/Project/InputActionsTests.cpp
 	Basalt/Renderer/OverlayTests.cpp
 	Basalt/Renderer/TextLayoutTests.cpp
 	Basalt/Renderer/BloomTests.cpp

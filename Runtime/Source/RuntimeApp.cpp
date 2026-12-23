@@ -7,12 +7,14 @@
 #include "Basalt/Core/Application.h"
 #include "Basalt/Core/CommandLine.h"
 #include "Basalt/Core/EntryPoint.h"
+#include "Basalt/Core/Input.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/Version.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Platform/NativeDialog.h"
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Project/GameManifest.h"
+#include "Basalt/Project/InputActions.h"
 #include "GamePaths.h"
 #include "RuntimeApplication.h"
 
@@ -115,6 +117,23 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 		return nullptr;
 	}
 	const Basalt::GameManifest& game = manifest.GetValue();
+
+	// Step 3's input map. The manifest carries `Input.Actions` verbatim (12-Export.md
+	// section 12.4) and the game's scripts read it through `Input.IsActionPressed`, so
+	// the exported game decodes it with the same decoder the editor uses on the project
+	// file (03-CoreSystems.md section 3.6.4). A game that never installs them faults on
+	// its first action query, which is a start-up failure like any other.
+	const Basalt::Result<std::vector<Basalt::InputAction>> inputActions = Basalt::ParseInputActions(game.Input, "Input");
+	if (inputActions.IsError())
+	{
+		std::fprintf(stderr, "error: %s\n", inputActions.GetError().Message.c_str());
+		Basalt::Platform::ShowStartupFailure("Basalt",
+			Basalt::Platform::FatalDialogMessage(Basalt::Platform::FatalDialog::GameManifest, inputActions.GetError().Message),
+			commandLine.Has("headless"));
+		outExitCode = 3;
+		return nullptr;
+	}
+	Basalt::Input::SetActions(inputActions.GetValue());
 
 	// --windowed and --fullscreen are mutually exclusive, and a broken
 	// cross-option rule is a usage error (12-Export.md section 12.5.1).

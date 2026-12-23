@@ -56,6 +56,7 @@ add_library(Basalt STATIC
 	Source/Basalt/Platform/PlatformUtils.cpp
 	Source/Basalt/Platform/NativeDialog.cpp
 	Source/Basalt/Project/GameManifest.cpp
+	Source/Basalt/Project/InputActions.cpp
 	Source/Basalt/Reflection/ComponentRegistry.cpp
 	Source/Basalt/Reflection/FieldDescriptor.cpp
 	Source/Basalt/Renderer/Cascades.cpp

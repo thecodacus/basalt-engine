@@ -693,6 +693,8 @@ No other keys are allowed. Validation at project load returns `ValidationFailed`
 - `|Threshold|` outside [0.05, 1];
 - more than 16 bindings per action.
 
+**Who decodes it, and where.** The decoder is the engine's, not the editor's, because two readers need the same section: the editor decodes `<Game>.bsproj`'s `Settings.Input` when the project opens, and the runtime decodes the exported manifest's `Input` ([12-Export.md §12.4](12-Export.md)) before the first frame. Both call one function and differ only in the path prefix their errors quote, so an action a game defines cannot mean one thing in play mode and another in the package. An exported game whose `Input` section does not decode fails to start with a dialog rather than faulting on its first action query.
+
 ### 3.6.5 Injection
 
 **`struct InjectedEvent`**. Its nested `enum class Kind : uint8_t` has the values `KeyDown`, `KeyUp`, `MouseDown`, `MouseUp`, `MouseMove`, `Scroll`, `GamepadButtonDown`, `GamepadButtonUp`, `GamepadAxis`, `GamepadConnect`, `GamepadDisconnect`.
