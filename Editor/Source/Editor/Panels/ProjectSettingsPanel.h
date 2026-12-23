@@ -37,6 +37,12 @@ namespace Basalt::Editor
 		// holds the value so dragging past it pushes one command and not forty.
 		void CommitInt(EditorContext& context, const ProjectFile& file, const char* path, int value) const;
 
+		// Section 10.3.7's Input section: the project's input actions and their bindings.
+		// Every row writes the whole `Settings.Input.Actions` array back through Commit,
+		// which validates it with the decoder of 03-CoreSystems.md section 3.6.4 and logs
+		// a refusal, so a name or a binding the engine cannot read never reaches the file.
+		void DrawInputSection(EditorContext& context, const ProjectFile& file);
+
 		// The text field `label` at `path`, committed when the user presses Enter or
 		// leaves the field. `buffer` is the field's storage and `capacity` its size.
 		void DrawTextField(EditorContext& context, const char* label, const char* path, char* buffer, size_t capacity) const;
@@ -48,6 +54,11 @@ namespace Basalt::Editor
 		char m_BundleIdentifier[128] = {};
 		char m_WindowTitle[160] = {};
 		char m_NewLayer[64] = {};
+		char m_NewAction[64] = {};
+		// The name field of the action whose node is open: one buffer, seeded when a node
+		// opens, because only one action is renamed at a time.
+		char m_ActionName[64] = {};
+		size_t m_OpenAction = static_cast<size_t>(-1);
 
 		// Whether a field was seeded from the project since the user last typed in
 		// it, so opening a different project does not show the previous one's text.

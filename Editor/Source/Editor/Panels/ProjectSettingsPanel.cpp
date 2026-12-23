@@ -125,6 +125,191 @@ namespace Basalt::Editor
 		Commit(context, changes);
 	}
 
+	void ProjectSettingsPanel::DrawInputSection(EditorContext& context, const ProjectFile& file)
+	{
+		// The project's own document, which is the one that carries the `Settings` key.
+		Basalt::Json::Document actions = ReadActionsArray(GetJsonPath(MakeSettingsDocument(file), "Settings.Input"));
+		const size_t actionCount = ActionCount(actions);
+
+		// Writes the array back as one settings change. The command validates the section
+		// with the decoder of 03 section 3.6.4 and logs a refusal, and the next frame draws
+		// the project's own array again, so a name or a binding it will not read simply
+		// does not stick.
+		auto commitActions = [&](Basalt::Json::Document& edited)
+		{
+			Basalt::Json::Document changes = MakeSettingsDocument(file);
+			WithJsonPath(changes, "Settings.Input.Actions", edited);
+			Commit(context, changes);
+		};
+
+		for (size_t index = 0; index < actionCount; ++index)
+		{
+			ImGui::PushID(static_cast<int>(index));
+			const std::string name = ActionNameAt(actions, index);
+			const size_t bindingCount = BindingCountAt(actions, index);
+			const bool open = ImGui::TreeNodeEx("##action", ImGuiTreeNodeFlags_Framed | ImGuiTreeNodeFlags_SpanAvailWidth,
+				"%s   %zu binding%s", name.empty() ? "(unnamed)" : name.c_str(), bindingCount, bindingCount == 1 ? "" : "s");
+
+			if (open)
+			{
+				// The name field is seeded when the node opens: one action is renamed at a
+				// time, and reopening shows what the file holds rather than the last edit.
+				if (m_OpenAction != index)
+				{
+					m_OpenAction = index;
+					std::snprintf(m_ActionName, sizeof(m_ActionName), "%s", name.c_str());
+				}
+
+				ImGui::SetNextItemWidth(220.0F);
+				ImGui::InputText("Name", m_ActionName, sizeof(m_ActionName), ImGuiInputTextFlags_EnterReturnsTrue);
+				if (ImGui::IsItemDeactivatedAfterEdit() && std::string(m_ActionName) != name)
+				{
+					WithActionName(actions, index, m_ActionName);
+					commitActions(actions);
+				}
+
+				ImGui::SameLine(RemoveButtonX());
+				if (ImGui::SmallButton("x"))
+				{
+					RemoveAction(actions, index);
+					m_OpenAction = static_cast<size_t>(-1);
+					commitActions(actions);
+					ImGui::PopID();
+					ImGui::TreePop();
+					continue;
+				}
+
+				for (size_t binding = 0; binding < bindingCount; ++binding)
+				{
+					ImGui::PushID(static_cast<int>(binding));
+					ImGui::Indent();
+
+					const std::string type = BindingTypeAt(actions, index, binding);
+					int typeIndex = 0;
+					for (size_t candidate = 0; candidate < AllBindingTypes().size(); ++candidate)
+					{
+						if (AllBindingTypes()[candidate] == type) typeIndex = static_cast<int>(candidate);
+					}
+					ImGui::SetNextItemWidth(140.0F);
+					if (ImGui::BeginCombo("##type", AllBindingTypes()[static_cast<size_t>(typeIndex)].data()))
+					{
+						for (size_t candidate = 0; candidate < AllBindingTypes().size(); ++candidate)
+						{
+							const bool selected = static_cast<int>(candidate) == typeIndex;
+							if (ImGui::Selectable(AllBindingTypes()[candidate].data(), selected)) typeIndex = static_cast<int>(candidate);
+							if (selected) ImGui::SetItemDefaultFocus();
+						}
+						ImGui::EndCombo();
+					}
+					if (ImGui::IsItemDeactivatedAfterEdit())
+					{
+						const std::string chosen = AllBindingTypes()[static_cast<size_t>(typeIndex)].data();
+						if (chosen != type)
+						{
+							WithBindingType(actions, index, binding, chosen);
+							commitActions(actions);
+						}
+					}
+
+					// The value combo lists the names the engine's own conversions know, so
+					// a binding the panel can write is one 03 section 3.6.4's decoder reads.
+					const std::span<const std::string_view> values = type == "MouseButton" ? AllMouseButtonNames()
+						: type == "GamepadButton"                                          ? AllGamepadButtonNames()
+						: type == "GamepadAxis"                                            ? AllGamepadAxisNames()
+																						   : AllKeyCodeNames();
+					const std::string value = BindingValueAt(actions, index, binding);
+					int valueIndex = 0;
+					for (size_t candidate = 0; candidate < values.size(); ++candidate)
+					{
+						if (values[candidate] == value) valueIndex = static_cast<int>(candidate);
+					}
+					ImGui::SameLine();
+					ImGui::SetNextItemWidth(160.0F);
+					if (ImGui::BeginCombo("##value", valueIndex < 0 ? "" : values[static_cast<size_t>(valueIndex)].data()))
+					{
+						for (size_t candidate = 0; candidate < values.size(); ++candidate)
+						{
+							const bool selected = static_cast<int>(candidate) == valueIndex;
+							if (ImGui::Selectable(values[candidate].data(), selected)) valueIndex = static_cast<int>(candidate);
+							if (selected) ImGui::SetItemDefaultFocus();
+						}
+						ImGui::EndCombo();
+					}
+					if (ImGui::IsItemDeactivatedAfterEdit() && valueIndex >= 0 &&
+						std::string(values[static_cast<size_t>(valueIndex)].data()) != value)
+					{
+						WithBindingValue(actions, index, binding, values[static_cast<size_t>(valueIndex)].data());
+						commitActions(actions);
+					}
+
+					if (type == "GamepadAxis")
+					{
+						// Section 3.6.4: |Threshold| in 0.05 to 1, positive active above the
+						// axis value and negative active below it.
+						float threshold = BindingThresholdAt(actions, index, binding);
+						ImGui::SameLine();
+						ImGui::SetNextItemWidth(150.0F);
+						if (ImGui::DragFloat("##threshold", &threshold, 0.01F, -1.0F, 1.0F, "%.2f"))
+						{
+							WithBindingThreshold(actions, index, binding, threshold);
+							commitActions(actions);
+						}
+					}
+
+					ImGui::SameLine(RemoveButtonX());
+					if (ImGui::SmallButton("x"))
+					{
+						RemoveBinding(actions, index, binding);
+						commitActions(actions);
+						ImGui::PopID();
+						ImGui::Unindent();
+						// Every row after this one shifted up, and the array the project
+						// now holds is drawn on the next frame.
+						break;
+					}
+
+					ImGui::Unindent();
+					ImGui::PopID();
+				}
+
+				if (bindingCount < 16)
+				{
+					ImGui::SameLine();
+					if (ImGui::Button("Add Binding"))
+					{
+						AddBinding(actions, index);
+						commitActions(actions);
+					}
+				}
+				else
+				{
+					ImGui::BeginDisabled();
+					ImGui::Button("Add Binding");
+					ImGui::EndDisabled();
+				}
+
+				ImGui::TreePop();
+			}
+			else if (m_OpenAction == index)
+			{
+				m_OpenAction = static_cast<size_t>(-1);
+			}
+
+			ImGui::PopID();
+		}
+
+		ImGui::SetNextItemWidth(220.0F);
+		ImGui::InputText("##NewActionName", m_NewAction, sizeof(m_NewAction), ImGuiInputTextFlags_EnterReturnsTrue);
+		ImGui::SameLine();
+		if ((ImGui::Button("Add Action") || ImGui::IsItemDeactivatedAfterEdit()) && m_NewAction[0] != '\0')
+		{
+			AddAction(actions);
+			WithActionName(actions, ActionCount(actions) - 1, m_NewAction);
+			commitActions(actions);
+			m_NewAction[0] = '\0';
+		}
+	}
+
 	void ProjectSettingsPanel::OnImGuiRender(EditorContext& context)
 	{
 		ImGui::Begin(GetName());
@@ -137,6 +322,13 @@ namespace Basalt::Editor
 		}
 
 		const ProjectFile& file = project->GetFile();
+
+		// Every read in this panel goes through this document. It is the project file
+		// without the four identity fields, so the paths below carry the `Settings` key --
+		// `GetJsonPath(settings, "Settings.Window.Title")` looks for a Settings inside
+		// Settings and finds nothing, which is how a section came to draw the section's
+		// defaults rather than the project's own values.
+		const Basalt::Json::Document settings = MakeSettingsDocument(file);
 
 		// --- the project's own fields (section 10.2.2's top level) ---
 		if (ImGui::CollapsingHeader("Project", ImGuiTreeNodeFlags_DefaultOpen))
@@ -153,8 +345,8 @@ namespace Basalt::Editor
 				fill(m_GameVersion, sizeof(m_GameVersion), file.GameVersion);
 				fill(m_BundleIdentifier, sizeof(m_BundleIdentifier), file.BundleIdentifier);
 				fill(m_WindowTitle, sizeof(m_WindowTitle),
-					GetJsonPath(file.Settings, "Settings.Window.Title").is_string()
-						? GetJsonPath(file.Settings, "Settings.Window.Title").get<std::string>()
+					GetJsonPath(settings, "Settings.Window.Title").is_string()
+						? GetJsonPath(settings, "Settings.Window.Title").get<std::string>()
 						: file.Name);
 			}
 
@@ -230,7 +422,7 @@ namespace Basalt::Editor
 			ImGui::TextUnformatted("Title");
 			DrawTextField(context, "##WindowTitle", "Settings.Window.Title", m_WindowTitle, sizeof(m_WindowTitle));
 
-			const Basalt::Json::Document window = GetJsonPath(file.Settings, "Settings.Window");
+			const Basalt::Json::Document window = GetJsonPath(settings, "Settings.Window");
 			int width = window.contains("Width") && window["Width"].is_number() ? window["Width"].get<int>() : 1280;
 			int height = window.contains("Height") && window["Height"].is_number() ? window["Height"].get<int>() : 720;
 			bool fullscreen = window.contains("Fullscreen") && window["Fullscreen"].is_boolean() ? window["Fullscreen"].get<bool>() : false;
@@ -269,7 +461,7 @@ namespace Basalt::Editor
 		// --- Physics ---
 		if (ImGui::CollapsingHeader("Physics"))
 		{
-			const Basalt::Json::Document physics = GetJsonPath(file.Settings, "Settings.Physics");
+			const Basalt::Json::Document physics = GetJsonPath(settings, "Settings.Physics");
 			const std::vector<std::string> names = ReadLayerNames(physics);
 
 			// The simulation's own numbers, section 10.2.2's ranges. The document is
@@ -282,17 +474,17 @@ namespace Basalt::Editor
 					? static_cast<float>(gravity[index].get<double>())
 					: fallback;
 			};
-			float gx = gravityAt(0, 0.0F);
-			float gy = gravityAt(1, -9.81F);
-			float gz = gravityAt(2, 0.0F);
+			// One array, not three floats: DragFloat3 reads and writes three consecutive
+			// floats, and nothing guarantees three separate locals sit next to each other.
+			// Split into gx/gy/gz the widget shows and stores different numbers.
+			float gravityValues[3] = { gravityAt(0, 0.0F), gravityAt(1, -9.81F), gravityAt(2, 0.0F) };
 			ImGui::SetNextItemWidth(220.0F);
-			if (ImGui::DragFloat3("##Gravity", &gx, 0.1F, -1000.0F, 1000.0F, "%.2f"))
+			if (ImGui::DragFloat3("##Gravity", gravityValues, 0.1F, -1000.0F, 1000.0F, "%.2f"))
 			{
 				Basalt::Json::Document changes = MakeSettingsDocument(file);
 				Basalt::Json::Document values = Basalt::Json::Document::array();
-				values.push_back(gx);
-				values.push_back(gy);
-				values.push_back(gz);
+				for (const float axis : gravityValues)
+					values.push_back(axis);
 				WithJsonPath(changes, "Settings.Physics.Gravity", values);
 				Commit(context, changes);
 			}
@@ -423,7 +615,7 @@ namespace Basalt::Editor
 		// actions of 03-CoreSystems.md section 3.6.4, the renderer's quality presets
 		// and the exporter -- arrive with their own milestones, and a field with
 		// nothing to validate it against is worse than no field.
-		if (ImGui::CollapsingHeader("Input")) ImGui::TextDisabled("The action editor follows the input system.");
+		if (ImGui::CollapsingHeader("Input")) DrawInputSection(context, file);
 		if (ImGui::CollapsingHeader("Rendering")) ImGui::TextDisabled("The quality presets follow the renderer's settings.");
 
 		ImGui::End();

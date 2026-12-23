@@ -216,6 +216,230 @@ namespace Basalt::Editor
 		}
 	}
 
+	namespace
+	{
+		// Section 3.6.4: the four binding types and the key each carries its value under.
+		constexpr std::string_view BindingValueKeyOf(std::string_view type)
+		{
+			if (type == "Key") return "Key";
+			if (type == "MouseButton" || type == "GamepadButton") return "Button";
+			if (type == "GamepadAxis") return "Axis";
+			return "Key";
+		}
+		// The first value of each type, which is what a new or retyped binding holds.
+		constexpr std::string_view BindingDefaultValueOf(std::string_view type)
+		{
+			if (type == "MouseButton") return "Left";
+			if (type == "GamepadAxis") return "LeftY";
+			return "A";
+		}
+
+		Json::Document* ActionAt(Json::Document& actions, size_t index)
+		{
+			if (!actions.is_array() || index >= actions.size()) return nullptr;
+			return &actions[index];
+		}
+
+		const Json::Document* ActionAt(const Json::Document& actions, size_t index)
+		{
+			if (!actions.is_array() || index >= actions.size()) return nullptr;
+			return &actions[index];
+		}
+
+		Json::Document* BindingAt(Json::Document& actions, size_t actionIndex, size_t bindingIndex)
+		{
+			Json::Document* action = ActionAt(actions, actionIndex);
+			if (action == nullptr) return nullptr;
+			const auto bindings = action->find("Bindings");
+			if (bindings == action->end() || !bindings->is_array() || bindingIndex >= bindings->size()) return nullptr;
+			return &(*bindings)[bindingIndex];
+		}
+
+		const Json::Document* BindingAt(const Json::Document& actions, size_t actionIndex, size_t bindingIndex)
+		{
+			const Json::Document* action = ActionAt(actions, actionIndex);
+			if (action == nullptr) return nullptr;
+			const auto bindings = action->find("Bindings");
+			if (bindings == action->end() || !bindings->is_array() || bindingIndex >= bindings->size()) return nullptr;
+			return &(*bindings)[bindingIndex];
+		}
+
+		// A binding the decoder would read: one Type, one value key and, for an axis,
+		// the Threshold of section 3.6.4.
+		Json::Document MakeBinding(std::string_view type)
+		{
+			Json::Document binding = Json::Document::object();
+			binding["Type"] = std::string(type);
+			binding[BindingValueKeyOf(type)] = std::string(BindingDefaultValueOf(type));
+			if (type == "GamepadAxis") binding["Threshold"] = 0.5;
+			return binding;
+		}
+
+		Json::Document* BindingsOf(Json::Document& actions, size_t actionIndex)
+		{
+			Json::Document* action = ActionAt(actions, actionIndex);
+			if (action == nullptr) return nullptr;
+			const auto bindings = action->find("Bindings");
+			if (bindings != action->end() && bindings->is_array()) return &(*bindings);
+			// An action with no Bindings is a document the decoder refuses, and the
+			// panel only ever edits an array it has just made one of.
+			(*action)["Bindings"] = Json::Document::array();
+			return &(*action)["Bindings"];
+		}
+	} // namespace
+
+	std::span<const std::string_view> AllBindingTypes()
+	{
+		// The four types of section 3.6.4, in the order the panel's combo offers them.
+		static constexpr std::string_view Types[] = { "Key", "MouseButton", "GamepadButton", "GamepadAxis" };
+		return Types;
+	}
+
+	Json::Document ReadActionsArray(const Json::Document& input)
+	{
+		const auto list = input.find("Actions");
+		if (list == input.end() || !list->is_array()) return Json::Document::array();
+		return *list;
+	}
+
+	size_t ActionCount(const Json::Document& actions)
+	{
+		return actions.is_array() ? actions.size() : 0;
+	}
+
+	std::string ActionNameAt(const Json::Document& actions, const size_t index)
+	{
+		const Json::Document* action = ActionAt(actions, index);
+		if (action == nullptr) return {};
+		const auto name = action->find("Name");
+		return (name != action->end() && name->is_string()) ? name->get<std::string>() : std::string{};
+	}
+
+	size_t BindingCountAt(const Json::Document& actions, const size_t actionIndex)
+	{
+		const Json::Document* action = ActionAt(actions, actionIndex);
+		if (action == nullptr) return 0;
+		const auto bindings = action->find("Bindings");
+		if (bindings == action->end() || !bindings->is_array()) return 0;
+		return bindings->size();
+	}
+
+	void WithActionName(Json::Document& actions, const size_t index, const std::string_view name)
+	{
+		Json::Document* action = ActionAt(actions, index);
+		if (action == nullptr) return;
+		(*action)["Name"] = std::string(name);
+	}
+
+	void AddAction(Json::Document& actions)
+	{
+		if (!actions.is_array()) actions = Json::Document::array();
+
+		// Action<N> with the first N no action already takes, so two new actions never
+		// collide and a renamed one frees its number again.
+		size_t candidate = 1;
+		for (;;)
+		{
+			const std::string name = "Action" + std::to_string(candidate);
+			bool taken = false;
+			for (const Json::Document& action : actions)
+			{
+				const auto existing = action.find("Name");
+				if (existing != action.end() && existing->is_string() && existing->get<std::string>() == name)
+				{
+					taken = true;
+					break;
+				}
+			}
+			if (!taken)
+			{
+				Json::Document action = Json::Document::object();
+				action["Name"] = name;
+				action["Bindings"] = Json::Document::array({ MakeBinding("Key") });
+				actions.push_back(std::move(action));
+				return;
+			}
+			++candidate;
+		}
+	}
+
+	void RemoveAction(Json::Document& actions, const size_t index)
+	{
+		if (!actions.is_array() || index >= actions.size()) return;
+		const auto begin = actions.begin();
+		actions.erase(begin + static_cast<long>(index));
+	}
+
+	void AddBinding(Json::Document& actions, const size_t actionIndex)
+	{
+		Json::Document* bindings = BindingsOf(actions, actionIndex);
+		if (bindings == nullptr) return;
+		// Section 3.6.4 allows at most 16 bindings an action, and the decoder refuses the
+		// seventeenth, so the widget stops at the limit rather than writing a document
+		// the project file could not hold.
+		if (bindings->size() >= 16) return;
+		bindings->push_back(MakeBinding("Key"));
+	}
+
+	void RemoveBinding(Json::Document& actions, const size_t actionIndex, const size_t bindingIndex)
+	{
+		Json::Document* bindings = BindingsOf(actions, actionIndex);
+		if (bindings == nullptr || bindingIndex >= bindings->size()) return;
+		const auto begin = bindings->begin();
+		bindings->erase(begin + static_cast<long>(bindingIndex));
+	}
+
+	std::string BindingTypeAt(const Json::Document& actions, const size_t actionIndex, const size_t bindingIndex)
+	{
+		const Json::Document* binding = BindingAt(actions, actionIndex, bindingIndex);
+		if (binding == nullptr) return {};
+		const auto type = binding->find("Type");
+		return (type != binding->end() && type->is_string()) ? type->get<std::string>() : std::string{};
+	}
+
+	std::string BindingValueAt(const Json::Document& actions, const size_t actionIndex, const size_t bindingIndex)
+	{
+		const Json::Document* binding = BindingAt(actions, actionIndex, bindingIndex);
+		if (binding == nullptr) return {};
+		const auto value = binding->find(BindingValueKeyOf(BindingTypeAt(actions, actionIndex, bindingIndex)));
+		if (value == binding->end() || !value->is_string()) return {};
+		return value->get<std::string>();
+	}
+
+	float BindingThresholdAt(const Json::Document& actions, const size_t actionIndex, const size_t bindingIndex)
+	{
+		const Json::Document* binding = BindingAt(actions, actionIndex, bindingIndex);
+		if (binding == nullptr) return 0.5F;
+		const auto threshold = binding->find("Threshold");
+		if (threshold == binding->end() || !threshold->is_number()) return 0.5F;
+		return static_cast<float>(threshold->get<double>());
+	}
+
+	void WithBindingType(Json::Document& actions, const size_t actionIndex, const size_t bindingIndex, const std::string_view type)
+	{
+		Json::Document* binding = BindingAt(actions, actionIndex, bindingIndex);
+		if (binding == nullptr) return;
+		// A new binding of the type, not the old one with a key added: section 3.6.4
+		// allows exactly one value key, so a Key binding that kept an "Axis" would be a
+		// document the decoder refuses for a stray key.
+		*binding = MakeBinding(type);
+	}
+
+	void WithBindingValue(Json::Document& actions, const size_t actionIndex, const size_t bindingIndex, const std::string_view value)
+	{
+		Json::Document* binding = BindingAt(actions, actionIndex, bindingIndex);
+		if (binding == nullptr) return;
+		const std::string type = BindingTypeAt(actions, actionIndex, bindingIndex);
+		(*binding)[BindingValueKeyOf(type)] = std::string(value);
+	}
+
+	void WithBindingThreshold(Json::Document& actions, const size_t actionIndex, const size_t bindingIndex, const float threshold)
+	{
+		Json::Document* binding = BindingAt(actions, actionIndex, bindingIndex);
+		if (binding == nullptr) return;
+		(*binding)["Threshold"] = threshold;
+	}
+
 	SetProjectSettingsCommand::SetProjectSettingsCommand(Json::Document oldSettings, Json::Document newSettings)
 		: m_OldSettings(std::move(oldSettings)),
 		  m_NewSettings(std::move(newSettings))

@@ -996,9 +996,24 @@ the project's settings document through `GetJsonPath` / `WithJsonPath` — dotte
 stays verbatim. It draws **Project** (Company, GameVersion, BundleIdentifier as fields committed on Enter, `StartupScene` as a combo over
 the project's scene assets with a warning when it is not one of `BuildScenes`, and `BuildScenes` as a list showing each scene's path), **Window**
 (Title, Width, Height, Fullscreen, Resizable) and **Physics** (`Layers` with the first two fixed and an add field); every edit is one
-`SetProjectSettingsCommand`, and a change that leaves the document as it was pushes nothing. Input, Rendering and the rest of the groups stay
-as collapsed headers with a disabled line: the input actions of §3.6.4, the renderer's quality presets and the exporter do not exist yet, and
-a field with nothing to validate it against is worse than no field. The live "apply" half follows the same subsystems (section 10.2.2's NOTE).
+`SetProjectSettingsCommand`, and a change that leaves the document as it was pushes nothing. **Every read goes through one document, `MakeSettingsDocument(file)`**:
+`ProjectFile::Settings` *is* the value under the `Settings` key, so reading it with a `"Settings."` prefix looks one level too deep and gets
+nulls, and a section then draws its defaults instead of the project's values.
+
+Rendering and the rest of the groups that have no subsystem behind them stay as collapsed headers with a disabled line: a field with nothing
+to validate it against is worse than no field. The live "apply" half follows the same subsystems (section 10.2.2's NOTE).
+
+**Implementation notes (Input):** the **Input** section draws §10.2.2's `Settings.Input.Actions` -- one tree node per action labelled with its
+name and its binding count, and inside it the action's name field, its bindings and an "Add Binding" button. A binding row is a Type combo over
+`AllBindingTypes()` (`Key`, `MouseButton`, `GamepadButton`, `GamepadAxis`), a value combo over the names the key-code conversions of §3.6.4
+already use (`AllKeyCodeNames()`, `AllMouseButtonNames()`, `AllGamepadButtonNames()`, `AllGamepadAxisNames()` -- so a combo cannot offer a name
+the decoder does not read), the `Threshold` field on a `GamepadAxis` row, and a remove button. A new action is named `Action<N>` with the first
+free `N`. The array is edited through the helpers in `Editor/Source/Editor/Commands/ProjectCommands.h` (`AddAction`, `WithBindingType`, ...),
+which write exactly the one value key §3.6.4 allows -- changing a binding's type replaces the whole binding, because a leftover key is refused
+-- and every row pushes the whole array back through one `SetProjectSettingsCommand`, so the decoder validates it, a refusal is logged and the
+widget reverts on the next frame rather than the panel re-implementing the schema. The bindings go live with the rest of the settings (§3.6.4's
+owner applies them). **Listen** -- capturing the next press instead of picking it from a combo -- is not implemented; the combos cover every
+name the decoder reads.
 
 **Implementation notes (M12.8):** the **Physics** section now draws the whole of §10.2.2's `Settings.Physics` -- `Gravity` as a `DragFloat3`,
 `FixedRate`, `MaxFixedStepsPerFrame`, the four budget fields and `WorkerThreads` as `DragInt`s over the section's ranges -- plus the collision

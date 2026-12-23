@@ -3,6 +3,7 @@
 
 #include "Basalt/Core/Input.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/Project/InputActions.h"
 #include "Basalt/Serialization/JsonUtils.h"
 #include "Common/TestEnvironment.h"
 #include "Common/TestUtils.h"
@@ -329,6 +330,76 @@ TEST_SUITE("Editor")
 		CHECK_MESSAGE(undoNothing.IsError(), "the refused change left no undo entry behind");
 	}
 
+	TEST_CASE("Editor: the input action editor writes the bindings section 3.6.4 reads")
+	{
+		// A `Settings.Input` section with one action and one Key binding, which is what
+		// the panel starts from when a project declares nothing yet.
+		Json::Document actions = Json::Document::array();
+		Basalt::Editor::AddAction(actions);
+		REQUIRE_MESSAGE(Basalt::Editor::ActionCount(actions) == 1, "an added action is there");
+		CHECK_MESSAGE(Basalt::Editor::ActionNameAt(actions, 0) == "Action1", "and it is named the first free number");
+		CHECK_MESSAGE(Basalt::Editor::BindingCountAt(actions, 0) == 1, "with one binding");
+		CHECK_MESSAGE(Basalt::Editor::BindingTypeAt(actions, 0, 0) == "Key", "which is a key binding");
+		CHECK_MESSAGE(Basalt::Editor::BindingValueAt(actions, 0, 0) == "A", "on the first key");
+
+		// A second action takes the next number, and renaming one frees its number.
+		Basalt::Editor::AddAction(actions);
+		CHECK_MESSAGE(Basalt::Editor::ActionNameAt(actions, 1) == "Action2", "the second action takes the next number");
+		Basalt::Editor::WithActionName(actions, 1, "Sprint");
+		Basalt::Editor::AddAction(actions);
+		CHECK_MESSAGE(Basalt::Editor::ActionNameAt(actions, 2) == "Action2", "the first number no action holds is the next one");
+
+		// Every type of section 3.6.4 writes its own value key and nothing else: the
+		// decoder refuses a stray key, so a retype has to drop the old one.
+		Basalt::Editor::WithBindingType(actions, 0, 0, "MouseButton");
+		CHECK_MESSAGE(Basalt::Editor::BindingValueAt(actions, 0, 0) == "Left", "a mouse button starts on the left one");
+		Json::Document mouse = actions[0]["Bindings"][0];
+		CHECK_MESSAGE(mouse.contains("Button"), "the binding carries a Button");
+		CHECK_FALSE_MESSAGE(mouse.contains("Key"), "and no Key beside it");
+
+		Basalt::Editor::WithBindingType(actions, 0, 0, "GamepadButton");
+		CHECK_MESSAGE(Basalt::Editor::BindingValueAt(actions, 0, 0) == "A", "a gamepad button starts on A");
+
+		Basalt::Editor::WithBindingType(actions, 0, 0, "GamepadAxis");
+		CHECK_MESSAGE(Basalt::Editor::BindingValueAt(actions, 0, 0) == "LeftY", "an axis starts on the left stick's Y");
+		CHECK_MESSAGE(Basalt::Editor::BindingThresholdAt(actions, 0, 0) == doctest::Approx(0.5f), "with the section's threshold");
+		Json::Document axis = actions[0]["Bindings"][0];
+		CHECK_MESSAGE(axis.contains("Axis"), "the binding carries an Axis");
+		CHECK_FALSE_MESSAGE(axis.contains("Button"), "and no Button beside it");
+		Basalt::Editor::WithBindingThreshold(actions, 0, 0, -0.75F);
+		CHECK_MESSAGE(Basalt::Editor::BindingThresholdAt(actions, 0, 0) == doctest::Approx(-0.75f), "and it is what was written");
+
+		// Bindings are added up to the section's sixteen and removed one at a time.
+		for (int index = 0; index < 20; ++index)
+			Basalt::Editor::AddBinding(actions, 0);
+		CHECK_MESSAGE(Basalt::Editor::BindingCountAt(actions, 0) == 16, "section 3.6.4 allows sixteen and no more");
+		Basalt::Editor::RemoveBinding(actions, 0, 0);
+		CHECK_MESSAGE(Basalt::Editor::BindingCountAt(actions, 0) == 15, "and one remove leaves fifteen");
+		Basalt::Editor::RemoveBinding(actions, 0, 99);
+		CHECK_MESSAGE(Basalt::Editor::BindingCountAt(actions, 0) == 15, "an index past the end changes nothing");
+
+		Basalt::Editor::RemoveAction(actions, 1);
+		CHECK_MESSAGE(Basalt::Editor::ActionCount(actions) == 2, "the action is gone");
+		CHECK_MESSAGE(Basalt::Editor::ActionNameAt(actions, 1) == "Action2", "and the ones after it moved up");
+
+		// A number a rename frees is the next one a new action takes.
+		Basalt::Editor::WithActionName(actions, 0, "Jump");
+		Basalt::Editor::AddAction(actions);
+		CHECK_MESSAGE(Basalt::Editor::ActionCount(actions) == 3, "the new action is there");
+		CHECK_MESSAGE(Basalt::Editor::ActionNameAt(actions, 2) == "Action1", "and it takes the number the rename freed");
+
+		// What the array holds has to be a section the engine's own decoder reads, which
+		// is the promise the panel relies on when it writes one of these back.
+		Json::Document input = Json::Document::object();
+		input["Actions"] = actions;
+		const Result<std::vector<Basalt::InputAction>> parsed = Basalt::ParseInputActions(input, "Settings.Input");
+		const std::string parseMessage = parsed.IsOk() ? std::string() : parsed.GetError().Message;
+		REQUIRE_MESSAGE(parsed.IsOk(), parseMessage.c_str());
+		CHECK_MESSAGE(parsed.GetValue().size() == 3, "the decoder reads all three actions");
+		CHECK_MESSAGE(parsed.GetValue()[0].Name == "Jump", "under the names the panel wrote");
+		CHECK_MESSAGE(parsed.GetValue()[2].Name == "Action1", "and the renamed one is gone from the list");
+	}
+
 	TEST_CASE("Editor: the dotted paths the settings panel edits read and write nested values")
 	{
 		Basalt::Json::Document document = Basalt::Json::Document::object();
@@ -357,5 +428,37 @@ TEST_SUITE("Editor")
 		WithJsonPath(document, "Settings.Window", Basalt::Json::Document::object());
 		CHECK_MESSAGE(GetJsonPath(document, "Settings.Window").is_object(), "the section is still there");
 		CHECK_MESSAGE(GetJsonPath(document, "Settings.Window.Title").is_null(), "and its values are gone");
+	}
+
+	TEST_CASE("Editor: the settings document a panel reads is keyed from the project file")
+	{
+		// `ProjectFile::Settings` *is* the object under the `Settings` key, so a panel
+		// that reads it with a "Settings." prefix looks one level too deep and silently
+		// gets nulls — every section then draws its defaults instead of the project's
+		// values. `MakeSettingsDocument` is the whole file, and that is the only root a
+		// read may use.
+		ProjectFile file;
+		file.Name = "MyGame";
+		file.Settings = Json::Document::object();
+		file.Settings["Window"] = Json::Document::object();
+		file.Settings["Window"]["Title"] = "My Game";
+		file.Settings["Physics"] = Json::Document::object();
+		Json::Document gravity = Json::Document::array();
+		gravity.push_back(0.0);
+		gravity.push_back(-9.81);
+		gravity.push_back(0.0);
+		file.Settings["Physics"]["Gravity"] = std::move(gravity);
+
+		const Json::Document document = MakeSettingsDocument(file);
+		CHECK_MESSAGE(GetJsonPath(document, "Name").is_null(), "the identity fields are left out");
+		CHECK_MESSAGE(GetJsonPath(document, "Settings").is_object(), "Settings is a key of it");
+		CHECK_MESSAGE(Basalt::Json::Document("My Game") == GetJsonPath(document, "Settings.Window.Title"),
+			"a section is read one key below the root");
+		CHECK_MESSAGE(GetJsonPath(document, "Settings.Physics.Gravity").size() == 3, "and a nested array survives the round trip");
+
+		// The trap, stated as an assertion so the next reader sees why the prefix is
+		// there: the same path under `file.Settings` finds nothing.
+		CHECK_MESSAGE(GetJsonPath(file.Settings, "Settings.Window.Title").is_null(), "the sub-object does not contain its own key");
+		CHECK_MESSAGE(Basalt::Json::Document("My Game") == GetJsonPath(file.Settings, "Window.Title"), "it is read without the prefix");
 	}
 }

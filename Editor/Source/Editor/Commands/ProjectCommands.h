@@ -14,6 +14,7 @@
 #include "EditorCommand.h"
 
 #include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -71,6 +72,52 @@ namespace Basalt::Editor
 	// panel draws both widgets from this, and the loader refuses the document
 	// anyway when an entry is malformed.
 	[[nodiscard]] std::vector<std::string> ReadLayerNames(const Json::Document& physics);
+
+	// --- Settings.Input: section 10.3.7's action editor ---
+	//
+	// The rows of the input section and the document behind them. Every function here
+	// takes and returns the `Actions` array of a `Settings.Input` section and changes
+	// nothing else, so the panel can draw a widget, ask for the array it should now
+	// hold and hand that to SetProjectSettingsCommand -- which validates the section
+	// with the decoder of 03-CoreSystems.md section 3.6.4 and refuses one that does not
+	// parse, in memory and on disk alike. The widgets never have to know the schema.
+
+	// The `Actions` array of a `Settings.Input` object, empty when the project has not
+	// declared any. Section 10.2.3's defaults are an array of seven, and a project that
+	// never opened the input editor has no section at all.
+	[[nodiscard]] Json::Document ReadActionsArray(const Json::Document& input);
+
+	// The four binding types of section 3.6.4, in the order the panel's Type combo
+	// offers them.
+	[[nodiscard]] std::span<const std::string_view> AllBindingTypes();
+
+	[[nodiscard]] std::string ActionNameAt(const Json::Document& actions, size_t index);
+	[[nodiscard]] size_t ActionCount(const Json::Document& actions);
+	[[nodiscard]] size_t BindingCountAt(const Json::Document& actions, size_t actionIndex);
+
+	// Renames an action. A name section 3.6.4 refuses, or one another action already
+	// holds, is written all the same: the command that carries it is what refuses it,
+	// and the panel then shows the project's own array again.
+	void WithActionName(Json::Document& actions, size_t index, std::string_view name);
+
+	// Appends an action named `Action<N>` with one Key/A binding, N the first number no
+	// existing action takes, and removes one. Section 3.6.4 allows 0 to 16 actions' worth
+	// of bindings each and no limit on the actions themselves.
+	void AddAction(Json::Document& actions);
+	void RemoveAction(Json::Document& actions, size_t index);
+
+	// Section 3.6.4's binding object holds exactly one value key and, for an axis, an
+	// optional Threshold. Changing the type writes a new binding of that type's first
+	// value and drops the old key: a Key binding that kept its "Axis" would be a
+	// document the decoder refuses for a stray key.
+	void AddBinding(Json::Document& actions, size_t actionIndex);
+	void RemoveBinding(Json::Document& actions, size_t actionIndex, size_t bindingIndex);
+	[[nodiscard]] std::string BindingTypeAt(const Json::Document& actions, size_t actionIndex, size_t bindingIndex);
+	[[nodiscard]] std::string BindingValueAt(const Json::Document& actions, size_t actionIndex, size_t bindingIndex);
+	[[nodiscard]] float BindingThresholdAt(const Json::Document& actions, size_t actionIndex, size_t bindingIndex);
+	void WithBindingType(Json::Document& actions, size_t actionIndex, size_t bindingIndex, std::string_view type);
+	void WithBindingValue(Json::Document& actions, size_t actionIndex, size_t bindingIndex, std::string_view value);
+	void WithBindingThreshold(Json::Document& actions, size_t actionIndex, size_t bindingIndex, float threshold);
 
 	// Writes `changes` into the open project's file and rewrites the `.bsproj`.
 	// Undo writes and applies the old document.
