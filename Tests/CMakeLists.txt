@@ -316,3 +316,23 @@ bs_add_test_executable(BasaltEditorTests)
 add_test(NAME "Editor: the rpc coverage gate"
 	COMMAND BasaltEditorTests --test-case=Rpc:* --rpc-coverage-report "${CMAKE_BINARY_DIR}/test-results/rpc-coverage.json")
 set_tests_properties("Editor: the rpc coverage gate" PROPERTIES LABELS Editor)
+
+# The fuzz targets (docs / design / 02 - RepoAndBuild.md section 2.2.8): libFuzzer
+# drivers over the scene serializer and the agent interface, built only with
+# BS_BUILD_FUZZERS and run only by the nightly `fuzz` job, so neither is registered
+# with CTest. `-fsanitize=fuzzer-no-link` comes from the top-level CMakeLists; the
+# link line is what pulls in libFuzzer's own main.
+if(BS_BUILD_FUZZERS)
+	add_executable(SceneFuzzer Fuzz/SceneFuzzer.cpp)
+	bs_set_compiler_options(SceneFuzzer)
+	target_link_options(SceneFuzzer PRIVATE -fsanitize=fuzzer)
+	target_link_libraries(SceneFuzzer PRIVATE Basalt)
+	bs_copy_runtime_files(SceneFuzzer)
+
+	add_executable(JsonRpcFuzzer Fuzz/JsonRpcFuzzer.cpp)
+	bs_set_compiler_options(JsonRpcFuzzer)
+	target_include_directories(JsonRpcFuzzer PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_options(JsonRpcFuzzer PRIVATE -fsanitize=fuzzer)
+	target_link_libraries(JsonRpcFuzzer PRIVATE BasaltEditorLib httplib::httplib)
+	bs_copy_editor_files(JsonRpcFuzzer)
+endif()
