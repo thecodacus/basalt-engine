@@ -444,15 +444,23 @@ namespace Basalt
 			Dummies.CascadeShadowMap = MakeDummyTexture(device, "CascadeShadowMap", nvrhi::Format::R32_FLOAT, false);
 			Dummies.SpotShadowAtlas = MakeDummyTexture(device, "SpotShadowAtlas", nvrhi::Format::R32_FLOAT, false);
 			Dummies.PointShadowCubes = MakeDummyTexture(device, "PointShadowCubes", nvrhi::Format::R32_FLOAT, true);
-			Dummies.SkyPrefiltered = MakeDummyTexture(device, "SkyPrefiltered", nvrhi::Format::RGBA16_FLOAT, true);
+			// The IBL images are RGBA32_FLOAT in section 6.7's table and in the
+			// resources the generators create, dummy or not: the two cube images are
+			// written through typed UAVs, whose SPIR-V carries Rgba32f whatever the
+			// shader calls the element (the rule section 6.10.2 gives for the bloom
+			// chain), and a stand-in of another format would be the one binding in
+			// the set that does not match.
+			Dummies.SkyPrefiltered = MakeDummyTexture(device, "SkyPrefiltered", nvrhi::Format::RGBA32_FLOAT, true);
 			// RGBA, not RG: Bindings.hlsli declares the table as a Texture2D<float4>,
 			// and section 6.7.6 makes the real one RGBA16_FLOAT, so a substitute of
 			// any other format would not form the view the shader asks for.
-			Dummies.BrdfLut = MakeDummyTexture(device, "BrdfLut", nvrhi::Format::RGBA16_FLOAT, false);
+			// The same format the generator makes, so a run with no IBL still binds a
+			// table whose view matches the shader's typed UAV.
+			Dummies.BrdfLut = MakeDummyTexture(device, "BrdfLut", nvrhi::Format::RGBA32_FLOAT, false);
 			// The same format as the real target of section 6.9.1, so the substitute
 			// forms the view ForwardLit.hlsl's t9 declares.
 			Dummies.AmbientOcclusion = MakeDummyTexture(device, "AmbientOcclusion", nvrhi::Format::RGBA32_FLOAT, false);
-			Dummies.SkyRadiance = MakeDummyTexture(device, "SkyRadiance", nvrhi::Format::RGBA16_FLOAT, true);
+			Dummies.SkyRadiance = MakeDummyTexture(device, "SkyRadiance", nvrhi::Format::RGBA32_FLOAT, true);
 			// The same format as the chain's levels, so the substitute forms the view
 			// Tonemap.hlsl's t12 declares. Black: no bloom is added to a frame that has
 			// no chain.

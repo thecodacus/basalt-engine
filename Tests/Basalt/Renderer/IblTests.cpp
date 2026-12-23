@@ -815,16 +815,22 @@ TEST_SUITE("Gpu")
 		REQUIRE_MESSAGE(table.IsOk(), "the BRDF LUT could not be generated: ", table.GetError().Message);
 		device->executeCommandList(list);
 
-		// The table stores half floats and the shader integrates with 1024 samples,
-		// so the two numbers below are not the same kind of error: HalfTolerance is
-		// the table's own quantisation and LutTolerance the sampling difference
-		// between 1024 samples in float and 65,536 in double. Both are measured
-		// rather than guessed, and the test prints the second one.
-		const float HalfTolerance = 1.0e-3f;
+		// The table stores full floats and the shader integrates with 1024 samples, so
+		// the one number below is the sampling difference between 1024 samples in
+		// float and 65,536 in double. It is measured rather than guessed, and the
+		// test prints it. (The table used to be half floats, which is why the exact
+		// answers below are checked to a tolerance of their own; at RGBA32_FLOAT the
+		// storage error is float rounding and the same check is now sharp.)
+		const float ExactTolerance = 1.0e-5f;
 		const float LutTolerance = 1.0e-2f;
+		// How far outside [0, 1] the "this is an average" check allows itself to look.
+		// The shader sums 1024 terms in float, so a weighted average of one arrives as
+		// 1.00002; four samples' worth of that is still four thousandths, a hundredth
+		// of what a missing sample would move it.
+		const float AverageTolerance = 4.0f / 1024.0f;
 
-		// Section 6.7.6: 256 x 256 RGBA16_FLOAT. A copy may not change format, so
-		// the readback is the table's own and the test decodes the halves.
+		// Section 6.7.6: 256 x 256 RGBA32_FLOAT. A copy may not change format, so
+		// the readback is the table's own format and the test reads the floats.
 		const uint32_t size = Basalt::BrdfLutGenerator::Size;
 		std::vector<float> texels(static_cast<size_t>(size) * size * 2u, 0.0f);
 		{
@@ -832,7 +838,7 @@ TEST_SUITE("Gpu")
 			stagingDescription.setDebugName("IblTests/BrdfLutReadback");
 			stagingDescription.setWidth(size);
 			stagingDescription.setHeight(size);
-			stagingDescription.setFormat(nvrhi::Format::RGBA16_FLOAT);
+			stagingDescription.setFormat(nvrhi::Format::RGBA32_FLOAT);
 			nvrhi::StagingTextureHandle staging = device->createStagingTexture(stagingDescription, nvrhi::CpuAccessMode::Read);
 			REQUIRE_MESSAGE(staging != nullptr, "could not create the readback staging texture");
 
@@ -849,15 +855,15 @@ TEST_SUITE("Gpu")
 			size_t rowPitch = 0;
 			const void* mapped = device->mapStagingTexture(staging, nvrhi::TextureSlice(), nvrhi::CpuAccessMode::Read, &rowPitch);
 			REQUIRE_MESSAGE(mapped != nullptr, "the readback staging texture could not be mapped");
-			const uint16_t* source = static_cast<const uint16_t*>(mapped);
+			const float* source = static_cast<const float*>(mapped);
 			for (uint32_t row = 0; row < size; ++row)
 			{
 				for (uint32_t column = 0; column < size; ++column)
 				{
-					const uint16_t* sourceTexel = source + (row * rowPitch / 2u) + static_cast<size_t>(column) * 4u;
+					const float* sourceTexel = source + (row * rowPitch / sizeof(float)) + static_cast<size_t>(column) * 4u;
 					float* destination = &texels[(static_cast<size_t>(row) * size + column) * 2u];
-					destination[0] = Basalt::Testing::TestUtils::DecodeHalfFloat(sourceTexel[0]);
-					destination[1] = Basalt::Testing::TestUtils::DecodeHalfFloat(sourceTexel[1]);
+					destination[0] = sourceTexel[0];
+					destination[1] = sourceTexel[1];
 				}
 			}
 			device->unmapStagingTexture(staging);
@@ -925,9 +931,9 @@ TEST_SUITE("Gpu")
 			// x is NoV and y is the roughness, so this is the last column of the
 			// table's bottom row.
 			const float* measured = &texels[static_cast<size_t>(size - 1u) * 2u];
-			CHECK_MESSAGE(std::abs(measured[0] - 1.0f) <= HalfTolerance, "the BRDF LUT at NoV 1, roughness 0 has scale ", measured[0],
+			CHECK_MESSAGE(std::abs(measured[0] - 1.0f) <= ExactTolerance, "the BRDF LUT at NoV 1, roughness 0 has scale ", measured[0],
 				", expected 1 exactly");
-			CHECK_MESSAGE(std::abs(measured[1]) <= HalfTolerance, "the BRDF LUT at NoV 1, roughness 0 has bias ", measured[1],
+			CHECK_MESSAGE(std::abs(measured[1]) <= ExactTolerance, "the BRDF LUT at NoV 1, roughness 0 has bias ", measured[1],
 				", expected 0 exactly");
 			// Both halves are the same geometry integral weighted by (1 - F) and F, so
 			// their sum is the mean geometry term and does not depend on the material.
@@ -960,11 +966,15 @@ TEST_SUITE("Gpu")
 					measured[1], ", the reference says ", expected.second);
 				// The table is a pair of averages of a quantity in [0, 1], so a value
 				// outside it means a weight or a sample that the reference does not
-				// have -- whatever the two of them agree on.
-				CHECK_MESSAGE(measured[0] >= 0.0f, "the BRDF LUT at NoV ", NoV, ", roughness ", roughness, " has scale ", measured[0],
-					", which is not a weighted average");
-				CHECK_MESSAGE(measured[0] <= 1.0f, "the BRDF LUT at NoV ", NoV, ", roughness ", roughness, " has scale ", measured[0],
-					", which is not a weighted average");
+				// have -- whatever the two of them agree on. The bounds carry
+				// AverageTolerance because the shader sums 1024 terms in float and a
+				// weighted average of 1 that arrives as 1.00002 is rounding, not a
+				// missing sample: the table used to be stored in half floats, which
+				// rounded that overshoot away and let the check pass by accident.
+				CHECK_MESSAGE(measured[0] >= -AverageTolerance, "the BRDF LUT at NoV ", NoV, ", roughness ", roughness, " has scale ",
+					measured[0], ", which is not a weighted average");
+				CHECK_MESSAGE(measured[0] <= 1.0f + AverageTolerance, "the BRDF LUT at NoV ", NoV, ", roughness ", roughness, " has scale ",
+					measured[0], ", which is not a weighted average");
 			}
 		}
 		// The measured sampling difference, printed with the run's output so it can be

@@ -87,7 +87,17 @@ namespace Basalt
 		nvrhi::TextureDesc description;
 		description.width = Size;
 		description.height = Size;
-		description.format = nvrhi::Format::RGBA16_FLOAT;
+		// RGBA32_FLOAT, not the RGBA16_FLOAT an earlier revision of section 6.7.6
+		// named: BrdfLutCS writes it through a typed UAV, and `RWTexture2D<float4>`
+		// declares R32G32B32A32_SFLOAT in the SPIR-V, which the validation layer
+		// requires the image view to match -- a 16-bit view under a 32-bit declaration
+		// is Undefined-Value-StorageImage-FormatMismatch-ImageView, and the spec's
+		// own words for it are "any loads or stores with the variable will produce
+		// undefined values". The radiance cube made this call first (IblGenerator's
+		// step 2); the table follows it, and 06-Renderer.md section 6.7.6 now says
+		// RGBA32_FLOAT for the same reason. Only `.rg` is read, so the extra 8 bits
+		// cost 512 KB of memory and nothing else.
+		description.format = nvrhi::Format::RGBA32_FLOAT;
 		description.mipLevels = 1;
 		description.isShaderResource = true;
 		// The one image of the IBL chain that is written where it ends up: a 2D
