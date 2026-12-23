@@ -73,13 +73,7 @@ namespace Basalt::Editor
 
 			if (ImGui::Checkbox("Show grid", &settings.ShowGrid)) Apply(context);
 			if (ImGui::Checkbox("Show icons", &settings.ShowIcons)) Apply(context);
-			// NOTE (M9): nothing draws the colliders yet -- 6.12.4's collider draw
-			// needs the debug renderer of 6.6.8. The toggle is stored either way.
-			ImGui::BeginDisabled();
-			ImGui::Checkbox("Show colliders", &settings.ShowColliders);
-			ImGui::EndDisabled();
-			ImGui::SameLine();
-			ImGui::TextDisabled("(needs the debug renderer)");
+			if (ImGui::Checkbox("Show colliders", &settings.ShowColliders)) Apply(context);
 
 			if (ImGui::Checkbox("Clear the console on play", &settings.ClearConsoleOnPlay)) Apply(context);
 		}

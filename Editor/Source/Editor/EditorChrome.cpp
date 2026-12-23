@@ -11,6 +11,8 @@
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Serialization/JsonUtils.h"
 #include "Commands/CommandUtils.h"
+#include "Commands/CompositeCommand.h"
+#include "Commands/EntityClipboard.h"
 #include "Commands/HierarchyCommands.h"
 #include "EditorContext.h"
 #include "EditorLayer.h"
@@ -31,6 +33,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -80,6 +83,51 @@ namespace Basalt::Editor
 		void WarnFailedValue(const char* action, const Result<TResult>& result)
 		{
 			if (!result.IsOk()) BS_CORE_WARN_TAG("Editor", "{}: {}", action, result.GetError().Message);
+		}
+
+		// Section 10.3's Edit menu acts on the whole selection at once, so a menu item
+		// that duplicates or deletes several entities is one composite command: one undo
+		// step, the way section 10.3.3 asks of a paste. A single selection would still be
+		// one step either way.
+		Result<uint64_t> DuplicateSelection(EditorContext& context)
+		{
+			Scene* scene = context.GetEditScene();
+			if (scene == nullptr) return MakeError(ErrorCode::InvalidState, "no edit scene is open");
+
+			Scope<CompositeCommand> composite = CreateScope<CompositeCommand>("Duplicate entities");
+			for (const UUID& id : context.GetSelection().GetAll())
+				composite->Add(CreateScope<DuplicateEntityCommand>(id, 1, glm::vec3{ 0.0f, 0.0f, 0.0f }));
+			return PushCommand(context, std::move(composite), CommandSource::UI);
+		}
+
+		Result<uint64_t> DeleteSelection(EditorContext& context)
+		{
+			Scene* scene = context.GetEditScene();
+			if (scene == nullptr) return MakeError(ErrorCode::InvalidState, "no edit scene is open");
+
+			Scope<CompositeCommand> composite = CreateScope<CompositeCommand>("Delete entities");
+			for (const UUID& id : context.GetSelection().GetAll())
+				composite->Add(CreateScope<DestroyEntityCommand>(id));
+			return PushCommand(context, std::move(composite), CommandSource::UI);
+		}
+
+		// Opens a dockable panel by the name it registers under (section 10.3). The View
+		// menu draws the same flag as a checkbox; this is the Edit menu's half of it.
+		void OpenPanelItem(EditorLayer& layer, const char* panelName)
+		{
+			EditorPanel* found = nullptr;
+			for (EditorPanel* panel : layer.GetPanels())
+			{
+				if (panel != nullptr && std::strcmp(panel->GetName(), panelName) == 0) found = panel;
+			}
+			if (found == nullptr)
+			{
+				ImGui::BeginDisabled();
+				ImGui::MenuItem(panelName);
+				ImGui::EndDisabled();
+				return;
+			}
+			ImGui::MenuItem(panelName, nullptr, &found->IsOpen);
 		}
 
 		// Where a new project lands before anyone types anything (section 10.3.11): the
@@ -244,9 +292,36 @@ namespace Basalt::Editor
 				WarnFailedValue("Redo failed", undo.Redo(context));
 			}
 			ImGui::Separator();
-			// Copy, Paste, Duplicate and Delete act on the selection, which only the
-			// hierarchy knows how to read; they are the hierarchy's own actions and the
-			// menu offers the same four the right-click menu does.
+			// The four selection actions of section 10.3's Edit menu, the same operations
+			// the hierarchy's row menu runs: Copy and Paste through `EntityClipboard`, so
+			// the menu and the row menu can never disagree about the envelope, and
+			// Duplicate and Delete as one composite command each, so eight selected
+			// entities are one undo step the way section 10.3.3 asks of a paste.
+			const bool selection = sceneOpen && !context.GetSelection().IsEmpty();
+			// Every item of the table is submitted, so the menu never changes shape under
+			// the pointer; the ones that cannot act yet are greyed like Undo is.
+			if (ImGui::MenuItem("Copy", "Ctrl+C", false, selection))
+			{
+				ImGui::SetClipboardText(EntityClipboard::BuildText(*scene, context.GetSelection()).c_str());
+			}
+			const char* clipboard = ImGui::GetClipboardText();
+			const bool clipboardHoldsText = clipboard != nullptr && clipboard[0] != '\0';
+			if (ImGui::MenuItem("Paste", "Ctrl+V", false, enabled && clipboardHoldsText))
+			{
+				const Json::Document entities = EntityClipboard::ReadText(ImGui::GetClipboardText());
+				if (!entities.is_null())
+				{
+					WarnFailedValue("Pasting failed", EntityClipboard::Paste(context, entities, UUID::Invalid()));
+				}
+			}
+			if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, selection))
+			{
+				WarnFailedValue("Duplicating failed", DuplicateSelection(context));
+			}
+			if (ImGui::MenuItem("Delete", "Delete", false, selection))
+			{
+				WarnFailedValue("Deleting failed", DeleteSelection(context));
+			}
 			if (enabled && scene != nullptr && ImGui::MenuItem("Select All", "Ctrl+A", false, true))
 			{
 				std::vector<UUID> ids;
@@ -260,10 +335,12 @@ namespace Basalt::Editor
 				context.GetSelection().Clear();
 			}
 			ImGui::Separator();
-			// NOTE (M9.8): Copy, Paste, Duplicate and Delete act on the hierarchy's
-			// clipboard, which HierarchyPanel owns; the menu offers them once that
-			// clipboard is reachable from outside the panel, together with Project
-			// Settings and Editor Preferences, whose panels do not exist yet.
+			// Section 10.3's Edit menu ends with the two settings panels. They are dockable
+			// panels like any other, so opening one is the same `IsOpen` the View menu's
+			// checkbox writes (section 10.3); a panel that is not registered stays disabled
+			// rather than being drawn by a second, second-hand copy of itself.
+			OpenPanelItem(layer, "Project Settings");
+			OpenPanelItem(layer, "Editor Preferences");
 			ImGui::EndMenu();
 		}
 
@@ -543,11 +620,9 @@ namespace Basalt::Editor
 		ImGui::Separator();
 		ImGui::Checkbox("Show Grid", &context.GetSettings().ShowGrid);
 		ImGui::Checkbox("Show Icons", &context.GetSettings().ShowIcons);
-		// NOTE (M9.8): the colliders need the debug renderer of 06-Renderer.md
-		// section 6.6.8, which does not exist yet.
-		ImGui::BeginDisabled(true);
+		// The same setting the preferences panel draws. It reads on `ShowAllColliders`
+		// every frame (10-Editor.md section 10.3.1), so it takes effect without an apply.
 		ImGui::Checkbox("Show Colliders", &context.GetSettings().ShowColliders);
-		ImGui::EndDisabled();
 
 		ImGui::EndMenu();
 	}

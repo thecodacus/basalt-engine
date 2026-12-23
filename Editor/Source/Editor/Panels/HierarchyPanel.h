@@ -67,7 +67,9 @@ namespace Basalt::Editor
 			const Scene& scene, const UUID& to, const UUID& anchor, const std::string& needle, const std::unordered_set<UUID>& shown);
 
 		// The section 10.3.3 clipboard: Copy writes the selection, Paste creates it
-		// with fresh IDs, as roots or as children of the active entity.
+		// with fresh IDs, as roots or as children of the active entity. Both are
+		// `EntityClipboard` with the system clipboard as the medium; the Edit menu of
+		// section 10.3 calls the same two.
 		void CopySelected(EditorContext& context, const Scene& scene) const;
 		void Paste(EditorContext& context, Scene& scene, bool asChild);
 

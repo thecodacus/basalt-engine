@@ -5,6 +5,7 @@
 #include "../Commands/CommandUtils.h"
 #include "../Commands/ComponentCommands.h"
 #include "../Commands/CompositeCommand.h"
+#include "../Commands/EntityClipboard.h"
 #include "../Commands/HierarchyCommands.h"
 #include "../EditorContext.h"
 #include "../EntityFactory.h"
@@ -91,24 +92,14 @@ namespace Basalt::Editor
 			return UiIcon::Empty;
 		}
 
-		// The section 10.3.3 clipboard envelope and the drag payload of a row.
-		constexpr const char* ClipboardFormat = "EntityClipboard";
-		constexpr int ClipboardVersion = 1;
+		// The drag payload of a row. The section 10.3.3 clipboard envelope belongs to
+		// `EntityClipboard`, which the Edit menu reads as well.
 		constexpr const char* DragPayloadType = "basalt.hierarchy.entity";
 
 		std::string Lower(std::string text)
 		{
 			std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 			return text;
-		}
-
-		// The ID an entity JSON holds, or the null UUID when it holds none.
-		UUID ReadId(const Json::Document& document)
-		{
-			const auto it = document.find("ID");
-			if (it == document.end() || !it->is_string()) return UUID::Invalid();
-			const Result<UUID> parsed = UUID::FromString(it->get<std::string>());
-			return parsed.IsOk() ? parsed.GetValue() : UUID::Invalid();
 		}
 
 		// Whether `candidate` is `entity` or one of its descendants, which is what
@@ -596,93 +587,22 @@ namespace Basalt::Editor
 
 	void HierarchyPanel::CopySelected(EditorContext& context, const Scene& scene) const
 	{
-		// Section 10.3.3: the clipboard holds the selected entities and their
-		// subtrees, each in the entity-JSON shape, inside the section 10.3.3
-		// envelope. SerializeEntities needs a non-const scene, and copying the
-		// selection changes nothing, so the constness stops at this method.
+		// Section 10.3.3: the clipboard holds the selected entities and their subtrees,
+		// in the envelope `EntityClipboard` writes. The Edit menu of section 10.3 copies
+		// the same selection the same way, so the two never disagree about the format.
 		Scene& mutableScene = const_cast<Scene&>(scene);
-		Json::Document entities = Json::Document::array();
-		for (const UUID& id : context.GetSelection().GetAll())
-		{
-			const Result<Entity> entity = mutableScene.FindEntityByUUID(id);
-			if (!entity.IsOk()) continue;
-			const Json::Document subtree = SceneSerializer::SerializeEntities(mutableScene, entity.GetValue());
-			for (const Json::Document& item : subtree)
-				entities.push_back(item);
-		}
-
-		Json::Document clipboard;
-		clipboard["Format"] = ClipboardFormat;
-		clipboard["Version"] = ClipboardVersion;
-		clipboard["Entities"] = std::move(entities);
-		ImGui::SetClipboardText(clipboard.dump().c_str());
+		ImGui::SetClipboardText(EntityClipboard::BuildText(mutableScene, context.GetSelection()).c_str());
 	}
 
 	void HierarchyPanel::Paste(EditorContext& context, Scene& scene, const bool asChild)
 	{
-		const char* text = ImGui::GetClipboardText();
-		if (text == nullptr || text[0] == '\0') return;
-
-		Json::Document parsed;
-		try
-		{
-			parsed = Json::Document::parse(text);
-		}
-		catch (const nlohmann::json::exception&)
-		{
-			BS_CORE_WARN_TAG("Editor", "The clipboard does not hold JSON; nothing was pasted");
-			return;
-		}
-
-		const auto format = parsed.find("Format");
-		const auto version = parsed.find("Version");
-		const auto entitiesIt = parsed.find("Entities");
-		if (!parsed.is_object() || format == parsed.end() || !format->is_string() || format->get<std::string>() != ClipboardFormat ||
-			version == parsed.end() || !version->is_number_integer() || version->get<int>() != ClipboardVersion ||
-			entitiesIt == parsed.end() || !entitiesIt->is_array() || entitiesIt->empty())
-		{
-			// Anything that is not a section 10.3.3 clipboard is ignored rather than
-			// pasted as scene data.
-			return;
-		}
-
-		Json::Document entities = *entitiesIt;
-
-		// The copied IDs, so a root is an entity whose parent is not among them.
-		std::unordered_set<UUID> copied;
-		for (const Json::Document& item : entities)
-			copied.insert(ReadId(item));
-
-		std::vector<Json::Document> roots;
-		std::unordered_map<UUID, UUID> remap;
-		for (Json::Document& item : entities)
-		{
-			remap.emplace(ReadId(item), UUID());
-			const auto parent = item.find("Parent");
-			UUID parentId = UUID::Invalid();
-			const Result<UUID> parsedParent = (parent != item.end() && parent->is_string()) ? UUID::FromString(parent->get<std::string>())
-																							: Result<UUID>(UUID::Invalid());
-			if (parsedParent.IsOk()) parentId = parsedParent.GetValue();
-			if (!copied.contains(parentId)) roots.push_back(item);
-		}
-
-		// Fresh IDs everywhere, and the internal references rewritten the way a
-		// duplicated subtree is (05-ECS-Scene.md section 5.4.2 step 4).
-		SceneSerializer::RemapEntityUuids(entities, remap);
+		const Json::Document entities = EntityClipboard::ReadText(ImGui::GetClipboardText());
+		if (entities.is_null()) return;
 
 		const Result<Entity> active = scene.FindEntityByUUID(context.GetSelection().GetActive());
 		const UUID parent = asChild && active.IsOk() ? active.GetValue().GetUUID() : UUID::Invalid();
 
-		// One composite command, so a paste is a single undo step (section 10.3.3).
-		Scope<CompositeCommand> composite = CreateScope<CompositeCommand>("Paste entities");
-		for (const Json::Document& root : roots)
-		{
-			Json::Document fields = root;
-			if (parent.IsValid()) fields["Parent"] = parent.ToString();
-			composite->Add(CreateScope<CreateEntityCommand>(std::move(fields), parent, -1));
-		}
-
-		const Result<uint64_t> pushed = PushCommand(context, std::move(composite), CommandSource::UI);
+		const Result<uint64_t> pushed = EntityClipboard::Paste(context, entities, parent);
 		if (!pushed.IsOk())
 		{
 			BS_CORE_WARN_TAG("Editor", "Pasting failed: {}", pushed.GetError().Message);

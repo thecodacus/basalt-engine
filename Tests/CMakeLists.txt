@@ -188,6 +188,7 @@ add_executable(BasaltEditorTests
 	Common/GpuTestContext.cpp
 	Common/ImageCompare.cpp
 	Editor/Commands/CompositeCommandTests.cpp
+	Editor/Commands/EntityClipboardTests.cpp
 	Editor/EditorShortcutTests.cpp
 	Editor/ProjectSettingsCommandTests.cpp
 	Editor/RecentProjectsTests.cpp

@@ -434,7 +434,7 @@ TEST_SUITE("Editor")
 			CHECK_MESSAGE(defaults.ExternalScriptEditor.empty(), "no external editor is assumed");
 			CHECK_MESSAGE(defaults.ShowGrid, "the grid is shown");
 			CHECK_MESSAGE(defaults.ShowIcons, "and so are the icons");
-			CHECK_FALSE_MESSAGE(defaults.ShowColliders, "colliders are not drawn until the debug renderer exists");
+			CHECK_FALSE_MESSAGE(defaults.ShowColliders, "a fresh project shows no collider wireframes");
 			CHECK(defaults.Gizmo.Mode == GizmoMode::Translate);
 			CHECK_MESSAGE(defaults.Gizmo.TranslateSnap == 0.5f, "the translate snap defaults to half a metre");
 
@@ -451,6 +451,7 @@ TEST_SUITE("Editor")
 			written.FontSize = 99;
 			written.AutosaveIntervalSeconds = 5;
 			written.ShowGrid = false;
+			written.ShowColliders = true;
 			written.ExternalScriptEditor = "code -g {file}:{line}";
 			written.Gizmo.Mode = GizmoMode::Rotate;
 			written.Gizmo.TranslateSnap = 2.0f;
@@ -466,6 +467,9 @@ TEST_SUITE("Editor")
 				CHECK_MESSAGE(read.GetValue().FontSize == 24, "a font size over the range is clamped to it");
 				CHECK_MESSAGE(read.GetValue().AutosaveIntervalSeconds == 30, "an autosave under the range is clamped to it");
 				CHECK_FALSE(read.GetValue().ShowGrid);
+				// The View menu and the preferences panel write this one, and it is what
+				// turns 07-Physics 6.12.4's wireframes on for every collider.
+				CHECK_MESSAGE(read.GetValue().ShowColliders, "the collider toggle comes back on");
 				CHECK(read.GetValue().Gizmo.Mode == GizmoMode::Rotate);
 				CHECK_MESSAGE(read.GetValue().Gizmo.TranslateSnap == 2.0f, "a value inside its range is kept");
 				CHECK_MESSAGE(read.GetValue().Camera.FieldOfView == 75.0f, "the camera subset comes back");

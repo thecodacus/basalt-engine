@@ -23,6 +23,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Commands/ComponentCommands.cpp
 	Source/Editor/Commands/AssetCommands.cpp
 	Source/Editor/Commands/CompositeCommand.cpp
+	Source/Editor/Commands/EntityClipboard.cpp
 	Source/Editor/Commands/PrefabCommands.cpp
 	Source/Editor/Commands/SceneCommands.cpp
 	Source/Editor/Commands/ProjectCommands.cpp
