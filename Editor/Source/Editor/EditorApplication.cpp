@@ -83,6 +83,23 @@ namespace Basalt::Editor
 			return options;
 		}
 
+		// 13-Testing.md section 13.9's `--benchmark <frames>`. The frame count is
+		// validated as a command line option (1..100000, exit 2 outside it), so all
+		// that is left here is where the report goes: section 10.1.4's default is the
+		// project's own `.basalt/perf.json`, and the run fills that in once a project
+		// is open.
+		BenchmarkOptions BenchmarkOptionsFromCommandLine(const ParsedCommandLine& commandLine)
+		{
+			BenchmarkOptions options;
+			if (!commandLine.Has("benchmark")) return options;
+			options.Requested = true;
+			// The range is the option's own (1..100000, 10-Editor.md section 10.1.4),
+			// so the parser has already refused anything outside it.
+			options.Frames = static_cast<uint32_t>(commandLine.GetInteger("benchmark"));
+			if (commandLine.Has("benchmark-report")) options.ReportPath = commandLine.GetPath("benchmark-report");
+			return options;
+		}
+
 		// Section 10.1.4's `--generate-docs <dir>` and 09-Scripting.md section 9.5.6's
 		// `--generate-script-docs <dir>`. Unlike `--run-batch` there is nothing to read
 		// first: the only thing that can fail is the write, and that happens in the
@@ -164,6 +181,7 @@ namespace Basalt::Editor
 		layer->SetBatchOptions(BatchOptionsFromCommandLine(GetSpecification().CommandLine));
 		layer->SetDocsOptions(DocsOptionsFromCommandLine(GetSpecification().CommandLine));
 		layer->SetTestRunOptions(TestRunOptionsFromCommandLine(GetSpecification().CommandLine));
+		layer->SetBenchmarkOptions(BenchmarkOptionsFromCommandLine(GetSpecification().CommandLine));
 
 		// The layer stack keeps the only owner afterwards; m_EditorLayer only
 		// observes it so the destructor can pop the layer.

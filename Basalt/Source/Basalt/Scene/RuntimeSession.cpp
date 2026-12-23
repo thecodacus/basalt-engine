@@ -95,6 +95,12 @@ namespace Basalt
 		return static_cast<uint32_t>(m_Engine->GetFaultedEntities().size());
 	}
 
+	uint64_t RuntimeSession::GetScriptMemoryBytes() const
+	{
+		if (m_Engine == nullptr) return 0;
+		return static_cast<uint64_t>(m_Engine->GetMemoryStats().Used);
+	}
+
 	Result<void> RuntimeSession::ReloadScript(const AssetHandle script, const std::string_view source, const std::string_view chunkName,
 		const std::vector<ScriptPropertyDesc>& properties)
 	{

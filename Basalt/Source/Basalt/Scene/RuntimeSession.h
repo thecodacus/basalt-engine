@@ -105,6 +105,12 @@ namespace Basalt
 		// BasaltRuntime does not have it on its include path. 0 outside a session.
 		[[nodiscard]] uint32_t GetFaultedScriptCount() const;
 
+		// How much the VM is holding, in bytes (09-Scripting.md section 9.3.1's
+		// `Used`), for the same reason: `ScriptEngine.h` carries sol2, and 10-Editor.md
+		// section 10.2.3 keeps those out of the editor, so the session -- which the
+		// editor does hold -- is what reports it. 0 outside a session.
+		[[nodiscard]] uint64_t GetScriptMemoryBytes() const;
+
 		// 09-Scripting.md section 9.4 step 3's hot reload, for the caller that owns the
 		// new source and may not see the engine's header: `ScriptEngine.h` carries sol2
 		// types, and 10-Editor.md section 10.2.3 keeps those out of the editor, so the

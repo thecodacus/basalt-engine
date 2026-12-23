@@ -164,6 +164,14 @@ namespace Basalt::Editor
 		// null-GPU editor has -- rather than an image of nothing.
 		[[nodiscard]] std::optional<std::vector<uint8_t>> Capture(EditorContext& context, const ViewportCaptureSpecification& capture);
 
+		// Draws the game view once at `width`x`height` and leaves the result in the
+		// renderer's stats, without reading the image back. 13-Testing.md section 13.9's
+		// benchmark needs it: a headless editor has no ImGui to draw the panel with, so
+		// nothing renders at all unless the run draws it, and a performance number taken
+		// from an editor that never rendered would measure an editor doing nothing.
+		// The panel keeps its own size, so a windowed benchmark is unaffected.
+		void RenderGameView(EditorContext& context, uint32_t width, uint32_t height);
+
 		// Section 11.4.12's `viewport.pick`: the entity under one pixel of a view of the
 		// given size, rendered offscreen for the answer (section 6.12.2's synchronous
 		// path). The null UUID is empty space, exactly as it is for a click, and an empty

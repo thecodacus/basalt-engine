@@ -353,6 +353,28 @@ namespace Basalt::Editor
 		return true;
 	}
 
+	void ViewportPanel::RenderGameView(EditorContext& context, uint32_t width, uint32_t height)
+	{
+		if (!EnsureRenderer(context)) return;
+		if (width == 0 || height == 0) return;
+
+		// The panel's own frame put back before returning, as a capture does: the size
+		// this call used is the benchmark's, not something the operator asked to see.
+		const uint32_t panelWidth = std::max(1u, m_MeasuredWidth);
+		const uint32_t panelHeight = std::max(1u, m_MeasuredHeight);
+
+		Basalt::RenderScene renderScene;
+		// The editor's overlays are not part of what a benchmark measures -- they are
+		// the editor drawing itself, and the run is measuring the game.
+		if (!BuildView(context, width, height, m_DebugView, false, CaptureCamera::Panel, {}, renderScene)) return;
+
+		m_Renderer->PreserveOverlayForNextRender();
+		m_Renderer->Render(renderScene);
+
+		if (m_Renderer != nullptr) m_Renderer->SetOutputSize(panelWidth, panelHeight);
+		context.GetCamera().SetViewportSize(panelWidth, panelHeight);
+	}
+
 	std::optional<std::vector<uint8_t>> ViewportPanel::Capture(EditorContext& context, const ViewportCaptureSpecification& capture)
 	{
 		if (!EnsureRenderer(context)) return std::nullopt;

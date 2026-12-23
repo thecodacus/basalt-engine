@@ -10,8 +10,9 @@
 // --generate-docs (section 10.1.4).
 // M11.8 adds --run-tests with --test-filter, --test-report, --coverage and
 // --coverage-report (09-Scripting.md section 9.8, 13-Testing.md section 13.4.4).
+// M16.4 adds --benchmark with --benchmark-report (13-Testing.md section 13.9).
 // NOTE (M10.10): the batch modes of 10 section 10.1.4 other than these
-// (--export, --generate-script-docs, --benchmark) and the rest of 01
+// (--export, --generate-script-docs) and the rest of 01
 // section 1.9.1's list (--gpu, --log-file, --log-level, --renderdoc, --fullscreen)
 // arrive with their milestones.
 
@@ -74,6 +75,13 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 	parser.AddOption(MakeOption("coverage", Basalt::OptionKind::Flag, "", "count script API calls and gate on full coverage"));
 	parser.AddOption(MakeOption(
 		"coverage-report", Basalt::OptionKind::NewPath, "<file>", "write the script API coverage report here (needs --coverage)"));
+	Basalt::CommandLineOption benchmarkFrames =
+		MakeOption("benchmark", Basalt::OptionKind::Integer, "<frames>", "measure this many frames of the startup scene, then exit");
+	benchmarkFrames.Min = 1;
+	benchmarkFrames.Max = 100000;
+	parser.AddOption(std::move(benchmarkFrames));
+	parser.AddOption(
+		MakeOption("benchmark-report", Basalt::OptionKind::NewPath, "<file>", "write the performance report here (needs --benchmark)"));
 	parser.AddOption(MakeOption("help", Basalt::OptionKind::Flag, "", "print usage"));
 	parser.AddOption(MakeOption("version", Basalt::OptionKind::Flag, "", "print version"));
 
@@ -150,7 +158,7 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 	// Section 10.1.4's rule: the batch modes are mutually exclusive. Only the two this
 	// milestone implements are named here; each one that arrives joins the list.
 	{
-		const char* const batchModes[] = { "run-batch", "generate-docs", "run-tests" };
+		const char* const batchModes[] = { "run-batch", "generate-docs", "run-tests", "benchmark" };
 		for (size_t index = 0; index < std::size(batchModes); ++index)
 		{
 			for (size_t other = index + 1; other < std::size(batchModes); ++other)
@@ -186,6 +194,29 @@ Basalt::Scope<Basalt::Application> Basalt::CreateApplication(int argc, char** ar
 	if (specification.CommandLine.Has("coverage-report") && !specification.CommandLine.Has("coverage"))
 	{
 		std::fputs("error: --coverage-report requires --coverage\n", stderr);
+		outExitCode = 2;
+		return nullptr;
+	}
+
+	// 13-Testing.md section 13.9 measures a running game, so the two things a
+	// performance number depends on are both required: a project, whose startup scene
+	// and quality settings the run reads, and a GPU. `--null-gpu` would produce a
+	// report of zeroes, which is worse than no report because it looks like a result.
+	if (specification.CommandLine.Has("benchmark") && !hasProject)
+	{
+		std::fputs("error: --benchmark requires --project\n", stderr);
+		outExitCode = 2;
+		return nullptr;
+	}
+	if (specification.CommandLine.Has("benchmark") && specification.NullGpu)
+	{
+		std::fputs("error: --benchmark needs a GPU and cannot run with --null-gpu\n", stderr);
+		outExitCode = 2;
+		return nullptr;
+	}
+	if (specification.CommandLine.Has("benchmark-report") && !specification.CommandLine.Has("benchmark"))
+	{
+		std::fputs("error: --benchmark-report requires --benchmark\n", stderr);
 		outExitCode = 2;
 		return nullptr;
 	}

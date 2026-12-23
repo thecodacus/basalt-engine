@@ -106,6 +106,8 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Project/EditorState.cpp
 	Source/Editor/Project/RecentProjects.cpp
 	Source/Editor/Testing/ScriptTestBatch.cpp
+	Source/Editor/PerfReport.cpp
+	Source/Editor/Benchmark.cpp
 	Source/Editor/EditorChrome.cpp
 	Source/Editor/EditorSettings.cpp
 	Source/Editor/EntityFactory.cpp

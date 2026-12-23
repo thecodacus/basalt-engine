@@ -194,3 +194,108 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
+
+  perf-baseline:
+    # Docs/design/13-Testing.md section 13.8.4 job 4. Two runs of the same scene on
+    # the same machine, a week apart, is the only honest way to answer "did we make
+    # it slower" -- so the job measures the frame the user gets (the editor playing
+    # the project's startup scene, drawing it, at 1920x1080) and keeps the report.
+    # A number nobody kept is a number nobody can compare with.
+    name: perf-baseline (${{ matrix.key }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - key: linux
+            runner: [self-hosted, linux, gpu]
+          - key: macos
+            runner: [self-hosted, macos, arm64, gpu]
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Configure and build
+        # Release, because the numbers are the ones a player gets: a debug build
+        # measures the debug build.
+        run: |
+          cmake --preset release
+          cmake --build --preset release --target BasaltEditor
+
+      - name: Measure
+        # Section 13.9's scenario: the every-feature scene, 1920x1080, 600 measured
+        # frames after 120 warm-up ones. The editor is headless, so the report
+        # describes a run that draws the game view itself (10-Editor.md section
+        # 10.1.4) rather than whatever a window happened to show.
+        run: |
+          set -eu
+          mkdir -p perf
+          build/release/bin/BasaltEditor \
+            --project Tests/Projects/FeatureTest/FeatureTest.bsproj \
+            --headless --no-rpc --size 1920x1080 \
+            --benchmark 600 \
+            --benchmark-report perf/perf.json
+
+      - name: Keep the report
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-${{ matrix.key }}
+          path: perf/perf.json
+          # Long enough that "the previous nightly" is still there on Monday, when
+          # the weekend's runs have aged out.
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Find the last nightly that measured this machine
+        # The comparison is against the last report of the *same* runner, and only
+        # that runner's: a macOS number next to a Linux one is a difference of
+        # hardware, not of engine.
+        id: baseline
+        run: |
+          set -eu
+          runId=$(gh run list --workflow nightly.yml --status success --limit 30 \
+            --json databaseId --jq "[.[] | select(.databaseId != $GITHUB_RUN_ID) | .databaseId][0] // empty")
+          if [ -z "$runId" ]; then
+            echo "No earlier nightly to compare with; this run becomes the baseline." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$runId/artifacts" \
+            --jq ".artifacts[] | select(.name == \"perf-${{ matrix.key }}\") | .id" > /tmp/artifact-id.txt || true
+          echo "run-id=$runId" >> "$GITHUB_OUTPUT"
+          echo "compared-with=$runId" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
+      - name: Download the last report
+        if: steps.baseline.outputs.run-id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: perf-${{ matrix.key }}
+          path: baseline
+          run-id: ${{ steps.baseline.outputs.run-id }}
+          github-token: ${{ github.token }}
+
+      - name: Compare
+        # Does not fail the job on its own: a regression is news, not a broken
+        # build, and the artifact above is the evidence the issue points at.
+        id: compare
+        continue-on-error: true
+        run: |
+          set -eu
+          if [ ! -f baseline/perf.json ]; then
+            echo "Nothing to compare with, so nothing to report."
+            exit 0
+          fi
+          python3 Tools/ci/compare_perf.py baseline/perf.json perf/perf.json
+
+      - name: Open an issue for a regression
+        if: steps.compare.outcome == 'failure'
+        run: |
+          set -eu
+          gh issue create \
+            --title "performance regressed over 10% on ${{ matrix.key }} ($(date -u +%F))" \
+            --body "The nightly benchmark of run $GITHUB_RUN_ID got slower than the last one it could compare with (${{ steps.baseline.outputs.compared-with }}). The figures are in the Compare step of this job's log, and the artifact perf-${{ matrix.key }} holds the report." \
+            --label perf-regression || echo "::warning::the issue could not be opened"
+        env:
+          GH_TOKEN: ${{ github.token }}

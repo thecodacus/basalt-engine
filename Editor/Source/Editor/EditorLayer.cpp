@@ -20,6 +20,7 @@
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scene/SceneSerializer.h"
 #include "Basalt/Serialization/JsonUtils.h"
+#include "Benchmark.h"
 #include "Commands/CommandUtils.h"
 #include "Commands/CompositeCommand.h"
 #include "Commands/HierarchyCommands.h"
@@ -1243,6 +1244,26 @@ namespace Basalt::Editor
 		m_TestRunOptions = options;
 	}
 
+	void EditorLayer::SetBenchmarkOptions(const BenchmarkOptions& options)
+	{
+		m_BenchmarkOptions = options;
+	}
+
+	void EditorLayer::UpdateBenchmark()
+	{
+		if (!m_BenchmarkOptions.Requested || m_BenchmarkComplete) return;
+		if (m_Benchmark == nullptr)
+		{
+			m_Benchmark = std::make_unique<BenchmarkRun>(*this);
+			// Begin only records what was asked for; the project is not open yet on the
+			// frame the layer is attached, and the run waits for it.
+			if (const Result<void> begun = m_Benchmark->Begin(m_BenchmarkOptions); begun.IsError())
+				BS_CORE_ERROR_TAG("Perf", "{}", begun.GetError().Message);
+		}
+		m_Benchmark->Update();
+		m_BenchmarkComplete = m_Benchmark->IsFinished();
+	}
+
 	void EditorLayer::StartTestRun(std::shared_ptr<ScriptTestRun> run, UUID job)
 	{
 		m_ActiveTestRun = std::move(run);
@@ -1426,6 +1447,7 @@ namespace Basalt::Editor
 		UpdateBatch();
 		UpdateDocs();
 		UpdateTestRun();
+		UpdateBenchmark();
 		UpdateAgentActivityPanel();
 
 		UpdateAssetImports();

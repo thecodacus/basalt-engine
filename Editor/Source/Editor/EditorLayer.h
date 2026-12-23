@@ -19,6 +19,7 @@
 #include "Basalt/Core/Time.h"
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Scene/Entity.h"
+#include "Benchmark.h"
 #include "EditorChrome.h"
 #include "EditorSettings.h"
 #include "PlaySession.h"
@@ -273,6 +274,15 @@ namespace Basalt::Editor
 
 		void SetTestRunOptions(const TestRunOptions& options);
 
+		// 13-Testing.md section 13.9's measurement, run as 10-Editor.md section 10.1.4's
+		// `--benchmark <frames>`: the project's startup scene, played deterministically,
+		// measured over `Frames` frames and written to `ReportPath`.
+		void SetBenchmarkOptions(const BenchmarkOptions& options);
+
+		// True once a benchmark run has written its report or failed to start. A test
+		// ticks until this and then reads the file.
+		[[nodiscard]] bool IsBenchmarkComplete() const { return m_BenchmarkComplete; }
+
 		// True once the run has printed its lines, written its report and applied the
 		// gate, whatever the outcome. A test ticks until this and then reads the files.
 		[[nodiscard]] bool IsTestRunComplete() const { return m_TestRunComplete; }
@@ -364,6 +374,8 @@ namespace Basalt::Editor
 		void UpdateDocs();
 		// Section 10.1.4's `--run-tests`, which waits for the project and then runs.
 		void UpdateTestRun();
+		// 13-Testing.md section 13.9's `--benchmark`, one frame at a time.
+		void UpdateBenchmark();
 
 		// Section 10.3's "opens on the first RPC request of a session".
 		void UpdateAgentActivityPanel();
@@ -500,6 +512,11 @@ namespace Basalt::Editor
 		// The selection under way, one frame at a time. Null until the project is open.
 		std::unique_ptr<ScriptTestRun> m_TestRun;
 		bool m_TestRunComplete = false;
+
+		// The `--benchmark` run, or null when the command line did not ask for one.
+		BenchmarkOptions m_BenchmarkOptions;
+		std::unique_ptr<BenchmarkRun> m_Benchmark;
+		bool m_BenchmarkComplete = false;
 
 		// What Start returned, so the application can turn it into an exit code.
 		Error m_RpcStartError;

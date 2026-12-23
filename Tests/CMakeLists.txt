@@ -225,6 +225,7 @@ add_executable(BasaltEditorTests
 	Editor/Rpc/AgentCommandsDocTests.cpp
 	Editor/Rpc/SchemaTests.cpp
 	Editor/Enginectl/EnginectlTests.cpp
+	Editor/Testing/PerfReportTests.cpp
 	Editor/Testing/ScriptTestBatchTests.cpp
 	Editor/FeatureTest/FeatureTestProjectTests.cpp
 	Editor/Rpc/ExportBuildCommandTests.cpp
@@ -243,6 +244,10 @@ target_compile_definitions(BasaltEditorTests PRIVATE
 	# The path of this executable, for tests that mount the engine scheme at it
 	# and for --death-test.
 	BS_TEST_EXECUTABLE="$<TARGET_FILE:BasaltEditorTests>"
+	# 10-Editor.md section 10.1.4's command line is the editor's own contract, and
+	# the benchmark tests run the editor to read it: argument validation answers
+	# before anything is created, so these need no GPU.
+	BS_EDITOR_EXECUTABLE="$<TARGET_FILE:BasaltEditor>"
 	# 13-Testing.md section 13.8.3: the Dist symbol check is a Python tool in
 	# the repository, so the tests that run it need to find it. The map itself
 	# only exists once the `dist` preset has been built; the tests that look at
@@ -264,6 +269,10 @@ target_include_directories(BasaltEditorTests PRIVATE
 # test binary is: without this a change to the parser would be tested against
 # yesterday's basaltctl.
 add_dependencies(BasaltEditorTests basaltctl)
+
+# The same for the editor itself: the tests that read --benchmark's exit code run
+# yesterday's binary if nothing makes it current.
+add_dependencies(BasaltEditorTests BasaltEditor)
 
 # The agent CLI's tests link the CLI's parser and client, not the executable:
 # 13-Testing.md section 13.6 tests the argument mapping with no server and the
