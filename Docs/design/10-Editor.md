@@ -1444,10 +1444,17 @@ While not in `Edit`, these are refused with `InvalidState` ("stop play mode firs
   5. delete the two autosave files.
 - **Discard:** delete the two files.
 
-> **Implementation note.** The session lock above is not written yet, so the recovery check runs on every open and
-> simply finds nothing after a clean shutdown; the check itself (`AutosaveService::FindRecoverable`), the
-> `RecoverableAutosaves` listing and `EditorLayer::RecoverAutosave` / `DiscardAutosave` are implemented and tested.
-> The windowed modal is not: a headless editor logs the line above, and the RPC verbs that drive it
+> **Implementation note.** The lock is `Editor/Source/Editor/SessionLock.h`: `EditorLayer::OpenProject` takes it once
+> the project file has opened and before anything is built on it, `EditorLayer::CloseProject` deletes it, and its destructor
+> deletes it too, so a clean shutdown leaves nothing behind whatever path it took. A lock whose pid is gone, whose executable
+> is not an editor, or whose file cannot be read is taken over -- with one `Warn` in the last case -- rather than refusing to
+> start forever. The decision is `LockIsHeldByAnotherEditor`, a pure function of the lock, the name the platform reports for
+> its pid and this process's own pid, so the rule is tested without starting an editor. From the command line a refusal is the
+> fatal startup error of §10.1.1 step 3: exit code 3, with the reason on stderr.
+>
+> The recovery check itself (`AutosaveService::FindRecoverable`), the `RecoverableAutosaves` listing and
+> `EditorLayer::RecoverAutosave` / `DiscardAutosave` are implemented and tested, and run on every open. The windowed modal is
+> not: a headless editor logs the line above, and the RPC verbs that drive it
 > (`project.info.RecoverableAutosaves`, `scene.recoverAutosave`) arrive with §15.3.
 
 ### 10.6.3 Unsaved changes

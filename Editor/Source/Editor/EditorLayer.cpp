@@ -128,6 +128,12 @@ namespace Basalt::Editor
 		Result<Ref<Project>> opened = Project::Open(path);
 		BS_RETURN_IF_ERROR(opened);
 
+		// Section 10.6.2: one project is open in one editor at a time. The lock is
+		// taken before anything is built on the project, so a second editor says so
+		// instead of fighting the first over the same files; a lock this process or a
+		// dead one left behind is taken over.
+		BS_RETURN_IF_ERROR(m_SessionLock.Acquire(opened.GetValue()->GetDirectory()));
+
 		Scope<EditorAssetManager> assets = CreateScope<EditorAssetManager>();
 		// The shader library of 06-Renderer.md section 6.3, which EditorApplication
 		// built in Renderer::Initialize: the environment map's GPU stage runs the IBL
@@ -272,6 +278,9 @@ namespace Basalt::Editor
 				m_Autosave.reset();
 				AutosaveService::DeleteThisSession(
 					AutosaveService::AutosaveDirectory(project->GetDirectory()), PlatformUtils::GetProcessId());
+				// Section 10.6.2: a clean shutdown leaves no lock behind, so the next
+				// editor opens the project instead of being told about this one.
+				m_SessionLock.Release();
 			}
 			m_Context->ClearActiveProject();
 		}

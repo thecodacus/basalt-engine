@@ -1,6 +1,7 @@
-// Autosave and crash recovery, docs/design/10-Editor.md sections 10.6.1 and 10.6.2:
-// the interval, the two files an autosave is made of, and the rule that decides
-// whether an autosave belongs to a session that is gone.
+// Autosave, crash recovery and the session lock, docs/design/10-Editor.md sections
+// 10.6.1 and 10.6.2: the interval, the two files an autosave is made of, the rule
+// that decides whether an autosave belongs to a session that is gone, and the lock
+// that keeps a second editor out of a project the first one has open.
 
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Platform/PlatformUtils.h"
@@ -11,6 +12,7 @@
 #include "Editor/Commands/HierarchyCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
+#include "Editor/SessionLock.h"
 
 #include <doctest.h>
 
@@ -210,5 +212,148 @@ TEST_SUITE("Editor")
 		CHECK(AutosaveService::SceneFile("/tmp/a", "untitled") == std::filesystem::path{ "/tmp/a/untitled.scene" });
 		CHECK(AutosaveService::RecordFile("/tmp/a", "untitled") == std::filesystem::path{ "/tmp/a/untitled.autosave.json" });
 		CHECK(AutosaveService::AutosaveDirectory("/tmp/project") == std::filesystem::path{ "/tmp/project/.basalt/autosave" });
+	}
+}
+
+TEST_SUITE("Editor")
+{
+	// Section 10.6.2: one project is open in one editor at a time. Two editors on one
+	// directory fight over the same files and the loser's saves are lost without a
+	// word, so the second open has to say so -- and an editor that was killed must not
+	// lock its project forever, which is why the rule asks both whether the pid is
+	// alive and what it runs.
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the session lock keeps a second editor out of an open project")
+	{
+		Start();
+		EditorLayer& layer = GetEditorLayer();
+		const std::filesystem::path directory = GetProjectDirectory();
+		const std::filesystem::path lockFile = directory / ".basalt" / "session.lock";
+		const int selfPid = static_cast<int>(PlatformUtils::GetProcessId());
+
+		SUBCASE("opening the project writes a lock that names this process")
+		{
+			REQUIRE_MESSAGE(std::filesystem::exists(lockFile), "OpenProject did not take the lock");
+
+			const Result<SessionLockInfo> read = ReadSessionLock(directory);
+			REQUIRE(read.IsOk());
+			CHECK(read.GetValue().Pid == selfPid);
+			CHECK_FALSE(read.GetValue().Executable.empty());
+			// An ISO-8601 UTC instant: 2026-12-18T10:11:12Z and nothing else.
+			CHECK(read.GetValue().StartTime.size() == 20);
+			CHECK(read.GetValue().StartTime[4] == '-');
+			CHECK(read.GetValue().StartTime.back() == 'Z');
+
+			// The file holds exactly the three keys of the section, and nothing else
+			// that a later reader would have to guess at.
+			const Result<Json::Document> document = Json::ParseFile(lockFile);
+			REQUIRE(document.IsOk());
+			CHECK(document.GetValue().size() == 3);
+			CHECK_MESSAGE(Json::FindMember(document.GetValue(), "Pid") != nullptr, "the lock names its process");
+			CHECK_MESSAGE(Json::FindMember(document.GetValue(), "StartTime") != nullptr, "the lock says when");
+			CHECK_MESSAGE(Json::FindMember(document.GetValue(), "Executable") != nullptr, "the lock says what");
+		}
+
+		SUBCASE("the platform says what a live process runs")
+		{
+			// This process is the one the test can be sure of: its executable is the
+			// test binary, whatever it is called on this machine.
+			const std::string name = ExecutableNameOf(selfPid);
+			CHECK_MESSAGE(!name.empty(), "the running process has no readable executable name");
+			CHECK(name == FileSystem::ToUtf8(PlatformUtils::GetExecutablePath().filename()));
+			// A pid that is not running answers with nothing rather than throwing.
+			CHECK(ExecutableNameOf(-1).empty());
+		}
+
+		SUBCASE("the decision asks both halves of the rule")
+		{
+			const SessionLockInfo lock{ 4242, "2026-12-18T10:11:12Z", "BasaltEditor" };
+
+			CHECK(LockIsHeldByAnotherEditor(lock, "BasaltEditor", selfPid));
+			// A prefixed or renamed build is still the editor.
+			CHECK(LockIsHeldByAnotherEditor(lock, "BasaltEditorDaily", selfPid));
+			// This process holding it is a re-open, not a second editor.
+			CHECK_FALSE(LockIsHeldByAnotherEditor(SessionLockInfo{ selfPid, lock.StartTime, "BasaltEditor" }, "BasaltEditor", selfPid));
+			// A pid whose process is gone holds nothing, whatever the lock claims.
+			CHECK_FALSE(LockIsHeldByAnotherEditor(lock, "", selfPid));
+			// Nor does a process that is not the editor.
+			CHECK_FALSE(LockIsHeldByAnotherEditor(lock, "python3", selfPid));
+			CHECK_FALSE(LockIsHeldByAnotherEditor(lock, "my-editor", selfPid));
+			// A lock with no pid names nobody.
+			CHECK_FALSE(LockIsHeldByAnotherEditor(SessionLockInfo{ 0, lock.StartTime, "BasaltEditor" }, "BasaltEditor", selfPid));
+		}
+
+		SUBCASE("a lock of another live editor refuses the open")
+		{
+			Json::Document foreign = Json::Document::object();
+			foreign["Pid"] = 4242;
+			foreign["StartTime"] = "2026-12-18T10:11:12Z";
+			foreign["Executable"] = "BasaltEditor";
+			REQUIRE(FileSystem::CreateDirectories(lockFile.parent_path()).IsOk());
+			REQUIRE(FileSystem::WriteText(lockFile, Json::Dump(foreign)).IsOk());
+
+			// The probe stands in for the platform: pid 4242 runs an editor.
+			const auto saysItIsAnEditor = [](const int) { return std::string{ "BasaltEditor" }; };
+			SessionLock lock;
+			const Result<void> taken = lock.Acquire(directory, saysItIsAnEditor);
+			REQUIRE_MESSAGE(taken.IsError(), "a second editor was let in");
+			CHECK(taken.GetError().Code == ErrorCode::ValidationFailed);
+			CHECK(taken.GetError().Message.find("already open in another editor (pid 4242)") != std::string::npos);
+			CHECK_FALSE(lock.IsHeld());
+			// The refusal changed nothing: the other editor's lock is still there.
+			CHECK(FileSystem::ReadText(lockFile).GetValue() == Json::Dump(foreign));
+		}
+
+		SUBCASE("a lock whose process is gone is taken over")
+		{
+			Json::Document stale = Json::Document::object();
+			stale["Pid"] = 4242;
+			stale["StartTime"] = "2026-12-18T10:11:12Z";
+			stale["Executable"] = "BasaltEditor";
+			REQUIRE(FileSystem::CreateDirectories(lockFile.parent_path()).IsOk());
+			REQUIRE(FileSystem::WriteText(lockFile, Json::Dump(stale)).IsOk());
+
+			// The same lock, but the platform says no such process is running.
+			const auto saysItIsGone = [](const int) { return std::string{}; };
+			SessionLock lock;
+			REQUIRE_MESSAGE(lock.Acquire(directory, saysItIsGone).IsOk(), "a crashed editor's project stayed shut");
+
+			const Result<SessionLockInfo> read = ReadSessionLock(directory);
+			REQUIRE(read.IsOk());
+			CHECK(read.GetValue().Pid == selfPid);
+		}
+
+		SUBCASE("the lock goes with the project and with the editor")
+		{
+			REQUIRE(layer.CloseProject().IsOk());
+			CHECK_FALSE(std::filesystem::exists(lockFile));
+
+			// And the destructor releases what it holds, so a clean shutdown deletes the
+			// file whatever path it took.
+			const std::filesystem::path scratch = directory / "Locked";
+			{
+				SessionLock lock;
+				REQUIRE(lock.Acquire(scratch).IsOk());
+				CHECK(std::filesystem::exists(scratch / ".basalt" / "session.lock"));
+				CHECK(lock.IsHeld());
+			}
+			CHECK_FALSE(std::filesystem::exists(scratch / ".basalt" / "session.lock"));
+
+			// Releasing twice, and releasing a lock nothing holds, do nothing.
+			SessionLock empty;
+			empty.Release();
+			CHECK_FALSE(empty.IsHeld());
+		}
+
+		SUBCASE("a lock that is not the section's object is ignored, not fatal")
+		{
+			REQUIRE(FileSystem::CreateDirectories(lockFile.parent_path()).IsOk());
+			REQUIRE(FileSystem::WriteText(lockFile, "not json at all").IsOk());
+
+			SessionLock lock;
+			REQUIRE_MESSAGE(lock.Acquire(directory).IsOk(), "an unreadable lock shut the project");
+			CHECK(ReadSessionLock(directory).GetValue().Pid == selfPid);
+		}
+
+		Stop();
 	}
 }

@@ -31,6 +31,7 @@
 #include "Rpc/RpcServer.h"
 #include "Rpc/SchemaValidator.h"
 #include "SceneTemplate.h"
+#include "SessionLock.h"
 #include "Testing/ScriptTestBatch.h"
 
 #include <cstdint>
@@ -436,6 +437,9 @@ namespace Basalt::Editor
 		// Section 10.6.1's service, built when a project opens because it borrows the
 		// context's thread pool, and destroyed with it.
 		std::unique_ptr<AutosaveService> m_Autosave;
+		// Section 10.6.2's lock: held for as long as a project is open, and released
+		// by its destructor when the layer goes, so a clean shutdown always deletes it.
+		SessionLock m_SessionLock;
 		// Null means the process steady clock (13-Testing.md section 13.2.5).
 		const IClock* m_AutosaveClock = nullptr;
 
