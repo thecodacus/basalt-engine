@@ -45,6 +45,15 @@ namespace Basalt::Json
 		{
 			return MakeError(ErrorCode::ParseError, "{}", FormatParseError(sourceName, error, text));
 		}
+		catch (const nlohmann::json::exception& error)
+		{
+			// Not every failure of the parser is a syntax error: a number too large for
+			// the library's range throws out_of_range while it is still reading, with no
+			// byte offset to report. It is a bad document all the same, and letting the
+			// exception leave here would take the process down over a malformed file --
+			// which is what the scene fuzzer found on the first long run.
+			return MakeError(ErrorCode::ParseError, "{}: {}", sourceName, error.what());
+		}
 	}
 
 	Result<Document> ParseFile(const std::filesystem::path& path)

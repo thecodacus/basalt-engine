@@ -428,9 +428,17 @@ TEST_SUITE("Unit")
 			std::string_view ExpectedError;
 		};
 		const std::vector<Case> cases = {
-			{ "truncated",         R"({"Format":"Scene","Version":1,"Name":"T","Entities":[{"ID":"000000000000000","Name")", "parse"   },
-			{ "wrong value types", R"({"Format":"Scene","Version":"one","Name":"T","Entities":[]})",                         "Version" },
-			{ "no Format",         R"({"Version":1,"Name":"T","Entities":[]})",                                              "Format"  },
+			{ "truncated",                  R"({"Format":"Scene","Version":1,"Name":"T","Entities":[{"ID":"000000000000000","Name")",                                                                                      "parse"   },
+			{ "wrong value types",          R"({"Format":"Scene","Version":"one","Name":"T","Entities":[]})",																											  "Version" },
+			{ "no Format",                  R"({"Version":1,"Name":"T","Entities":[]})",																																   "Format"  },
+			// A number too large for the parser's own range. nlohmann throws
+			// out_of_range for it while reading, not a parse_error, so it used to
+			// leave Parse as an exception and take the process with it -- a hostile
+			// .scene file crashing the editor instead of being refused. The scene
+			// fuzzer found this on its first long run.
+			{ "a number too large to read",
+             R"({"Format":"Scene","Version":1,"Name":"T","Entities":[{"ID":"0a00000000000001","Components":{"Transform":55555555555555000000000000000000000000000000000000000000E00000008198552921648689606.5555555}}]})",
+             "malformed.scene"																																																	   },
 		};
 
 		for (const Case& testCase : cases)
