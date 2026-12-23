@@ -1,0 +1,6 @@
+PASS Tetris/AFullRowClearsAndDropsTheRowsAbove (1 frames, 0.001 s)
+PASS Tetris/PieceFallsAndLocksOnTheFloor (21 frames, 0.330 s)
+PASS Tetris/RotationAgainstTheWallKicks (1 frames, 0.000 s)
+PASS Tetris/TheSevenPiecesAllComeUp (1 frames, 0.000 s)
+PASS Tetris/TheStackReachingTheTopEndsTheGame (1 frames, 0.002 s)
+5 of 5 test(s) passed

@@ -1,0 +1,74 @@
+{
+  "Format": "Scene",
+  "Version": 1,
+  "Name": "Main",
+  "Settings": {},
+  "Entities": [
+    {
+      "ID": "684665e0ee830bce",
+      "Name": "Main Camera",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            2.0,
+            8.0
+          ],
+          "Rotation": [
+            -0.08715574,
+            -0.0,
+            -0.0,
+            0.9961947
+          ]
+        },
+        "Camera": {},
+        "PostProcess": {
+          "ExposureCompensation": 1.5,
+          "Tonemapper": "KhronosNeutral"
+        }
+      }
+    },
+    {
+      "ID": "2ee31a048a4cec89",
+      "Name": "Directional Light",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            5.0,
+            0.0
+          ],
+          "Rotation": [
+            -0.4082179,
+            0.23456971,
+            -0.10938165,
+            0.87542605
+          ]
+        },
+        "DirectionalLight": {}
+      }
+    },
+    {
+      "ID": "6df061f87257c43f",
+      "Name": "Sky Light",
+      "Components": {
+        "Transform": {},
+        "SkyLight": {
+          "Environment": "000000000000000f",
+          "Intensity": 1.33
+        }
+      }
+    },
+    {
+      "ID": "4c30b5d63bd6c78d",
+      "Name": "Game",
+      "Components": {
+        "Transform": {},
+        "Script": {
+          "Script": "768b061ad1a414fc",
+          "Properties": {}
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,151 @@
+{
+  "Format": "Project",
+  "Version": 1,
+  "Name": "Tetris",
+  "EngineVersion": "0.1.0",
+  "StartupScene": "75bd8f25b8935e4f",
+  "BuildScenes": [
+    "75bd8f25b8935e4f"
+  ],
+  "Settings": {
+    "Input": {
+      "Actions": [
+        {
+          "Bindings": [
+            {
+              "Key": "Left",
+              "Type": "Key"
+            },
+            {
+              "Key": "A",
+              "Type": "Key"
+            },
+            {
+              "Button": "DpadLeft",
+              "Type": "GamepadButton"
+            },
+            {
+              "Axis": "LeftX",
+              "Threshold": -0.5,
+              "Type": "GamepadAxis"
+            }
+          ],
+          "Name": "MoveLeft"
+        },
+        {
+          "Bindings": [
+            {
+              "Key": "Right",
+              "Type": "Key"
+            },
+            {
+              "Key": "D",
+              "Type": "Key"
+            },
+            {
+              "Button": "DpadRight",
+              "Type": "GamepadButton"
+            },
+            {
+              "Axis": "LeftX",
+              "Threshold": 0.5,
+              "Type": "GamepadAxis"
+            }
+          ],
+          "Name": "MoveRight"
+        },
+        {
+          "Bindings": [
+            {
+              "Key": "Down",
+              "Type": "Key"
+            },
+            {
+              "Key": "S",
+              "Type": "Key"
+            },
+            {
+              "Button": "DpadDown",
+              "Type": "GamepadButton"
+            },
+            {
+              "Axis": "LeftY",
+              "Threshold": -0.5,
+              "Type": "GamepadAxis"
+            }
+          ],
+          "Name": "SoftDrop"
+        },
+        {
+          "Bindings": [
+            {
+              "Key": "Up",
+              "Type": "Key"
+            },
+            {
+              "Key": "X",
+              "Type": "Key"
+            },
+            {
+              "Button": "B",
+              "Type": "GamepadButton"
+            }
+          ],
+          "Name": "RotateCW"
+        },
+        {
+          "Bindings": [
+            {
+              "Key": "Z",
+              "Type": "Key"
+            },
+            {
+              "Button": "Y",
+              "Type": "GamepadButton"
+            }
+          ],
+          "Name": "RotateCCW"
+        },
+        {
+          "Bindings": [
+            {
+              "Key": "Space",
+              "Type": "Key"
+            },
+            {
+              "Button": "A",
+              "Type": "GamepadButton"
+            }
+          ],
+          "Name": "HardDrop"
+        },
+        {
+          "Bindings": [
+            {
+              "Key": "R",
+              "Type": "Key"
+            },
+            {
+              "Button": "Back",
+              "Type": "GamepadButton"
+            }
+          ],
+          "Name": "Restart"
+        },
+        {
+          "Bindings": [
+            {
+              "Key": "Escape",
+              "Type": "Key"
+            },
+            {
+              "Button": "Start",
+              "Type": "GamepadButton"
+            }
+          ],
+          "Name": "Pause"
+        }
+      ]
+    }
+  }
+}

@@ -396,6 +396,15 @@ Every one of these has cost someone an afternoon.
 10. **Do not fight the editor.** If a command is refused, the reply says why (`InvalidState`,
     `ValidationFailed`, …). Read it; it is more specific than anything you can infer from a
     screenshot.
+11. **A headless editor cannot show a game's UI.** `UI.GetScreenSize()` answers 1×1 with no ImGui
+    layer to have measured a viewport, and `viewport.screenshot` captures the game view with its
+    overlays off. A game drawn with `UI.DrawRect`/`UI.DrawText` is therefore invisible in a headless
+    capture even though it runs. Its tests still pass; to see it, start the editor with a window on
+    a display.
+12. **`play.runFrames` leaves the session paused.** §10.5.1's step pauses first, so the queued frames
+    are the only ones that advance — and a paused scene runs no `OnUpdate`, `OnLateUpdate` or
+    `OnFixedUpdate`, so a HUD stops drawing and a screenshot after a step shows nothing. `input.action`
+    does not pause; a session left to real time does not either.
 
 ---
 
@@ -408,3 +417,8 @@ Every one of these has cost someone an afternoon.
 - [`Docs/design/11-AgentControl.md`](design/11-AgentControl.md) §11.8 — a complete Tetris build,
   step by step, with every payload. It is the acceptance scenario for the agent interface, and the
   closest thing to a worked example of everything above.
+- [`Tests/Projects/Samples/Tetris/`](../Tests/Projects/Samples/Tetris/) — that build, finished: one
+  Lua script on one entity, the project's own five tests, and its sound clips.
+  [`Docs/Acceptance/Tetris/Transcript.md`](Acceptance/Tetris/Transcript.md) is the command-by-command
+  record of building it, including the four test failures it hit and why each one was the test that
+  was wrong.
