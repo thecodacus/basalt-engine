@@ -130,6 +130,30 @@ namespace Basalt::Editor
 
 	[[nodiscard]] ScriptingProjectSettings ReadScriptingSettings(const ProjectFile& file);
 
+	// The project's `Settings.Audio`, 08-Audio.md section 8.7. The three volumes are
+	// section 8.6's groups and apply to a running engine as they are read; the sample
+	// rate and the one-shot voice count are fixed when the engine initialises, so a
+	// change to either costs the editor a re-initialisation rather than a live update.
+	// `MuteWhenUnfocused` is a game's setting: it belongs to `game.json` (12-Export.md
+	// section 12.4) and to `RuntimeSession::SetWindowFocused`, not to the editor.
+	struct AudioProjectSettings
+	{
+		float MasterVolume = 1.0F;
+		float MusicVolume = 1.0F;
+		float SFXVolume = 1.0F;
+		// [22050, 192000] Hz, the range of 08-Audio.md section 8.1.2.
+		std::uint32_t SampleRate = 48000;
+		// [8, 256] one-shot voices, the same section.
+		std::uint32_t MaxOneShotVoices = 64;
+		bool MuteWhenUnfocused = true;
+	};
+
+	// Reads `Settings.Audio` into the struct above. A key that is absent or of the wrong
+	// JSON type is the default; a volume outside [0, 1] and a rate or voice count outside
+	// its range are clamped with one Warn each, which is what section 8.1.2 asks of every
+	// entry point into the engine.
+	[[nodiscard]] AudioProjectSettings ReadAudioSettings(const ProjectFile& file);
+
 	// The same for one string: `ReadSettingsString(project->GetFile(), { "Export",
 	// "SigningCommand" })`. Empty when the path is absent or is not a string.
 	[[nodiscard]] std::string ReadSettingsString(const ProjectFile& file, std::initializer_list<std::string_view> keys);

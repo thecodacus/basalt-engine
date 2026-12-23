@@ -303,6 +303,15 @@ In the editor in edit mode, only the content-browser preview voice exists. `Audi
 
 Lua `Audio.SetGroupVolume` changes volumes for the running session only. Persisting player volume preferences is the game's job, via `Storage` ([09-Scripting.md §9.6.15](09-Scripting.md)).
 
+> **Implementation note.** The editor honours this section: `Editor/Source/Editor/Project/Project.h`'s `ReadAudioSettings`
+> reads it with the clamping §8.1.2 asks of every entry point, `EditorContext::ApplyProjectAudioVolumes` puts the three group
+> volumes into a running engine, and `EditorContext::ReconfigureAudio` re-initialises the engine when a project opens and when a
+> play session starts. The split is §8.1.2's own: the volumes are live because a user dragging one expects to hear it, while the
+> rate and the voice count are fixed at Initialize and so are applied at the moments a user asks for something rather than on
+> every step of a drag. `SetProjectSettingsCommand` applies the volumes on execute and on undo alike, so the Project Settings
+> panel and `project.setSettings` give the engine one answer. `MuteWhenUnfocused` belongs to the game, not to the editor: it is
+> `RuntimeSession::SetWindowFocused`'s rule (§8.8's note).
+
 ## 8.8 Error handling summary
 
 | Situation | Behaviour |

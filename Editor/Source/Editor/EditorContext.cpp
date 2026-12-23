@@ -51,6 +51,7 @@ namespace Basalt::Editor
 		// simulated time is what it runs. Section 8.8's failed initialization is reported
 		// by the engine itself and leaves every entry point a no-op.
 		m_Audio = std::make_unique<AudioEngine>();
+		m_AudioHeadless = headless;
 		AudioEngineSpecification audioSpecification;
 		audioSpecification.Headless = headless;
 		// The editor's VFS is what makes `assets://` clips loadable (08 section 8.2):
@@ -62,6 +63,41 @@ namespace Basalt::Editor
 	EditorContext::~EditorContext()
 	{
 		ClearActiveProject();
+	}
+
+	void EditorContext::ApplyProjectAudioVolumes(const AudioProjectSettings& settings)
+	{
+		if (m_Audio == nullptr || !m_Audio->IsInitialized()) return;
+		// 08-Audio.md section 8.6: Master is the engine's own volume and Music/SFX are
+		// sound groups; all three clamp again inside the engine.
+		m_Audio->SetGroupVolume(AudioGroup::Master, settings.MasterVolume);
+		m_Audio->SetGroupVolume(AudioGroup::Music, settings.MusicVolume);
+		m_Audio->SetGroupVolume(AudioGroup::SFX, settings.SFXVolume);
+	}
+
+	void EditorContext::ReconfigureAudio(const AudioProjectSettings& settings)
+	{
+		if (m_Audio == nullptr) return;
+		// The preview's voice belongs to the engine that is about to be shut down.
+		StopClipPreview();
+		if (m_Audio->IsInitialized()) m_Audio->Shutdown();
+
+		AudioEngineSpecification specification;
+		specification.Headless = m_AudioHeadless;
+		// The editor's VFS is what makes `assets://` clips loadable (08 section 8.2).
+		specification.FileSystem = m_FileSystem;
+		specification.SampleRate = settings.SampleRate;
+		specification.MaxOneShotVoices = settings.MaxOneShotVoices;
+		specification.MasterVolume = settings.MasterVolume;
+		specification.MusicVolume = settings.MusicVolume;
+		specification.SFXVolume = settings.SFXVolume;
+		if (const Result<void> initialized = m_Audio->Initialize(specification); initialized.IsError())
+		{
+			// 08-Audio.md section 8.8: a machine with no sound device still runs the
+			// editor, and every entry point of the engine is a no-op until it has one.
+			BS_CORE_WARN_TAG("Audio", "The audio engine could not be initialised: {}; the editor continues without sound",
+				initialized.GetError().Message);
+		}
 	}
 
 	void EditorContext::StartClipPreview(std::string_view path)
@@ -112,6 +148,12 @@ namespace Basalt::Editor
 				BS_CORE_WARN_TAG("Editor", "Could not mount the project's Assets folder under assets://: {}", mounted.GetError().Message);
 			}
 		}
+
+		// 08-Audio.md section 8.7: a project's audio settings describe the sound this
+		// editor plays for it, so the engine is configured from them when the project
+		// arrives rather than at the engine's own construction, which happens before any
+		// project is open.
+		ReconfigureAudio(m_Project != nullptr ? ReadAudioSettings(m_Project->GetFile()) : AudioProjectSettings{});
 
 		// Section 10.3.5 caches thumbnails next to the derived data, so the cache
 		// directory is a sibling of it.

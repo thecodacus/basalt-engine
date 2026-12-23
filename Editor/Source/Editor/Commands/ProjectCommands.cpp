@@ -476,6 +476,14 @@ namespace Basalt::Editor
 		// every script until the project is reopened.
 		const Result<std::vector<InputAction>> actions = ReadInputActions(project->GetFile());
 		if (actions.IsOk()) Input::SetActions(actions.GetValue());
+
+		// 08-Audio.md section 8.6's three group volumes, for the same reason and the
+		// same two paths: they are heard rather than read at the next play, so a volume
+		// the user drags in the Project Settings panel is audible on the next frame, and
+		// project.setSettings gives the engine the same answer the panel does. The rate
+		// and the voice count are not applied here -- 08-Audio.md section 8.1.2 fixes
+		// those at Initialize, and a drag would re-open the device on every step.
+		context.ApplyProjectAudioVolumes(ReadAudioSettings(project->GetFile()));
 		return {};
 	}
 

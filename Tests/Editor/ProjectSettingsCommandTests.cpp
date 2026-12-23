@@ -1,6 +1,7 @@
 // SetProjectSettingsCommand, docs/design/10-Editor.md section 10.4.2 and the
 // project.setSettings RPC of 11-AgentControl.md section 11.4.
 
+#include "Basalt/Audio/AudioEngine.h"
 #include "Basalt/Core/Input.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Project/InputActions.h"
@@ -12,6 +13,7 @@
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
+#include "Editor/PlaySession.h"
 #include "Editor/Project/Project.h"
 
 #include <doctest.h>
@@ -282,6 +284,68 @@ TEST_SUITE("Editor")
 		const std::string undoFailure = undone.IsOk() ? std::string() : undone.GetError().Message;
 		REQUIRE_MESSAGE(undone.IsOk(), undoFailure.c_str());
 		CHECK_FALSE(Basalt::Input::HasAction("Sprint"));
+	}
+
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the audio settings the panel writes reach the engine")
+	{
+		Start({});
+
+		EditorLayer& layer = GetEditorLayer();
+		EditorContext& context = layer.GetContext();
+		Basalt::AudioEngine& engine = *context.GetAudioEngine();
+		CHECK_MESSAGE(engine.IsInitialized(), "a headless editor still has an audio engine");
+		CHECK_MESSAGE(engine.GetSpecificationSampleRate() == 48000, "and starts at the section's default rate");
+
+		// One undoable settings change, the way the Project Settings panel and
+		// project.setSettings both make one (10-Editor.md 10.4.2).
+		Basalt::Json::Document audio = Basalt::Json::Document::object();
+		audio["MasterVolume"] = 0.5;
+		audio["SFXVolume"] = 0.25;
+		audio["SampleRate"] = 22050;
+		audio["MaxOneShotVoices"] = 16;
+
+		// The document as it is now, and the patch on top of it: the two are separate,
+		// because the command keeps the first to restore on undo.
+		Basalt::Json::Document settings = MakeSettingsDocument(FileOf(*context.GetActiveProject()));
+		Basalt::Json::Document withAudio = settings["Settings"];
+		withAudio["Audio"] = std::move(audio);
+		Basalt::Json::Document changes = Basalt::Json::Document::object();
+		changes["Settings"] = std::move(withAudio);
+
+		auto command = std::make_unique<Basalt::Editor::SetProjectSettingsCommand>(std::move(settings), std::move(changes));
+		const Result<uint64_t> pushed = PushCommand(context, std::move(command), Basalt::Editor::CommandSource::UI);
+		const std::string failureMessage = pushed.IsOk() ? std::string() : pushed.GetError().Message;
+		REQUIRE_MESSAGE(pushed.IsOk(), failureMessage.c_str());
+
+		// 08-Audio.md section 8.6's three group volumes are heard rather than read at the
+		// next play, so they are in the engine now.
+		CHECK_MESSAGE(engine.GetGroupVolume(Basalt::AudioGroup::Master) == doctest::Approx(0.5F).epsilon(0.0001F),
+			"the master volume is in the engine");
+		CHECK_MESSAGE(engine.GetGroupVolume(Basalt::AudioGroup::SFX) == doctest::Approx(0.25F).epsilon(0.0001F), "and the effects group");
+		CHECK_MESSAGE(engine.GetGroupVolume(Basalt::AudioGroup::Music) == doctest::Approx(1.0F).epsilon(0.0001F),
+			"while the group the project said nothing about is untouched");
+
+		// Section 8.1.2's two fixed-at-Initialize numbers are not: the engine keeps its
+		// rate until a moment that costs a re-initialisation.
+		CHECK_MESSAGE(engine.GetSpecificationSampleRate() == 48000, "a drag does not re-open the sound device");
+
+		// The start of a play session is such a moment, so what play mode runs with is
+		// what the project asked for -- and what the packed game will run with, because
+		// GameLayer reads the same section out of game.json.
+		const Result<void> started = layer.StartPlay(Basalt::Editor::PlaySessionOptions{ .StartPaused = true });
+		const std::string startFailure = started.IsOk() ? std::string() : started.GetError().Message;
+		REQUIRE_MESSAGE(started.IsOk(), startFailure.c_str());
+		CHECK_MESSAGE(engine.GetSpecificationSampleRate() == 22050, "the project's rate is in the engine when play starts");
+
+		REQUIRE(layer.StopPlay().IsOk());
+
+		// Undo takes the volumes back, because the command applies them on the way back
+		// through the stack too.
+		const Result<uint64_t> undone = context.GetUndoStack().Undo(context);
+		const std::string undoFailure = undone.IsOk() ? std::string() : undone.GetError().Message;
+		REQUIRE_MESSAGE(undone.IsOk(), undoFailure.c_str());
+		CHECK_MESSAGE(engine.GetGroupVolume(Basalt::AudioGroup::SFX) == doctest::Approx(1.0F).epsilon(0.0001F),
+			"undoing the change unmutes the effects group");
 	}
 
 	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: an input action the decoder refuses never reaches the file")

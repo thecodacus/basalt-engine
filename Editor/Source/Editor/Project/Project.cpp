@@ -15,6 +15,7 @@
 
 #include <array>
 #include <cmath>
+#include <optional>
 
 namespace Basalt::Editor
 {
@@ -32,6 +33,37 @@ namespace Basalt::Editor
 		}
 		if (!node->is_number_integer()) return 0;
 		return static_cast<std::uint64_t>(node->get<long long>());
+	}
+
+	// The same walk for one float or one boolean, which is what section 10.2.2's
+	// `Settings.Audio` needs: a key that is absent, or there under another type, reads as
+	// "not set" rather than as zero or false.
+	std::optional<float> ReadSettingsNumber(const ProjectFile& file, std::initializer_list<std::string_view> keys)
+	{
+		const Json::Document* node = &file.Settings;
+		for (const std::string_view key : keys)
+		{
+			if (!node->is_object()) return std::nullopt;
+			const auto found = node->find(std::string{ key });
+			if (found == node->end()) return std::nullopt;
+			node = &found.value();
+		}
+		if (!node->is_number()) return std::nullopt;
+		return static_cast<float>(node->get<double>());
+	}
+
+	std::optional<bool> ReadSettingsFlag(const ProjectFile& file, std::initializer_list<std::string_view> keys)
+	{
+		const Json::Document* node = &file.Settings;
+		for (const std::string_view key : keys)
+		{
+			if (!node->is_object()) return std::nullopt;
+			const auto found = node->find(std::string{ key });
+			if (found == node->end()) return std::nullopt;
+			node = &found.value();
+		}
+		if (!node->is_boolean()) return std::nullopt;
+		return node->get<bool>();
 	}
 
 	namespace
@@ -74,6 +106,43 @@ namespace Basalt::Editor
 		// (12-Export.md section 12.4) rather than out of a project file.
 		settings.TimeBudgetMs = ReadClampedSetting(
 			file, { "Scripting", "EditorTimeBudgetMs" }, settings.TimeBudgetMs, 100, 60000, "Scripting.EditorTimeBudgetMs");
+		return settings;
+	}
+
+	namespace
+	{
+		// One of section 8.6's three volumes: [0, 1], clamped with one Warn outside it. A
+		// value of the wrong JSON type is the default, not zero -- a project that says
+		// `"MasterVolume": "loud"` is muted by nothing.
+		float ReadClampedVolume(
+			const ProjectFile& file, std::initializer_list<std::string_view> keys, float fallback, std::string_view name)
+		{
+			const std::optional<float> read = ReadSettingsNumber(file, keys);
+			if (!read.has_value()) return fallback;
+			const float value = read.value();
+			if (value < 0.0F || value > 1.0F)
+			{
+				BS_CORE_WARN_TAG("Editor", "Settings.Audio.{}: {} is outside [0, 1]; using {}", name, value, value < 0.0F ? 0.0F : 1.0F);
+				return value < 0.0F ? 0.0F : 1.0F;
+			}
+			return value;
+		}
+	} // namespace
+
+	AudioProjectSettings ReadAudioSettings(const ProjectFile& file)
+	{
+		AudioProjectSettings settings;
+		settings.MasterVolume = ReadClampedVolume(file, { "Audio", "MasterVolume" }, settings.MasterVolume, "Audio.MasterVolume");
+		settings.MusicVolume = ReadClampedVolume(file, { "Audio", "MusicVolume" }, settings.MusicVolume, "Audio.MusicVolume");
+		settings.SFXVolume = ReadClampedVolume(file, { "Audio", "SFXVolume" }, settings.SFXVolume, "Audio.SFXVolume");
+		// Section 8.1.2's two ranges, the same clamp the engine's own Initialize applies.
+		settings.SampleRate = ReadClampedSetting(file, { "Audio", "SampleRate" }, settings.SampleRate, 22050, 192000, "Audio.SampleRate");
+		settings.MaxOneShotVoices =
+			ReadClampedSetting(file, { "Audio", "MaxOneShotVoices" }, settings.MaxOneShotVoices, 8, 256, "Audio.MaxOneShotVoices");
+		if (const std::optional<bool> mute = ReadSettingsFlag(file, { "Audio", "MuteWhenUnfocused" }); mute.has_value())
+		{
+			settings.MuteWhenUnfocused = mute.value();
+		}
 		return settings;
 	}
 

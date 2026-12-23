@@ -28,6 +28,7 @@
 #include "ImGui/EditorIcons.h"
 #include "Jobs/JobManager.h"
 #include "PlaySession.h"
+#include "Project/Project.h"
 #include "Selection.h"
 
 #include <filesystem>
@@ -261,6 +262,19 @@ namespace Basalt::Editor
 		// initialization, so this is only null before the constructor ran.
 		AudioEngine* GetAudioEngine() const { return m_Audio.get(); }
 
+		// 08-Audio.md section 8.7's three group volumes, applied to the running engine
+		// without touching it: dragging a volume in the Project Settings panel is heard
+		// on the next frame. `SetProjectSettingsCommand` calls this for the panel and the
+		// RPC alike, so both paths give the engine one answer.
+		void ApplyProjectAudioVolumes(const AudioProjectSettings& settings);
+
+		// The rest of section 8.7, which 08-Audio.md section 8.1.2 fixes at Initialize:
+		// the sample rate and the one-shot voice count cost a re-initialisation, so this
+		// runs at the moments a user asks for something -- a project opens or closes, a
+		// play session starts -- and never on a drag. A preview in flight goes with the
+		// engine it plays in.
+		void ReconfigureAudio(const AudioProjectSettings& settings);
+
 		// 08-Audio.md section 8.9's content browser preview: one dedicated sound, 2D,
 		// in the Master group. Starting a preview stops the one before it; the content
 		// browser calls StopClipPreview when the selection moves to another asset.
@@ -285,6 +299,10 @@ namespace Basalt::Editor
 		Scope<EditorAssetManager> m_Assets;
 		std::unique_ptr<Jobs> m_Jobs;
 		std::unique_ptr<AudioEngine> m_Audio;
+		// Whether the editor runs headless, remembered so a re-configuration keeps it:
+		// section 8.1.3's simulated time is what a headless editor runs on whatever the
+		// project asks for.
+		bool m_AudioHeadless = false;
 		VoiceHandle m_PreviewVoice;
 		std::string m_PreviewPath;
 		std::unique_ptr<EditorEvents> m_Events;

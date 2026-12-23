@@ -37,6 +37,7 @@ namespace Basalt::Editor
 		// holds the value so dragging past it pushes one command and not forty.
 		void CommitInt(EditorContext& context, const ProjectFile& file, const char* path, int value) const;
 		void CommitInt64(EditorContext& context, const ProjectFile& file, const char* path, int64_t value) const;
+		void CommitFloat(EditorContext& context, const ProjectFile& file, const char* path, float value) const;
 
 		// Section 10.3.7's Input section: the project's input actions and their bindings.
 		// Every row writes the whole `Settings.Input.Actions` array back through Commit,

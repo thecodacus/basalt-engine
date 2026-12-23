@@ -1584,6 +1584,12 @@ namespace Basalt::Editor
 			// the session too, so a game that spins or runs out of memory behaves here the
 			// way it will in the exported build -- GameLayer reads the same three numbers
 			// out of `game.json` (12-Export.md section 12.4).
+			// 08-Audio.md section 8.7: the sample rate and the one-shot voice count are
+			// fixed when the engine initialises, so the moment a user asks for something
+			// -- here, the start of a play session -- is when a change to either takes
+			// effect. A project that changed nothing since it opened is re-initialised to
+			// the same specification, which costs the device a reopen and no sound.
+			context.ReconfigureAudio(ReadAudioSettings(project->GetFile()));
 			const ScriptingProjectSettings scripting = ReadScriptingSettings(project->GetFile());
 			sessionOptions.Scripts.SoftMemoryLimitBytes = static_cast<std::size_t>(scripting.SoftMemoryLimitMB) * 1024 * 1024;
 			sessionOptions.Scripts.HardMemoryLimitBytes = static_cast<std::size_t>(scripting.HardMemoryLimitMB) * 1024 * 1024;

@@ -13,6 +13,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <utility>
@@ -121,6 +122,18 @@ namespace Basalt::Editor
 		if (current.is_number_integer() && current.get<int64_t>() == value) return;
 
 		WithJsonPath(changes, path, Basalt::Json::Document(value));
+		Commit(context, changes);
+	}
+
+	void ProjectSettingsPanel::CommitFloat(EditorContext& context, const ProjectFile& file, const char* path, float value) const
+	{
+		Basalt::Json::Document changes = MakeSettingsDocument(file);
+		const Basalt::Json::Document current = GetJsonPath(changes, path);
+		// Compared with a tolerance: the document holds what the last drag wrote, and a
+		// float read back through JSON is not always bit-identical to the one written.
+		if (current.is_number() && std::abs(static_cast<float>(current.get<double>()) - value) < 0.0001F) return;
+
+		WithJsonPath(changes, path, Basalt::Json::Document(static_cast<double>(value)));
 		Commit(context, changes);
 	}
 
@@ -673,10 +686,62 @@ namespace Basalt::Editor
 			ImGui::TextDisabled("A test file's own timeout wins over the default one.");
 		}
 
-		// NOTE (M9.8): Audio and Export are the other Settings groups of section
-		// 10.2.2. Their consumers -- the audio engine's mixer and the exporter's
-		// signing hook -- are the ones left, and a field with nothing to validate it
-		// against is worse than no field.
+		// --- Audio (section 8.7) ---
+		// The three volumes are heard at once: SetProjectSettingsCommand hands them to
+		// the engine's groups on execute and on undo alike. The rate and the voice count
+		// are fixed when the engine initialises, so the panel says which moment applies
+		// them rather than pretending a drag took effect. `MuteWhenUnfocused` is the
+		// game's own setting -- a shipped game mutes itself when its window loses focus
+		// -- so it is a checkbox with a line saying so, not an editor toggle.
+		if (ImGui::CollapsingHeader("Audio"))
+		{
+			const auto audioFloat = [this, &settings, &file, &context](const char* label, const char* key, float fallback)
+			{
+				const Basalt::Json::Document node = GetJsonPath(settings, "Settings.Audio");
+				const Basalt::Json::Document value = GetJsonPath(node, key);
+				float volume = value.is_number() ? static_cast<float>(value.get<double>()) : fallback;
+				ImGui::SetNextItemWidth(120.0F);
+				ImGui::PushID(key);
+				if (ImGui::DragFloat(label, &volume, 0.01F, 0.0F, 1.0F, "%.2f"))
+					CommitFloat(context, file, ("Settings.Audio." + std::string{ key }).c_str(), volume);
+				ImGui::PopID();
+			};
+			ImGui::TextDisabled("Volumes apply at once.");
+			audioFloat("Master##Audio", "MasterVolume", 1.0F);
+			audioFloat("Music##Audio", "MusicVolume", 1.0F);
+			audioFloat("SFX##Audio", "SFXVolume", 1.0F);
+
+			const auto audioInt = [this, &settings, &file, &context](
+									  const char* label, const char* key, int fallback, int lowest, int highest)
+			{
+				int value = GetIntOr(GetJsonPath(settings, "Settings.Audio"), key, fallback);
+				ImGui::SetNextItemWidth(120.0F);
+				ImGui::PushID(key);
+				if (ImGui::DragInt(label, &value, 1.0F, lowest, highest))
+					CommitInt(context, file, ("Settings.Audio." + std::string{ key }).c_str(), value);
+				ImGui::PopID();
+			};
+			ImGui::TextDisabled("Applied to the next play.");
+			audioInt("Sample rate##Audio", "SampleRate", 48000, 22050, 192000);
+			audioInt("One-shot voices##Audio", "MaxOneShotVoices", 64, 8, 256);
+
+			const Basalt::Json::Document audio = GetJsonPath(settings, "Settings.Audio");
+			const Basalt::Json::Document muteFlag = GetJsonPath(audio, "MuteWhenUnfocused");
+			bool muteWhenUnfocused = muteFlag.is_boolean() ? muteFlag.get<bool>() : true;
+			ImGui::Spacing();
+			if (ImGui::Checkbox("Mute when unfocused", &muteWhenUnfocused))
+			{
+				Basalt::Json::Document changes = MakeSettingsDocument(file);
+				WithJsonPath(changes, "Settings.Audio.MuteWhenUnfocused", Basalt::Json::Document(muteWhenUnfocused));
+				Commit(context, changes);
+			}
+			ImGui::TextDisabled("A game mutes itself when its window loses focus.");
+		}
+
+		// NOTE (M9.8): Export is the last Settings group of section 10.2.2 with no
+		// fields. Its consumers -- the exporter's signing and packaging hooks -- read the
+		// section directly, and a field with nothing to validate it against is worse than
+		// no field.
 		if (ImGui::CollapsingHeader("Input")) DrawInputSection(context, file);
 		if (ImGui::CollapsingHeader("Rendering")) ImGui::TextDisabled("The quality presets follow the renderer's settings.");
 

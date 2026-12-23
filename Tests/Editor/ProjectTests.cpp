@@ -838,4 +838,84 @@ TEST_SUITE("Editor")
 		CHECK_MESSAGE(typed.TimeBudgetMs == 2000, "and so does another");
 		CHECK_MESSAGE(typed.HardMemoryLimitMB == 1024, "and an untouched sibling keeps its default");
 	}
+
+	// 08-Audio.md sections 8.6 and 8.7. The editor's audio engine is configured from
+	// these, so the same clamping the engine's own Initialize applies has to happen
+	// before the numbers reach it.
+	TEST_CASE("Editor: the project's audio settings are read and clamped to section 8.1.2")
+	{
+		const auto WithAudio = [](Basalt::Json::Document audio)
+		{
+			Basalt::Editor::ProjectFile file;
+			file.Name = "Sound";
+			file.Settings = Basalt::Json::Document::object();
+			file.Settings["Audio"] = std::move(audio);
+			return file;
+		};
+
+		Basalt::Editor::ProjectFile empty;
+		empty.Name = "Silent";
+		empty.Settings = Basalt::Json::Document::object();
+		const Basalt::Editor::AudioProjectSettings defaults = Basalt::Editor::ReadAudioSettings(empty);
+		CHECK_MESSAGE(defaults.MasterVolume == doctest::Approx(1.0F), "a project that says nothing gets the section's defaults");
+		CHECK_MESSAGE(defaults.MusicVolume == doctest::Approx(1.0F), "for music");
+		CHECK_MESSAGE(defaults.SFXVolume == doctest::Approx(1.0F), "and for effects");
+		CHECK_MESSAGE(defaults.SampleRate == 48000, "at 48 kHz");
+		CHECK_MESSAGE(defaults.MaxOneShotVoices == 64, "with 64 one-shot voices");
+		CHECK_MESSAGE(defaults.MuteWhenUnfocused, "and a game that mutes when unfocused");
+
+		Basalt::Json::Document audio = Basalt::Json::Document::object();
+		audio["MasterVolume"] = 0.75;
+		audio["MusicVolume"] = 0.25;
+		audio["SFXVolume"] = 0.5;
+		audio["SampleRate"] = 22050;
+		audio["MaxOneShotVoices"] = 8;
+		audio["MuteWhenUnfocused"] = false;
+		const Basalt::Editor::AudioProjectSettings inRange = Basalt::Editor::ReadAudioSettings(WithAudio(audio));
+		CHECK_MESSAGE(inRange.MasterVolume == doctest::Approx(0.75F), "the project's own volumes are used");
+		CHECK_MESSAGE(inRange.MusicVolume == doctest::Approx(0.25F), "for music");
+		CHECK_MESSAGE(inRange.SFXVolume == doctest::Approx(0.5F), "and for effects");
+		CHECK_MESSAGE(inRange.SampleRate == 22050, "the project's rate");
+		CHECK_MESSAGE(inRange.MaxOneShotVoices == 8, "and the project's voice count");
+		CHECK_FALSE(inRange.MuteWhenUnfocused);
+
+		// Section 8.1.2's ranges, clamped rather than refused: the engine clamps too, and
+		// a project written by hand should not stop the editor opening.
+		audio = Basalt::Json::Document::object();
+		audio["MasterVolume"] = 4.0;
+		audio["SFXVolume"] = -2.0;
+		audio["SampleRate"] = 8000;
+		audio["MaxOneShotVoices"] = 100000;
+		const Basalt::Editor::AudioProjectSettings clamped = Basalt::Editor::ReadAudioSettings(WithAudio(audio));
+		CHECK_MESSAGE(clamped.MasterVolume == doctest::Approx(1.0F), "a volume above 1 is the ceiling");
+		CHECK_MESSAGE(clamped.SFXVolume == doctest::Approx(0.0F), "one below 0 is silence");
+		CHECK_MESSAGE(clamped.SampleRate == 22050, "the rate's floor is 22050 Hz");
+		CHECK_MESSAGE(clamped.MaxOneShotVoices == 256, "the voice count's ceiling is 256");
+		CHECK_MESSAGE(clamped.MusicVolume == doctest::Approx(1.0F), "and a key that says nothing keeps its default");
+
+		// A value of the wrong type is unset, not zero: a project that says
+		// `"MasterVolume": "loud"` should not be muted, and one with a string rate should
+		// not be asked for a device no sound card has.
+		audio = Basalt::Json::Document::object();
+		audio["MasterVolume"] = "loud";
+		audio["SampleRate"] = "high";
+		audio["MaxOneShotVoices"] = 1.5;
+		audio["MuteWhenUnfocused"] = "yes";
+		const Basalt::Editor::AudioProjectSettings typed = Basalt::Editor::ReadAudioSettings(WithAudio(audio));
+		CHECK_MESSAGE(typed.MasterVolume == doctest::Approx(1.0F), "a volume of the wrong type reads as unset");
+		CHECK_MESSAGE(typed.SampleRate == 48000, "so does a rate");
+		CHECK_MESSAGE(typed.MaxOneShotVoices == 64, "and a voice count");
+		CHECK_MESSAGE(typed.MuteWhenUnfocused, "and a flag, which stays true");
+
+		// A count is read as an integer, the way every other whole number in a project
+		// is: a fractional one is not the project asking for half a voice but for a
+		// number the section does not allow, so it reads as unset. A volume is a float,
+		// and a whole number is one.
+		audio = Basalt::Json::Document::object();
+		audio["MaxOneShotVoices"] = 32.9;
+		audio["MasterVolume"] = 1;
+		const Basalt::Editor::AudioProjectSettings mixed = Basalt::Editor::ReadAudioSettings(WithAudio(audio));
+		CHECK_MESSAGE(mixed.MaxOneShotVoices == 64, "a fractional voice count reads as unset");
+		CHECK_MESSAGE(mixed.MasterVolume == doctest::Approx(1.0F), "while a whole number reads as a volume");
+	}
 }

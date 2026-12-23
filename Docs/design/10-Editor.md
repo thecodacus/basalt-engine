@@ -1034,6 +1034,15 @@ script that leaked was invisible until it was too late. The reader clamps to the
 limit that does not exceed the soft one to soft + 128, so the panel's fields and the session's limits cannot disagree; `RuntimeTimeBudgetMs` is
 not a field, because the editor's own budget is what a play session runs on and Dist always disables the watchdog (section 9.9).
 
+**Implementation notes (Audio):** the **Audio** section draws all six keys of 08-Audio.md section 8.7, in the two groups the section
+splits them into. The three volumes are heard at once -- `SetProjectSettingsCommand` hands them to the engine's groups on execute and on
+undo alike, so the panel and `project.setSettings` give the engine one answer -- and the panel says so. The rate and the voice count are
+fixed when the engine initialises (section 8.1.2), so `EditorContext::ReconfigureAudio` applies them when a project opens and when a play
+session starts rather than on every step of a drag, which would re-open the sound device forty times; the panel's line above them says
+"Applied to the next play." `MuteWhenUnfocused` is a checkbox with a line saying a *game* mutes itself when its window loses focus, because
+that is `RuntimeSession::SetWindowFocused`'s rule (08-Audio.md section 8.8) and not an editor setting. Before this the exported game
+enforced the section and play mode did not, so a project that asked for 22050 Hz played at 48000 in the editor and at 22050 in the build.
+
 **Implementation notes (Test):** the **Test** section draws `Seed` as a 64-bit drag field over 0 -- 2^53-1, because play mode and the
 exporter both seed the script VM with it (`--smoke-test` reads the value the exporter writes as `SmokeTestSeed`). `DefaultTimeoutFrames` is
 named in a disabled line instead of drawn: nothing reads it yet.
