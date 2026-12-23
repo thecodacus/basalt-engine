@@ -25,7 +25,9 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 using Basalt::RpcErrorCode;
@@ -52,6 +54,15 @@ namespace
 		info.Example = Json::Document::object();
 		info.Flags = 0;
 		return info;
+	}
+
+	// Waits for `condition`, giving up after `seconds`. Every wait in this file is
+	// bounded: a test that hangs is a test nobody can read a failure out of.
+	void SpinUntil(const std::function<bool()>& condition, int seconds = 30)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+		while (!condition() && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::yield();
 	}
 
 } // namespace
@@ -688,5 +699,99 @@ TEST_SUITE("Editor")
 
 		// Only the first request ran: the other two were answered where they arrived.
 		CHECK(ran == 1);
+	}
+
+	TEST_CASE("Rpc: request timeout cancels queued request")
+	{
+		// Section 13.3.3: a request whose deadline passes while it is still *queued*
+		// is answered -32007 and never runs. The two halves live in different threads:
+		// the HTTP thread stops waiting and sets `Cancelled`, and step 4 of section
+		// 11.2.4 drops the request when the queue reaches it. So this one needs the
+		// socket, unlike every other queue case.
+		RpcTestClient client;
+
+		// A handler that holds the queue. Two seconds, against the one-second minimum
+		// deadline of section 11.2.4, so the second request's deadline passes while
+		// the first is still running rather than after the queue has drained.
+		std::atomic<int> slowRan{ 0 };
+		std::atomic<int> lateRan{ 0 };
+
+		RpcCommandInfo slowInfo = MakeEchoInfo();
+		slowInfo.Method = "test.slow";
+		client.GetRegistry().Register(std::move(slowInfo),
+			[&slowRan](Basalt::Editor::EditorContext&, const Json::Document&) -> RpcHandlerResult
+			{
+				++slowRan;
+				std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+				return RpcHandlerResult::Ok(Json::Document::object());
+			});
+
+		RpcCommandInfo lateInfo = MakeEchoInfo();
+		lateInfo.Method = "test.late";
+		client.GetRegistry().Register(std::move(lateInfo),
+			[&lateRan](Basalt::Editor::EditorContext&, const Json::Document&) -> RpcHandlerResult
+			{
+				++lateRan;
+				return RpcHandlerResult::Ok(Json::Document::object());
+			});
+
+		int lateStatus = 0;
+		int lateErrorCode = 0;
+		Basalt::Testing::RpcConnection::Reply blockerReply;
+
+		// Two client threads, because one cannot work: a request is not answered
+		// until the queue is ticked, and the queue is only ticked once both requests
+		// are in it. Thread A holds the queue open with `test.slow`; thread B sends
+		// the impatient request behind it and reads its reply.
+		std::thread blocker(
+			[&client, &blockerReply]
+			{
+				Json::Document request = Json::Document::object();
+				request["jsonrpc"] = Editor::JsonRpcVersion;
+				request["id"] = 1;
+				request["method"] = "test.slow";
+				request["params"] = Json::Document::object();
+				blockerReply = client.Call("test.slow", request["params"], 1);
+			});
+
+		// The queue is ticked only once the impatient request is behind it, which is
+		// what makes this a request that expires *while queued* rather than one that
+		// arrives at an idle queue and would be answered before it started.
+		SpinUntil([&client] { return client.GetDispatcher().GetQueueSize() >= 1; });
+
+		std::thread impatient(
+			[&client, &lateStatus, &lateErrorCode]
+			{
+				// `_timeoutMs` is reserved and stripped before validation, so it needs
+				// no schema entry; 1000 is its lower bound of section 11.2.4.
+				Json::Document params = Json::Document::object();
+				params["_timeoutMs"] = 1000;
+				const Basalt::Testing::RpcConnection::Reply reply = client.Call("test.late", params, 2);
+				lateStatus = reply.Status;
+				lateErrorCode = reply.ErrorCode();
+			});
+
+		SpinUntil([&client] { return client.GetDispatcher().GetQueueSize() >= 2; });
+		CHECK_MESSAGE(client.GetDispatcher().GetQueueSize() == 2, "the two requests never reached the queue together");
+
+		client.GetDispatcher().ProcessQueue();
+
+		// Step 3 of section 11.2.4 stops the slice as soon as 8 ms have passed and at
+		// least one request has run, so the request behind the slow one is still queued
+		// when the first slice returns. Waiting for its reply is also what makes the
+		// next slice safe: the reply only exists because the HTTP thread gave up and set
+		// `Cancelled`, so by then the flag the queue reads is certainly set.
+		SpinUntil([&lateErrorCode] { return lateErrorCode != 0; });
+		client.GetDispatcher().ProcessQueue();
+
+		blocker.join();
+		impatient.join();
+
+		CHECK_MESSAGE(slowRan == 1, "the blocking request did not run");
+		CHECK_MESSAGE(lateRan == 0, "the expired request ran anyway");
+		CHECK_MESSAGE(lateErrorCode == static_cast<int>(RpcErrorCode::Timeout), "the expired request was not answered with Timeout");
+		CHECK_MESSAGE(lateStatus == 200, "a JSON-RPC error is still a 200 at the transport");
+		CHECK_MESSAGE(blockerReply.Status == 200, "the blocking request did not get a reply");
+		CHECK_MESSAGE(client.GetDispatcher().GetDroppedCount() >= 1, "the expired request was not dropped from the queue");
 	}
 }
