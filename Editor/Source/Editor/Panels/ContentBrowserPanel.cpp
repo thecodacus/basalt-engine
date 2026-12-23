@@ -8,6 +8,7 @@
 #include "../EditorContext.h"
 #include "../EditorLayer.h"
 #include "../ExternalEditor.h"
+#include "../ImGui/EditorTokens.h"
 #include "../ImGui/ImGuiLayer.h"
 #include "../ImGui/ImGuiRendererNvrhi.h"
 #include "../ImGui/TreeRows.h"
@@ -168,29 +169,31 @@ namespace Basalt::Editor
 		// before a thumbnail exists fall back to.
 		ImVec4 TypeTint(Basalt::AssetType type)
 		{
+			// The values are section 20.2.1's asset-type tokens; a tint written here would
+			// be a second opinion about how the browser looks.
 			switch (type)
 			{
 				case Basalt::AssetType::Scene:
-					return ImVec4(0.35f, 0.55f, 0.78f, 1.0f);
+					return Ui::Colour(Ui::TypeScene);
 				case Basalt::AssetType::Prefab:
-					return ImVec4(0.59f, 0.43f, 0.78f, 1.0f);
+					return Ui::Colour(Ui::TypePrefab);
 				case Basalt::AssetType::Model:
 				case Basalt::AssetType::Mesh:
-					return ImVec4(0.78f, 0.59f, 0.31f, 1.0f);
+					return Ui::Colour(Ui::TypeMesh);
 				case Basalt::AssetType::Material:
-					return ImVec4(0.31f, 0.71f, 0.59f, 1.0f);
+					return Ui::Colour(Ui::TypeMaterial);
 				case Basalt::AssetType::Texture2D:
-					return ImVec4(0.47f, 0.63f, 0.35f, 1.0f);
+					return Ui::Colour(Ui::TypeTexture);
 				case Basalt::AssetType::EnvironmentMap:
-					return ImVec4(0.78f, 0.75f, 0.35f, 1.0f);
+					return Ui::Colour(Ui::TypeEnvironmentMap);
 				case Basalt::AssetType::AudioClip:
-					return ImVec4(0.78f, 0.43f, 0.47f, 1.0f);
+					return Ui::Colour(Ui::TypeAudioClip);
 				case Basalt::AssetType::Font:
-					return ImVec4(0.59f, 0.59f, 0.67f, 1.0f);
+					return Ui::Colour(Ui::TypeFont);
 				case Basalt::AssetType::Script:
-					return ImVec4(0.43f, 0.51f, 0.78f, 1.0f);
+					return Ui::Colour(Ui::TypeScript);
 				default:
-					return ImVec4(0.47f, 0.47f, 0.47f, 1.0f);
+					return Ui::Colour(Ui::TypeOther);
 			}
 		}
 
@@ -423,7 +426,8 @@ namespace Basalt::Editor
 
 		if (!m_LastError.empty())
 		{
-			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.9f, 0.45f, 0.45f, 1.0f));
+			// Section 20.2.1: an error is `status.error`, always with the words that say so.
+			ImGui::PushStyleColor(ImGuiCol_Text, Ui::Colour(Ui::StatusError));
 			ImGui::TextUnformatted(m_LastError.c_str());
 			ImGui::PopStyleColor();
 		}
@@ -514,7 +518,7 @@ namespace Basalt::Editor
 			// The folder being shown takes the text colour and the open glyph; the others
 			// sit back a little, because the tree is a way of getting somewhere and not the
 			// place to look.
-			const ImVec4 folderTint = isCurrent ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : ImVec4(0.63f, 0.63f, 0.63f, 1.0f);
+			const ImVec4 folderTint = isCurrent ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : Ui::Colour(Ui::TextSecondary);
 			const UiIcon icon = isCurrent ? UiIcon::FolderOpen : UiIcon::Folder;
 			const float glyph = std::max(10.0F, ImGui::GetFrameHeight() - 4.0F);
 			icons.DrawAt(ImVec2(layout.GlyphX, TreeRows::GlyphTop(labelCentre, glyph)), icon, glyph, folderTint);
@@ -633,7 +637,7 @@ namespace Basalt::Editor
 		const ImTextureID thumbnailId = TextureIdOf(context, thumbnail);
 
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
-		const ImVec4 tint = item.IsDirectory ? ImVec4(0.63f, 0.63f, 0.63f, 1.0f) : TypeTint(item.Type);
+		const ImVec4 tint = item.IsDirectory ? Ui::Colour(Ui::TextSecondary) : TypeTint(item.Type);
 		const ImU32 fill = ImGui::ColorConvertFloat4ToU32(ImVec4(tint.x, tint.y, tint.z, 0.35f));
 		const ImU32 border = ImGui::ColorConvertFloat4ToU32(tint);
 		const ImVec2 cellEnd(cellStart.x + cellSize, cellStart.y + cellSize);

@@ -10,6 +10,7 @@
 #include "../Commands/HierarchyCommands.h"
 #include "../Commands/PrefabCommands.h"
 #include "../EditorContext.h"
+#include "../ImGui/EditorTokens.h"
 #include "../Selection.h"
 #include "Basalt/Asset/AssetManagerBase.h"
 #include "Basalt/Asset/AssetMetadata.h"
@@ -233,9 +234,9 @@ namespace Basalt::Editor
 		}
 
 		// Section 10.3.4's axis colours.
-		const ImVec4 AxisX = ImVec4(0.839f, 0.271f, 0.271f, 1.0f); // #D64545
-		const ImVec4 AxisY = ImVec4(0.298f, 0.690f, 0.333f, 1.0f); // #4CAF50
-		const ImVec4 AxisZ = ImVec4(0.290f, 0.565f, 0.851f, 1.0f); // #4A90D9
+		const ImVec4 AxisX = Ui::Colour(Ui::AxisX);
+		const ImVec4 AxisY = Ui::Colour(Ui::AxisY);
+		const ImVec4 AxisZ = Ui::Colour(Ui::AxisZ);
 
 		// The components the inspector never offers: engine bookkeeping.
 		bool IsEngineOnly(const ComponentDescriptor& descriptor)
@@ -1006,8 +1007,7 @@ namespace Basalt::Editor
 		const ImVec2 itemMin = ImGui::GetItemRectMin();
 		const float barX = std::max(itemMin.x - 6.0f, ImGui::GetWindowPos().x + 2.0f);
 		ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(barX, itemMin.y + 1.0f),
-			ImVec2(barX + 2.0f, itemMin.y + ImGui::GetTextLineHeightWithSpacing() - 1.0f),
-			ImGui::GetColorU32(ImVec4(0.36f, 0.56f, 0.95f, 1.0f)));
+			ImVec2(barX + 2.0f, itemMin.y + ImGui::GetTextLineHeightWithSpacing() - 1.0f), ImGui::GetColorU32(Ui::ColourU32(Ui::Prefab)));
 
 		// And its right-click: this one field's claim goes back to the prefab, or the
 		// instance's value goes into it. Both take a single path, which is the whole

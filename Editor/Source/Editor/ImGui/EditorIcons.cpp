@@ -2,6 +2,7 @@
 
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
+#include "EditorTokens.h"
 #include "ImGuiRendererNvrhi.h"
 
 #include <imgui_internal.h>
@@ -78,10 +79,6 @@ namespace Basalt::Editor
 		static_assert(sizeof(GlyphFile) / sizeof(GlyphFile[0]) == static_cast<size_t>(UiIcon::Count),
 			"every UiIcon has a file and every file has a UiIcon");
 
-		// The editor's accent of 10-Editor.md section 10.1.5, #E8A33D.
-		constexpr float AccentR = 232.0f / 255.0f;
-		constexpr float AccentG = 163.0f / 255.0f;
-		constexpr float AccentB = 61.0f / 255.0f;
 	} // namespace
 
 	EditorIcons::~EditorIcons()
@@ -272,8 +269,7 @@ namespace Basalt::Editor
 			ImGui::GetWindowDrawList()->AddRectFilled(minimum, maximum, frame, style.FrameRounding);
 		}
 
-		const ImVec4 tint =
-			state == ButtonState::Normal ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : ImVec4(AccentR, AccentG, AccentB, 1.0f);
+		const ImVec4 tint = state == ButtonState::Normal ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : Ui::Colour(Ui::Accent);
 		DrawAt(
 			ImVec2(minimum.x + (maximum.x - minimum.x - size) * 0.5f, minimum.y + (maximum.y - minimum.y - size) * 0.5f), icon, size, tint);
 

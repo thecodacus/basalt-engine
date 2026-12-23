@@ -1,4 +1,3 @@
-#include "ImGuiErrorRouting.h"
 #include "ImGuiLayer.h"
 
 #include "Basalt/Core/Log.h"
@@ -7,6 +6,8 @@
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Basalt/Renderer/ShaderLibrary.h"
+#include "EditorTokens.h"
+#include "ImGuiErrorRouting.h"
 #include "ImGuiRendererNvrhi.h"
 
 #include <ImGuizmo.h>
@@ -47,10 +48,6 @@ namespace Basalt::Editor
 		constexpr float ShadowRingSpread = 1.6f;
 		constexpr float ShadowOffset = 2.0f;
 
-		// The accent of the theme, #E8A33D (10 section 10.1.5).
-		constexpr float AccentR = 0.9098f;
-		constexpr float AccentG = 0.6392f;
-		constexpr float AccentB = 0.2392f;
 	} // namespace
 
 	ImGuiLayer::ImGuiLayer(GraphicsDevice& device, Window& window, VirtualFileSystem& fileSystem)
@@ -172,25 +169,33 @@ namespace Basalt::Editor
 		// and the flat grey ImGui ships reads as a debug overlay rather than as a product.
 		ImGui::StyleColorsDark();
 
-		const ImVec4 accent(AccentR, AccentG, AccentB, 1.0f);
-		const ImVec4 accentDim(AccentR, AccentG, AccentB, 0.28f);
-		// Four greys and a line: the deepest is what shows between the panels, the next is
-		// a panel's own surface, the third a control on it, and the fourth a control under
+		// The palette of 20-EditorUX.md section 20.2.1, through the tokens of
+		// EditorTokens.h: the deepest is what shows between the panels, the next is a
+		// panel's own surface, the third a control on it, and the fourth a control under
 		// the cursor. The line is the only edge anything gets.
-		const ImVec4 deepest(0.055f, 0.063f, 0.075f, 1.0f);
-		const ImVec4 surface(0.086f, 0.098f, 0.114f, 1.0f);
-		const ImVec4 raised(0.129f, 0.145f, 0.169f, 1.0f);
-		const ImVec4 lifted(0.180f, 0.200f, 0.231f, 1.0f);
-		const ImVec4 line(0.180f, 0.200f, 0.231f, 1.0f);
+		const ImVec4 accent = Ui::Colour(Ui::Accent);
+		const ImVec4 accentDim = Ui::AccentWash();
+		const ImVec4 deepest = Ui::Colour(Ui::BgDeepest);
+		const ImVec4 surface = Ui::Colour(Ui::BgSurface);
+		const ImVec4 raised = Ui::Colour(Ui::BgRaised);
+		const ImVec4 lifted = Ui::Colour(Ui::BgLifted);
+		const ImVec4 pressed = Ui::Colour(Ui::BgPressed);
+		const ImVec4 line = Ui::Colour(Ui::Line);
+
+		// The menu bar, the dock-space title bars and the dimmed tabs are one grey between
+		// `bg.deepest` and `bg.surface`. Section 20.2.1 names no token for it, so it stays
+		// here rather than becoming a colour of a panel: it belongs to the chrome, which is
+		// where the tokens live.
+		const ImVec4 chrome(0.070f, 0.078f, 0.094f, 1.0f);
 
 		const std::pair<ImGuiCol, ImVec4> surfaces[] = {
 			{ ImGuiCol_WindowBg, surface },
 			{ ImGuiCol_ChildBg, surface },
-			{ ImGuiCol_PopupBg, ImVec4(0.106f, 0.118f, 0.137f, 0.98f) },
-			{ ImGuiCol_MenuBarBg, ImVec4(0.070f, 0.078f, 0.094f, 1.0f) },
-			{ ImGuiCol_TitleBg, ImVec4(0.070f, 0.078f, 0.094f, 1.0f) },
+			{ ImGuiCol_PopupBg, Ui::Colour(Ui::BgRaised, 0.98f) },
+			{ ImGuiCol_MenuBarBg, chrome },
+			{ ImGuiCol_TitleBg, chrome },
 			{ ImGuiCol_TitleBgActive, surface },
-			{ ImGuiCol_TitleBgCollapsed, ImVec4(0.070f, 0.078f, 0.094f, 0.75f) },
+			{ ImGuiCol_TitleBgCollapsed, Ui::Colour(Ui::BgDeepest, 0.75f) },
 			{ ImGuiCol_Border, line },
 			{ ImGuiCol_BorderShadow, ImVec4(0.0f, 0.0f, 0.0f, 0.0f) },
 			{ ImGuiCol_Separator, line },
@@ -201,38 +206,38 @@ namespace Basalt::Editor
 			{ ImGuiCol_ResizeGripActive, accent },
 			{ ImGuiCol_FrameBg, raised },
 			{ ImGuiCol_FrameBgHovered, lifted },
-			{ ImGuiCol_FrameBgActive, lifted },
+			{ ImGuiCol_FrameBgActive, pressed },
 			// A checked box is a box with a tick in it, not a second kind of box: ImGui
 			// gives checked checkboxes a background of their own, and leaving it at the
 			// default makes every ticked control in the editor look selected.
 			{ ImGuiCol_CheckboxSelectedBg, raised },
 			{ ImGuiCol_Button, raised },
 			{ ImGuiCol_ButtonHovered, lifted },
-			{ ImGuiCol_ButtonActive, ImVec4(AccentR, AccentG, AccentB, 0.45f) },
+			{ ImGuiCol_ButtonActive, Ui::Colour(Ui::Accent, 0.45f) },
 			{ ImGuiCol_Header, lifted },
 			{ ImGuiCol_HeaderHovered, ImVec4(0.235f, 0.259f, 0.298f, 1.0f) },
 			// The selected row of a list: a wash of the accent rather than a solid block of
 			// it, so the name stays readable and the accent still says "selected".
 			{ ImGuiCol_HeaderActive, accentDim },
 			{ ImGuiCol_CheckMark, accent },
-			{ ImGuiCol_SliderGrab, ImVec4(AccentR, AccentG, AccentB, 0.75f) },
+			{ ImGuiCol_SliderGrab, Ui::Colour(Ui::Accent, 0.75f) },
 			{ ImGuiCol_SliderGrabActive, accent },
 			{ ImGuiCol_ScrollbarBg, deepest },
 			{ ImGuiCol_ScrollbarGrab, ImVec4(0.255f, 0.282f, 0.325f, 1.0f) },
 			{ ImGuiCol_ScrollbarGrabHovered, ImVec4(0.325f, 0.357f, 0.408f, 1.0f) },
 			{ ImGuiCol_ScrollbarGrabActive, ImVec4(0.400f, 0.439f, 0.502f, 1.0f) },
-			{ ImGuiCol_Tab, ImVec4(0.070f, 0.078f, 0.094f, 1.0f) },
+			{ ImGuiCol_Tab, chrome },
 			{ ImGuiCol_TabHovered, lifted },
 			// The selected tab is marked by the overline below, not by filling it: a solid
 			// accent tab is the loudest thing on the screen and the wrong thing to be.
 			{ ImGuiCol_TabSelected, surface },
 			{ ImGuiCol_TabSelectedOverline, accent },
-			{ ImGuiCol_TabDimmed, ImVec4(0.070f, 0.078f, 0.094f, 1.0f) },
+			{ ImGuiCol_TabDimmed, chrome },
 			{ ImGuiCol_TabDimmedSelected, surface },
-			{ ImGuiCol_TabDimmedSelectedOverline, ImVec4(AccentR, AccentG, AccentB, 0.45f) },
+			{ ImGuiCol_TabDimmedSelectedOverline, Ui::Colour(Ui::Accent, 0.45f) },
 			{ ImGuiCol_NavCursor, accent },
-			{ ImGuiCol_Text, ImVec4(0.878f, 0.890f, 0.910f, 1.0f) },
-			{ ImGuiCol_TextDisabled, ImVec4(0.545f, 0.569f, 0.608f, 1.0f) },
+			{ ImGuiCol_Text, Ui::Colour(Ui::TextPrimary) },
+			{ ImGuiCol_TextDisabled, Ui::Colour(Ui::TextDisabled) },
 			{ ImGuiCol_TextSelectedBg, accentDim },
 		};
 		for (const auto& [colour, value] : surfaces)
@@ -241,10 +246,10 @@ namespace Basalt::Editor
 		// The shapes. Four-pixel corners read as a considered interface where two read as
 		// a wireframe, and a window border of one pixel is what separates two panels of the
 		// same grey without drawing a box around everything.
-		style.WindowRounding = 6.0f;
-		style.ChildRounding = 4.0f;
-		style.FrameRounding = 4.0f;
-		style.PopupRounding = 6.0f;
+		style.WindowRounding = Ui::WindowRounding;
+		style.ChildRounding = Ui::ControlRounding;
+		style.FrameRounding = Ui::ControlRounding;
+		style.PopupRounding = Ui::WindowRounding;
 		style.ScrollbarSize = 12.0f;
 		style.GrabRounding = 4.0f;
 		style.GrabMinSize = 12.0f;

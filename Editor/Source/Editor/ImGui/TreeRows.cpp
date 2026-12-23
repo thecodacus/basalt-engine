@@ -1,5 +1,7 @@
 #include "TreeRows.h"
 
+#include "EditorTokens.h"
+
 #include <imgui_internal.h>
 
 namespace Basalt::Editor::TreeRows
@@ -7,7 +9,7 @@ namespace Basalt::Editor::TreeRows
 	// The tree's guide lines: the panel's line colour, brightened enough to be seen at one
 	// pixel wide on a dark surface, and no brighter -- a tree a person has to look for is a
 	// tree that is in the way.
-	const ImVec4 GuideLine = ImVec4(0.36f, 0.39f, 0.44f, 0.60f);
+	const ImVec4 GuideLine = Ui::Colour(Ui::LineStrong, 0.60f);
 
 	Layout LayoutRow(const ImVec2& rowStart, const int depth)
 	{

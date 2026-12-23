@@ -180,6 +180,7 @@ add_executable(BasaltEditorTests
 	Editor/ImGui/EditorDialogTests.cpp
 	Editor/ImGui/FolderBrowserTests.cpp
 	Editor/ImGui/ImGuiErrorRoutingTests.cpp
+	Editor/ImGui/EditorUiTokenTests.cpp
 	Editor/ImGui/ImGuiRendererTests.cpp
 	Editor/Panels/FieldDefaultsTests.cpp
 	Editor/Commands/ComponentClipboardTests.cpp

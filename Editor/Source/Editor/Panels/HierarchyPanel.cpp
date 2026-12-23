@@ -12,6 +12,7 @@
 #include "../EditorContext.h"
 #include "../EditorLayer.h"
 #include "../EntityFactory.h"
+#include "../ImGui/EditorTokens.h"
 #include "../ImGui/TreeRows.h"
 #include "../Selection.h"
 #include "Basalt/Core/Events/InputEvents.h"
@@ -38,10 +39,10 @@ namespace Basalt::Editor
 {
 	namespace
 	{
-		// Section 10.3.3: a prefab instance is named in blue, an inactive entity at
-		// half alpha.
-		const ImVec4 PrefabBlue = ImVec4(0.365f, 0.663f, 0.914f, 1.0f);
-		const ImVec4 InactiveHalf = ImVec4(0.5f, 0.5f, 0.5f, 0.5f);
+		// Section 10.3.3: a prefab instance is named in the prefab token, an inactive
+		// entity at the disabled reading of text.
+		const ImVec4 PrefabBlue = Ui::Colour(Ui::Prefab);
+		const ImVec4 InactiveHalf = Ui::Colour(Ui::TextDisabled, 0.5f);
 
 		// The active box of a hierarchy row, drawn by hand because its hit area has to go in
 		// ahead of the row's tree node while its pixels have to go in behind the node's hover

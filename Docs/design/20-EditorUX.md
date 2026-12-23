@@ -29,6 +29,8 @@ Every rule below follows from one of these. When a case is not covered, choose t
 
 The theme is defined once, as the tokens below, and every panel uses the tokens rather than literal values. A literal colour, size or spacing value in panel code is a review finding.
 
+The tokens live in one header, `Editor/Source/Editor/ImGui/EditorTokens.h`, as `Basalt::Editor::Ui::` names with their sRGB hex values, next to `Colour()` and `ColourU32()` which turn a token into the value ImGui takes, and the contrast helpers of §20.2.1's rule. The ImGui theme is built from them (`ImGuiLayer::ApplyTheme`), and `UI: text contrast` plus `Editor: the theme's colours are the tokens` (section 20.13.4) keep the two from drifting apart.
+
 ### 20.2.1 Colour
 
 All colours are sRGB hex. The neutral scale extends 10-Editor.md §10.1.5's four greys; those four keep their values and names.
@@ -69,11 +71,26 @@ All colours are sRGB hex. The neutral scale extends 10-Editor.md §10.1.5's four
 | `status.playing` | `#E8833D` | the play-mode frame and the status bar's play indicator (10-Editor.md §10.3.1 "orange") |
 | `prefab` | `#5DA9E9` | prefab instance names and icons (10-Editor.md §10.3.3) |
 
+**Asset-type tints** (10-Editor.md §10.3.5). One colour per asset type, so a Content Browser icon reads at a glance. The types that render a picture of the asset keep their picture; these are what the rest, and the frames before a thumbnail exists, fall back to.
+
+| Token | Hex | Type |
+|---|---|---|
+| `type.scene` | `#598CC7` | Scene |
+| `type.prefab` | `#966EC7` | Prefab |
+| `type.mesh` | `#C7964F` | Mesh, Model |
+| `type.material` | `#4FB596` | Material |
+| `type.texture` | `#78A159` | Texture 2D |
+| `type.environmentMap` | `#C7BF59` | Environment map |
+| `type.audioClip` | `#C76E78` | Audio clip |
+| `type.font` | `#9696AB` | Font |
+| `type.script` | `#6E82C7` | Script |
+| `type.other` | `#787878` | anything not named above |
+
 **Axes** (10-Editor.md §10.3.4, unchanged): X `#D64545`, Y `#4CAF50`, Z `#4A90D9`, W `#8B919B`.
 
 **Rules**
 - A status colour is never the only signal. It is always paired with an icon or text (colour-blind users; §20.11).
-- Text on `bg.surface` and `bg.raised` must reach a contrast ratio of 4.5:1 (primary and secondary) and 3:1 (disabled). The values above satisfy this; a new text colour must be checked.
+- Text on `bg.surface` and `bg.raised` must reach a contrast ratio of 4.5:1 (primary and secondary) and 3:1 (disabled). The values above satisfy this; a new text colour must be checked. The lowest status colour on the lighter surface is `status.error` at 3.93:1, which clears the 3:1 this chapter asks of a colour that carries meaning.
 - Status fills (a toast's strip, a badge) use the status colour at full strength only for a 3 px strip or an icon; a filled background uses the status colour at 18%.
 
 ### 20.2.2 Typography
