@@ -90,8 +90,10 @@ namespace Basalt::Editor
 		// the selection and the undo stack. Refused with InvalidState while playing --
 		// the runtime scene was copied from the edit scene -- and with NotFound when the
 		// handle is not in the project.
-		// NOTE (M9.8): the unsaved-changes prompt of section 10.6.3, which `force`
-		// waves through.
+		// Section 10.6.3: a dirty scene is not discarded without being asked. A windowed
+		// caller asks first through EditorChrome's modal (UnsavedAction::OpenScene) and
+		// passes `force` with the answer; RPC and the startup scene pass it directly and
+		// get the refusal below, because nobody is there to answer a modal.
 		[[nodiscard]] Result<void> OpenScene(AssetHandle handle, bool force = false);
 
 		// Section 10.1.2's load step on its own: reads the scene asset `handle` names into
@@ -211,9 +213,9 @@ namespace Basalt::Editor
 		//
 		// Section 10.6.3: a scene with unsaved changes is not discarded without being
 		// asked, and `force` is the "don't save" that RPC and the command line give.
-		// Windowed mode asks through a modal, which arrives with the panels of section
-		// 10.3; until then a dirty scene refuses the quit unless it is forced.
-		// NOTE (M9): the session lock and the exit code it writes.
+		// The window's own close button goes through AskBeforeClosing, which raises
+		// EditorChrome's modal (UnsavedAction::Quit) and passes `force` with the
+		// answer; this refusal is what a caller with no window gets.
 		[[nodiscard]] Result<void> RequestQuit(bool force);
 
 		// --- the agent interface (section 11.2) ---
@@ -547,7 +549,8 @@ namespace Basalt::Editor
 		// What Start returned, so the application can turn it into an exit code.
 		Error m_RpcStartError;
 
-		// NOTE (M9): the session lock and the autosave service (section 10.1.2).
+		// Section 10.1.1 steps 1-2's own objects. The session lock (section 10.6.2) and
+		// the autosave service (section 10.6.1) are members further down, both owned here.
 		ThreadPool& m_Pool;
 		GraphicsDevice* m_Device;
 		// Non-owning: the layer stack owns the ImGui layer, and the application

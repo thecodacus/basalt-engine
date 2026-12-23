@@ -1018,8 +1018,12 @@ free `N`. The array is edited through the helpers in `Editor/Source/Editor/Comma
 which write exactly the one value key §3.6.4 allows -- changing a binding's type replaces the whole binding, because a leftover key is refused
 -- and every row pushes the whole array back through one `SetProjectSettingsCommand`, so the decoder validates it, a refusal is logged and the
 widget reverts on the next frame rather than the panel re-implementing the schema. The bindings go live with the rest of the settings (§3.6.4's
-owner applies them). **Listen** -- capturing the next press instead of picking it from a combo -- is not implemented; the combos cover every
-name the decoder reads.
+owner applies them). **Listen** -- capturing the next press instead of picking it from a combo -- arms the row, and
+`ProjectSettingsPanel::OnEvent` takes the press: while a row is armed it takes the next `KeyPressed` or
+`MouseButtonPressed` whose event type matches the row's binding type, writes the name the key-code conversions of §3.6.4 give it, marks the event
+handled so the workspace's shortcuts do not run on it too, and offers Escape as the way to give the capture up (§10.4.1). The button reads
+"Stop" while it is armed and clicking it again cancels. The capture is driven by events rather than by polling `Input`, which a panel can never
+see because the game does not have input focus outside the viewport (§3.6.3's focus gating).
 
 **Implementation notes (M12.8):** the **Physics** section now draws the whole of §10.2.2's `Settings.Physics` -- `Gravity` as a `DragFloat3`,
 `FixedRate`, `MaxFixedStepsPerFrame`, the four budget fields and `WorkerThreads` as `DragInt`s over the section's ranges -- plus the collision
