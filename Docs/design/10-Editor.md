@@ -959,7 +959,7 @@ The Inspector shows the **active selection** (or the selected asset, if the Cont
 - F2 renames: the file and its `.meta` are moved together, and the handle is kept.
 - Delete → confirmation modal (it lists dependents when there are any) → moves the file and its `.meta` to the OS trash.
 - Drag items onto a folder (tree or grid) to move them.
-- Right-click on the background: Create → Folder, Scene, Prefab (empty, a root entity named after the file), Material (defaults), Script (Behaviour template), and Show in Explorer/Finder/File Manager.
+- Right-click on the background: Create → Folder, Scene, Prefab (empty, a root entity named after the file), Material (defaults), Script (the `Behaviour` skeleton of [§9.7.2](09-Scripting.md), the one `script.create` writes too), and Show in Explorer/Finder/File Manager. A name the folder already uses takes the next free one, with the number **before** the extension: the browser decides what kind of file to create from the name's ending, so a "Board.lua 2" would come out as a material. The script's class is the file name made into a Lua identifier ([§9.2.1](09-Scripting.md)), so "Board 2.lua" holds `local Board_2`.
 - Dropping files from the OS (`FileDrop` event) imports them into the current folder as `asset.import` jobs, one per file. Unsupported extensions are skipped with a `Warn` log.
 
 ### 10.3.6 Console

@@ -12,6 +12,7 @@
 #include "../ImGui/ImGuiRendererNvrhi.h"
 #include "../ImGui/TreeRows.h"
 #include "../ResultWarnings.h"
+#include "../ScriptTemplates.h"
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Events/WindowEvents.h"
 #include "Basalt/Core/Log.h"
@@ -104,17 +105,24 @@ namespace Basalt::Editor
 		}
 
 		// The name a new item takes when the folder already holds one: "New Folder",
-		// "New Folder 2", and so on.
+		// "New Folder 2", and so on. The number goes before the extension, so a second
+		// "Board.lua" is "Board 2.lua" and not "Board.lua 2": the browser decides what
+		// kind of file to make from the name's ending, and a name that no longer ends in
+		// `.lua` would be created as the default asset type instead of a script.
 		std::string UniqueName(const std::vector<ContentBrowserPanel::Item>& items, std::string_view base)
 		{
 			std::set<std::string> taken;
 			for (const ContentBrowserPanel::Item& item : items)
 				taken.insert(Lower(item.Name));
 
+			const std::filesystem::path name(base);
+			const std::string stem = FileSystem::ToUtf8(name.stem());
+			const std::string extension = FileSystem::ToUtf8(name.extension());
+
 			std::string candidate{ base };
 			for (int suffix = 2; taken.contains(Lower(candidate)); ++suffix)
 			{
-				candidate = std::string(base) + " " + std::to_string(suffix);
+				candidate = stem + " " + std::to_string(suffix) + extension;
 			}
 			return candidate;
 		}
@@ -182,27 +190,6 @@ namespace Basalt::Editor
 				default:
 					return ImVec4(0.47f, 0.47f, 0.47f, 1.0f);
 			}
-		}
-
-		// The Behaviour template of 09-Scripting.md section 9.7.2, with the class name
-		// taken from the file. NOTE (M9.8) `script.create` grows the same templates and
-		// both should share one copy then.
-		std::string BehaviourTemplate(std::string_view className)
-		{
-			const std::string name(className);
-			return "-- " + name +
-				": a behaviour of 09-Scripting.md section 9.2.\n"
-				"local " +
-				name + " = {}\n\n" + name +
-				".Properties = {}\n\n"
-				"function " +
-				name +
-				".OnCreate(self)\nend\n\n"
-				"function " +
-				name +
-				".OnUpdate(self, deltaTime)\nend\n\n"
-				"return " +
-				name + "\n";
 		}
 
 		// The path a drag payload carries. ImGui copies what the source passed, so the
@@ -895,7 +882,9 @@ namespace Basalt::Editor
 		if (name.ends_with(".lua"))
 		{
 			// A script is a text file the scan picks up; there is no document to write.
-			const std::string className = FileSystem::ToUtf8(target.stem());
+			// The class the skeleton names, which has to be a Lua identifier whatever
+			// the file is called.
+			const std::string className = LuaIdentifierOf(FileSystem::ToUtf8(target.stem()));
 			const Result<void> written = FileSystem::WriteText(target, BehaviourTemplate(className));
 			if (written.IsOk()) assets->Refresh();
 			m_LastError = written.IsOk() ? std::string{} : written.GetError().Message;

@@ -359,6 +359,76 @@ TEST_SUITE("Editor")
 		Stop();
 	}
 
+	// 09-Scripting.md section 9.7.2's skeletons have one copy (Editor/ScriptTemplates.h)
+	// because two things write new scripts: the browser's "New Lua script" and the RPC
+	// `script.create` (11-AgentControl.md section 11.4.9). This is the check that keeps
+	// them one: an author who right-clicks in the browser and an agent that calls the
+	// command must be handed the same file, in the file layout of section 9.2.1.
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: a new script in the content browser is the file script.create writes")
+	{
+		Start();
+		EditorAssetManager& assets = GetAssets();
+		EditorContext& context = GetEditorLayer().GetContext();
+		const std::filesystem::path assetsDirectory = assets.GetAssetsDirectory();
+
+		ContentBrowserPanel browser;
+		browser.NavigateTo(assetsDirectory);
+		browser.CreateEntry(context, false, "Board.lua");
+
+		const std::filesystem::path created = assetsDirectory / "Board.lua";
+		REQUIRE_MESSAGE(FileSystem::Exists(created), "the browser did not write the script");
+		const Result<std::string> onDisk = FileSystem::ReadText(created);
+		REQUIRE(onDisk.IsOk());
+
+		// Section 9.2.1's layout: the class as a local table, tab indentation, the two
+		// callbacks as methods of it, and the return.
+		const std::string expected =
+			"local Board = {\n\tProperties = {\n\t}\n}\n\nfunction Board:OnCreate()\nend\n\nfunction Board:OnUpdate(dt)\n"
+			"end\n\nreturn Board\n";
+		CHECK_MESSAGE(onDisk.GetValue() == expected, "the browser wrote: " << onDisk.GetValue());
+
+		// The same call over the RPC, for the same class name, answers with the very
+		// same text, so the two entry points cannot drift apart.
+		Basalt::Json::Document params = Basalt::Json::Document::object();
+		params["Path"] = "Board.lua";
+		params["Overwrite"] = true;
+		const Basalt::Testing::RpcConnection::Reply reply = Call("script.create", &params);
+		if (reply.Status != 200) CAPTURE(reply.Body);
+		REQUIRE(reply.Status == 200);
+		CHECK(reply.ResultJson().at("Source").get<std::string>() == onDisk.GetValue());
+
+		const Result<std::string> agentFile = FileSystem::ReadText(assetsDirectory / "Board.lua");
+		REQUIRE(agentFile.IsOk());
+		CHECK(agentFile.GetValue() == onDisk.GetValue());
+
+		// A name the folder already uses takes the next free one rather than replacing
+		// it, and the new file is still a script: the number goes before the extension,
+		// because the browser tells a script from a material by the name's ending.
+		browser.CreateEntry(context, false, "Board.lua");
+		const std::filesystem::path second = assetsDirectory / "Board 2.lua";
+		REQUIRE_MESSAGE(FileSystem::Exists(second), "the browser did not take the next free name");
+		// Its class is the stem made into a Lua identifier: "Board 2" is a file name,
+		// not one, and a skeleton that names the class after it would not parse.
+		const std::string secondExpected =
+			"local Board_2 = {\n\tProperties = {\n\t}\n}\n\nfunction Board_2:OnCreate()\nend\n\nfunction Board_2:OnUpdate(dt)\n"
+			"end\n\nreturn Board_2\n";
+		CHECK(FileSystem::ReadText(second).GetValue() == secondExpected);
+
+		// The command turns a stem into an identifier the same way, so a script it is
+		// asked to create under a name with a space in it still loads.
+		Basalt::Json::Document spaced = Basalt::Json::Document::object();
+		spaced["Path"] = "My Script.lua";
+		const Basalt::Testing::RpcConnection::Reply spacedReply = Call("script.create", &spaced);
+		if (spacedReply.Status != 200) CAPTURE(spacedReply.Body);
+		REQUIRE(spacedReply.Status == 200);
+		CHECK(spacedReply.ResultJson().at("Source").get<std::string>().starts_with("local My_Script = {"));
+
+		// The command wrote over the browser's file with the same bytes.
+		CHECK(FileSystem::ReadText(created).GetValue() == expected);
+
+		Stop();
+	}
+
 	// Section 10.3.5's rendered thumbnails: the asset types that have no source image
 	// to downscale get a render of the asset instead, issued on one frame and collected
 	// two later.

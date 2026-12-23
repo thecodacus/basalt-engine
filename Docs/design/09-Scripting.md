@@ -1269,7 +1269,10 @@ See §9.5.6. RPC `script.apiReference { Module }` returns `GenerateMarkdown(Modu
 - `Empty`: `local M = {}` + `return M`.
 - `Test`: the §9.8 file skeleton.
 
-`ClassName` (default: the file name) becomes the local variable name.
+`ClassName` (default: the file name made into a Lua identifier, [§11.4.9](11-AgentControl.md)) becomes the local variable name.
+
+The three skeletons live in one place, `Editor/Source/Editor/ScriptTemplates.h`, because the content browser's "New Lua script"
+([§10.3.5](10-Editor.md)) and `script.create` both write them and an author and an agent must be handed the same file.
 
 ### 9.7.3 `Evaluate` (RPC `lua.eval`)
 

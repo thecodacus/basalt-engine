@@ -64,6 +64,12 @@ namespace Basalt::Editor
 		// browser somewhere without a window.
 		void NavigateTo(const std::filesystem::path& folder);
 
+		// Create Folder / Material / Script of section 10.3.5, in the folder the browser
+		// shows under a name the folder does not already use. Public so a test drives the
+		// same path the background menu does: a new script must hold the one skeleton of
+		// ScriptTemplates.h, the same file `script.create` writes.
+		void CreateEntry(EditorContext& context, bool directory, std::string_view baseName);
+
 		// Selects one item by its absolute path, or clears the selection when the path
 		// is empty.
 		void Select(const std::filesystem::path& path);
@@ -99,10 +105,6 @@ namespace Basalt::Editor
 		// it and Escape cancels.
 		void BeginRename(const std::filesystem::path& item);
 		void CommitRename(EditorContext& context);
-
-		// Create Folder / Material / Script of section 10.3.5, in the current folder
-		// under a name the folder does not already use.
-		void CreateEntry(EditorContext& context, bool directory, std::string_view baseName);
 
 		// One dropped path: copied into the current folder when its extension is an
 		// asset's, warned about and skipped otherwise. Answers with whether the drop

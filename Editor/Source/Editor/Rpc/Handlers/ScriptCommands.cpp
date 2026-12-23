@@ -13,6 +13,7 @@
 #include "../../EditorContext.h"
 #include "../../EditorLayer.h"
 #include "../../Project/Project.h"
+#include "../../ScriptTemplates.h"
 #include "../RpcError.h"
 #include "../SchemaBuilder.h"
 #include "../ScriptingApiDoc.h"
@@ -62,7 +63,11 @@ namespace Basalt::Editor
 		// caller did not name one.
 		Result<std::string> ClassNameOf(const Json::Document& params, const std::filesystem::path& source)
 		{
-			if (!params.contains("ClassName")) return FileSystem::ToUtf8(source.stem());
+			// A file name is not always an identifier -- "Board 2.lua" is a name the
+			// content browser picks when the folder already holds "Board.lua" -- so the
+			// stem is turned into one rather than pasted into the skeleton, which would
+			// be a chunk that does not parse.
+			if (!params.contains("ClassName")) return LuaIdentifierOf(FileSystem::ToUtf8(source.stem()));
 			const std::string name = params.at("ClassName").get<std::string>();
 			// The schema already holds the pattern; this is the same rule for a caller that
 			// reached the handler without it -- a batch file, or a client that skipped the
@@ -79,20 +84,6 @@ namespace Basalt::Editor
 			if (!std::all_of(name.begin() + 1, name.end(), identifierPart))
 				return MakeError(ErrorCode::ValidationFailed, "'{}' is not a Lua identifier", name);
 			return name;
-		}
-
-		// Section 11.4.9's `Template` column and 09-Scripting.md section 9.7.2. Tab
-		// indentation, LF line endings and one trailing newline, as the section says.
-		std::string BehaviourTemplate(std::string_view className)
-		{
-			const std::string name(className);
-			return "local " + name + " = {\n\tProperties = {\n\t}\n}\n\nfunction " + name + ":OnCreate()\nend\n\nfunction " + name +
-				":OnUpdate(dt)\nend\n\nreturn " + name + "\n";
-		}
-
-		std::string EmptyTemplate(std::string_view className)
-		{
-			return "local " + std::string(className) + " = {}\n\nreturn " + std::string(className) + "\n";
 		}
 
 		// Section 11.4.9's `Properties`: an object keyed by name, each entry the property

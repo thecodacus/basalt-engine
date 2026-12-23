@@ -1242,7 +1242,7 @@ three lists the rescan produced and what is still running goes to the log.
 |---|---|---|---|---|
 | `Path` | AssetsPath | yes | — | ends `.lua` |
 | `Template` | enum `Behaviour`, `Empty` | no | `Behaviour` | |
-| `ClassName` | string | no | file stem | a Lua identifier `^[A-Za-z_][A-Za-z0-9_]*$` |
+| `ClassName` | string | no | the stem of `Path` made into a Lua identifier | a Lua identifier `^[A-Za-z_][A-Za-z0-9_]*$`. A file name is not always one -- "Board 2.lua" is a name the content browser picks -- so the stem's characters outside `[A-Za-z0-9_]` become `_` and a leading digit gains a `_`; an explicit `ClassName` that is not an identifier is refused |
 | `Overwrite` | bool | no | false | |
 
 - Result: `{ Handle, Path, Source }`.

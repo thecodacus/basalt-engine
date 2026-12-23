@@ -52,6 +52,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Panels/ProjectSettingsPanel.cpp
 	Source/Editor/Panels/EditorPreferencesPanel.cpp
 	Source/Editor/Selection.cpp
+	Source/Editor/ScriptTemplates.cpp
 	Source/Editor/EditorLayer.cpp
 	Source/Editor/EditorVersion.cpp
 	Source/Editor/Rpc/CommandRegistry.cpp
