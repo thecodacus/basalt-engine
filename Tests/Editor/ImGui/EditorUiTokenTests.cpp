@@ -20,6 +20,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <utility>
 
 using namespace Basalt;
@@ -153,4 +154,27 @@ TEST_SUITE("Editor")
 
 		ImGui::DestroyContext();
 	}
+	// Section 20.2.2: "Truncated text ends with `…` and shows the full text in a tooltip on
+	// hover. The font must contain the ellipsis glyph; 10-Editor.md section 10.3.9's `...`
+	// workaround is removed." The workaround was removed on the strength of the font the
+	// editor ships, so that is the font this checks -- Dear ImGui's own default font is not
+	// the one on screen, and it is the one this would pass or fail against by accident.
+	TEST_CASE("UI: the editor font has the ellipsis glyph")
+	{
+		const std::filesystem::path font = std::filesystem::path(BS_TEST_ENGINE_RESOURCES_DIR) / "Fonts" / "Inter-Regular.ttf";
+		REQUIRE_MESSAGE(std::filesystem::exists(font), "the font the editor loads is in the repository");
+
+		ImGui::CreateContext();
+		ImGuiIO& io = ImGui::GetIO();
+		io.IniFilename = nullptr;
+		io.DisplaySize = ImVec2{ 64.0f, 64.0f };
+		io.Fonts->AddFontFromFileTTF(font.string().c_str()); // check-allow: string()
+		REQUIRE_MESSAGE(io.Fonts->Fonts.Size > 0, "the font loaded");
+
+		CHECK_MESSAGE(io.Fonts->Fonts[0]->IsGlyphInFont(static_cast<ImWchar>(0x2026)),
+			"Inter has U+2026, so a waiting reading is an ellipsis and not three dots");
+
+		ImGui::DestroyContext();
+	}
+
 } // namespace TEST_SUITE

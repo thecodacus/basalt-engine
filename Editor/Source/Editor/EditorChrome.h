@@ -44,7 +44,6 @@ namespace Basalt::Editor
 
 		// Section 10.3's status bar height. The dockspace is laid out inside what is
 		// left of the viewport, so the panels never cover it.
-		static constexpr float StatusBarHeight = 22.0F;
 
 		// Section 10.3's main menu bar. Call before the panels draw: ImGui's menu bar
 		// is the first thing in the frame's window list.

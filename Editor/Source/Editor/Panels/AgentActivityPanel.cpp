@@ -2,6 +2,7 @@
 
 #include "../EditorContext.h"
 #include "../EditorLayer.h"
+#include "../ImGui/EditorTokens.h"
 #include "../Rpc/AgentActivityLog.h"
 #include "../Rpc/RpcServer.h"
 
@@ -94,7 +95,7 @@ namespace Basalt::Editor
 			if (dispatcher->IsPaused())
 			{
 				ImGui::SameLine();
-				ImGui::TextColored(ImVec4{ 1.0f, 0.8f, 0.3f, 1.0f }, "paused");
+				ImGui::TextColored(Ui::Colour(Ui::StatusWarning), "paused");
 			}
 			else if (queued > 0)
 			{
@@ -224,15 +225,18 @@ namespace Basalt::Editor
 				ImGui::TableSetColumnIndex(4);
 				if (row.Pending)
 				{
-					ImGui::TextDisabled("...");
+					// Section 20.2.2: a truncated or waiting reading ends with an ellipsis,
+					// and the font has the glyph. The three dots this replaces were a
+					// workaround for ImGui's own default font (10-Editor.md section 10.3.9).
+					ImGui::TextDisabled("\xE2\x80\xA6");
 				}
 				else if (row.Ok)
 				{
-					ImGui::TextColored(ImVec4{ 0.5f, 0.9f, 0.5f, 1.0f }, "OK");
+					ImGui::TextColored(Ui::Colour(Ui::StatusSuccess), "OK");
 				}
 				else
 				{
-					ImGui::TextColored(ImVec4{ 1.0f, 0.5f, 0.4f, 1.0f }, "%s", row.Status.c_str());
+					ImGui::TextColored(Ui::Colour(Ui::StatusError), "%s", row.Status.c_str());
 				}
 				if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", row.Pending ? "waiting" : row.Status.c_str());
 				if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) clicked = true;

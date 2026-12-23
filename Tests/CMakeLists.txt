@@ -297,7 +297,10 @@ target_compile_definitions(BasaltEditorTests PRIVATE
 	# `Editor: the committed references are the ones the registry renders` reads the
 	# checked-in files and compares them with what a running editor writes, so a command
 	# added without regenerating fails a test rather than misleading every agent.
-	BS_TEST_DOCS_DIR="${CMAKE_SOURCE_DIR}/Docs")
+	BS_TEST_DOCS_DIR="${CMAKE_SOURCE_DIR}/Docs"
+	# The engine's own resources. `UI: the editor font has the ellipsis glyph` reads the
+	# font the editor ships rather than the one Dear ImGui falls back to.
+	BS_TEST_ENGINE_RESOURCES_DIR="${CMAKE_SOURCE_DIR}/Basalt/Resources")
 # The stub editor of 13-Testing.md section 13.6's "Enginectl: endpoint discovery
 # and start": the smallest program that is an editor from basaltctl's point of
 # view, so that section 11.5.5's spawn-and-wait algorithm is tested as an algorithm

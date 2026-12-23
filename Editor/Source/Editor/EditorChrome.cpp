@@ -19,6 +19,7 @@
 #include "EditorLayer.h"
 #include "EditorSettings.h"
 #include "EntityFactory.h"
+#include "ImGui/EditorTokens.h"
 #include "ImGui/ImGuiLayer.h"
 #include "ImGui/ModalDialog.h"
 #include "Panels/EditorPanel.h"
@@ -31,6 +32,7 @@
 #include "SceneTemplate.h"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <cfloat>
@@ -48,7 +50,32 @@ namespace Basalt::Editor
 		// The dialogs are opened by name from a menu item and closed by the same name
 		// in the frame's second half; both halves have to agree, so the names live here.
 		// The gap between two fields of the status bar.
-		constexpr float FieldGap = 24.0F;
+		// Section 20.4.3's bar is `size.statusBar` high and set in `type.small`, both of
+		// which follow `EditorSettings.FontSize` rather than being fixed: a 22-pixel strip of
+		// 15-pixel text clips at a larger font, and section 20.2.3's rule is that a larger
+		// font never clips a row.
+		[[nodiscard]] float StatusBarHeight()
+		{
+			return Ui::StatusBarSize(ImGui::GetStyle().FontSizeBase);
+		}
+		[[nodiscard]] float SmallTextSize()
+		{
+			return Ui::TypeSmall(ImGui::GetStyle().FontSizeBase);
+		}
+
+		// Section 20.4.3 separates the bar's fields with `space.3` and a 1 px `line`
+		// divider. Dear ImGui has no separator an item can be followed by in a horizontal
+		// row, so the rule between two fields is drawn by hand at the middle of the gap.
+		void DrawFieldDivider(float top, float bottom)
+		{
+			// Back onto the row first: a `Text` leaves the cursor at the start of the next
+			// line, so asking for the cursor before this call would name a point on the line
+			// below -- which is a rule drawn at the bar's left edge rather than between two
+			// fields.
+			ImGui::SameLine(0.0F, Ui::Space3);
+			const float x = ImGui::GetCursorScreenPos().x - Ui::Space3 * 0.5F;
+			ImGui::GetWindowDrawList()->AddLine(ImVec2(x, top), ImVec2(x, bottom), Ui::ColourU32(Ui::Line), Ui::BorderWidth);
+		}
 
 		// The text before "###" is what the dialog's title bar reads and the text after
 		// it is the id, which is what keeps the two halves of a dialog -- the request and
@@ -336,7 +363,7 @@ namespace Basalt::Editor
 		// below the menu bar (WorkPos.y is not zero), so taking the bar's height off the
 		// viewport's height instead would leave the dockspace host window reaching past the
 		// status bar and painting over it.
-		const float barTop = viewport->Pos.y + viewport->Size.y - StatusBarHeight;
+		const float barTop = viewport->Pos.y + viewport->Size.y - StatusBarHeight();
 		viewport->WorkSize.y = std::max(0.0F, barTop - viewport->WorkPos.y);
 	}
 
@@ -352,8 +379,8 @@ namespace Basalt::Editor
 		ImGuiViewport* viewport = ImGui::GetMainViewport();
 		if (viewport == nullptr) return;
 
-		ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x, viewport->Pos.y + viewport->Size.y - StatusBarHeight));
-		ImGui::SetNextWindowSize(ImVec2(viewport->Size.x, StatusBarHeight));
+		ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x, viewport->Pos.y + viewport->Size.y - StatusBarHeight()));
+		ImGui::SetNextWindowSize(ImVec2(viewport->Size.x, StatusBarHeight()));
 		const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
 			ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoSavedSettings |
 			ImGuiWindowFlags_NoBringToFrontOnFocus;
@@ -363,14 +390,27 @@ namespace Basalt::Editor
 		// with the default 8-pixel window padding one row of text needs 31 pixels, so without
 		// this the window would come out 32 tall, hang ten pixels below the viewport and draw
 		// its text off the bottom edge of the screen.
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(0.0F, StatusBarHeight - 1.0F));
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0F, 2.0F));
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(0.0F, StatusBarHeight() - 1.0F));
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Ui::Space2, Ui::Space1));
+		// Section 20.4.3: the bar sits on `bg.deepest`, the surface behind the panels, so it
+		// reads as the frame of the editor rather than as one more panel.
+		ImGui::PushStyleColor(ImGuiCol_WindowBg, Ui::Colour(Ui::BgDeepest));
 		if (!ImGui::Begin("##StatusBar", nullptr, flags))
 		{
 			ImGui::PopStyleVar(2);
+			ImGui::PopStyleColor();
 			ImGui::End();
 			return;
 		}
+
+		// And its text is `type.small`: the bar is metadata, not something to read.
+		ImGui::PushFont(nullptr, SmallTextSize());
+
+		// The band the dividers span: inside the bar's padding, so a rule does not touch the
+		// window's own edge.
+		const ImGuiWindow* barWindow = ImGui::GetCurrentWindow();
+		const float dividerTop = barWindow->Pos.y + barWindow->WindowPadding.y;
+		const float dividerBottom = barWindow->Pos.y + barWindow->Size.y - barWindow->WindowPadding.y;
 
 		// Section 10.3's five fields, left to right.
 		if (m_Frames > 0 && m_FpsTime > 0.0F) m_Fps = static_cast<float>(m_Frames) / m_FpsTime;
@@ -387,7 +427,7 @@ namespace Basalt::Editor
 		// The fields follow one another with a fixed gap rather than sitting at fixed
 		// offsets: the scene path and the endpoint are both variable width, and a
 		// five-digit port pushed the job count into the endpoint's text.
-		ImGui::SameLine(0.0F, FieldGap);
+		DrawFieldDivider(dividerTop, dividerBottom);
 
 		// The path is what the user saved to; `*` is section 10.4.1's dirty flag, and
 		// "unsaved" is a scene that was never written to a file at all.
@@ -395,7 +435,7 @@ namespace Basalt::Editor
 		std::string sceneLabel = scenePath.empty() ? std::string("No scene") : scenePath;
 		if (context.IsProjectOpen() && context.GetUndoStack().IsDirty()) sceneLabel += " *";
 		ImGui::TextUnformatted(sceneLabel.c_str());
-		ImGui::SameLine(0.0F, FieldGap);
+		DrawFieldDivider(dividerTop, dividerBottom);
 
 		// The endpoint is what an agent connects to, so the port is here rather than
 		// only in the Agent Activity panel; a paused dispatcher is worth saying out
@@ -413,7 +453,7 @@ namespace Basalt::Editor
 		{
 			ImGui::TextDisabled("RPC off");
 		}
-		ImGui::SameLine(0.0F, FieldGap);
+		DrawFieldDivider(dividerTop, dividerBottom);
 
 		const size_t jobs = layer.GetRunningJobCount();
 		ImGui::TextUnformatted((jobs > 0 ? "Jobs: " + std::to_string(jobs) : std::string("Jobs: idle")).c_str());
@@ -421,7 +461,9 @@ namespace Basalt::Editor
 		ImGui::SameLine(viewport->Size.x - 90.0F);
 		ImGui::TextUnformatted((std::to_string(static_cast<int>(m_Fps)) + " FPS").c_str());
 
+		ImGui::PopFont();
 		ImGui::End();
+		ImGui::PopStyleColor();
 		ImGui::PopStyleVar(2);
 	}
 

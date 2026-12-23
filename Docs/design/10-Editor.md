@@ -1114,7 +1114,7 @@ duration covers every frame it spanned. Two refinements the section does not nam
 - **A request refused at the door is a row too.** Parameters are validated on the HTTP thread (§11.2.4 step 6) and an unknown method is
   rejected there before the request is queued, so `RpcServer` opens and closes those rows itself. This is the first place an agent looks
   when its call "did nothing", and an empty table would be the wrong answer.
-- **The pending status is drawn as `...`**, because ImGui's default font has no ellipsis glyph.
+- **The pending status is drawn as `…`** (20-EditorUX.md section 20.2.2). It used to be three dots, because ImGui's *default* font has no ellipsis glyph; the editor loads Inter, which does, and `UI: the editor font has the ellipsis glyph` checks the font the editor ships rather than the one ImGui would fall back to.
 
 "Connected clients" is the distinct `User-Agent` of the rows within the last 10 s: an HTTP client holds no connection open between calls,
 so the recent traffic is the only evidence there is. **Clear** empties the table. The **Pause agent** toggle is
