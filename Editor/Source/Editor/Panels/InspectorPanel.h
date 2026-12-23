@@ -72,7 +72,19 @@ namespace Basalt::Editor
 		// a window.
 		[[nodiscard]] static std::vector<std::string> CollectPhysicsWarnings(Scene& scene, Entity& entity);
 
+		// The prefab the entity belongs to, as the project-relative path the Content
+		// Browser names it by; empty when the entity is not an instance or the asset is
+		// gone. Public because the bar's own "Select Asset" is this question and an
+		// answer, and it is the half of the bar that can be wrong.
+		[[nodiscard]] std::string PrefabPathOf(EditorContext& context, Entity& entity) const;
+		bool SelectInstancePrefab(EditorContext& context, Entity& entity) const;
+
 	private:
+		// Section 10.3.4's bar above the component sections: which prefab this entity
+		// belongs to, and the four things one does with that fact.
+		void DrawPrefabBar(EditorContext& context, Entity& entity) const;
+		void PushPrefabCommand(EditorContext& context, auto command, const char* what) const;
+
 		// The header row: the active checkbox, the name, the tag and the UUID.
 		void DrawHeader(EditorContext& context, Scene& scene, Entity& entity);
 

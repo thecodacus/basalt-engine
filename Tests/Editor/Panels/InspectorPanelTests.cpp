@@ -10,15 +10,21 @@
 
 #include "Editor/Panels/InspectorPanel.h"
 
+#include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/ThreadPool.h"
+#include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scripting/ScriptProperties.h"
 #include "Common/TestEnvironment.h"
+#include "Editor/Commands/CommandUtils.h"
+#include "Editor/Commands/PrefabCommands.h"
 #include "Editor/Commands/UndoStack.h"
+#include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorLayer.h"
 #include "Editor/Panels/HierarchyPanel.h"
 
 #include <doctest.h>
@@ -363,4 +369,73 @@ TEST_SUITE("Editor")
 			CHECK(InspectorPanel::CollectPhysicsWarnings(GetScene(), plain).empty());
 		}
 	}
+	// Section 10.3.4's prefab bar. The bar's three buttons push the same commands the
+	// hierarchy's row menu pushes and those are covered where they run; what is here is
+	// the bar's own answer -- which prefab this entity belongs to, and the request its
+	// "Select Asset" leaves for the Content Browser.
+	TEST_CASE_FIXTURE(Basalt::Testing::HeadlessEditorFixture, "Editor: the inspector's prefab bar names the instance's prefab")
+	{
+		Start({});
+		Basalt::Editor::EditorLayer& layer = GetEditorLayer();
+		Basalt::Editor::EditorContext& context = layer.GetContext();
+		Basalt::Scene* scene = context.GetEditScene();
+		REQUIRE_MESSAGE(scene != nullptr, "the fixture has a scene open");
+
+		InspectorPanel inspector;
+		Basalt::Entity plain = scene->CreateEntity("Plain");
+		Basalt::Entity nothing = plain;
+		CHECK_MESSAGE(inspector.PrefabPathOf(context, nothing).empty(), "an ordinary entity has no prefab");
+		const bool nothingToSelect = !inspector.SelectInstancePrefab(context, plain);
+		CHECK_MESSAGE(nothingToSelect, "and there is no asset to select for it");
+		const bool noRequest = !context.TakeRequestedAssetSelection().has_value();
+		CHECK_MESSAGE(noRequest, "so no request was left behind");
+
+		// A prefab of this project, and an instance of it made the way a drag makes one.
+		Basalt::Entity source = scene->CreateEntity("Source");
+		auto create =
+			Basalt::CreateScope<Basalt::Editor::CreatePrefabCommand>(source.GetUUID(), std::string("Prefabs/Crate.prefab"), false);
+		const Basalt::Editor::CreatePrefabCommand* pushed = create.get();
+		const Basalt::Result<uint64_t> index = Basalt::Editor::PushCommand(context, std::move(create), Basalt::Editor::CommandSource::UI);
+		REQUIRE_MESSAGE(index.IsOk(), "the prefab was written");
+		const Basalt::AssetHandle prefab = pushed->GetPrefab();
+
+		const std::filesystem::path assetsDirectory = GetProjectDirectory() / "Assets";
+		const std::string droppedPath = Basalt::FileSystem::ToUtf8(assetsDirectory / "Prefabs" / "Crate.prefab");
+		Basalt::Editor::HierarchyPanel hierarchy;
+		bool dropped = false;
+		for (int attempt = 0; attempt < 40 && !dropped; ++attempt)
+		{
+			dropped = hierarchy.DropPrefabAsset(context, *scene, Basalt::UUID::Invalid(), droppedPath);
+			if (!dropped) Tick(4);
+		}
+		REQUIRE_MESSAGE(dropped, "the drop made an instance");
+
+		// The instance is the root the drop added; the entity the prefab was made from
+		// carries no prefab component.
+		Basalt::Entity instance;
+		for (const Basalt::UUID id : scene->GetRootEntities())
+		{
+			Basalt::Entity candidate = scene->FindEntityByUUID(id);
+			if (candidate.IsValid() && candidate.HasComponent<Basalt::PrefabComponent>())
+			{
+				instance = candidate;
+				break;
+			}
+		}
+		REQUIRE_MESSAGE(instance.IsValid(), "the instance is a root of the scene");
+
+		Basalt::Entity selected = instance;
+		const std::string name = inspector.PrefabPathOf(context, selected);
+		CHECK_MESSAGE(name.find("Crate.prefab") != std::string::npos, "the bar names the prefab");
+		CHECK_MESSAGE(name.find("Prefabs") != std::string::npos, "by the path the browser shows");
+		Basalt::Entity ask = instance;
+		CHECK_MESSAGE(inspector.SelectInstancePrefab(context, ask), "the button asks for it");
+		const std::optional<std::string> requested = context.TakeRequestedAssetSelection();
+		REQUIRE_MESSAGE(requested.has_value(), "and the browser is asked");
+		CHECK_MESSAGE(*requested == name, "for the very asset the bar names");
+		const bool cleared = !context.TakeRequestedAssetSelection().has_value();
+		CHECK_MESSAGE(cleared, "one request is taken once");
+		(void)prefab;
+	}
+
 } // namespace TEST_SUITE("Editor")

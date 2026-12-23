@@ -899,7 +899,9 @@ The Inspector shows the **active selection** (or the selected asset, if the Cont
    - name field (`RenameEntityCommand` on Enter or focus loss);
    - tag field (`SetTagCommand`);
    - UUID shown read-only, with a copy button.
-2. For prefab instances: a bar "Prefab: `<path>`" with buttons Select Asset, Apply All, Revert All, Unpack.
+2. For prefab instances: a bar "Instance of `<path>`" with buttons Select Asset, Apply All, Revert All, Unpack. Select Asset asks the
+   Content Browser to select the prefab, which means opening the browser on the asset's folder as well — a selection the grid is not showing is
+   a button that appears to have done nothing. Apply All and Revert All are greyed while the instance has nothing overridden.
 3. One collapsible section per component, in registry order. Each header has a context menu: Reset (sets every field to its default), Copy Component, Paste Component Values (only when the clipboard holds the same component type), and Remove (hidden for `Transform`, `ID`, `Name` and `Relationship`, which are always present).
 4. An "Add Component" button: a searchable popup listing components the entity does not have. Components that conflict with existing ones are disabled with a tooltip (`RigidBody` ↔ `CharacterController`, [§5.2](05-ECS-Scene.md)).
 

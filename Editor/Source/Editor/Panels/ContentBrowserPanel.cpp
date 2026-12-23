@@ -328,6 +328,19 @@ namespace Basalt::Editor
 			m_Folder = assetsDirectory;
 		}
 
+		// Another panel asked for one of these files to be selected (section 10.3.4's
+		// "Select Asset"). The browser owns its selection, so it takes the request here
+		// rather than being reached into; a stale request cannot come back later because
+		// taking one clears it. The folder comes with it: a selection the grid is not
+		// showing is a button that appears to have done nothing.
+		if (const std::optional<std::string> requested = context.TakeRequestedAssetSelection())
+		{
+			const std::filesystem::path relative = FileSystem::FromUtf8(*requested);
+			const std::filesystem::path folder = assetsDirectory / relative.parent_path();
+			if (FileSystem::IsDirectory(folder)) m_Folder = folder;
+			m_Selection = *requested;
+		}
+
 		// Section 10.3.5: at most two thumbnails are built per frame, in the order
 		// they become visible, which is the order the grid draws them below.
 		context.GetThumbnails().Update(*context.GetAssetManager());

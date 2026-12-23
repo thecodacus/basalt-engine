@@ -33,6 +33,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace Basalt
@@ -288,7 +289,19 @@ namespace Basalt::Editor
 		// call then draws nothing.
 		EditorIcons& GetIcons() { return *m_Icons; }
 
+		// Section 10.3.4's "Select Asset" asks the Content Browser to select one of its
+		// files, and a panel cannot reach another panel's selection, so the request is
+		// left here and the browser takes it on the next frame. One request is enough:
+		// a panel asking twice in one frame wants the same file both times.
+		void RequestAssetSelection(std::string path) { m_AssetSelectionRequest = std::move(path); }
+
+		// The request, if one is pending, and the pending request is cleared either way.
+		[[nodiscard]] std::optional<std::string> TakeRequestedAssetSelection();
+
 	private:
+		// The Content Browser's next selection when another panel asked for one.
+		std::optional<std::string> m_AssetSelectionRequest;
+
 		ThreadPool& m_Pool;
 		GraphicsDevice* m_Device;
 		ImGuiLayer* m_ImGuiLayer = nullptr;

@@ -8,12 +8,14 @@
 #include "../Commands/ComponentCommands.h"
 #include "../Commands/CompositeCommand.h"
 #include "../Commands/HierarchyCommands.h"
+#include "../Commands/PrefabCommands.h"
 #include "../EditorContext.h"
 #include "../Selection.h"
 #include "Basalt/Asset/AssetManagerBase.h"
 #include "Basalt/Asset/AssetMetadata.h"
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Log.h"
+#include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/EulerAngles.h"
@@ -445,9 +447,76 @@ namespace Basalt::Editor
 		ImGui::SameLine();
 		if (ImGui::SmallButton("Copy")) ImGui::SetClipboardText(entity.GetUUID().ToString().c_str());
 
-		// NOTE (M9.6): the prefab bar — "Prefab: <path>" with Select Asset, Apply All,
-		// Revert All and Unpack — lands with the prefab system, which is also what
-		// writes PrefabComponent.
+		DrawPrefabBar(context, entity);
+	}
+
+	void InspectorPanel::DrawPrefabBar(EditorContext& context, Entity& entity) const
+	{
+		PrefabComponent* marker = entity.TryGetComponent<PrefabComponent>();
+		if (marker == nullptr || !marker->Prefab.IsValid()) return;
+
+		// Section 10.3.4's bar: the prefab this entity belongs to, and the four things
+		// one does with that fact. Apply and Revert are greyed while there is nothing
+		// overridden, because an item that would do nothing says so rather than
+		// disappearing.
+		//
+		// The buttons are laid out in the section's order and wrap inside the panel
+		// rather than running off its edge, which is how they stay clickable in the
+		// narrowest panel in the editor.
+		const std::string path = PrefabPathOf(context, entity);
+		ImGui::Separator();
+		ImGui::TextDisabled("Instance of");
+		ImGui::SameLine();
+		ImGui::TextUnformatted(path.c_str());
+		if (ImGui::SmallButton("Select Asset")) SelectInstancePrefab(context, entity);
+		ImGui::SameLine();
+		const bool hasOverrides = !marker->Overrides.empty();
+		// SmallButton has no disabled overload, so the two buttons that need one are
+		// bracketed rather than given a flag they do not take.
+		ImGui::BeginDisabled(!hasOverrides);
+		if (ImGui::SmallButton("Apply All##prefab"))
+		{
+			PushPrefabCommand(
+				context, CreateScope<ApplyPrefabOverridesCommand>(entity.GetUUID(), std::vector<std::string>{}), "Applying overrides");
+		}
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Revert All##prefab"))
+		{
+			PushPrefabCommand(context, CreateScope<RevertPrefabOverridesCommand>(entity.GetUUID()), "Reverting overrides");
+		}
+		ImGui::EndDisabled();
+		if (ImGui::SmallButton("Unpack##prefab"))
+		{
+			PushPrefabCommand(context, CreateScope<UnpackPrefabCommand>(entity.GetUUID()), "Unpacking");
+		}
+		ImGui::Separator();
+	}
+
+	std::string InspectorPanel::PrefabPathOf(EditorContext& context, Entity& entity) const
+	{
+		const PrefabComponent* marker = entity.TryGetComponent<PrefabComponent>();
+		if (marker == nullptr || !marker->Prefab.IsValid()) return {};
+		const EditorAssetManager* assets = context.GetAssetManager();
+		if (assets == nullptr) return {};
+		const AssetMetadata* metadata = assets->GetMetadata(marker->Prefab);
+		return metadata != nullptr ? FileSystem::ToUtf8(metadata->Path) : std::string{};
+	}
+
+	bool InspectorPanel::SelectInstancePrefab(EditorContext& context, Entity& entity) const
+	{
+		const std::string prefabPath = PrefabPathOf(context, entity);
+		if (prefabPath.empty()) return false;
+		context.RequestAssetSelection(prefabPath);
+		return true;
+	}
+
+	void InspectorPanel::PushPrefabCommand(EditorContext& context, auto command, const char* what) const
+	{
+		const Result<uint64_t> pushed = PushCommand(context, std::move(command), CommandSource::UI);
+		if (!pushed.IsOk())
+		{
+			BS_CORE_WARN_TAG("Editor", "{} failed: {}", what, pushed.GetError().Message);
+		}
 	}
 
 	std::vector<std::string> InspectorPanel::CollectPhysicsWarnings(Scene& /*scene*/, Entity& entity)

@@ -282,4 +282,11 @@ namespace Basalt::Editor
 			m_FileWatcher.reset();
 		}
 	}
+	std::optional<std::string> EditorContext::TakeRequestedAssetSelection()
+	{
+		std::optional<std::string> request = std::move(m_AssetSelectionRequest);
+		m_AssetSelectionRequest.reset();
+		return request;
+	}
+
 } // namespace Basalt::Editor
