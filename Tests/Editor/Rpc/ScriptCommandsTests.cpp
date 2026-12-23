@@ -356,13 +356,25 @@ TEST_CASE("Rpc: script.apiReference succeeds")
 	CHECK(Holds(components, "### Mesh."));
 	CHECK_FALSE(Holds(components, "### Input.IsKeyDown"));
 
-	// A group the engine has not bound yet -- 09-Scripting.md section 9.6.10's Physics --
-	// has no entry, and the reference says so by holding nothing under its header.
+	// Section 9.6.10's Physics is bound, so its group answers with the registry's own
+	// entries -- an agent asking what the engine's physics API is must not be told the
+	// engine has none.
 	Json::Document physicsParams = Json::Document::object();
 	physicsParams["Module"] = "Physics";
 	const std::string physics = fixture.Call("script.apiReference", &physicsParams).ResultJson().at("Markdown").get<std::string>();
 	CHECK(Holds(physics, "# Basalt scripting reference"));
-	CHECK_FALSE(Holds(physics, "### "));
+	CHECK_MESSAGE(Holds(physics, "### Physics."), "the group holds the module's functions");
+	// ...and nothing from another group: a group is the modules it names, not the reference.
+	CHECK_FALSE(Holds(physics, "### Input.IsKeyDown"));
+
+	// A group the engine has not bound at all -- 09-Scripting.md section 9.6's Renderer,
+	// which no registry file carries -- has no entry, and the reference says so by holding
+	// nothing under its header rather than by inventing an API.
+	Json::Document rendererParams = Json::Document::object();
+	rendererParams["Module"] = "Renderer";
+	const std::string renderer = fixture.Call("script.apiReference", &rendererParams).ResultJson().at("Markdown").get<std::string>();
+	CHECK(Holds(renderer, "# Basalt scripting reference"));
+	CHECK_FALSE(Holds(renderer, "### "));
 }
 
 TEST_CASE("Rpc: script.apiReference rejects invalid params")

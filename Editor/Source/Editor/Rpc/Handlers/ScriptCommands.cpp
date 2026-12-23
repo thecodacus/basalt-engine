@@ -297,10 +297,13 @@ namespace Basalt::Editor
 		// registry files entries under -- section 9.6.7's Components is every component's
 		// module, so it names many of them.
 		//
-		// NOTE (X683): a group the engine has not bound yet -- Physics, Audio, UI, Debug,
-		// Renderer, Application -- has no entry, so asking for one answers with the
-		// reference's header and nothing under it. That is what the registry holds, and
-		// saying so beats inventing an API that is not here.
+		// NOTE (X683): a group the engine has not bound at all -- Renderer, Application --
+		// has no entry, so asking for one answers with the reference's header and nothing
+		// under it. That is what the registry holds, and saying so beats inventing an API
+		// that is not here. Every other group of section 9.6 names modules the registry
+		// carries, and a group that stops matching is a stale line here rather than a
+		// missing API: `Rpc: script.apiReference succeeds` reads one bound group and one
+		// unbound one so the difference stays visible.
 		constexpr std::string_view UnboundMarker = "(unbound)";
 
 		struct ModuleGroup
@@ -326,13 +329,13 @@ namespace Basalt::Editor
 				// `Assets` is the module and `Asset` is the asset object's own members,
 				// both of which section 9.6.9 documents.
 				{ "Assets",      { "Assets", "Asset" }                                         },
-				{ "Physics",     { UnboundMarker }                                             },
-				{ "Audio",       { UnboundMarker }											 },
+				{ "Physics",     { "Physics" }												 },
+				{ "Audio",       { "Audio" }												   },
 				{ "Input",       { "Input" }												   },
 				{ "Time",        { "Time" }													},
 				{ "Coroutines",  { "Coroutines" }                                              },
-				{ "UI",          { UnboundMarker }											 },
-				{ "Debug",       { UnboundMarker }											 },
+				{ "UI",          { "UI" }													  },
+				{ "Debug",       { "Debug" }												   },
 				{ "Log",         { "Log" }													 },
 				{ "Renderer",    { UnboundMarker }                                             },
 				{ "Application", { UnboundMarker }                                             },
