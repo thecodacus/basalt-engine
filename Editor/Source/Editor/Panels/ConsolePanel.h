@@ -14,6 +14,8 @@
 #include "Basalt/Core/Log.h"
 #include "EditorPanel.h"
 
+#include <imgui.h>
+
 #include <array>
 #include <string>
 #include <vector>
@@ -52,6 +54,19 @@ namespace Basalt::Editor
 	// merging adjacent records of one level, tag and message into a single row.
 	[[nodiscard]] std::vector<ConsoleRow> SelectConsoleRows(const std::vector<LogRecord>& records, const ConsoleFilter& filter);
 
+	// The record list's window flags. ImGui's horizontal scrollbar is off by default,
+	// so a console line longer than the docked panel would be cut off with no scrollbar
+	// to reach the rest of it, however much width the text gives the list. The panel and
+	// the test that draws rows both take the list's flags from here, so the two cannot
+	// drift apart.
+	inline constexpr ImGuiWindowFlags ConsoleRecordWindowFlags = ImGuiWindowFlags_HorizontalScrollbar;
+
+	// Draws one row inside the Console's record child and answers whether it was
+	// clicked. It is a free function of the frame's current window rather than a member
+	// so a test can draw rows into an ImGui context of its own and read the width the
+	// row gives the list -- which is what the scrollbar above scrolls.
+	bool DrawConsoleRecord(const LogRecord& record, const std::string& text, bool selected);
+
 	class ConsolePanel final : public EditorPanel
 	{
 	public:
@@ -71,8 +86,6 @@ namespace Basalt::Editor
 		// One row: the time, the level in its colour, the tag and the message. The text
 		// is prepared by the caller, because the copy path wants the same string.
 		// Returns whether the row was clicked.
-		bool DrawRecord(const LogRecord& record, const std::string& text, bool selected);
-
 		std::vector<LogRecord> m_Records;
 		uint64_t m_AfterSequence = 0;
 
@@ -89,7 +102,7 @@ namespace Basalt::Editor
 		uint64_t m_SelectionAnchor = 0;
 		uint64_t m_SelectionHead = 0;
 
-		// The row's text, prepared by the frame loop and drawn by DrawRecord.
+		// The row's text, prepared by the frame loop and drawn by DrawConsoleRecord.
 		std::string m_RowText;
 
 		// The play state the panel saw last frame, so "Clear on Play" can see the

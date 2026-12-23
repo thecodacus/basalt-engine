@@ -985,7 +985,7 @@ The Inspector shows the **active selection** (or the selected asset, if the Cont
   - search box (substring);
   - toggles: Collapse (adjacent identical messages shown once with a count), Clear on Play (default on), Auto-scroll (default on);
   - Clear button.
-- Rows show time (`HH:MM:SS.mmm`), a level icon/colour, the tag and the message.
+- Rows show time (`HH:MM:SS.mmm`), a level icon/colour, the tag and the message. The record list scrolls both ways: a line longer than the docked panel is reachable with the horizontal scrollbar rather than cut off, which Dear ImGui does not show unless the list asks for it.
 - Source: the log ring buffer ([§3.2](03-CoreSystems.md)), up to 10,000 records. Clear only hides records with a sequence ≤ the current one; it does not touch the ring buffer, which `log.poll` also reads.
 
 **Interactions:** double-clicking a record with `File`/`Line` (script errors) opens the external script editor at that line. Ctrl+C copies the selected rows as text.

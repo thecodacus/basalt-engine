@@ -1,13 +1,19 @@
 // The Console panel's log handling, docs/design/10-Editor.md section 10.3.6.
 //
-// The panel draws with ImGui, which no test in this suite drives, so the part of
-// it that decides what the console shows -- the level, tag and search filters,
-// Clear's sequence cut-off and the Collapse runs -- lives in ConsoleFilter and
-// SelectConsoleRows and is exercised here.
+// The part of the panel that decides what the console shows -- the level, tag and
+// search filters, Clear's sequence cut-off and the Collapse runs -- lives in
+// ConsoleFilter and SelectConsoleRows and is exercised here without a window. The
+// one part of the drawing that is a behaviour rather than a style is whether a log
+// line longer than the docked panel can be read at all, so the row drawing is driven
+// through a real ImGui context: the list a row lands in has to be wide enough for the
+// text and has to carry a scrollbar, and only the list's own state says so.
 
 #include "Editor/Panels/ConsolePanel.h"
 
 #include <doctest.h>
+#include <imgui.h>
+#include <imgui_internal.h>
+#include <spdlog/fmt/fmt.h>
 
 #include <vector>
 
@@ -149,4 +155,70 @@ TEST_SUITE("Editor")
 			CHECK(counted.find("(x3)") != std::string::npos);
 		}
 	}
+}
+
+TEST_CASE("Editor: the console's long lines make the record list scroll")
+{
+	// A docked console is narrow and a log line is often not. A Text drawn in a child
+	// does not widen it, so without the row recording its own width the child's content
+	// stays the panel's width, the line is cut off, and there is no scrollbar to reach
+	// the rest of it. ImGui runs headless here: a context with no window and no GPU
+	// still lays items out, which is all this needs.
+	ImGui::CreateContext();
+	ImGuiIO& io = ImGui::GetIO();
+	io.IniFilename = nullptr;
+	io.DisplaySize = ImVec2{ 400.0f, 300.0f };
+	// The engine's backend uploads the atlas itself, so Dear ImGui is told not to
+	// expect the legacy GetTexData path (InspectorPanelTests.cpp does the same).
+	io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+	io.Fonts->AddFontDefault();
+
+	const float panelWidth = 400.0f;
+	const std::string longMessage =
+		"the asset 'Assets/Textures/HeroBasecolor.png' could not be imported because its importer refused the file";
+
+	struct ListFrame
+	{
+		float Width;
+		bool HasHorizontalScrollbar;
+	};
+
+	const auto DrawList = [&](const std::string& message) -> ListFrame
+	{
+		ImGui::NewFrame();
+		ImGui::Begin("ConsoleTest");
+		ImGui::BeginChild("##records", ImVec2(panelWidth, 200.0f), false, Basalt::Editor::ConsoleRecordWindowFlags);
+		ImGui::SetCursorPosX(0.0f);
+		Basalt::Editor::DrawConsoleRecord(MakeRecord(1, LogLevel::Warn, "Renderer", message), message, false);
+		// Read inside the child, from the window itself: the content size and the
+		// scrollbar's visibility are both one frame behind, because ImGui computes them
+		// from the frame that has just been drawn.
+		ImGuiWindow* const list = ImGui::GetCurrentWindow();
+		ListFrame frame;
+		frame.Width = list->DC.CursorMaxPos.x - list->Pos.x;
+		frame.HasHorizontalScrollbar = list->ScrollbarX;
+		ImGui::EndChild();
+		ImGui::End();
+		ImGui::EndFrame();
+		return frame;
+	};
+
+	SUBCASE("a line that fits leaves the list the width of the panel")
+	{
+		const ListFrame frame = DrawList("Opened the project");
+		CHECK(frame.Width <= panelWidth);
+		CHECK_FALSE(frame.HasHorizontalScrollbar);
+	}
+
+	SUBCASE("a line longer than the panel gives the list a scrollbar to reach the rest of it")
+	{
+		// Two frames: the first draws the row, the second is the one that reports the
+		// list ImGui sized for it.
+		DrawList(longMessage);
+		const ListFrame frame = DrawList(longMessage);
+		CHECK_MESSAGE(frame.Width > panelWidth, fmt::format("the row is wider than the panel: {:.0f} vs {:.0f}", frame.Width, panelWidth));
+		CHECK_MESSAGE(frame.HasHorizontalScrollbar, "and the record list asks for the horizontal scrollbar ImGui leaves off by default");
+	}
+
+	ImGui::DestroyContext();
 }

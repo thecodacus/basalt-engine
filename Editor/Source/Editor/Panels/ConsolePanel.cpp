@@ -165,7 +165,7 @@ namespace Basalt::Editor
 		return rows;
 	}
 
-	bool ConsolePanel::DrawRecord(const LogRecord& record, const std::string& text, bool selected)
+	bool DrawConsoleRecord(const LogRecord& record, const std::string& text, bool selected)
 	{
 		const float rowHeight = ImGui::GetTextLineHeightWithSpacing();
 		const ImVec2 rowTop = ImGui::GetCursorScreenPos();
@@ -275,7 +275,7 @@ namespace Basalt::Editor
 		// read, and the records it points at are the panel's own copies.
 		const std::vector<ConsoleRow> visible = SelectConsoleRows(m_Records, m_Filter);
 
-		ImGui::BeginChild("##records", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
+		ImGui::BeginChild("##records", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders, ConsoleRecordWindowFlags);
 
 		// Read inside the child: it is the window that scrolls.
 		const bool atBottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 2.0f;
@@ -293,7 +293,7 @@ namespace Basalt::Editor
 				const bool isSelected = m_SelectionAnchor != 0 && row.Record->Sequence >= std::min(m_SelectionAnchor, m_SelectionHead) &&
 					row.Record->Sequence <= std::max(m_SelectionAnchor, m_SelectionHead);
 				m_RowText = FormatRow(*row.Record, row.Repeats);
-				if (DrawRecord(*row.Record, m_RowText, isSelected))
+				if (DrawConsoleRecord(*row.Record, m_RowText, isSelected))
 				{
 					// Shift extends the run, a plain click starts a new one
 					// (section 10.3.6's copy takes the selected rows).
