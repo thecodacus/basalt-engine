@@ -573,13 +573,17 @@ TEST_SUITE("Editor")
 		// walks objects, and a binding lives inside two arrays.
 		auto bindingValue = [&projectPath](size_t binding, const std::string& key)
 		{
-			const Json::Document input = Basalt::Editor::GetJsonPath(ParseProject(ReadTextFile(projectPath)), "Settings.Input");
-			const auto actions = input.find("Actions");
-			if (actions == input.end() || !actions->is_array() || actions->empty()) return Json::Document();
-			const auto bindings = actions->front().find("Bindings");
-			if (bindings == actions->front().end() || !bindings->is_array() || bindings->size() <= binding) return Json::Document();
-			const auto value = bindings->at(binding).find(key);
-			return value == bindings->at(binding).end() ? Json::Document() : *value;
+			// Named apart from the documents this test builds above: the same names in
+			// an outer scope are a shadow GCC refuses to build (-Wshadow, which clang
+			// does not raise for a lambda inside the function that owns them).
+			const Json::Document writtenInput = Basalt::Editor::GetJsonPath(ParseProject(ReadTextFile(projectPath)), "Settings.Input");
+			const auto writtenActions = writtenInput.find("Actions");
+			if (writtenActions == writtenInput.end() || !writtenActions->is_array() || writtenActions->empty()) return Json::Document();
+			const auto writtenBindings = writtenActions->front().find("Bindings");
+			if (writtenBindings == writtenActions->front().end() || !writtenBindings->is_array() || writtenBindings->size() <= binding)
+				return Json::Document();
+			const auto writtenValue = writtenBindings->at(binding).find(key);
+			return writtenValue == writtenBindings->at(binding).end() ? Json::Document() : *writtenValue;
 		};
 		auto firstBinding = [&bindingValue](const std::string& key) { return bindingValue(0, key); };
 
