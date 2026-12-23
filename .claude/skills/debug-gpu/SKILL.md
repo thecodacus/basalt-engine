@@ -1,7 +1,7 @@
 ---
 name: debug-gpu
 description: Use when rendering is wrong (artifacts, black screen, wrong colours), a GPU test or golden fails, or a Vulkan validation error appears.
-status: planned
+status: active
 ---
 
 # Debug GPU problems

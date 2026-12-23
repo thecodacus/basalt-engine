@@ -1,7 +1,7 @@
 ---
 name: make-game
 description: Use when asked to build a game (e.g. "make me a Tetris/platformer/shooter") with the engine, end to end, without human help.
-status: planned
+status: active
 ---
 
 # Build a game end to end

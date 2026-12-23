@@ -6,16 +6,19 @@
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/Version.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Platform/PlatformUtils.h"
 #include "Basalt/Renderer/GraphicsDevice.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
 #include "Editor/PlaySession.h"
 #include "Editor/Project/Project.h"
+#include "Editor/Rpc/AgentCommandsDoc.h"
 #include "Editor/Rpc/CommandRegistry.h"
 #include "Editor/Rpc/RpcDispatcher.h"
 #include "Editor/Rpc/RpcProtocol.h"
 #include "Editor/Rpc/SchemaBuilder.h"
+#include "Editor/Rpc/ScriptingApiDoc.h"
 
 namespace Basalt::Editor
 {
@@ -148,6 +151,53 @@ namespace Basalt::Editor
 			result["Time"] = FormatUtcTime(std::chrono::system_clock::now(), true);
 			return RpcHandlerResult::Ok(std::move(result));
 		}
+
+		// Section 11.4.1's engine.docs. Two of the three answers are rendered from the
+		// registries of the editor that is answering, so they cannot be a version behind;
+		// the third is the one file staged beside the editor's own resources.
+		constexpr const char* AgentGuideVirtualPath = "engine://Resources/Editor/Docs/AgentGuide.md";
+
+		std::string ReadAgentGuide(const EditorContext& context)
+		{
+			const VirtualFileSystem* fileSystem = context.GetFileSystem();
+			if (fileSystem == nullptr) return std::string();
+			const Result<std::string> text = fileSystem->ReadText(AgentGuideVirtualPath);
+			return text.IsOk() ? text.GetValue() : std::string();
+		}
+
+		RpcHandlerResult EngineDocs(EditorContext& context, const Json::Document& params)
+		{
+			const std::string name = params.at("Name").get<std::string>();
+
+			if (name == "AgentGuide")
+			{
+				const std::string markdown = ReadAgentGuide(context);
+				if (markdown.empty())
+				{
+					return RpcHandlerResult::Failed(
+						MakeError(ErrorCode::NotFound, "{} is not installed beside this editor", AgentGuideVirtualPath));
+				}
+				Json::Document result = Json::Document::object();
+				result["Markdown"] = markdown;
+				return RpcHandlerResult::Ok(std::move(result));
+			}
+
+			if (name == "ScriptingAPI")
+			{
+				Json::Document result = Json::Document::object();
+				result["Markdown"] = BuildScriptingApiMarkdown();
+				return RpcHandlerResult::Ok(std::move(result));
+			}
+
+			// AgentCommands: this editor's registry, not the committed file.
+			CommandRegistry* registry = context.GetCommandRegistry();
+			if (registry == nullptr)
+				return RpcHandlerResult::Failed(MakeError(ErrorCode::InvalidState, "the editor has no command registry"));
+
+			Json::Document result = Json::Document::object();
+			result["Markdown"] = BuildAgentCommandsMarkdown(*registry, EngineVersionString);
+			return RpcHandlerResult::Ok(std::move(result));
+		}
 	} // namespace
 
 	void RegisterEngineCommands(CommandRegistry& registry)
@@ -199,5 +249,15 @@ namespace Basalt::Editor
 								.Add("Time", Schema::String())
 								.Build();
 		registry.Register(std::move(info), &EnginePing);
-	}
+
+		info = RpcCommandInfo{};
+		info.Method = "engine.docs";
+		info.Description = "One of the engine's agent documents, as markdown.";
+		info.Flags = 0;
+		info.ParamsSchema = ParamsSchemaBuilder().Enum("Name", { "AgentGuide", "ScriptingAPI", "AgentCommands" }, true).Build();
+		info.Example = Json::Document::object();
+		info.Example["Name"] = "AgentGuide";
+		info.ResultSchema = ResultSchemaBuilder().Add("Markdown", Schema::String()).Build();
+		registry.Register(std::move(info), &EngineDocs);
+	} // namespace RegisterEngineCommands
 } // namespace Basalt::Editor

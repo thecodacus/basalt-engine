@@ -1,7 +1,7 @@
 ---
 name: renderer-change
 description: Use when changing render passes, shaders, materials, lighting, shadows, post-processing or GPU resource code.
-status: planned
+status: active
 ---
 
 # Change the renderer

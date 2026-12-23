@@ -1,7 +1,7 @@
 ---
 name: export-game
 description: Use when packaging a game project into a distributable build or when an export or smoke test fails.
-status: planned
+status: active
 ---
 
 # Export a game

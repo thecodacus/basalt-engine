@@ -343,9 +343,9 @@ The exporter rewrites these per game ([12-Export.md](12-Export.md)). The source 
 
 Runtime file copies (`Basalt/CMakeLists.txt` defines the function `bs_copy_runtime_files(<exe target>)`, which every executable target except `basaltctl` calls). The copy is one shared stamped custom command (target `BasaltRuntimeFiles`), not a POST_BUILD step: a shader-only change re-runs `BasaltShaders` without relinking the executables, and every executable links into the same `bin` directory, so one copy serves all of them.
 - copy `Basalt/Resources/` to `bin/Resources/` and `${CMAKE_BINARY_DIR}/Shaders/` to `bin/Shaders/` with `cmake -E copy_directory`; the copies never delete, so a file removed from the source stays in place until a clean build;
-- `BasaltEditor` and `BasaltEditorTests` only (`bs_copy_editor_files(<exe target>)` in `Editor/CMakeLists.txt`): a second stamped command (target `BasaltEditorFiles`, serialized after the runtime copy because both write into the same `Shaders` tree) copies `${CMAKE_BINARY_DIR}/EditorShaders/` to `bin/Shaders/Editor/` (§2.2.7).
+- `BasaltEditor` and `BasaltEditorTests` only (`bs_copy_editor_files(<exe target>)` in `Basalt/CMakeLists.txt`): a second stamped command (target `BasaltEditorFiles`, serialized after the runtime copy because both write into the same `Shaders` tree) copies `${CMAKE_BINARY_DIR}/EditorShaders/` to `bin/Shaders/Editor/` (§2.2.7) and `Editor/Resources/` to `bin/Resources/Editor/`, plus `Docs/AgentGuide.md` to `bin/Resources/Editor/Docs/` so that `engine.docs` (11-AgentControl.md §11.4.1) can serve the agent guide from beside the editor it is answering for.
 
-At startup the engine finds both folders relative to the executable path (`PlatformUtils::GetExecutableDirectory()`).
+At startup the engine finds both folders relative to the executable path (`PlatformUtils::GetExecutableDirectory()`), which is what makes `engine://` the same tree in the editor, the runtime and the tests.
 
 ### 2.2.7 Shaders (`cmake/Shaders.cmake`)
 

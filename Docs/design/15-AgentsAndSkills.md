@@ -344,7 +344,7 @@ Every step is required. The coverage gates fail the build if one is missing.
 ---
 name: add-script-api
 description: Use when adding or changing Lua scripting API functions, methods, modules or callbacks.
-status: planned
+status: active
 ---
 
 # Add Lua API
@@ -382,7 +382,7 @@ The FeatureTest runner passes with `--coverage`.
 ---
 name: add-rpc-command
 description: Use when adding or changing an editor JSON-RPC command (and therefore an basaltctl subcommand and MCP tool).
-status: planned
+status: active
 ---
 
 # Add an RPC command
@@ -414,7 +414,7 @@ status: planned
 ---
 name: renderer-change
 description: Use when changing render passes, shaders, materials, lighting, shadows, post-processing or GPU resource code.
-status: planned
+status: active
 ---
 
 # Change the renderer
@@ -503,7 +503,7 @@ Run `git diff --staged` (or the PR diff) and check every item. Fix findings befo
 ---
 name: drive-editor
 description: Use for any task that needs a running editor: inspecting or editing scenes, assets and scripts, playing, taking screenshots, reading logs, running project tests, or exporting via basaltctl or MCP.
-status: planned
+status: active
 ---
 
 # Drive the editor
@@ -554,7 +554,7 @@ Every mutating result has `UndoIndex`. Use `editor.undoTo` to roll back.
 ---
 name: make-game
 description: Use when asked to build a game (e.g. "make me a Tetris/platformer/shooter") with the engine, end to end, without human help.
-status: planned
+status: active
 ---
 
 # Build a game end to end
@@ -608,7 +608,7 @@ Read `Docs/AgentGuide.md` once (it has full payload examples) and keep the `driv
 ---
 name: export-game
 description: Use when packaging a game project into a distributable build or when an export or smoke test fails.
-status: planned
+status: active
 ---
 
 # Export a game
@@ -636,7 +636,7 @@ status: planned
 ---
 name: debug-gpu
 description: Use when rendering is wrong (artifacts, black screen, wrong colours), a GPU test or golden fails, or a Vulkan validation error appears.
-status: planned
+status: active
 ---
 
 # Debug GPU problems
@@ -686,3 +686,7 @@ status: planned
    - import downloaded files with `asset.import`, never by copying into `Assets/` without `asset.refresh`.
 
 `basaltctl mcp` exposes `Docs/AgentGuide.md`, `Docs/AgentCommands.md` and `Docs/ScriptingAPI.md` as MCP resources (`engine://docs/agent-guide`, `engine://docs/commands`, `engine://docs/scripting-api`).
+
+**NOTE (implementation, M16.5).** `Docs/AgentGuide.md` exists: quick start, conventions, the observation loop, the five recipes, testing and shipping, and the pitfalls, each with the payloads and Lua the sections above ask for. The Tetris walkthrough is the one part not copied into it -- there is no `Tests/Projects/Samples/Tetris` until M17.1, and a walkthrough of a game that does not exist would be the one page an agent could not check -- so §9 of the guide sends the reader to [§11.8](11-AgentControl.md) instead, and the walkthrough moves into the guide when the sample lands.
+
+The guide is staged beside the editor's resources (`bin/Resources/Editor/Docs/`, 02-RepoAndBuild.md §2.2.6) and served by `engine.docs` (§11.4.1), so all three MCP resources are answered by the editor that is running rather than by files beside the project: `basaltctl mcp` calls `engine.docs` and wraps the markdown in the MCP content part. It reads the two generated documents the same way, which is why a stale `Docs/` checkout cannot make an agent read a stale reference.

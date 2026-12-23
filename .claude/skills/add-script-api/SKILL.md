@@ -1,7 +1,7 @@
 ---
 name: add-script-api
 description: Use when adding or changing Lua scripting API functions, methods, modules or callbacks.
-status: planned
+status: active
 ---
 
 # Add Lua API

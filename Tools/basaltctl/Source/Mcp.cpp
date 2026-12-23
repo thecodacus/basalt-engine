@@ -127,33 +127,14 @@ namespace Basaltctl
 			return flags;
 		}
 
-		// The three documents of section 11.5.6. They are generated documents
-		// (11-AgentControl.md section 11.7), so they are read from the project or from
-		// `--docs`; a document that has not been generated is reported rather than
-		// served empty.
-		nlohmann::json ReadResource(const std::string& uri, const std::string& directory)
+		// The three documents of section 11.5.6, each served by `engine.docs` of
+		// section 11.4.1. The URI's document name is the name that command takes.
+		nlohmann::json DocumentNameFor(const std::string& uri)
 		{
-			std::string file;
-			if (uri == "engine://docs/agent-guide")
-				file = "AgentGuide.md";
-			else if (uri == "engine://docs/scripting-api")
-				file = "ScriptingAPI.md";
-			else if (uri == "engine://docs/commands")
-				file = "AgentCommands.md";
-			else
-				return nlohmann::json{};
-
-			if (directory.empty()) return nlohmann::json{};
-
-			const std::filesystem::path path = std::filesystem::path(directory) / file;
-			std::ifstream stream(path, std::ios::binary);
-			if (!stream) return nlohmann::json{};
-
-			std::ostringstream contents;
-			contents << stream.rdbuf();
-			return nlohmann::json{
-				{ "contents", nlohmann::json::array({ { "uri", uri }, { "mimeType", "text/markdown" }, { "text", contents.str() } }) }
-			};
+			if (uri == "engine://docs/agent-guide") return nlohmann::json("AgentGuide");
+			if (uri == "engine://docs/scripting-api") return nlohmann::json("ScriptingAPI");
+			if (uri == "engine://docs/commands") return nlohmann::json("AgentCommands");
+			return nlohmann::json{};
 		}
 
 		nlohmann::json Identity()
@@ -523,13 +504,35 @@ namespace Basaltctl
 			const bool known = std::find(served.begin(), served.end(), uri) != served.end();
 			if (!known) return ErrorReply(id, -32602, "unknown resource '" + uri + "'").dump();
 
-			const std::string directory = session.Project.empty() ? std::string{} : session.Project;
-			const nlohmann::json contents = ReadResource(uri, directory);
-			if (contents.is_null() || contents.empty())
+			// Section 11.5.6: the resources are served by `engine.docs`, so what a client
+			// reads is what the editor that is running would answer for itself.
+			if (!session.Attached)
 			{
-				return ErrorReply(id, -32002, "resource '" + uri + "' is not generated in this build").dump();
+				return ErrorReply(id, -32002, "editor not running; the documents are served by it").dump();
 			}
-			return ResultReply(id, contents).dump();
+
+			const nlohmann::json document = DocumentNameFor(uri);
+			const CallOutcome outcome = session.Client.Call("engine.docs",
+				{
+					{ "Name", document }
+            });
+			if (!outcome.Ok) return ErrorReply(id, -32002, FromRpcError(outcome.Error).get<std::string>()).dump();
+			if (!outcome.Result.contains("Markdown") || !outcome.Result["Markdown"].is_string())
+				return ErrorReply(id, -32002, "engine.docs answered no markdown for '" + uri + "'").dump();
+
+			// One content part, per MCP: the document's text and its mime type. The part is
+			// built as an object rather than from a braced pair, which nlohmann reads as a
+			// two-element array.
+			nlohmann::json part = nlohmann::json::object();
+			part["uri"] = uri;
+			part["mimeType"] = "text/markdown";
+			part["text"] = outcome.Result["Markdown"].get<std::string>();
+
+			return ResultReply(id,
+				{
+					{ "contents", nlohmann::json::array({ part }) }
+            })
+				.dump();
 		}
 
 		if (isNotification) return {};

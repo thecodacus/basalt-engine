@@ -233,6 +233,12 @@ function(bs_copy_editor_files TARGET)
 		# Basalt/Resources the glob is re-run at build time, so a file added there is a
 		# dependency of the copy.
 		file(GLOB_RECURSE BS_EDITOR_RESOURCE_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/Editor/Resources/*")
+		# Section 11.4.1's engine.docs serves the agent guide from beside the editor, so
+		# the hand-written Docs/AgentGuide.md is staged with the editor's resources
+		# rather than copied into a second place in the source tree. Docs/ stays the one
+		# copy that is edited.
+		set(BS_AGENT_GUIDE "${CMAKE_SOURCE_DIR}/Docs/AgentGuide.md")
+		set(BS_STAGED_AGENT_GUIDE "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Resources/Editor/Docs/AgentGuide.md")
 		set(STAMP "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/.editor-files-stamp")
 		add_custom_command(OUTPUT "${STAMP}"
 			COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Shaders/Editor"
@@ -240,8 +246,10 @@ function(bs_copy_editor_files TARGET)
 				"${CMAKE_BINARY_DIR}/EditorShaders" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Shaders/Editor"
 			COMMAND "${CMAKE_COMMAND}" -E copy_directory
 				"${CMAKE_SOURCE_DIR}/Editor/Resources" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Resources/Editor"
+			COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Resources/Editor/Docs"
+			COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${BS_AGENT_GUIDE}" "${BS_STAGED_AGENT_GUIDE}"
 			COMMAND "${CMAKE_COMMAND}" -E touch "${STAMP}"
-			DEPENDS EditorShaders BasaltRuntimeFiles "${BS_SHADER_STAMP_EditorShaders}" ${BS_EDITOR_RESOURCE_FILES}
+			DEPENDS EditorShaders BasaltRuntimeFiles "${BS_SHADER_STAMP_EditorShaders}" ${BS_EDITOR_RESOURCE_FILES} "${BS_AGENT_GUIDE}"
 			WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
 			VERBATIM)
 		add_custom_target(BasaltEditorFiles DEPENDS "${STAMP}")

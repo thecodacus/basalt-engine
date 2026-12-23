@@ -1,7 +1,7 @@
 ---
 name: drive-editor
 description: Use for any task that needs a running editor: inspecting or editing scenes, assets and scripts, playing, taking screenshots, reading logs, running project tests, or exporting via basaltctl or MCP.
-status: planned
+status: active
 ---
 
 # Drive the editor

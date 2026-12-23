@@ -1,7 +1,7 @@
 ---
 name: add-rpc-command
 description: Use when adding or changing an editor JSON-RPC command (and therefore an basaltctl subcommand and MCP tool).
-status: planned
+status: active
 ---
 
 # Add an RPC command

@@ -272,6 +272,68 @@ TEST_CASE("Rpc: engine.info rejects invalid params")
 	REQUIRE(reply.ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
 }
 
+TEST_CASE("Rpc: engine.docs answers all three of its documents")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	// Section 11.4.1: one command, three names, each a whole markdown document.
+	struct Expected
+	{
+		const char* Name;
+		const char* Heading;
+	};
+	const Expected expected[] = {
+		{ "AgentGuide",    "# Basalt agent guide"         },
+		{ "ScriptingAPI",  "# Basalt scripting reference" },
+		{ "AgentCommands", "# Basalt agent commands"      },
+	};
+
+	for (const Expected& want : expected)
+	{
+		Json::Document params = Json::Document::object();
+		params["Name"] = want.Name;
+		const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("engine.docs", &params);
+
+		REQUIRE_MESSAGE(reply.Status == 200, "the document called " << want.Name << " is answered");
+		const Json::Document result = reply.ResultJson();
+		const bool isMarkdown = result.contains("Markdown") && result["Markdown"].is_string();
+		REQUIRE_MESSAGE(isMarkdown, "the document called " << want.Name << " answers with markdown");
+
+		const std::string markdown = result["Markdown"].get<std::string>();
+		// More than a heading: the two generated documents are the whole reference and
+		// the guide is the whole guide, so both are long.
+		const bool longEnough = markdown.size() > 2048;
+		const bool isTheDocument = markdown.find(want.Heading) != std::string::npos;
+		CHECK_MESSAGE(longEnough, "the document called " << want.Name << " is not a stub");
+		CHECK_MESSAGE(isTheDocument, "the document called " << want.Name << " is the document it claims to be");
+	}
+
+	// The two generated ones are rendered from the registries of this editor, so they
+	// describe it rather than a copy of a file: the command list it answers is the list
+	// the document renders.
+	Json::Document commands = Json::Document::object();
+	commands["Name"] = "AgentCommands";
+	const Json::Document commandResult = fixture.Call("engine.docs", &commands).ResultJson();
+	const std::string rendered = commandResult["Markdown"].get<std::string>();
+	CHECK(rendered.find("## `engine.docs`") != std::string::npos);
+
+	Json::Document api = Json::Document::object();
+	api["Name"] = "ScriptingAPI";
+	const Json::Document apiResult = fixture.Call("engine.docs", &api).ResultJson();
+	const std::string scripting = apiResult["Markdown"].get<std::string>();
+	CHECK(scripting.find("## UI.DrawText") != std::string::npos);
+
+	// The name is a required enum, so anything else never reaches the main thread.
+	Json::Document missing = Json::Document::object();
+	CHECK(fixture.Call("engine.docs", &missing).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	Json::Document unknown = Json::Document::object();
+	unknown["Name"] = "Manual";
+	CHECK(fixture.Call("engine.docs", &unknown).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+}
+
 TEST_CASE("Rpc: engine.ping succeeds")
 {
 	HeadlessEditorFixture fixture;
