@@ -1671,6 +1671,17 @@ namespace Basalt::Editor
 		return text.size() > base.size() && text.starts_with(base) && text[base.size()] == '/';
 	}
 
+	AssetHandle EditorAssetManager::FindAssetByFsPath(const std::filesystem::path& path) const
+	{
+		const std::string base = FileSystem::ToUtf8(m_AssetsDirectory);
+		std::string text = FileSystem::ToUtf8(path);
+		if (text.size() > base.size() && text.starts_with(base) && text[base.size()] == '/')
+		{
+			text = text.substr(base.size() + 1);
+		}
+		return FindAssetByPath(text);
+	}
+
 	Result<void> EditorAssetManager::MoveSource(const std::filesystem::path& from, const std::filesystem::path& to)
 	{
 		if (!m_Project) return MakeError(ErrorCode::NotFound, "no project is open");

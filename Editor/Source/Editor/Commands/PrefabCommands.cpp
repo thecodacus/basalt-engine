@@ -163,20 +163,24 @@ namespace Basalt::Editor
 		EditorAssetManager* assets = nullptr;
 		BS_TRY_ASSIGN(assets, Assets(context));
 
-		Entity parent;
+		// The parent the caller named, which section 5.6.3 step 4 puts the instance's
+		// root under. It travels in the spawn params, so a caller that filled them in
+		// itself and one that named an entity both end up with the same answer.
+		Scene::PrefabSpawnParams spawn = m_Params;
 		if (m_Parent.IsValid())
 		{
-			parent = editScene->FindEntityByUUID(m_Parent);
+			const Entity parent = editScene->FindEntityByUUID(m_Parent);
 			if (!parent.IsValid())
 			{
 				return MakeError(ErrorCode::NotFound, "entity {} is not in the edit scene", m_Parent.ToString());
 			}
+			spawn.Parent = parent;
 		}
 
 		// Section 5.6.3 step 2: the ids recorded on the first execution, so a redo
 		// creates the same entities rather than new ones.
 		const std::span<const UUID> forced(m_Created);
-		Entity root = editScene->InstantiatePrefab(m_Prefab, m_Params, forced);
+		Entity root = editScene->InstantiatePrefab(m_Prefab, spawn, forced);
 		if (!root.IsValid())
 		{
 			return MakeError(ErrorCode::NotFound, "prefab {} could not be instantiated", m_Prefab.ToString());

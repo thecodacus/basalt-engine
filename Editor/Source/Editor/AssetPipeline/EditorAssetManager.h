@@ -250,6 +250,12 @@ namespace Basalt::Editor
 		// commands make on a path a caller named before handing it to those calls.
 		[[nodiscard]] bool IsInsideAssetsDirectory(const std::filesystem::path& path) const;
 
+		// The handle of the file at `path` on disk, or 0. A drag out of the Content
+		// Browser carries the file's own path while the registry is keyed by the
+		// assets-relative path of section 4.2.3, and both the browser and the hierarchy
+		// have to answer the same question about it.
+		[[nodiscard]] AssetHandle FindAssetByFsPath(const std::filesystem::path& path) const;
+
 		// Section 4.5's key for `metadata` as it stands: the type, the version of the
 		// importer that handles its type (or the version the `.meta` recorded when the
 		// asset was last imported), the source hash, the settings and the sub-assets.

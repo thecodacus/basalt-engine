@@ -5,20 +5,31 @@
 // drag source assert and takes the editor down. These frames drive the panel with
 // a button held over a row, which is the gesture that used to crash it.
 
+#include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/ThreadPool.h"
+#include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Reflection/ComponentRegistry.h"
+#include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/Scene.h"
 #include "Common/TestEnvironment.h"
+#include "Editor/AssetPipeline/EditorAssetManager.h"
+#include "Editor/Commands/CommandUtils.h"
+#include "Editor/Commands/PrefabCommands.h"
+#include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorLayer.h"
 #include "Editor/Panels/HierarchyPanel.h"
 
 #include <doctest.h>
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <chrono>
+#include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 using Basalt::CreateRef;
@@ -183,5 +194,84 @@ TEST_SUITE("Editor")
 		// The active box is a control of its own and not part of the row: pressing it turns
 		// the entity off and leaves the selection alone.
 		CHECK_MESSAGE(!ClickPoint(Context, 234.0f, 63.0f, cube.GetUUID()), "the active box belongs to the box and not to the row");
+	}
+
+	// Section 10.3.2: dropping a Prefab asset out of the Content Browser onto a row
+	// instantiates it as that row's last child, and onto the panel's empty space as a
+	// root. The drag is Dear ImGui's and cannot be arranged from a test -- a payload
+	// needs a real drag -- so this calls the drop's answer directly, which is the half
+	// that can be wrong.
+	TEST_CASE_FIXTURE(Basalt::Testing::HeadlessEditorFixture, "Editor: dropping a prefab asset on a hierarchy row instantiates it there")
+	{
+		Start({});
+		Basalt::Editor::EditorLayer& layer = GetEditorLayer();
+		Basalt::Editor::EditorContext& context = layer.GetContext();
+		Basalt::Scene* scene = context.GetEditScene();
+		REQUIRE_MESSAGE(scene != nullptr, "the fixture has a scene open");
+
+		// A prefab of this project, made the way `prefab.create` makes one: the command
+		// writes the file and the scan picks it up.
+		Basalt::Entity crate = scene->CreateEntity("Crate");
+		auto create = Basalt::CreateScope<Basalt::Editor::CreatePrefabCommand>(crate.GetUUID(), std::string("Prefabs/Crate.prefab"), false);
+		const Basalt::Editor::CreatePrefabCommand* pushed = create.get();
+		const Basalt::Result<uint64_t> index = Basalt::Editor::PushCommand(context, std::move(create), Basalt::Editor::CommandSource::UI);
+		CHECK_MESSAGE(index.IsOk(), "the prefab was written");
+		const Basalt::AssetHandle prefab = pushed->GetPrefab();
+		REQUIRE_MESSAGE(prefab.IsValid(), "prefab.create named an asset");
+
+		const std::filesystem::path prefabPath = GetAssets().GetAssetsDirectory() / "Prefabs" / "Crate.prefab";
+		const std::string dropped = Basalt::FileSystem::ToUtf8(prefabPath);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (!GetAssets().FindAssetByFsPath(prefabPath).IsValid() && std::chrono::steady_clock::now() < deadline)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			Tick(4);
+		}
+		REQUIRE_MESSAGE(!!GetAssets().FindAssetByFsPath(prefabPath).IsValid(), "the browser would drag this path");
+
+		Basalt::Editor::HierarchyPanel panel;
+		Basalt::Entity row = scene->CreateEntity("Row");
+		const size_t before = scene->GetEntityCount();
+
+		CHECK_MESSAGE(panel.DropPrefabAsset(context, *scene, row.GetUUID(), dropped), "the drop instantiates");
+		CHECK(scene->GetEntityCount() == before + 1);
+
+		Basalt::Entity rowEntity = row;
+		std::vector<Basalt::Entity> children = rowEntity.GetChildren();
+		REQUIRE_MESSAGE(children.size() == 1, "the instance is the row's only child");
+		// Section 10.3.2 says the last child, which is what a drop appends.
+		Basalt::Entity instance = children.front();
+		CHECK_MESSAGE(instance.GetParent() == row, "and it is under the row");
+		const Basalt::PrefabComponent* marker = instance.TryGetComponent<Basalt::PrefabComponent>();
+		REQUIRE_MESSAGE(marker != nullptr, "the instance knows its prefab");
+		CHECK_MESSAGE(marker->Prefab == prefab, "the one that was dropped");
+
+		// Section 10.3.2's "Unpack Prefab" acts on the instance rather than on whatever
+		// row was clicked, so the panel targets the topmost marked ancestor.
+		Basalt::Entity plain = scene->CreateEntity("Plain");
+		Basalt::Entity plainEntity = plain;
+		Basalt::Entity instanceEntity = instance;
+		REQUIRE(scene->SetParent(plainEntity, instanceEntity).IsOk());
+		CHECK_MESSAGE(panel.InstanceRootOf(plainEntity) == instance.GetUUID(), "a child of an instance belongs to its root");
+		CHECK_MESSAGE(panel.InstanceRootOf(instanceEntity) == instance.GetUUID(), "and the root is its own");
+		// An entity that is not part of an instance is its own root, which is what the
+		// row menu's item does with a click on an ordinary entity.
+		CHECK_MESSAGE(panel.InstanceRootOf(row) == row.GetUUID(), "an ordinary entity is its own");
+
+		// One undo entry takes the instance back out, which is what makes a misdropped
+		// asset recoverable.
+		REQUIRE(context.GetUndoStack().Undo(context));
+		CHECK(scene->GetEntityCount() == before);
+
+		// The panel's empty space is a root: the same drop with no row.
+		CHECK_MESSAGE(panel.DropPrefabAsset(context, *scene, Basalt::UUID::Invalid(), dropped), "a drop on empty space works too");
+		REQUIRE(context.GetUndoStack().Undo(context));
+
+		// A file that is not a prefab of this project is refused with a warning, and it
+		// changes nothing: a drop that cannot do what it looks like it does says so.
+		CHECK_FALSE(
+			panel.DropPrefabAsset(context, *scene, row.GetUUID(), Basalt::FileSystem::ToUtf8(prefabPath.parent_path() / "Nope.prefab")));
+		CHECK_FALSE(panel.DropPrefabAsset(context, *scene, row.GetUUID(), "Materials/Board.material"));
+		CHECK(scene->GetEntityCount() == before);
 	}
 }

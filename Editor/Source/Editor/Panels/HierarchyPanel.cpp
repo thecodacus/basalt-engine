@@ -2,11 +2,13 @@
 
 #include "HierarchyPanel.h"
 
+#include "../AssetPipeline/EditorAssetManager.h"
 #include "../Commands/CommandUtils.h"
 #include "../Commands/ComponentCommands.h"
 #include "../Commands/CompositeCommand.h"
 #include "../Commands/EntityClipboard.h"
 #include "../Commands/HierarchyCommands.h"
+#include "../Commands/PrefabCommands.h"
 #include "../EditorContext.h"
 #include "../EditorLayer.h"
 #include "../EntityFactory.h"
@@ -15,6 +17,7 @@
 #include "Basalt/Core/Events/InputEvents.h"
 #include "Basalt/Core/KeyCodes.h"
 #include "Basalt/Core/Log.h"
+#include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scene/SceneSerializer.h"
@@ -96,6 +99,10 @@ namespace Basalt::Editor
 		// The drag payload of a row. The section 10.3.3 clipboard envelope belongs to
 		// `EntityClipboard`, which the Edit menu reads as well.
 		constexpr const char* DragPayloadType = "basalt.hierarchy.entity";
+
+		// The payload the Content Browser puts on a drag (10-Editor.md section 10.3.5):
+		// the dragged file's path, which section 10.3.2's drop turns into an instance.
+		constexpr const char* AssetPayloadType = "basalt.contentbrowser.item";
 
 		std::string Lower(std::string text)
 		{
@@ -198,12 +205,17 @@ namespace Basalt::Editor
 		ImGui::PopStyleVar();
 
 		// Dropping a row on the empty part of the panel makes it a root (section
-		// 10.3.3): it keeps its world transform and is appended last.
+		// 10.3.3): it keeps its world transform and is appended last. A prefab asset
+		// dropped here is a root instance (section 10.3.2).
 		if (ImGui::BeginDragDropTarget())
 		{
 			if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(DragPayloadType); payload != nullptr && payload->Data != nullptr)
 			{
 				ReparentTo(context, *scene, *static_cast<const UUID*>(payload->Data), UUID::Invalid());
+			}
+			else if (const ImGuiPayload* asset = ImGui::AcceptDragDropPayload(AssetPayloadType); asset != nullptr && asset->Data != nullptr)
+			{
+				DropPrefabAsset(context, *scene, UUID::Invalid(), static_cast<const char*>(asset->Data));
 			}
 			ImGui::EndDragDropTarget();
 		}
@@ -444,6 +456,11 @@ namespace Basalt::Editor
 			{
 				ReparentTo(context, scene, *static_cast<const UUID*>(payload->Data), id);
 			}
+			else if (const ImGuiPayload* asset = ImGui::AcceptDragDropPayload(AssetPayloadType); asset != nullptr && asset->Data != nullptr)
+			{
+				// Section 10.3.2: a prefab dropped on a row becomes that row's last child.
+				DropPrefabAsset(context, scene, id, static_cast<const char*>(asset->Data));
+			}
 			ImGui::EndDragDropTarget();
 		}
 
@@ -535,8 +552,30 @@ namespace Basalt::Editor
 		if (ImGui::MenuItem("Paste")) Paste(context, scene, false);
 		if (ImGui::MenuItem("Paste as Child")) Paste(context, scene, true);
 
-		// NOTE (M9.6): "Create Prefab Instance" and an entity's own prefab items
-		// arrive with the prefab system.
+		// Section 10.3.2's three items for a prefab instance: write the instance's
+		// claims back into the prefab, take the prefab's values, or make the instance
+		// ordinary entities. Greying rather than omitting: an instance with nothing
+		// overridden has nothing to apply or revert, and a menu that hides the item
+		// cannot say so.
+		if (PrefabComponent* marker = entity.TryGetComponent<PrefabComponent>(); marker != nullptr)
+		{
+			ImGui::Separator();
+			const bool hasOverrides = !marker->Overrides.empty();
+			if (ImGui::MenuItem("Apply Overrides", nullptr, false, hasOverrides))
+			{
+				PushPrefabCommand(context, CreateScope<ApplyPrefabOverridesCommand>(id, std::vector<std::string>{}), "Applying overrides");
+			}
+			if (ImGui::MenuItem("Revert Overrides", nullptr, false, hasOverrides))
+			{
+				PushPrefabCommand(context, CreateScope<RevertPrefabOverridesCommand>(id), "Reverting overrides");
+			}
+			if (ImGui::MenuItem("Unpack Prefab"))
+			{
+				// The section's item acts on the instance, so a click on a child of one
+				// unpacks the whole of it rather than nothing at all.
+				PushPrefabCommand(context, CreateScope<UnpackPrefabCommand>(InstanceRootOf(entity)), "Unpacking");
+			}
+		}
 	}
 
 	void HierarchyPanel::DrawCreateItems(EditorContext& context, Scene& scene, const UUID& parent)
@@ -568,6 +607,52 @@ namespace Basalt::Editor
 			DrawCreateItems(context, scene, UUID::Invalid());
 			ImGui::EndPopup();
 		}
+	}
+
+	void HierarchyPanel::PushPrefabCommand(EditorContext& context, auto command, const char* what) const
+	{
+		const Result<uint64_t> pushed = PushCommand(context, std::move(command), CommandSource::UI);
+		if (!pushed.IsOk())
+		{
+			BS_CORE_WARN_TAG("Editor", "{} failed: {}", what, pushed.GetError().Message);
+		}
+	}
+
+	UUID HierarchyPanel::InstanceRootOf(Entity& entity) const
+	{
+		UUID root = entity.GetUUID();
+		Entity current = entity;
+		while (current.GetParent().IsValid())
+		{
+			const Entity parent = current.GetParent();
+			if (!parent.HasComponent<PrefabComponent>()) break;
+			root = parent.GetUUID();
+			current = parent;
+		}
+		return root;
+	}
+
+	bool HierarchyPanel::DropPrefabAsset(EditorContext& context, Scene& scene, const UUID& parent, const std::string& path)
+	{
+		EditorAssetManager* assets = context.GetAssetManager();
+		if (assets == nullptr) return false;
+
+		const AssetHandle prefab = assets->FindAssetByFsPath(FileSystem::FromUtf8(path));
+		const Basalt::AssetMetadata* metadata = prefab.IsValid() ? assets->GetMetadata(prefab) : nullptr;
+		if (metadata == nullptr || metadata->Type != Basalt::AssetType::Prefab)
+		{
+			BS_CORE_WARN_TAG("Editor", "Dropping '{}' on the hierarchy needs a prefab asset of this project", path);
+			return false;
+		}
+
+		const Result<uint64_t> pushed =
+			PushCommand(context, CreateScope<InstantiatePrefabCommand>(prefab, parent, Scene::PrefabSpawnParams{}), CommandSource::UI);
+		if (!pushed.IsOk())
+		{
+			BS_CORE_WARN_TAG("Editor", "Instantiating '{}' failed: {}", path, pushed.GetError().Message);
+			return false;
+		}
+		return true;
 	}
 
 	void HierarchyPanel::ReparentTo(EditorContext& context, Scene& scene, const UUID& dragged, const UUID& newParent)

@@ -272,7 +272,7 @@ namespace Basalt::Editor
 			if (!entry.IsDirectory)
 			{
 				item.Type = AssetMetaFile::TypeForExtension(entry.Path);
-				item.Handle = assets.FindAssetByPath(AssetsRelative(assets.GetAssetsDirectory(), entry.Path));
+				item.Handle = assets.FindAssetByFsPath(entry.Path);
 			}
 			items.push_back(std::move(item));
 		}
@@ -300,7 +300,7 @@ namespace Basalt::Editor
 			item.Path = entry.Path;
 			item.Name = name;
 			item.Type = AssetMetaFile::TypeForExtension(entry.Path);
-			item.Handle = assets.FindAssetByPath(AssetsRelative(assets.GetAssetsDirectory(), entry.Path));
+			item.Handle = assets.FindAssetByFsPath(entry.Path);
 			matches.push_back(std::move(item));
 		}
 
@@ -785,7 +785,7 @@ namespace Basalt::Editor
 		ImGui::TextUnformatted("The file and its .meta move to the system trash.");
 
 		// Section 10.3.5: the modal lists the dependents when there are any.
-		const AssetHandle handle = assets.FindAssetByPath(AssetsRelative(assets.GetAssetsDirectory(), target));
+		const AssetHandle handle = assets.FindAssetByFsPath(target);
 		if (handle.IsValid())
 		{
 			const std::vector<AssetHandle>& dependents = assets.GetDependents(handle);

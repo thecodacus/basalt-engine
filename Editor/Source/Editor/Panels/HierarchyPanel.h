@@ -30,7 +30,28 @@ namespace Basalt::Editor
 		void OnImGuiRender(EditorContext& context) override;
 		void OnEvent(EditorContext& context, Event& event) override;
 
+		// Section 10.3.2: dropping a Prefab asset out of the Content Browser onto a row
+		// instantiates it as that row's last child, and onto the panel's empty space as
+		// a root. `parent` is the null UUID for the latter. False, with one warning, when
+		// the file is not a prefab of this project: a drop that cannot do what it looks
+		// like it does says so in the Console rather than in silence.
+		//
+		// Public because the gesture is Dear ImGui's and cannot be arranged from a test
+		// -- a drag payload needs a real drag -- while the thing worth testing is the
+		// drop's answer.
+		bool DropPrefabAsset(EditorContext& context, Scene& scene, const UUID& parent, const std::string& path);
+
+		// The root of the instance `entity` belongs to: the topmost ancestor that is
+		// itself marked as one, which is what section 10.3.2's "Unpack Prefab" acts on.
+		// Public for the same reason as the drop above: it is the menu item's answer,
+		// and it is the half of that item that can be wrong.
+		[[nodiscard]] UUID InstanceRootOf(Entity& entity) const;
+
 	private:
+		// One prefab command from the row menu, logged where it happens like the rest of
+		// the menu's.
+		void PushPrefabCommand(EditorContext& context, auto command, const char* what) const;
+
 		// One row of the tree, recursively: the active checkbox, the name in the
 		// section 10.3.3 colours, the selection and the drag-and-drop.
 		void DrawEntityRow(EditorContext& context, Scene& scene, Entity entity, int depth, const std::string& needle,

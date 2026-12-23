@@ -879,7 +879,11 @@ Mapping to ImGuizmo (API verified against: ImGuizmo `master` (`5b473bc`) — `sr
 - Drag a row onto another row to reparent: `SetParentCommand`, `KeepWorld = true`, appended as the last child. Dropping between rows reorders: `SetParentCommand` with an explicit `SiblingIndex`. Dropping on the empty area makes the entity a root.
 - The active checkbox at the right edge of the row issues `SetActiveCommand`. It is drawn as an outlined box with a tick in the text colour, because almost every row is active and a filled accent box on every row is noise; an inactive row is the exception and says so on its own.
 - Right-click menu: Create Child (submenu as Entity menu), Rename, Duplicate, Delete, Copy, Paste, Paste as Child, Create Prefab… (save dialog under `Assets/Prefabs`), and, for prefab instances, Apply Overrides, Revert Overrides, Unpack Prefab.
-- Dropping a Prefab asset from the Content Browser onto a row instantiates it as that row's last child.
+- Dropping a Prefab asset from the Content Browser onto a row instantiates it as that row's last child, and onto the empty area as a
+  root. The drag carries the file's path, which the panel turns into the project's asset handle; a file that is not a prefab of the project is
+  refused with one warning in the Console and changes nothing. "Unpack Prefab" acts on the whole instance, so a click on a child of one unpacks
+  its root; "Apply Overrides" and "Revert Overrides" are greyed while the instance has nothing overridden, because an item that would do nothing
+  says so rather than disappearing.
 
 **Copy/Paste:**
 - Copy writes the selected subtrees to the system clipboard as JSON: `{ "Format": "EntityClipboard", "Version": 1, "Entities": [ ...pre-order scene-format entities... ] }`.
