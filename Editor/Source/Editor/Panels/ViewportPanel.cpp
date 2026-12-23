@@ -219,6 +219,26 @@ namespace Basalt::Editor
 		return !context.IsPlaying() || context.GetSettings().ShowEditorOverlaysInPlay;
 	}
 
+	void ViewportPanel::ApplyProjectRendering(EditorContext& context)
+	{
+		const Project* project = context.GetActiveProject();
+		if (project == nullptr || m_Renderer == nullptr) return;
+
+		// 10-Editor.md section 10.2.2's `Settings.Rendering`, read through the one reader
+		// so the panel and an exported game agree on what a project asked for.
+		const RenderingProjectSettings settings = ReadRenderingSettings(project->GetFile());
+
+		if (m_Renderer->GetQuality() != settings.Quality) m_Renderer->SetQuality(settings.Quality);
+
+		// VSync is the window's state, and section 6.2.6's device notices it has moved and
+		// recreates the swapchain at the next BeginFrame. A test's context may carry no
+		// window at all, which is not an error: there is nothing to present to.
+		if (Window* window = context.GetWindow(); window != nullptr && window->IsVSync() != settings.VSync)
+		{
+			window->SetVSync(settings.VSync);
+		}
+	}
+
 	bool ViewportPanel::BuildView(EditorContext& context, uint32_t width, uint32_t height, Basalt::DebugViewMode debugView,
 		const bool overlays, const CaptureCamera camera, const Basalt::Entity cameraEntity, Basalt::RenderScene& out)
 	{
@@ -229,6 +249,7 @@ namespace Basalt::Editor
 		if (scene == nullptr || assets == nullptr) return false;
 
 		m_Renderer->SetOutputSize(width, height);
+		ApplyProjectRendering(context);
 		// The camera projects with the target's aspect, so a panel that is dragged wider
 		// does not stretch the view.
 		context.GetCamera().SetViewportSize(width, height);

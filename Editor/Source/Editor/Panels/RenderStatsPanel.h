@@ -8,8 +8,14 @@
 
 #pragma once
 
+#include "Basalt/Renderer/FrameResources.h"
 #include "Basalt/Renderer/RendererStats.h"
 #include "EditorPanel.h"
+
+namespace Basalt::Editor
+{
+	class EditorContext;
+} // namespace Basalt::Editor
 
 #include <chrono>
 #include <string>
@@ -31,6 +37,11 @@ namespace Basalt::Editor
 		static constexpr int HistoryLength = 120;
 
 	private:
+		// Writes `Settings.Rendering.Quality` through one SetProjectSettingsCommand
+		// (10-Editor.md section 10.3.8): the viewport applies the project's preset to its
+		// renderer every frame, so this is the whole of the change -- and it is undoable.
+		void CommitQuality(EditorContext& context, Basalt::FrameQuality quality) const;
+
 		// One smoothed GPU time: the pass name, the value on screen and the raw one
 		// the tooltip shows.
 		struct PassTime

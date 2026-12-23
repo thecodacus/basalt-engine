@@ -246,6 +246,14 @@ namespace Basalt::Editor
 		// with. Returns false when either is missing.
 		bool EnsureRenderer(EditorContext& context);
 
+		// Section 10.2.2's `Settings.Rendering`, applied every frame like the View-menu
+		// toggles above: `Quality` to the renderer this panel owns and `VSync` to the
+		// window the context carries, so a change in the Project Settings panel, an undo of
+		// one, or `project.setSettings` over RPC all reach the running editor without the
+		// command having to know who owns what. `RenderScale` and `MaxShadowedPointLights`
+		// have no renderer behind them yet and are not applied.
+		void ApplyProjectRendering(EditorContext& context);
+
 		// The frame the panel renders: the active scene extracted at `width`x`height`,
 		// the camera it is looking through (an override when `camera` is valid), the
 		// debug view and the overlay visibility of section 10.7.1 unless `overlays` says

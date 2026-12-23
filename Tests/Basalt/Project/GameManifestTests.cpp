@@ -170,6 +170,31 @@ TEST_SUITE("Project")
 		CHECK(defaults.Scripting.SoftMemoryLimitMB == 512);
 	}
 
+	TEST_CASE("Project: the manifest's rendering preset is the enum a renderer takes")
+	{
+		// 12-Export.md section 12.4 copies the project's `Settings.Rendering` verbatim into
+		// `game.json`, and `GameLayer` builds its SceneRenderer with `Preset()` -- so the
+		// name the project's Project Settings panel picked is the preset the packed game
+		// draws with, and this is the one place a string becomes an enum.
+		GameRenderingSettings settings;
+		CHECK_MESSAGE(settings.Preset() == FrameQuality::Medium, "the section's default");
+
+		settings.Quality = "Low";
+		CHECK_MESSAGE(settings.Preset() == FrameQuality::Low, "the first preset");
+		settings.Quality = "High";
+		CHECK_MESSAGE(settings.Preset() == FrameQuality::High, "the third");
+		settings.Quality = "Ultra";
+		CHECK_MESSAGE(settings.Preset() == FrameQuality::Ultra, "and the last");
+
+		// The loader refuses a name that is not one of the four above, so this only happens
+		// to a manifest built by hand -- which still gets a preset in range rather than a
+		// cast of an unknown string.
+		settings.Quality = "Cinematic";
+		CHECK_MESSAGE(settings.Preset() == FrameQuality::Medium, "a name no preset carries is the default");
+		settings.Quality.clear();
+		CHECK_MESSAGE(settings.Preset() == FrameQuality::Medium, "and so is none at all");
+	}
+
 	TEST_CASE("Project: the game manifest refuses what it cannot use")
 	{
 		struct Case

@@ -146,6 +146,83 @@ namespace Basalt::Editor
 		return settings;
 	}
 
+	namespace
+	{
+		// One integer of `Settings`, or nothing when the key is absent or is not a number.
+		// `ReadSettingsInteger` answers 0 for both of those, and section 10.2.2's
+		// `Rendering.MaxShadowedPointLights` runs from 0, so here zero has to mean zero.
+		std::optional<long long> ReadOptionalSettingsInteger(const ProjectFile& file, std::initializer_list<std::string_view> keys)
+		{
+			const Json::Document* node = &file.Settings;
+			for (const std::string_view key : keys)
+			{
+				if (!node->is_object()) return std::nullopt;
+				const auto found = node->find(std::string{ key });
+				if (found == node->end()) return std::nullopt;
+				node = &found.value();
+			}
+			if (!node->is_number_integer()) return std::nullopt;
+			return node->get<long long>();
+		}
+
+		// The same clamp `ReadClampedSetting` applies, for a range that includes zero.
+		std::uint32_t ReadClampedCount(const ProjectFile& file, std::initializer_list<std::string_view> keys, std::uint32_t fallback,
+			std::uint64_t highest, std::string_view name)
+		{
+			const std::optional<long long> read = ReadOptionalSettingsInteger(file, keys);
+			if (!read.has_value()) return fallback;
+			const long long value = read.value();
+			if (value < 0 || static_cast<std::uint64_t>(value) > highest)
+			{
+				BS_CORE_WARN_TAG("Editor", "Settings.{}: {} is outside [0, {}]; using {}", name, value, highest, value < 0 ? 0 : highest);
+				return value < 0 ? 0U : static_cast<std::uint32_t>(highest);
+			}
+			return static_cast<std::uint32_t>(value);
+		}
+
+		// One float of `Settings`, clamped to a range with one Warn outside it. The audio
+		// volumes have their own [0, 1] reader above; section 10.2.2's `RenderScale` is
+		// [0.5, 2.0], so the range is a parameter rather than a rule of this reader.
+		float ReadClampedInRange(const ProjectFile& file, std::initializer_list<std::string_view> keys, float fallback, float lowest,
+			float highest, std::string_view name)
+		{
+			const std::optional<float> read = ReadSettingsNumber(file, keys);
+			if (!read.has_value()) return fallback;
+			const float value = read.value();
+			if (value < lowest || value > highest)
+			{
+				BS_CORE_WARN_TAG("Editor", "Settings.{}: {} is outside [{}, {}]; using {}", name, value, lowest, highest,
+					value < lowest ? lowest : highest);
+				return value < lowest ? lowest : highest;
+			}
+			return value;
+		}
+	} // namespace
+
+	RenderingProjectSettings ReadRenderingSettings(const ProjectFile& file)
+	{
+		RenderingProjectSettings settings;
+
+		// Section 10.2.2's enum is written as the name `game.json` carries, so the preset
+		// the project asks for and the preset an exported game asks for are one string.
+		const std::string quality = ReadSettingsString(file, { "Rendering", "Quality" });
+		if (!quality.empty() && !Reflection::EnumFromName(quality, settings.Quality))
+		{
+			BS_CORE_WARN_TAG("Editor", "Settings.Rendering.Quality: '{}' is not one of the four presets; using {}", quality,
+				Reflection::EnumName(settings.Quality));
+		}
+
+		if (const std::optional<bool> vsync = ReadSettingsFlag(file, { "Rendering", "VSync" }); vsync.has_value())
+		{
+			settings.VSync = vsync.value();
+		}
+		settings.RenderScale =
+			ReadClampedInRange(file, { "Rendering", "RenderScale" }, settings.RenderScale, 0.5F, 2.0F, "Rendering.RenderScale");
+		settings.MaxShadowedPointLights = ReadClampedCount(
+			file, { "Rendering", "MaxShadowedPointLights" }, settings.MaxShadowedPointLights, 4, "Rendering.MaxShadowedPointLights");
+		return settings;
+	}
+
 	std::string ReadSettingsString(const ProjectFile& file, std::initializer_list<std::string_view> keys)
 	{
 		const Json::Document* node = &file.Settings;

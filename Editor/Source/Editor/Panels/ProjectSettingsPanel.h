@@ -59,6 +59,12 @@ namespace Basalt::Editor
 		// a refusal, so a name or a binding the engine cannot read never reaches the file.
 		void DrawInputSection(EditorContext& context, const ProjectFile& file);
 
+		// Section 10.3.7's Rendering section: `Settings.Rendering`, which 10-Editor.md
+		// section 10.2.2 defines as exactly the four `RenderSettings` keys. Quality and
+		// VSync have a subsystem the viewport applies every frame and are drawn; the other
+		// two have no renderer behind them yet and are named in a disabled line instead.
+		void DrawRenderingSection(EditorContext& context, const ProjectFile& file);
+
 		// The text field `label` at `path`, committed when the user presses Enter or
 		// leaves the field. `buffer` is the field's storage and `capacity` its size.
 		void DrawTextField(EditorContext& context, const char* label, const char* path, char* buffer, size_t capacity) const;

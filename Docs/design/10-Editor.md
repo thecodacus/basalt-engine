@@ -1011,8 +1011,20 @@ the project's scene assets with a warning when it is not one of `BuildScenes`, a
 `ProjectFile::Settings` *is* the value under the `Settings` key, so reading it with a `"Settings."` prefix looks one level too deep and gets
 nulls, and a section then draws its defaults instead of the project's values.
 
-Rendering and the rest of the groups that have no subsystem behind them stay as collapsed headers with a disabled line: a field with nothing
-to validate it against is worse than no field. The live "apply" half follows the same subsystems (section 10.2.2's NOTE).
+The groups that have no subsystem behind them stay as collapsed headers with a disabled line: a field with nothing to validate it against is
+worse than no field. The live "apply" half follows the same subsystems (section 10.2.2's NOTE).
+
+**Implementation notes (Rendering):** the **Rendering** section draws §10.2.2's `Settings.Rendering`, which is exactly the four `RenderSettings`
+keys of 06-Renderer.md §6.11 and which the exporter copies verbatim into `game.json` (§12.4). Two of them have a subsystem the editor can reach
+and are drawn: **Quality** as a combo over the names `FrameQuality` reflects, and **VSync** as a checkbox. `ReadRenderingSettings`
+(`Editor/Source/Editor/Project/Project.h`) is the one place the section becomes values -- an absent key, a key of the wrong JSON type or a
+preset name no enumerator carries is the default, with one Warn for the last two, and the render scale and the point-light cap clamp to their
+ranges. **`ViewportPanel::ApplyProjectRendering` applies both every frame**, the same way it applies §10.3's View-menu toggles: the quality goes
+to the `SceneRenderer` the panel owns and the VSync to the window the `EditorContext` carries, whose state §6.2.6's device sees move and
+rebuilds the swapchain for at the next `BeginFrame`. Applying it in the viewport rather than in `SetProjectSettingsCommand` is what makes a
+change from any of the three entry points -- the panel, `Ctrl+Z`, or `project.setSettings` over RPC -- reach the running editor without the
+command having to know who owns the renderer. `RenderScale` and `MaxShadowedPointLights` have no renderer behind them yet (06-Renderer.md
+§6.13.5's NOTEs), so a disabled line names them instead of drawing fields that would change nothing.
 
 **Implementation notes (Input):** the **Input** section draws §10.2.2's `Settings.Input.Actions` -- one tree node per action labelled with its
 name and its binding count, and inside it the action's name field, its bindings and an "Add Binding" button. A binding row is a Type combo over
@@ -1072,8 +1084,9 @@ Shows the values of `stats.get` (§11.4.18), refreshed every frame:
 - entity count, physics body count, Lua memory (when playing).
 
 Also a Quality preset combo whose entries are the names `FrameQuality` reflects (03 section 3.10.2), so the combo cannot drift from the
-enum. It edits the running renderer's preset -- with it the shadow map sizes and the PCSS sample counts of section 6.10.6 -- and writing the
-choice into the project arrives with section 10.3.7's Rendering section.
+enum. Picking one writes `Settings.Rendering.Quality` through one `SetProjectSettingsCommand` (section 10.3.7's Rendering section), so the
+choice is undoable like every other edit, survives a restart, and is the value the exporter copies into `game.json`; the viewport then applies
+it to the renderer every frame -- with it the shadow map sizes and the PCSS sample counts of section 6.10.6.
 
 The physics body count is the running scene's `PhysicsSystem`, and the Lua memory is the running session's VM; both are zero and absent in
 Edit, because the edit scene has neither.

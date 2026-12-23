@@ -36,6 +36,13 @@ namespace Basalt
 			return;
 		}
 
+		// 10-Editor.md section 10.2.2's `Settings.Rendering.VSync`, copied verbatim into
+		// `game.json` at export (12-Export.md section 12.4). The window is what the device
+		// asks for the present mode (06-Renderer.md section 6.2.6), so this is set before
+		// the swapchain exists rather than after it: a game that asked not to wait for the
+		// display is not made to wait for one frame first.
+		GetWindow().SetVSync(m_Manifest.Rendering.VSync);
+
 		GraphicsDeviceSpecification deviceSpecification;
 		deviceSpecification.EnableValidation = GetSpecification().EnableVulkanValidation;
 		deviceSpecification.PreferredGpuIndex = GetSpecification().GpuIndex;

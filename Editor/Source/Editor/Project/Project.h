@@ -9,6 +9,9 @@
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Input.h"
 #include "Basalt/Core/Result.h"
+#include "Basalt/Project/InputActions.h"
+#include "Basalt/Reflection/EnumTraits.h"
+#include "Basalt/Renderer/FrameResources.h"
 #include "Basalt/Serialization/JsonUtils.h"
 
 #include <cstddef>
@@ -161,6 +164,38 @@ namespace Basalt::Editor
 	// its range are clamped with one Warn each, which is what section 8.1.2 asks of every
 	// entry point into the engine.
 	[[nodiscard]] AudioProjectSettings ReadAudioSettings(const ProjectFile& file);
+
+	// The project's `Settings.Rendering`, 10-Editor.md section 10.2.2: exactly the four
+	// `RenderSettings` keys of 06-Renderer.md section 6.11, which the exporter copies
+	// verbatim into `game.json` (12-Export.md section 12.4).
+	//
+	// Two of the four have a subsystem the editor can reach, and both are applied every
+	// frame the project is open (`ViewportPanel::ApplyProjectRendering`), so a change
+	// shows on the next frame and undo takes it back:
+	//  - `Quality` is the viewport's `SceneRenderer::SetQuality` -- with it the shadow
+	//    map sizes and the PCSS sample counts of section 6.10.6;
+	//  - `VSync` is `Window::SetVSync`, and section 6.2.6's device notices the window's
+	//    state has moved and recreates the swapchain at the next BeginFrame.
+	//
+	// `RenderScale` and `MaxShadowedPointLights` have no renderer behind them yet
+	// (06-Renderer.md section 6.13.5's NOTEs), so the Project Settings panel names them
+	// in a disabled line rather than drawing fields that would change nothing.
+	struct RenderingProjectSettings
+	{
+		// The string `game.json` carries (12-Export.md section 12.4), decoded here.
+		FrameQuality Quality = FrameQuality::Medium;
+		bool VSync = true;
+		// [0.5, 2.0].
+		float RenderScale = 1.0F;
+		// [0, 4].
+		std::uint32_t MaxShadowedPointLights = 4;
+	};
+
+	// Reads `Settings.Rendering` into the struct above. A key that is absent, of the wrong
+	// JSON type, or a quality name no preset carries is the default, with one Warn for the
+	// last two; the render scale and the point-light cap clamp to their ranges with one Warn
+	// each, as every other reader of a project section does.
+	[[nodiscard]] RenderingProjectSettings ReadRenderingSettings(const ProjectFile& file);
 
 	// The same for one string: `ReadSettingsString(project->GetFile(), { "Export",
 	// "SigningCommand" })`. Empty when the path is absent or is not a string.

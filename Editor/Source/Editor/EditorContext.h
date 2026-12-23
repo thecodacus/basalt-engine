@@ -18,6 +18,7 @@
 #include "Basalt/Core/Clock.h"
 #include "Basalt/Core/Input.h"
 #include "Basalt/Core/Result.h"
+#include "Basalt/Core/Window.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Platform/FileWatcher.h"
 #include "Basalt/Scene/RuntimeSession.h"
@@ -64,8 +65,11 @@ namespace Basalt::Editor
 		// 8.1.3). Tests construct the context without an Application, so it is a
 		// parameter rather than an Application lookup; the editor layer passes the
 		// application's own specification.
+		// `window` is the editor's own window, which section 10.2.2's `Settings.Rendering`
+		// writes: VSync is the window's, and section 6.2.6's device recreates the swapchain
+		// when it sees the window's state move. Null in a test that has no window.
 		EditorContext(ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer = nullptr, VirtualFileSystem* fileSystem = nullptr,
-			bool headless = true);
+			bool headless = true, Window* window = nullptr);
 		~EditorContext();
 
 		EditorContext(const EditorContext&) = delete;
@@ -269,6 +273,11 @@ namespace Basalt::Editor
 		// RPC alike, so both paths give the engine one answer.
 		void ApplyProjectAudioVolumes(const AudioProjectSettings& settings);
 
+		// The editor's window, or null when there is none. Section 10.2.2's
+		// `Settings.Rendering.VSync` is written here rather than read out of the
+		// application, so a test can hand the context a window and watch the setting land.
+		[[nodiscard]] Window* GetWindow() const { return m_Window; }
+
 		// The rest of section 8.7, which 08-Audio.md section 8.1.2 fixes at Initialize:
 		// the sample rate and the one-shot voice count cost a re-initialisation, so this
 		// runs at the moments a user asks for something -- a project opens or closes, a
@@ -306,6 +315,8 @@ namespace Basalt::Editor
 		GraphicsDevice* m_Device;
 		ImGuiLayer* m_ImGuiLayer = nullptr;
 		VirtualFileSystem* m_FileSystem = nullptr;
+		// Section 10.2.2's `Settings.Rendering.VSync`; non-owning, the application's.
+		Window* m_Window = nullptr;
 		CommandRegistry* m_Commands = nullptr;
 		float m_ContentScale = 1.0f;
 		Ref<Project> m_Project;

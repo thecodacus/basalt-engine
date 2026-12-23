@@ -10,6 +10,7 @@
 #include "Basalt/Core/KeyCodes.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/Reflection/EnumTraits.h"
 #include "Basalt/Serialization/JsonUtils.h"
 
 #include <imgui.h>
@@ -17,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -242,6 +244,57 @@ namespace Basalt::Editor
 			CommitListen(context, MouseButtonToString(clicked.GetButton()));
 			event.Handled = true;
 		}
+	}
+
+	void ProjectSettingsPanel::DrawRenderingSection(EditorContext& context, const ProjectFile& file)
+	{
+		// 10-Editor.md section 10.2.2's `Settings.Rendering`, which the exporter copies
+		// verbatim into `game.json` (12-Export.md section 12.4) and which the viewport
+		// applies to its renderer and to the window every frame, so a change here is what
+		// the next frame draws and what a build runs with.
+		// The label sits above the control and the control takes the panel's whole width,
+		// the way this panel's other fields are drawn: a legacy combo puts its label to the
+		// right of its frame, which at a narrow panel leaves the value under the arrow.
+		ImGui::Text("Quality");
+		const std::string quality = ReadSettingsString(file, { "Rendering", "Quality" });
+		const std::span<const std::string_view> presets = Basalt::Reflection::EnumTraits<FrameQuality>::Names;
+		ImGui::SetNextItemWidth(-FLT_MIN);
+		if (ImGui::BeginCombo("##RenderingQuality", quality.empty() ? "Medium" : quality.c_str()))
+		{
+			for (const std::string_view preset : presets)
+			{
+				const bool selected = quality == preset || (quality.empty() && preset == "Medium");
+				if (ImGui::Selectable(std::string(preset).c_str(), selected))
+				{
+					Basalt::Json::Document changes = MakeSettingsDocument(file);
+					WithJsonPath(changes, "Settings.Rendering.Quality", Basalt::Json::Document(std::string(preset)));
+					Commit(context, changes);
+				}
+				if (selected) ImGui::SetItemDefaultFocus();
+			}
+			ImGui::EndCombo();
+		}
+		// Wrapped rather than clipped: this panel is docked narrow by default and a hint
+		// the user cannot read is not a hint.
+		ImGui::TextWrapped("The preset the viewport draws with and the exported game starts at.");
+
+		const Basalt::Json::Document rendering = GetJsonPath(MakeSettingsDocument(file), "Settings.Rendering");
+		const Basalt::Json::Document vsync = GetJsonPath(rendering, "VSync");
+		bool enabled = vsync.is_boolean() ? vsync.get<bool>() : true;
+		if (ImGui::Checkbox("VSync", &enabled))
+		{
+			Basalt::Json::Document changes = MakeSettingsDocument(file);
+			WithJsonPath(changes, "Settings.Rendering.VSync", Basalt::Json::Document(enabled));
+			Commit(context, changes);
+		}
+		ImGui::TextWrapped("The window waits for the display; the swapchain is rebuilt to match.");
+
+		// Section 10.2.2 lists four keys. `RenderScale` and `MaxShadowedPointLights` have
+		// no renderer behind them yet (06-Renderer.md section 6.13.5's NOTEs), so they are
+		// named rather than drawn: a field that changes nothing on screen is worse than no
+		// field, and this line says why it is not there.
+		ImGui::Separator();
+		ImGui::TextWrapped("Render scale and the shadowed point-light cap are not applied by the renderer yet.");
 	}
 
 	void ProjectSettingsPanel::DrawInputSection(EditorContext& context, const ProjectFile& file)
@@ -871,7 +924,7 @@ namespace Basalt::Editor
 
 		if (ImGui::CollapsingHeader("Export")) DrawExportSection(context);
 		if (ImGui::CollapsingHeader("Input")) DrawInputSection(context, file);
-		if (ImGui::CollapsingHeader("Rendering")) ImGui::TextDisabled("The quality presets follow the renderer's settings.");
+		if (ImGui::CollapsingHeader("Rendering")) DrawRenderingSection(context, file);
 
 		ImGui::End();
 	}

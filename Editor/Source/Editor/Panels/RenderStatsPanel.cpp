@@ -1,7 +1,10 @@
 #include "RenderStatsPanel.h"
 
+#include "../Commands/CommandUtils.h"
+#include "../Commands/ProjectCommands.h"
 #include "../EditorContext.h"
 #include "../EditorLayer.h"
+#include "Basalt/Core/Log.h"
 #include "Basalt/Reflection/EnumTraits.h"
 #include "Basalt/Renderer/SceneRenderer.h"
 #include "Basalt/Scene/RuntimeSession.h"
@@ -18,6 +21,26 @@
 
 namespace Basalt::Editor
 {
+	void RenderStatsPanel::CommitQuality(EditorContext& context, const FrameQuality quality) const
+	{
+		Project* project = context.GetActiveProject();
+		if (project == nullptr) return;
+
+		// The whole settings document with the one key changed, which is what
+		// SetProjectSettingsCommand takes: it validates the merged document, writes it, and
+		// on undo writes the document it was given instead.
+		const Json::Document before = MakeSettingsDocument(project->GetFile());
+		Json::Document changes = before;
+		const std::string_view name = Basalt::Reflection::EnumName(quality);
+		changes["Settings"]["Rendering"]["Quality"] = std::string(name.empty() ? "Medium" : std::string(name));
+
+		const Result<uint64_t> pushed = PushCommand(context, CreateScope<SetProjectSettingsCommand>(before, changes), CommandSource::UI);
+		if (pushed.IsError())
+		{
+			BS_CORE_WARN_TAG("Editor", "render stats: {}", pushed.GetError().Message);
+		}
+	}
+
 	void RenderStatsPanel::UpdatePassTimes(const std::vector<std::pair<std::string, float>>& passes)
 	{
 		// A pass that stopped running drops out, and a new one starts at its own
@@ -167,9 +190,14 @@ namespace Basalt::Editor
 
 		// Section 10.3.8's Quality preset combo. The names come from the enum's own
 		// reflection (03-CoreSystems.md section 3.10.2) rather than from a table here, so
-		// the combo cannot drift from FrameQuality, and picking one edits the renderer's
-		// preset -- with it the shadow map sizes and the PCSS sample counts of
-		// section 6.10.6, on the next frame.
+		// the combo cannot drift from FrameQuality.
+		//
+		// Picking one writes the project rather than reaching into the renderer: the
+		// choice is `Settings.Rendering.Quality` (10-Editor.md section 10.2.2), which the
+		// viewport applies to its renderer every frame, so the preset survives a restart,
+		// is one undoable step like every other edit, and is the value the exporter copies
+		// into `game.json`. A combo that only touched the running renderer would be a
+		// setting the project does not have.
 		const auto* viewportPanel = Layer != nullptr ? Layer->GetViewportPanel() : nullptr;
 		if (SceneRenderer* mutableRenderer = viewportPanel != nullptr ? viewportPanel->GetSceneRenderer() : nullptr)
 		{
@@ -183,17 +211,13 @@ namespace Basalt::Editor
 					const bool selected = current == names[index];
 					if (ImGui::Selectable(std::string(names[index]).c_str(), selected))
 					{
-						mutableRenderer->SetQuality(static_cast<FrameQuality>(index));
+						CommitQuality(context, static_cast<FrameQuality>(index));
 					}
 					if (selected) ImGui::SetItemDefaultFocus();
 				}
 				ImGui::EndCombo();
 			}
 		}
-
-		// NOTE (M9.8): the combo edits the running renderer, not the project: writing
-		// Settings.Rendering.Quality to the project file is section 10.3.7's Rendering
-		// section, which does not exist yet.
 		ImGui::End();
 	}
 } // namespace Basalt::Editor

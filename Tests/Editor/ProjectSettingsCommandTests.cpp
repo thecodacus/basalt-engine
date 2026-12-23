@@ -3,8 +3,11 @@
 
 #include "Basalt/Audio/AudioEngine.h"
 #include "Basalt/Core/Input.h"
+#include "Basalt/Core/Window.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Project/InputActions.h"
+#include "Basalt/Renderer/SceneRenderer.h"
+#include "Basalt/Scene/Scene.h"
 #include "Basalt/Serialization/JsonUtils.h"
 #include "Common/TestEnvironment.h"
 #include "Common/TestUtils.h"
@@ -14,6 +17,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
 #include "Editor/Panels/ProjectSettingsPanel.h"
+#include "Editor/Panels/ViewportPanel.h"
 #include "Editor/PlaySession.h"
 #include "Editor/Project/Project.h"
 
@@ -23,6 +27,9 @@
 #include <string>
 #include <vector>
 
+using Basalt::FrameQuality;
+using Basalt::SceneRenderer;
+using Basalt::Window;
 using Basalt::Editor::ApplySettingsChanges;
 using Basalt::Editor::CommandSource;
 using Basalt::Editor::EditorContext;
@@ -32,7 +39,10 @@ using Basalt::Editor::MakeSettingsDocument;
 using Basalt::Editor::Project;
 using Basalt::Editor::ProjectFile;
 using Basalt::Editor::PushCommand;
+using Basalt::Editor::ReadRenderingSettings;
+using Basalt::Editor::RenderingProjectSettings;
 using Basalt::Editor::SetProjectSettingsCommand;
+using Basalt::Editor::ViewportPanel;
 using Basalt::Editor::WithJsonPath;
 namespace Json = Basalt::Json;
 using Basalt::Result;
@@ -347,6 +357,104 @@ TEST_SUITE("Editor")
 		REQUIRE_MESSAGE(undone.IsOk(), undoFailure.c_str());
 		CHECK_MESSAGE(engine.GetGroupVolume(Basalt::AudioGroup::SFX) == doctest::Approx(1.0F).epsilon(0.0001F),
 			"undoing the change unmutes the effects group");
+	}
+
+	TEST_CASE("Editor: the rendering section reads the four keys a project may set")
+	{
+		// 10-Editor.md section 10.2.2's `Settings.Rendering` is exactly the four
+		// `RenderSettings` keys, and `ReadRenderingSettings` is the one place the editor
+		// turns them into values, so every default, clamp and refusal is asserted here
+		// rather than at each of the two callers.
+		ProjectFile file;
+		file.Name = "MyGame";
+		file.Settings = Json::Document::object();
+
+		const RenderingProjectSettings empty = ReadRenderingSettings(file);
+		CHECK_MESSAGE(empty.Quality == FrameQuality::Medium, "the section's default preset");
+		CHECK_MESSAGE(empty.VSync, "and VSync on");
+		CHECK_MESSAGE(empty.RenderScale == doctest::Approx(1.0F).epsilon(0.0001F), "and a render scale of one");
+		CHECK_MESSAGE(empty.MaxShadowedPointLights == 4, "and the point-light cap of the table");
+
+		file.Settings["Rendering"] = Json::Document::object();
+		file.Settings["Rendering"]["Quality"] = "Ultra";
+		file.Settings["Rendering"]["VSync"] = false;
+		file.Settings["Rendering"]["RenderScale"] = 1.5;
+		file.Settings["Rendering"]["MaxShadowedPointLights"] = 0;
+
+		const RenderingProjectSettings written = ReadRenderingSettings(file);
+		CHECK_MESSAGE(written.Quality == FrameQuality::Ultra, "the preset is the name the file carries");
+		CHECK_MESSAGE(!written.VSync, "a false VSync is false and not the default");
+		CHECK_MESSAGE(written.RenderScale == doctest::Approx(1.5F).epsilon(0.0001F), "and the scale is the project's");
+		CHECK_MESSAGE(written.MaxShadowedPointLights == 0, "zero point lights is a value the section allows, not an absent key");
+
+		// A value the section's ranges refuse is clamped with a Warn rather than applied.
+		file.Settings["Rendering"]["RenderScale"] = 9.0;
+		file.Settings["Rendering"]["MaxShadowedPointLights"] = -3;
+		const RenderingProjectSettings clamped = ReadRenderingSettings(file);
+		CHECK_MESSAGE(clamped.RenderScale == doctest::Approx(2.0F).epsilon(0.0001F), "a scale above 2.0 is the top of the range");
+		CHECK_MESSAGE(clamped.MaxShadowedPointLights == 0, "and a negative cap is zero");
+
+		// A preset no enumerator carries, and a key of the wrong JSON type, are the
+		// default: a project that says something the engine cannot use still runs.
+		file.Settings["Rendering"]["Quality"] = "Potato";
+		file.Settings["Rendering"]["VSync"] = "yes";
+		file.Settings["Rendering"]["RenderScale"] = 2;
+		const RenderingProjectSettings refused = ReadRenderingSettings(file);
+		CHECK_MESSAGE(refused.Quality == FrameQuality::Medium, "an unknown preset name is the default");
+		CHECK_MESSAGE(refused.VSync, "a VSync that is not a boolean is the default");
+		CHECK_MESSAGE(refused.RenderScale == doctest::Approx(2.0F).epsilon(0.0001F), "while a whole-number scale still reads");
+	}
+
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the rendering settings reach the viewport's renderer and the window")
+	{
+		Start({});
+
+		EditorLayer& layer = GetEditorLayer();
+		EditorContext& context = layer.GetContext();
+		ViewportPanel* panel = layer.GetViewportPanel();
+		REQUIRE_MESSAGE(panel != nullptr, "the layer owns the viewport");
+		// BeginFrame creates the panel's renderer, which in a headless editor nothing
+		// else would.
+		Tick();
+		SceneRenderer* renderer = panel->GetSceneRenderer();
+		REQUIRE_MESSAGE(renderer != nullptr, "the viewport has a renderer to apply the preset to");
+		CHECK_MESSAGE(renderer->GetQuality() == FrameQuality::Medium, "the project asks for nothing, so the renderer is at the default");
+
+		// Section 10.2.2's `Settings.Rendering`, written the way the Project Settings
+		// panel and `project.setSettings` both write one.
+		Basalt::Json::Document rendering = Basalt::Json::Document::object();
+		rendering["Quality"] = "Ultra";
+		rendering["VSync"] = false;
+		Basalt::Json::Document settings = MakeSettingsDocument(FileOf(*context.GetActiveProject()));
+		Basalt::Json::Document withRendering = settings["Settings"];
+		withRendering["Rendering"] = std::move(rendering);
+		Basalt::Json::Document changes = Basalt::Json::Document::object();
+		changes["Settings"] = std::move(withRendering);
+
+		auto command = std::make_unique<SetProjectSettingsCommand>(std::move(settings), std::move(changes));
+		const Result<uint64_t> pushed = PushCommand(context, std::move(command), CommandSource::UI);
+		const std::string failureMessage = pushed.IsOk() ? std::string() : pushed.GetError().Message;
+		REQUIRE_MESSAGE(pushed.IsOk(), failureMessage.c_str());
+
+		// The viewport applies the section every frame, so the next one is drawn with the
+		// preset the project asked for -- with it the shadow map sizes and the PCSS sample
+		// counts of 06-Renderer.md section 6.10.6.
+		panel->RenderView(context);
+		CHECK_MESSAGE(renderer->GetQuality() == FrameQuality::Ultra, "the preset the project names is what the renderer draws with");
+
+		// VSync is the window's state; section 6.2.6's device sees it move and rebuilds
+		// the swapchain at the next BeginFrame.
+		Window* window = context.GetWindow();
+		REQUIRE_MESSAGE(window != nullptr, "a running editor has a window");
+		CHECK_MESSAGE(!window->IsVSync(), "and the window stopped waiting for the display");
+
+		// Undo writes the document it was given instead, so the next frame puts both back.
+		const Result<uint64_t> undone = context.GetUndoStack().Undo(context);
+		const std::string undoFailure = undone.IsOk() ? std::string() : undone.GetError().Message;
+		REQUIRE_MESSAGE(undone.IsOk(), undoFailure.c_str());
+		panel->RenderView(context);
+		CHECK_MESSAGE(renderer->GetQuality() == FrameQuality::Medium, "undoing the change puts the default preset back");
+		CHECK_MESSAGE(window->IsVSync(), "and VSync with it");
 	}
 
 	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: an input action the decoder refuses never reaches the file")

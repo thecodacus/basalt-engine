@@ -29,10 +29,10 @@ namespace Basalt
 {
 	class GraphicsDevice;
 
-	// Section 6.11's RenderSettings::Quality, whose type is the project settings
-	// Rendering section. Until M9.8 lands that section, the quality is a value on
-	// the specification rather than something a renderer reads from settings.
-	// NOTE (M9.8): RenderSettings replaces this enum as the source.
+	// Section 6.11's RenderSettings::Quality. The project's `Settings.Rendering.Quality`
+	// (10-Editor.md section 10.2.2) names one of these four and the editor's viewport
+	// applies it to its renderer every frame, so this enum is what the specification's
+	// field ends up as at run time.
 	enum class FrameQuality : uint8_t
 	{
 		Low,

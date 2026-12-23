@@ -122,9 +122,23 @@ namespace Basalt::Editor
 	// Writes `changes` into the open project's file and rewrites the `.bsproj`.
 	// Undo writes and applies the old document.
 	//
-	// NOTE (M9.8): "apply live" also means pushing the new input actions, physics
-	// layers, quality and volumes into their subsystems. None of those exist yet,
-	// so the file is the only thing this changes (10-Editor.md section 10.3.7).
+	// Writing the file is half of "apply live"; the other half is pushing the sections
+	// that have a subsystem behind one into it, on execute and on undo alike, so a
+	// project and the editor running it never disagree (10-Editor.md section 10.3.7):
+	//  - `Settings.Input.Actions` through `Input::SetActions` (03-CoreSystems.md
+	//    section 3.6.3), because a running game reads the actions the engine holds
+	//    rather than the file;
+	//  - `Settings.Audio`'s three group volumes through `EditorContext::
+	//    ApplyProjectAudioVolumes`, which are heard rather than read at the next play;
+	//  - `Settings.Rendering`'s quality and VSync, which `ViewportPanel::
+	//    ApplyProjectRendering` reads back out of the file every frame -- the command
+	//    writes, the viewport applies.
+	//
+	// The rest waits for the subsystem: `Settings.Physics` reaches a *play session*
+	// through `RuntimeSessionOptions::Physics` rather than the edit scene, the audio
+	// rate and voice count are fixed at engine initialisation
+	// (`EditorContext::ReconfigureAudio`), and `RenderScale` and
+	// `MaxShadowedPointLights` have no renderer behind them yet.
 	class SetProjectSettingsCommand final : public EditorCommand
 	{
 	public:

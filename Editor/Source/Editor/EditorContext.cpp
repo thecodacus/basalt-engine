@@ -13,11 +13,12 @@
 namespace Basalt::Editor
 {
 	EditorContext::EditorContext(
-		ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer, VirtualFileSystem* fileSystem, bool headless)
+		ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer, VirtualFileSystem* fileSystem, bool headless, Window* window)
 		: m_Pool(pool),
 		  m_Device(device),
 		  m_ImGuiLayer(imguiLayer),
-		  m_FileSystem(fileSystem)
+		  m_FileSystem(fileSystem),
+		  m_Window(window)
 	{
 		m_Jobs = std::make_unique<Jobs>();
 		m_Events = std::make_unique<EditorEvents>();

@@ -10,6 +10,7 @@
 
 #include "Basalt/Core/Input.h"
 #include "Basalt/Core/Result.h"
+#include "Basalt/Renderer/FrameResources.h"
 #include "Basalt/Serialization/JsonUtils.h"
 
 #include <cstdint>
@@ -54,6 +55,12 @@ namespace Basalt
 		bool VSync = true;
 		float RenderScale = 1.0f;
 		uint32_t MaxShadowedPointLights = 4;
+
+		// The preset the renderer is built with. The loader refuses a name that is not one
+		// of the four (12-Export.md section 12.4), so this only ever sees a valid one from a
+		// file; a manifest built by hand still gets the section's default rather than a
+		// preset out of range.
+		[[nodiscard]] FrameQuality Preset() const;
 	};
 
 	struct GameAudioSettings

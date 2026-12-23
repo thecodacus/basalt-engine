@@ -1,6 +1,7 @@
 #include "Basalt/Project/GameManifest.h"
 
 #include "Basalt/FileSystem/FileSystem.h"
+#include "Basalt/Reflection/EnumTraits.h"
 
 #include <format>
 
@@ -490,4 +491,14 @@ namespace Basalt
 		if (text.IsError()) return Result<GameManifest>(text.GetError());
 		return ParseGameManifest(text.GetValue(), FileSystem::ToUtf8(path.filename()));
 	}
+	FrameQuality GameRenderingSettings::Preset() const
+	{
+		FrameQuality quality = FrameQuality::Medium;
+		// The loader has already checked the name against the four; a hand-built manifest
+		// that names something else gets the section's default rather than a value out of
+		// the enum's range.
+		static_cast<void>(Reflection::EnumFromName(Quality, quality));
+		return quality;
+	}
+
 } // namespace Basalt

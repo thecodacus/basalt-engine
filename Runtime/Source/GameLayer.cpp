@@ -46,6 +46,11 @@ namespace Basalt
 		specification.OutputWidth = m_OutputWidth;
 		specification.OutputHeight = m_OutputHeight;
 		specification.DebugName = m_Manifest.Name;
+		// The same `Settings.Rendering` the editor's viewport draws with, copied into
+		// `game.json` at export: the packed game starts at the preset the project names,
+		// with it the shadow map sizes and the PCSS sample counts of 06-Renderer.md
+		// section 6.10.6. An unknown name reads as the section's default.
+		specification.Quality = m_Manifest.Rendering.Preset();
 		// Pass 14 (06-Renderer.md section 6.6.9): the game blits Output to the
 		// swapchain, which is what makes the frame visible at all.
 		specification.PresentToBackbuffer = true;
