@@ -13,10 +13,25 @@
 #include <string>
 #endif
 
+#include <filesystem>
 #include <vector>
 
 namespace Basalt::Testing
 {
+	namespace
+	{
+		// The output file's parent is the caller's business, not the child's: a test
+		// naming a folder per run should not fail because nothing has made it yet.
+		// Nothing in a Unit-labelled suite creates `test-results` either -- the GPU
+		// context does, and that suite does not run everywhere -- so on a clean tree
+		// the redirect fails before the child is ever started.
+		void EnsureParentDirectory(const std::string& outputFile)
+		{
+			const std::filesystem::path path{ outputFile };
+			std::filesystem::create_directories(path.parent_path());
+		}
+	} // namespace
+
 #ifdef _WIN32
 	// Quotes an argument only when it needs it, so the child's own argument
 	// parsing sees the same words it would have seen without a shell.
@@ -48,6 +63,7 @@ namespace Basalt::Testing
 		security.lpSecurityDescriptor = nullptr;
 		security.bInheritHandle = TRUE;
 
+		EnsureParentDirectory(outputFile);
 		const HANDLE output =
 			::CreateFileA(outputFile.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &security, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 		if (output == INVALID_HANDLE_VALUE) return false;
@@ -70,6 +86,13 @@ namespace Basalt::Testing
 
 		if (started == FALSE)
 		{
+			// A bare false leaves the caller able to say only "could not be run",
+			// which sends whoever reads the failure to the wrong file. The reason
+			// goes in the file the caller is already looking at.
+			const DWORD reason = ::GetLastError();
+			const std::string message = "CreateProcessA failed with " + std::to_string(reason) + " for " + executable + "\n";
+			DWORD written = 0;
+			::WriteFile(output, message.data(), static_cast<DWORD>(message.size()), &written, nullptr);
 			::CloseHandle(output);
 			return false;
 		}
@@ -82,6 +105,11 @@ namespace Basalt::Testing
 		// want; only "could not read it" is a failure to report.
 		const bool reported = ::GetExitCodeProcess(process.hProcess, &code) != FALSE;
 		::CloseHandle(process.hProcess);
+		// The redirect handle has to go too. It is inheritable, so it is open in
+		// the child as well, but the parent's copy alone keeps the file alive on
+		// Windows: a file with an open handle cannot be removed, and the caller
+		// cleans up afterwards.
+		::CloseHandle(output);
 		if (!reported) return false;
 
 		exitStatus = static_cast<int>(code);
@@ -91,6 +119,7 @@ namespace Basalt::Testing
 	bool RunChildProcess(
 		const std::string& executable, const std::vector<std::string>& arguments, const std::string& outputFile, int& exitStatus)
 	{
+		EnsureParentDirectory(outputFile);
 		const int output = ::open(outputFile.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
 		if (output < 0) return false;
 

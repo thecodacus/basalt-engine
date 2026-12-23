@@ -18,7 +18,9 @@
 
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace
@@ -176,15 +178,29 @@ TEST_SUITE("Unit")
 
 		for (const Case& testCase : cases)
 		{
-			std::vector<std::string> arguments = testCase.arguments;
-			arguments.insert(arguments.begin(), editor);
+			const std::string outputText = Basalt::FileSystem::ToUtf8(output);
 			int status = 0;
-			const bool ran = Basalt::Testing::RunChildProcess(
-				editor, std::vector<std::string>(testCase.arguments), Basalt::FileSystem::ToUtf8(output), status);
-			CHECK_MESSAGE(ran, "the editor could not be run for: " << testCase.why);
-			CHECK_MESSAGE(status == 2, "exit code for " << testCase.why << " was " << status << ", not 2");
+			const bool ran = Basalt::Testing::RunChildProcess(editor, testCase.arguments, outputText, status);
+			// "Could not be run" says nothing about *why*, and on the machine that
+			// found it there is nobody to log into. The child's own output is the
+			// answer and it is already on disk, so read it back into the message.
+			std::string childOutput;
+			if (std::filesystem::exists(output))
+			{
+				std::ifstream file(output);
+				// Not istreambuf_iterator: gcc 13's -Wnull-dereference reaches
+				// into <streambuf> for it.
+				char buffer[512];
+				while (file.read(buffer, sizeof(buffer)) || file.gcount() > 0)
+					childOutput.append(buffer, static_cast<size_t>(file.gcount()));
+			}
+			CHECK_MESSAGE(ran, "the editor could not be run: " << testCase.why << "\n" << childOutput);
+			CHECK_MESSAGE(status == 2, "exit code for " << testCase.why << " was " << status << ", not 2\n" << childOutput);
 		}
 
-		std::filesystem::remove(output);
+		// A grandchild of the editor may still hold the file. Failing to remove it
+		// is not a failure of the test.
+		std::error_code ignored;
+		std::filesystem::remove(output, ignored);
 	}
 }
