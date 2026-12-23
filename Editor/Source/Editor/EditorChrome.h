@@ -84,6 +84,14 @@ namespace Basalt::Editor
 		[[nodiscard]] bool IsUnsavedPromptShowing() const { return m_Unsaved.IsShowing(); }
 		void DismissUnsavedPrompt() { m_Unsaved.Dismiss(); }
 
+		// The same reason for section 10.3.12's two dialogs a key opens: Ctrl+O asks for
+		// the scene list and Ctrl+Shift+O for the project field, and neither can be raised
+		// from an event. Public because a shortcut test can only see the request.
+		void RequestOpenSceneDialog() { m_OpenOpenScene = true; }
+		void RequestOpenProjectDialog() { m_OpenOpenProject = true; }
+		[[nodiscard]] bool IsOpenSceneDialogPending() const { return m_OpenOpenScene; }
+		[[nodiscard]] bool IsOpenProjectDialogPending() const { return m_OpenOpenProject; }
+
 	private:
 		// --- the File menu and its dialogs ---
 		void DrawFileMenu(EditorLayer& layer);
@@ -104,6 +112,10 @@ namespace Basalt::Editor
 
 		void DrawNewProjectDialog(EditorLayer& layer);
 		void DrawOpenProjectDialog(EditorLayer& layer);
+		// Section 10.3.12's Ctrl+O. The File menu also carries the scene list as a
+		// submenu, which is the faster answer with a pointer; a key has no pointer, so it
+		// gets a dialog whose rows answer for themselves.
+		void DrawOpenSceneDialog(EditorLayer& layer);
 		void DrawNewSceneDialog(EditorLayer& layer);
 		void DrawSaveSceneAsDialog(EditorLayer& layer);
 
@@ -165,6 +177,7 @@ namespace Basalt::Editor
 		bool m_OpenNewProject = false;
 		bool m_OpenOpenProject = false;
 		bool m_OpenNewScene = false;
+		bool m_OpenOpenScene = false;
 		bool m_OpenSaveSceneAs = false;
 		bool m_OpenAbout = false;
 

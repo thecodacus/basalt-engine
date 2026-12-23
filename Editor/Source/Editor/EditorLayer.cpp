@@ -2009,6 +2009,18 @@ namespace Basalt::Editor
 			case KeyCode::D:
 				if (control) DuplicateSelection();
 				break;
+			case KeyCode::O:
+			{
+				// Section 10.3.12's Ctrl+O opens the scene list and the File menu's
+				// Ctrl+Shift+O the project field. Both are dialogs, and a dialog cannot be
+				// raised from an event, so the key asks the chrome for one.
+				if (!control) break;
+				if (shift)
+					m_Chrome.RequestOpenProjectDialog();
+				else
+					m_Chrome.RequestOpenSceneDialog();
+				break;
+			}
 			case KeyCode::Delete:
 				// Section 10.3.12 deletes the selection, and one undo takes all of it back.
 				DeleteSelection();

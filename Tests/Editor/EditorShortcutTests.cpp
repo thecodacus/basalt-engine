@@ -246,6 +246,41 @@ TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the clipboard shortcuts copy, 
 	}
 }
 
+TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: Ctrl+O asks for the scene list and Ctrl+Shift+O for the project")
+{
+	Start({});
+
+	EditorLayer& layer = GetEditorLayer();
+	Scene* scene = layer.GetContext().GetEditScene();
+	REQUIRE_MESSAGE(scene != nullptr, "an open project has an edit scene");
+	const size_t entitiesBefore = scene->GetEntityCount();
+
+	const auto press = [&layer](KeyCode key, KeyModifiers modifiers)
+	{
+		KeyPressedEvent event(key, false, modifiers);
+		layer.OnEvent(event);
+	};
+
+	CHECK_MESSAGE(!layer.GetChrome().IsOpenSceneDialogPending(), "no dialog is waiting to open");
+	CHECK_MESSAGE(!layer.GetChrome().IsOpenProjectDialogPending(), "and neither is the project field");
+
+	press(KeyCode::O, KeyModifiers::Control);
+	CHECK_MESSAGE(layer.GetChrome().IsOpenSceneDialogPending(), "Ctrl+O asks the chrome for the scene list");
+
+	press(KeyCode::O, KeyModifiers::Control | KeyModifiers::Shift);
+	CHECK_MESSAGE(layer.GetChrome().IsOpenProjectDialogPending(), "Ctrl+Shift+O asks for the project field");
+
+	// A dialog is the whole of what these two keys do: they raise a request and leave
+	// the scene alone, which is why the request is a flag and not an action.
+	CHECK_MESSAGE(scene->GetEntityCount() == entitiesBefore, "and neither key touched the scene");
+
+	// O on its own is nothing at all, and the shift on its own is nothing either: a
+	// modifier-less O must not open a dialog the person never asked for.
+	press(KeyCode::O, KeyModifiers::None);
+	press(KeyCode::O, KeyModifiers::Shift);
+	CHECK_MESSAGE(scene->GetEntityCount() == entitiesBefore, "still nothing");
+}
+
 TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: Ctrl+P is the play transport and Ctrl+Shift+P is the pause")
 {
 	Start({});

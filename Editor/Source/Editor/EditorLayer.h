@@ -334,6 +334,11 @@ namespace Basalt::Editor
 		// The context this layer owns. Only valid while the layer is attached.
 		[[nodiscard]] EditorContext& GetContext();
 
+		// Section 10.3's menu bar, status bar and dialogs. Public because a dialog the
+		// keyboard asks for is only observable as the request the layer left it (section
+		// 10.3.12's Ctrl+O and Ctrl+Shift+O).
+		[[nodiscard]] EditorChrome& GetChrome() { return m_Chrome; }
+
 		// Section 10.3: the panels, in the order they were created and in the order
 		// they draw. The View menu toggles IsOpen; nothing outside the layer owns a
 		// panel.

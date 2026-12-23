@@ -54,6 +54,7 @@ namespace Basalt::Editor
 		// showed the id, which is a name no user chose.
 		constexpr const char* NewProjectDialog = "New Project###BasaltNewProject";
 		constexpr const char* OpenProjectDialog = "Open Project###BasaltOpenProject";
+		constexpr const char* OpenSceneDialog = "Open Scene###BasaltOpenScene";
 		constexpr const char* NewSceneDialog = "New Scene###BasaltNewScene";
 		constexpr const char* SaveSceneAsDialog = "Save Scene As###BasaltSaveSceneAs";
 		constexpr const char* AboutDialog = "About Basalt###BasaltAbout";
@@ -352,6 +353,7 @@ namespace Basalt::Editor
 	{
 		DrawNewProjectDialog(layer);
 		DrawOpenProjectDialog(layer);
+		DrawOpenSceneDialog(layer);
 		DrawNewSceneDialog(layer);
 		DrawSaveSceneAsDialog(layer);
 		DrawAboutDialog();
@@ -454,7 +456,10 @@ namespace Basalt::Editor
 			m_OpenOpenProject = true;
 		}
 		ImGui::Separator();
-		if (ImGui::MenuItem("Save Project", "Ctrl+S", false, projectOpen))
+		// Section 10.3.12 gives Ctrl+S to the scene, so the item that carries the
+		// accelerator is the one that runs it. A label that promises a key and a handler
+		// that runs something else is worse than no label at all.
+		if (ImGui::MenuItem("Save Project", nullptr, false, projectOpen))
 		{
 			const Result<EditorLayer::SaveProjectResult> saved = layer.SaveProject();
 			if (saved.IsOk())
@@ -493,7 +498,7 @@ namespace Basalt::Editor
 				ImGui::EndMenu();
 			}
 		}
-		if (ImGui::MenuItem("Save Scene", nullptr, false, projectOpen && context.GetEditScene() != nullptr))
+		if (ImGui::MenuItem("Save Scene", "Ctrl+S", false, projectOpen && context.GetEditScene() != nullptr))
 		{
 			const Result<AssetHandle> saved = layer.SaveScene();
 			if (saved.IsOk())
@@ -880,6 +885,40 @@ namespace Basalt::Editor
 		if (ImGui::Button("Cancel", ImVec2(120.0F, 0.0F))) ImGui::CloseCurrentPopup();
 
 		DrawFolderPicker(layer, PickerOwner::OpenProject);
+
+		ImGui::EndPopup();
+	}
+
+	// Section 10.3.12's Ctrl+O: the project's scenes, one row each. A menu item drawn
+	// outside a menu is a row that answers a click and can carry the same tick the File
+	// menu's submenu puts beside the scene that is open, so the dialog says what the
+	// submenu says without a second widget to keep in step.
+	void EditorChrome::DrawOpenSceneDialog(EditorLayer& layer)
+	{
+		SpendDialogRequest(OpenSceneDialog, m_OpenOpenScene);
+		if (!ImGui::BeginPopupModal(OpenSceneDialog, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+		CloseModalOnEscape();
+
+		EditorContext& context = layer.GetContext();
+		EditorAssetManager* assets = context.GetAssetManager();
+		bool any = false;
+		if (assets != nullptr)
+		{
+			for (const auto& [handle, entry] : assets->GetAllMetadata())
+			{
+				if (entry.Type != AssetType::Scene) continue;
+				any = true;
+				const bool current = context.GetEditSceneHandle() == handle;
+				if (ImGui::MenuItem(entry.Path.c_str(), nullptr, current))
+				{
+					WarnFailed("Open Scene failed", layer.OpenScene(handle));
+					ImGui::CloseCurrentPopup();
+				}
+			}
+		}
+		if (!any) ImGui::TextDisabled("This project holds no scenes yet.");
+
+		if (ImGui::Button("Cancel", ImVec2(120.0F, 0.0F))) ImGui::CloseCurrentPopup();
 
 		ImGui::EndPopup();
 	}
