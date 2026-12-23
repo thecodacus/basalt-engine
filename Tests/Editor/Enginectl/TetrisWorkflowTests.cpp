@@ -108,29 +108,49 @@ TEST_SUITE("Slow")
 		// Step 2: the window and the six input actions. The `Actions` array is replaced
 		// whole, which is what the section means by "merge patch".
 		{
-			const std::pair<const char*, std::initializer_list<const char*>> actionsToDeclare[] = {
-				{ "MoveLeft",  { "Left", "A" }  },
-				{ "MoveRight", { "Right", "D" } },
-				{ "SoftDrop",  { "Down", "S" }  },
-				{ "RotateCW",  { "Up", "X" }    },
-				{ "RotateCCW", { "Z" }          },
-				{ "HardDrop",  { "Space" }      },
-				{ "Restart",   { "R" }          },
-				{ "Pause",     { "Escape" }     },
-			};
-			Json::Document actions = Json::Document::array();
-			for (const auto& declaration : actionsToDeclare)
+			// A declaration is a name and a nullptr-terminated list of keys, held in arrays
+			// with static storage. It is *not* a `std::initializer_list`: one holds a pointer
+			// to the temporary array the braced list made, whose lifetime ends with the
+			// initialiser that created it, so an array of pairs of them is an array of
+			// dangling ranges. Reading one back is undefined, and it read as garbage under
+			// GCC 13's -O2 -- the case segfaulted inside `binding["Key"] = key`.
+			struct ActionDeclaration
 			{
-				const char* const name = declaration.first;
-				const std::initializer_list<const char*> keys = declaration.second;
+				const char* Name;
+				const char* const* Keys;
+			};
+
+			static constexpr const char* const MoveLeft[] = { "Left", "A", nullptr };
+			static constexpr const char* const MoveRight[] = { "Right", "D", nullptr };
+			static constexpr const char* const SoftDrop[] = { "Down", "S", nullptr };
+			static constexpr const char* const RotateCW[] = { "Up", "X", nullptr };
+			static constexpr const char* const RotateCCW[] = { "Z", nullptr };
+			static constexpr const char* const HardDrop[] = { "Space", nullptr };
+			static constexpr const char* const Restart[] = { "R", nullptr };
+			static constexpr const char* const Pause[] = { "Escape", nullptr };
+
+			static constexpr ActionDeclaration ActionsToDeclare[] = {
+				{ "MoveLeft",  MoveLeft  },
+				{ "MoveRight", MoveRight },
+				{ "SoftDrop",  SoftDrop  },
+				{ "RotateCW",  RotateCW  },
+				{ "RotateCCW", RotateCCW },
+				{ "HardDrop",  HardDrop  },
+				{ "Restart",   Restart   },
+				{ "Pause",     Pause     },
+			};
+
+			Json::Document actions = Json::Document::array();
+			for (const ActionDeclaration& declaration : ActionsToDeclare)
+			{
 				Json::Document action = Json::Document::object();
-				action["Name"] = name;
+				action["Name"] = declaration.Name;
 				Json::Document bindings = Json::Document::array();
-				for (const char* key : keys)
+				for (const char* const* key = declaration.Keys; *key != nullptr; ++key)
 				{
 					Json::Document binding = Json::Document::object();
 					binding["Type"] = "Key";
-					binding["Key"] = key;
+					binding["Key"] = *key;
 					bindings.push_back(std::move(binding));
 				}
 				action["Bindings"] = std::move(bindings);
