@@ -822,7 +822,7 @@ hierarchy's clipboard to be reachable from outside the panel.
 - Left click on an empty gizmo area: pick the entity under the cursor with `EntityPicker::RequestPick` ([§6.12.2](06-Renderer.md)). Each frame the Viewport calls `PollResult`: an empty optional means the result is not ready yet (it arrives at least 2 frames after the request); a UUID applies the click (click selects with `Replace`, Ctrl+click `Toggle`, Shift+click `Add`); UUID 0 means empty space and clears the selection. A click while a pick is still pending is ignored.
 - Gizmo drag: `ImGuizmo::Manipulate` on the active entity's world matrix. During the drag:
   - each frame submits a `SetComponentFieldsCommand` with `Continuous = true` (merged, §10.4.2) for the entity's `Transform`, converting world back to local;
-  - with multiple selected entities, every selected entity is moved by the same world-space delta around the active entity's pivot, all in one `CompositeCommand`;
+  - with multiple selected entities, every selected entity is moved by the same world-space delta around the active entity's pivot, all in one `CompositeCommand` (`GizmoTransform::DragTargets` picks them: every selected entity with a `Transform` and no selected ancestor, since a selected entity under a selected one is carried by its ancestor's move; the active one comes first so the frames fold into one undo entry);
   - holding Ctrl inverts the Snap toggle while dragging.
 - Drag-and-drop from the Content Browser. The drop point is the `scene.raycast` hit under the cursor (Edit context), else the intersection with the plane y = 0, else 10 m in front of the camera.
 
@@ -1296,12 +1296,16 @@ Every command stores only the data listed. "Scene" is always the **edit scene**.
 | `SetSceneSettingsCommand` | `json m_Old, m_New` | Set scene `Settings` | Restore |
 | `CompositeCommand` | `std::vector<Scope<EditorCommand>> m_Commands`; `std::string m_Description` | Execute in order. If one fails, undo the ones already executed in reverse order and return that failure, with the failing index in the error data (`FailedIndex`). | Undo in reverse order |
 
+**`CompositeCommand::MergeWith(next)`** returns true only if `next` is a `CompositeCommand` of the same length and every command at index *i* `CanMergeWith` the one at index *i*. Merging then delegates to each pair in turn. This is what makes §10.3.1's multi-selection drag one undo step: the viewport submits the whole selection as one composite every frame of the drag, and each frame folds into the composite the first frame made, which still holds the poses from before the drag began.
+
 **`SetComponentFieldsCommand::MergeWith(next)`** returns true only if all of these hold:
 - `next` is a `SetComponentFieldsCommand` for the same entity and component;
 - both have `m_Continuous == true`;
 - they change the same set of keys.
 
 When it merges, it keeps its own `m_OldFields` and takes `next.m_NewFields`. A gizmo drag or slider drag therefore produces one undo entry. Continuous commands come only from the UI, while the mouse button is held; RPC commands are never continuous.
+
+`CanMergeWith(next)` asks the same question without changing anything, and is what `MergeWith` is built from. A command that absorbs several others decides with it first, so a composite never merges halfway and ends up holding some entities from this frame and some from the last.
 
 `TransformData` is `{ glm::vec3 Translation; glm::quat Rotation; glm::vec3 Scale; }`.
 

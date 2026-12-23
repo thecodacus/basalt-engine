@@ -9,11 +9,14 @@
 
 #pragma once
 
+#include "Basalt/Core/UUID.h"
 #include "Basalt/Scene/Entity.h"
 #include "Basalt/Scene/Scene.h"
 #include "Commands/CommandUtils.h"
 
 #include <glm/glm.hpp>
+
+#include <vector>
 
 namespace Basalt::Editor
 {
@@ -31,4 +34,26 @@ namespace Basalt::Editor
 	// chain, so an entity under a rotated or scaled parent moves along the world axis
 	// and keeps its own scale.
 	[[nodiscard]] TransformData DeltaToTransform(Scene& scene, Entity& entity, const glm::mat4& delta);
+
+	// The same, measured from `startWorld` rather than from the pose the scene holds.
+	// A drag needs this: every frame of it applies the whole delta since the drag
+	// began, so the base has to be the pose the drag began with. Reading the scene
+	// instead would apply this frame's delta on top of the one the previous frame
+	// already wrote, and the entity would run away from the cursor.
+	[[nodiscard]] TransformData DeltaToWorldTransform(Scene& scene, Entity& entity, const glm::mat4& startWorld, const glm::mat4& delta);
+
+	// The entities a drag of `active` moves (10-Editor.md section 10.3.1: with several
+	// entities selected, every selected entity moves by the same world delta). It is the
+	// selection with the descendants of a selected entity taken out and the entities the
+	// scene cannot hold dropped: a selected entity under a selected one is carried by its
+	// ancestor's move, and writing both would move it twice. The active entity comes
+	// first and the rest keep their selection order, so a drag submits its commands in a
+	// stable order from the first frame to the last -- which is what lets the undo stack
+	// merge them into the one entry a drag is.
+	[[nodiscard]] std::vector<Entity> DragTargets(Scene& scene, const std::vector<UUID>& selection, Entity active);
+
+	// The world-space transform a drag has applied so far: the matrix ImGuizmo edited,
+	// measured against the pose the active entity held when the drag began. It is what
+	// DeltaToTransform is given for every other selected entity.
+	[[nodiscard]] glm::mat4 DragDelta(const glm::mat4& startActiveWorld, const glm::mat4& edited);
 } // namespace Basalt::Editor

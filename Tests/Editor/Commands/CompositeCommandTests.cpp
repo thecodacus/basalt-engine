@@ -6,8 +6,12 @@
 
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/ThreadPool.h"
+#include "Basalt/Reflection/ComponentRegistry.h"
+#include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/Scene.h"
+#include "Basalt/Serialization/JsonUtils.h"
 #include "Common/TestEnvironment.h"
+#include "Editor/Commands/ComponentCommands.h"
 #include "Editor/Commands/UndoStack.h"
 #include "Editor/EditorContext.h"
 
@@ -19,6 +23,7 @@
 
 using Basalt::CreateRef;
 using Basalt::CreateScope;
+using Basalt::Entity;
 using Basalt::ErrorCode;
 using Basalt::Ref;
 using Basalt::Result;
@@ -77,6 +82,29 @@ namespace
 		std::vector<std::string>& m_Log;
 		std::vector<std::string>& m_Trace;
 	};
+
+	// The registry is initialized once per process (ComponentRegistry.h).
+	void InitializeRegistry()
+	{
+		static const bool once = []
+		{
+			Basalt::ComponentRegistry::Initialize();
+			return true;
+		}();
+		(void)once;
+	}
+
+	// The patch a gizmo drag writes: one key, "Translation", with three numbers.
+	Basalt::Json::Document TranslationPatch(float x, float y, float z)
+	{
+		Basalt::Json::Document document = Basalt::Json::Document::object();
+		Basalt::Json::Document translation = Basalt::Json::Document::array();
+		translation.push_back(x);
+		translation.push_back(y);
+		translation.push_back(z);
+		document["Translation"] = std::move(translation);
+		return document;
+	}
 
 	struct CompositeFixture
 	{
@@ -156,5 +184,74 @@ TEST_SUITE("Editor")
 		CHECK(result.GetValue() == 1);
 		CHECK(undo.GetEntries().size() == 1);
 		CHECK(undo.Undo(fixture.Context).IsOk());
+	}
+
+	TEST_CASE("Editor: a drag over a selection is one undo entry")
+	{
+		CompositeFixture fixture;
+		InitializeRegistry();
+		Entity first = fixture.EditScene->CreateEntity("First");
+		Entity second = fixture.EditScene->CreateEntity("Second");
+		UndoStack& undo = fixture.Context.GetUndoStack();
+
+		// One frame of the viewport's multi-selection drag: the whole selection as a
+		// single composite of continuous field sets, one per entity.
+		auto frame = CreateScope<CompositeCommand>("Drag selection");
+		frame->Add(CreateScope<Basalt::Editor::SetComponentFieldsCommand>(
+			first.GetUUID(), "Transform", TranslationPatch(1.0f, 0.0f, 0.0f), /*continuous=*/true));
+		frame->Add(CreateScope<Basalt::Editor::SetComponentFieldsCommand>(
+			second.GetUUID(), "Transform", TranslationPatch(2.0f, 0.0f, 0.0f), /*continuous=*/true));
+		const Result<uint64_t> started = undo.Execute(std::move(frame), CommandSource::UI, fixture.Context);
+		REQUIRE(started.IsOk());
+
+		// The next frames fold into that entry rather than adding one each, however
+		// long the drag is: section 10.4.2's rule, applied to a composite.
+		for (int frameIndex = 0; frameIndex < 4; ++frameIndex)
+		{
+			const float x = static_cast<float>(frameIndex) + 2.0f;
+			auto next = CreateScope<CompositeCommand>("Drag selection");
+			next->Add(CreateScope<Basalt::Editor::SetComponentFieldsCommand>(
+				first.GetUUID(), "Transform", TranslationPatch(x, 0.0f, 0.0f), /*continuous=*/true));
+			next->Add(CreateScope<Basalt::Editor::SetComponentFieldsCommand>(
+				second.GetUUID(), "Transform", TranslationPatch(x + 1.0f, 0.0f, 0.0f), /*continuous=*/true));
+			const Result<uint64_t> pushed = undo.Execute(std::move(next), CommandSource::UI, fixture.Context);
+			REQUIRE(pushed.IsOk());
+			CHECK(undo.GetEntries().size() == 1);
+		}
+
+		CHECK(first.GetComponent<Basalt::TransformComponent>().Translation.x == doctest::Approx(5.0f));
+		CHECK(second.GetComponent<Basalt::TransformComponent>().Translation.x == doctest::Approx(6.0f));
+
+		// And one Ctrl+Z takes the whole drag back, both entities to where they were.
+		REQUIRE(undo.Undo(fixture.Context).IsOk());
+		CHECK_FALSE_MESSAGE(undo.CanUndo(), "one Ctrl+Z was not enough to take the drag back");
+		CHECK(first.GetComponent<Basalt::TransformComponent>().Translation.x == doctest::Approx(0.0f));
+		CHECK(second.GetComponent<Basalt::TransformComponent>().Translation.x == doctest::Approx(0.0f));
+	}
+
+	TEST_CASE("Editor: a composite of commands that do not merge stays its own entry")
+	{
+		CompositeFixture fixture;
+		InitializeRegistry();
+		Entity target = fixture.EditScene->CreateEntity("Target");
+		UndoStack& undo = fixture.Context.GetUndoStack();
+
+		// A composite whose command is not continuous -- an RPC patch, not a drag --
+		// must not fold into the one before it however soon the next one arrives.
+		for (int push = 0; push < 2; ++push)
+		{
+			auto composite = CreateScope<CompositeCommand>("Set Transform");
+			composite->Add(CreateScope<Basalt::Editor::SetComponentFieldsCommand>(
+				target.GetUUID(), "Transform", TranslationPatch(static_cast<float>(push), 0.0f, 0.0f), /*continuous=*/false));
+			const Result<uint64_t> pushed = undo.Execute(std::move(composite), CommandSource::Rpc, fixture.Context);
+			REQUIRE(pushed.IsOk());
+			CHECK(undo.GetEntries().size() == static_cast<size_t>(push) + 1);
+		}
+
+		// Two undos, not one: the entry that merged would have undone both at once.
+		REQUIRE(undo.Undo(fixture.Context).IsOk());
+		REQUIRE(undo.Undo(fixture.Context).IsOk());
+		CHECK_FALSE_MESSAGE(undo.CanUndo(), "the second undo had nothing left to take back");
+		CHECK(target.GetComponent<Basalt::TransformComponent>().Translation.x == doctest::Approx(0.0f));
 	}
 }

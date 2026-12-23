@@ -20,12 +20,15 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <cmath>
+#include <vector>
 
 using Basalt::Entity;
 using Basalt::Result;
 using Basalt::Scene;
 using Basalt::TransformComponent;
 using Basalt::Editor::DeltaToTransform;
+using Basalt::Editor::DragDelta;
+using Basalt::Editor::DragTargets;
 using Basalt::Editor::TransformData;
 using Basalt::Editor::WorldToTransform;
 
@@ -77,6 +80,57 @@ namespace
 
 TEST_SUITE("Editor")
 {
+	TEST_CASE("Editor: a drag over a selection moves every selected entity but not twice")
+	{
+		Scene scene;
+		Entity active = scene.CreateEntity("Active");
+		Entity child = scene.CreateEntity("Child");
+		const Result<void> parented = scene.SetParent(child, active, /*keepWorldTransform=*/false);
+		REQUIRE(parented.IsOk());
+		Entity other = scene.CreateEntity("Other");
+		Basalt::TransformSystem::Update(scene);
+
+		const std::vector<Basalt::UUID> selection{ child.GetUUID(), other.GetUUID(), active.GetUUID() };
+
+		SUBCASE("a selected entity under a selected one is carried by its ancestor")
+		{
+			// The child is selected too, but writing both would move it twice: its
+			// parent's own delta already carries it. So the drag targets are the active
+			// entity first and then the selection's, minus the descendants.
+			const std::vector<Entity> targets = DragTargets(scene, selection, active);
+			REQUIRE_MESSAGE(targets.size() == 2, "the drag targets " << targets.size() << " entities");
+			CHECK(targets[0].GetUUID() == active.GetUUID());
+			CHECK(targets[1].GetUUID() == other.GetUUID());
+		}
+
+		SUBCASE("the delta is the edited matrix measured against the pose the drag began from")
+		{
+			const glm::mat4 startActive = scene.GetWorldTransform(active);
+			const glm::mat4 edited = glm::translate(glm::mat4{ 1.0f }, glm::vec3(3.0f, 0.0f, 0.0f)) * startActive;
+
+			// No drag at all: the delta is the identity, and every entity keeps its pose.
+			const glm::mat4 still = DragDelta(startActive, startActive);
+			CHECK(SameMatrix(still, glm::mat4{ 1.0f }));
+
+			// The other entity moves by the same 3 m along the world X, and the child
+			// under the active one goes with it because its parent did.
+			const glm::mat4 otherStart = scene.GetWorldTransform(other);
+			const TransformData moved = DeltaToTransform(scene, other, DragDelta(startActive, edited));
+			other.GetComponent<Basalt::TransformComponent>().Translation = moved.Translation;
+			other.GetComponent<Basalt::TransformComponent>().Rotation = moved.Rotation;
+			other.GetComponent<Basalt::TransformComponent>().Scale = moved.Scale;
+			const glm::mat4 otherWorld = scene.GetWorldTransform(other);
+			CHECK(otherWorld[3].x == doctest::Approx(otherStart[3].x + 3.0f).epsilon(kEpsilon));
+			CHECK(otherWorld[3].y == doctest::Approx(otherStart[3].y).epsilon(kEpsilon));
+
+			const glm::mat4 childStart = scene.GetWorldTransform(child);
+			active.GetComponent<Basalt::TransformComponent>().Translation.x += 3.0f;
+			Basalt::TransformSystem::Update(scene);
+			const glm::mat4 childWorld = scene.GetWorldTransform(child);
+			CHECK(childWorld[3].x == doctest::Approx(childStart[3].x + 3.0f).epsilon(kEpsilon));
+		}
+	}
+
 	TEST_CASE("Editor: the gizmo drag writes the edited world matrix back into the scene")
 	{
 		Scene scene;

@@ -12,10 +12,6 @@
 // and it runs after that frame opens. It is called RenderView, not RenderScene,
 // because the engine already has a RenderScene.
 //
-// NOTE (M9.5 gizmo): a drag over several selected entities moves them all by the
-// same world delta in one CompositeCommand (section 10.3.1). That needs a
-// composite that merges into the entry before it, so for now the drag writes the
-// active entity only.
 
 #pragma once
 
@@ -306,6 +302,13 @@ namespace Basalt::Editor
 		// Section 10.3.1's Debug View combo and Stats overlay toggle.
 		Basalt::DebugViewMode m_DebugView = Basalt::DebugViewMode::Lit;
 		bool m_ShowStats = false;
+		// Section 10.3.1's multi-selection drag: the entities it moves, and the pose the
+		// active entity held when it began. Both are read once, on the drag's first frame.
+		std::vector<Basalt::Entity> m_DragTargets;
+		std::vector<glm::mat4> m_DragStartWorlds;
+		glm::mat4 m_DragStartActive{ 1.0f };
+		bool m_DragActive = false;
+
 		// The overlay's CPU time: the wall time between two frames of this panel, measured
 		// the way section 10.3.8's panel measures its own.
 		std::chrono::steady_clock::time_point m_LastOverlayFrame{};

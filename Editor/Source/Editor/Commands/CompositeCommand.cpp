@@ -57,4 +57,34 @@ namespace Basalt::Editor
 		}
 		return {};
 	}
+	bool CompositeCommand::CanMergeWith(const EditorCommand& next) const
+	{
+		const auto* other = dynamic_cast<const CompositeCommand*>(&next);
+		if (other == nullptr || m_Commands.size() != other->m_Commands.size())
+		{
+			return false;
+		}
+		for (size_t index = 0; index < m_Commands.size(); ++index)
+		{
+			if (!m_Commands[index]->CanMergeWith(*other->m_Commands[index]))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool CompositeCommand::MergeWith(const EditorCommand& next)
+	{
+		if (!CanMergeWith(next))
+		{
+			return false;
+		}
+		const auto& other = static_cast<const CompositeCommand&>(next);
+		for (size_t index = 0; index < m_Commands.size(); ++index)
+		{
+			(void)m_Commands[index]->MergeWith(*other.m_Commands[index]);
+		}
+		return true;
+	}
 } // namespace Basalt::Editor

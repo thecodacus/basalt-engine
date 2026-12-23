@@ -85,6 +85,7 @@ namespace Basalt::Editor
 		[[nodiscard]] std::string GetDescription() const override;
 
 		bool MergeWith(const EditorCommand& next) override;
+		[[nodiscard]] bool CanMergeWith(const EditorCommand& next) const override;
 
 		// True while the mouse button is held: the value of m_Continuous.
 		void SetContinuous(bool continuous) { m_Continuous = continuous; }

@@ -4,6 +4,7 @@
 
 #include "../AssetPipeline/EditorAssetManager.h"
 #include "../Commands/ComponentCommands.h"
+#include "../Commands/CompositeCommand.h"
 #include "../EditorCamera.h"
 #include "../EditorContext.h"
 #include "../EditorLayer.h"
@@ -999,6 +1000,11 @@ namespace Basalt::Editor
 		const std::vector<UUID>& selection = context.GetSelection().GetAll();
 		if (scene == nullptr || selection.empty() || context.GetGizmo().Mode == GizmoMode::None)
 		{
+			// Nothing to drag, so a drag that was under way is over and the next one
+			// measures itself from the poses the scene holds now.
+			m_DragActive = false;
+			m_DragTargets.clear();
+			m_DragStartWorlds.clear();
 			return;
 		}
 
@@ -1006,6 +1012,9 @@ namespace Basalt::Editor
 		// the image's rectangle there is nothing to hit and no gizmo to draw.
 		if (m_ImageWidth <= 0.0f || m_ImageHeight <= 0.0f)
 		{
+			m_DragActive = false;
+			m_DragTargets.clear();
+			m_DragStartWorlds.clear();
 			return;
 		}
 
@@ -1081,9 +1090,36 @@ namespace Basalt::Editor
 		ImGuizmo::Manipulate(glm::value_ptr(view), glm::value_ptr(projection), operation,
 			context.GetGizmo().LocalSpace ? ImGuizmo::MODE::LOCAL : ImGuizmo::MODE::WORLD, matrix, nullptr, snapValues);
 
-		if (!ImGuizmo::IsUsing())
+		const bool dragging = ImGuizmo::IsUsing();
+		if (!dragging)
 		{
+			// The drag is over: the next one starts its own entry, and the poses the
+			// last one left are only the current scene.
+			m_DragActive = false;
+			m_DragTargets.clear();
+			m_DragStartWorlds.clear();
 			return;
+		}
+
+		if (!m_DragActive)
+		{
+			// Section 10.3.1: the whole selection moves by the same world delta around
+			// the active entity's pivot. The poses every target holds right now are the
+			// ones the drag is measured from, and they are read once, on the first frame
+			// of the drag: after it, the scene holds where the entities already went.
+			m_DragActive = true;
+			m_DragStartActive = world;
+			m_DragTargets = DragTargets(*scene, selection, active);
+			// Every target's pose when the drag began, in the same order. Each frame
+			// measures its delta from these and never from the scene: the scene already
+			// holds where the previous frame put the entity, and a delta measured from
+			// that would move the entity again on top of itself.
+			m_DragStartWorlds.clear();
+			m_DragStartWorlds.reserve(m_DragTargets.size());
+			for (const Entity target : m_DragTargets)
+			{
+				m_DragStartWorlds.push_back(scene->GetWorldTransform(target));
+			}
 		}
 
 		glm::mat4 edited{ 1.0f };
@@ -1095,16 +1131,27 @@ namespace Basalt::Editor
 			}
 		}
 
-		const TransformData data = WorldToTransform(*scene, active, edited);
+		// Section 10.3.1: one entry over the whole selection. The targets are computed
+		// on the drag's first frame and kept in the same order, so every frame folds
+		// into the entry the first one made (10.4.2) and one Ctrl+Z takes the drag back.
+		auto composite =
+			CreateScope<CompositeCommand>(m_DragTargets.size() == 1 ? std::string("Drag entity") : std::string("Drag selection"));
+		for (size_t index = 0; index < m_DragTargets.size(); ++index)
+		{
+			Entity target = m_DragTargets[index];
+			const TransformData data = target.GetUUID() == active.GetUUID()
+				? WorldToTransform(*scene, target, edited)
+				: DeltaToWorldTransform(*scene, target, m_DragStartWorlds[index], DragDelta(m_DragStartActive, edited));
 
-		Basalt::Json::Document patch = Basalt::Json::Document::object();
-		patch["Translation"] = Basalt::Json::FromVec3(data.Translation);
-		patch["Rotation"] = Basalt::Json::FromQuat(data.Rotation);
-		patch["Scale"] = Basalt::Json::FromVec3(data.Scale);
+			Basalt::Json::Document patch = Basalt::Json::Document::object();
+			patch["Translation"] = Basalt::Json::FromVec3(data.Translation);
+			patch["Rotation"] = Basalt::Json::FromQuat(data.Rotation);
+			patch["Scale"] = Basalt::Json::FromVec3(data.Scale);
 
-		Scope<SetComponentFieldsCommand> command =
-			CreateScope<SetComponentFieldsCommand>(active.GetUUID(), "Transform", patch, /*continuous=*/true);
-		const Result<uint64_t> pushed = PushCommand(context, std::move(command), CommandSource::UI);
+			composite->Add(CreateScope<SetComponentFieldsCommand>(target.GetUUID(), "Transform", patch, /*continuous=*/true));
+		}
+
+		const Result<uint64_t> pushed = PushCommand(context, std::move(composite), CommandSource::UI);
 		if (!pushed.IsOk())
 		{
 			BS_CORE_WARN_TAG("Editor", "Gizmo drag on {} failed: {}", active.GetUUID().ToString(), pushed.GetError().Message);

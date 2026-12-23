@@ -79,5 +79,15 @@ namespace Basalt::Editor
 			(void)next;
 			return false;
 		}
+
+		// True when MergeWith would take `next`, asking without changing anything.
+		// A command that absorbs several others decides with it first: a merge that
+		// stops halfway would leave the entry holding some of this frame's values and
+		// some of the last one's, which is worse than not merging at all.
+		[[nodiscard]] virtual bool CanMergeWith(const EditorCommand& next) const
+		{
+			(void)next;
+			return false;
+		}
 	};
 } // namespace Basalt::Editor

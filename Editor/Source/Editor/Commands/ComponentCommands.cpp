@@ -356,7 +356,7 @@ namespace Basalt::Editor
 		return {};
 	}
 
-	bool SetComponentFieldsCommand::MergeWith(const EditorCommand& next)
+	bool SetComponentFieldsCommand::CanMergeWith(const EditorCommand& next) const
 	{
 		const auto* other = dynamic_cast<const SetComponentFieldsCommand*>(&next);
 		if (other == nullptr)
@@ -370,11 +370,16 @@ namespace Basalt::Editor
 		{
 			return false;
 		}
-		if (KeyNames(m_NewFields) != KeyNames(other->m_NewFields))
+		return KeyNames(m_NewFields) == KeyNames(other->m_NewFields);
+	}
+
+	bool SetComponentFieldsCommand::MergeWith(const EditorCommand& next)
+	{
+		if (!CanMergeWith(next))
 		{
 			return false;
 		}
-		m_NewFields = other->m_NewFields;
+		m_NewFields = static_cast<const SetComponentFieldsCommand&>(next).m_NewFields;
 		return true;
 	}
 
