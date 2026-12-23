@@ -232,6 +232,14 @@ namespace Basalt
 		// and does not clear it again.
 		void BeginOverlayFrame();
 
+		// The same promise without the clearing: a caller that renders a scene it built
+		// outside the frame loop -- the editor's viewport capture is one -- says that the
+		// overlay list already holds this frame's UI and must not be emptied over it.
+		// Without it a screenshot of a running game is the only picture of that game
+		// that never shows its HUD, because Prepare would begin a fresh, empty list and
+		// pass 13 would draw nothing.
+		void PreserveOverlayForNextRender() { m_OverlayBegunThisFrame = true; }
+
 		// Section 6.13.3's overlay renderer and section 6.13.5's world text, both of
 		// which this owns: the first is pass 13, the second the world-text half of
 		// pass 7.

@@ -144,6 +144,14 @@ namespace Basalt::Editor
 		// without a device, a project or a scene.
 		void RenderView(EditorContext& context);
 
+		// Section 6.13.3's BeginFrame, which the layer calls at the top of its update:
+		// a game's UI draws from the scripts the frame is about to run, so the overlay's
+		// list has to be cleared before them and not when the frame is recorded. It also
+		// creates the panel's renderer, which in a headless editor nothing else would --
+		// there is no ImGui layer to ask for a frame, and without a renderer there is no
+		// overlay for the scripts to draw into.
+		void BeginOverlayFrame(EditorContext& context, float contentScale);
+
 		// The scene image, or null before the first successful render.
 		[[nodiscard]] nvrhi::ITexture* GetImage() const;
 

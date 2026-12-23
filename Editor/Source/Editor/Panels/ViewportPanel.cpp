@@ -370,6 +370,11 @@ namespace Basalt::Editor
 			return std::nullopt;
 		}
 
+		// The game's own UI: scripts submit it to the overlay renderer during the frame
+		// that just ran, and this capture renders between frames, so the list has to
+		// survive into this render rather than be begun empty over it (section 6.13.3).
+		// The `Overlays` flag is the editor's grid and icons, not the game's HUD.
+		m_Renderer->PreserveOverlayForNextRender();
 		m_Renderer->Render(renderScene);
 		std::vector<uint8_t> pixels;
 		const bool read = ReadOutput(context, pixels);
@@ -412,6 +417,16 @@ namespace Basalt::Editor
 		if (m_Renderer != nullptr) m_Renderer->SetOutputSize(panelWidth, panelHeight);
 		context.GetCamera().SetViewportSize(panelWidth, panelHeight);
 		return entity;
+	}
+
+	void ViewportPanel::BeginOverlayFrame(EditorContext& context, const float contentScale)
+	{
+		// Section 6.13.4: the overlay speaks logical pixels and the display's scale is
+		// what turns them into framebuffer pixels, exactly as the runtime's GameLayer
+		// sets it before the session runs.
+		if (!EnsureRenderer(context)) return;
+		m_Renderer->GetOverlay().SetContentScale(contentScale > 0.0f ? contentScale : 1.0f);
+		m_Renderer->BeginOverlayFrame();
 	}
 
 	void ViewportPanel::RenderView(EditorContext& context)

@@ -1432,6 +1432,17 @@ namespace Basalt::Editor
 		// Section 11.6's slots and steps, after the imports so a job that watches an
 		// import sees this frame's progress.
 		if (m_Context != nullptr) m_Context->GetJobs().Tick();
+
+		// Section 6.13.3's BeginFrame, before the scripts UpdateScene is about to run:
+		// a game's UI draws into the overlay renderer from its script callbacks, so the
+		// list has to be cleared here and not when the panel records the frame. Without
+		// it every render finds a list nobody began, Prepare clears it, and the game's
+		// HUD reaches neither the viewport nor a capture -- while `UI.GetScreenSize`
+		// answers 0x0. The runtime's GameLayer does the same before its session.
+		if (m_ViewportPanel != nullptr && m_Context != nullptr)
+		{
+			m_ViewportPanel->BeginOverlayFrame(*m_Context, m_Context->GetContentScale());
+		}
 		UpdateScene(ts);
 
 		// 08-Audio.md section 8.4: the engine pulls its own frames once per frame,

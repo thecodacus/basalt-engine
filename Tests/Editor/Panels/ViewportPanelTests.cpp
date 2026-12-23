@@ -21,7 +21,9 @@
 #include "Basalt/Scene/TransformSystem.h"
 #include "Common/GpuTestContext.h"
 #include "Editor/AssetPipeline/EditorAssetManager.h"
+#include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorLayer.h"
 #include "Editor/Project/Project.h"
 
 #include <doctest.h>
@@ -221,6 +223,47 @@ TEST_SUITE("Editor")
 			CHECK(panel.GetSceneRenderer()->GetOutputHeight() == ImageHeight);
 		}
 
+		SUBCASE("a capture carries the game's UI, which the scripts submitted this frame")
+		{
+			panel.SetImageSize(ImageWidth, ImageHeight);
+			RenderOneFrame(panel, context);
+			REQUIRE_MESSAGE(panel.GetSceneRenderer() != nullptr, "the panel has a renderer");
+
+			Basalt::Editor::ViewportCaptureSpecification capture;
+			capture.Width = ImageWidth;
+			capture.Height = ImageHeight;
+			capture.Camera = Basalt::Editor::CaptureCamera::Editor;
+
+			const auto countGreen = [&captured = capture, &panel, &context](void)
+			{
+				const std::optional<std::vector<uint8_t>> pixels = panel.Capture(context, captured);
+				REQUIRE_MESSAGE(pixels.has_value(), "the capture came back empty");
+				size_t green = 0;
+				for (size_t offset = 0; offset < pixels->size(); offset += 4)
+				{
+					const uint8_t red = (*pixels)[offset];
+					const uint8_t greenness = (*pixels)[offset + 1];
+					const uint8_t blue = (*pixels)[offset + 2];
+					if (greenness > 60 && greenness > red * 2 && greenness > blue * 2) ++green;
+				}
+				return green;
+			};
+
+			// Section 11.4.12's capture is a full frame, and section 6.13.3's pass 13 is
+			// part of a frame: a game's HUD is in the picture. Nothing is drawn yet, so
+			// there is nothing green to find.
+			CHECK_MESSAGE(countGreen() == 0, "the frame has no UI yet");
+
+			// What a script's UI.DrawRect puts into the overlay renderer during the frame
+			// that just ran. HDR green, so it survives the tonemapper the way the overlay
+			// tests' colour does.
+			panel.GetSceneRenderer()->GetOverlay().DrawRect(
+				glm::vec2{ 0.0f, 0.0f }, glm::vec2{ 96.0f, 48.0f }, glm::vec4(0.2f, 4.0f, 0.2f, 1.0f));
+
+			const size_t withUi = countGreen();
+			CHECK_MESSAGE(withUi > 100, std::format("the capture dropped the frame's UI; {} green pixels", withUi));
+		}
+
 		SUBCASE("a capture can be taken from a named camera")
 		{
 			panel.SetImageSize(ImageWidth, ImageHeight);
@@ -266,4 +309,28 @@ TEST_SUITE("Editor")
 		if (Basalt::Editor::EditorAssetManager* openAssets = context.GetAssetManager()) openAssets->Shutdown();
 		Basalt::Renderer::Shutdown();
 	}
+}
+
+// The layer's half of section 6.13.3: the editor's frame loop has to begin the
+// overlay frame before the frame's scripts run, exactly as the runtime's GameLayer
+// does. Asserted on a whole headless editor, because the bug it guards is that no
+// part of the editor begins the frame -- the panel's own render cannot be blamed for
+// that, and a capture test that begins the frame by hand cannot see it either.
+TEST_CASE_FIXTURE(Basalt::Testing::HeadlessEditorFixture, "Editor: the frame loop begins the overlay a game's UI draws into")
+{
+	Start({});
+	Tick(2);
+
+	Basalt::Editor::EditorLayer& layer = GetEditorLayer();
+	ViewportPanel* panel = layer.GetViewportPanel();
+	REQUIRE_MESSAGE(panel != nullptr, "the editor owns a viewport panel");
+
+	// Headless has no ImGui layer, so nothing else would ever ask the panel for a frame
+	// (10-Editor.md section 10.1); the overlay is only begun because the layer begins it.
+	Basalt::SceneRenderer* renderer = panel->GetSceneRenderer();
+	REQUIRE_MESSAGE(renderer != nullptr, "the editor's frames give the viewport a renderer");
+
+	const glm::vec2 logical = renderer->GetOverlay().GetLogicalSize();
+	CHECK_MESSAGE(logical.x > 0.0f, "the overlay never began, so a script's UI has nowhere to draw");
+	CHECK_MESSAGE(logical.y > 0.0f, "and UI.GetScreenSize would answer 0x0");
 }
