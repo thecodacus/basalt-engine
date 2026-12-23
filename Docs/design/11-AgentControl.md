@@ -1220,14 +1220,14 @@ three lists the rescan produced and what is still running goes to the log.
 { "PropagatedInstances": 3, "UndoIndex": 27 }
 ```
 
-**`prefab.revertOverrides`**: flags M, U, P, E. Params as `applyOverrides`. Result `{ UndoIndex }`.
+**`prefab.revertOverrides`**: flags M, U, P, E. Params as `applyOverrides`, so `Fields` names the paths to put back and an absent or empty list is every claim on the instance. Result `{ UndoIndex }`.
 
 ```json
-{ "Entity": "e1e1e1e1e1e1e1e1" }
+{ "Entity": "e1e1e1e1e1e1e1e1", "Fields": [ "RigidBody.Mass" ] }
 { "UndoIndex": 28 }
 ```
 
-**`prefab.unpack`**: flags M, U, P, E. Params: `Entity` (any entity of the instance; the whole instance is unpacked). Result `{ Unpacked: int, UndoIndex }`.
+**`prefab.unpack`**: flags M, U, P, E. Params: `Entity` (any entity of the instance; the whole instance is unpacked, so there is no `Fields`). Result `{ Unpacked: int, UndoIndex }`.
 
 ```json
 { "Entity": "e1e1e1e1e1e1e1e1" }

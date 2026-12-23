@@ -4985,7 +4985,10 @@ Writes an instance's overrides back into its prefab.
 
 ```json
 {
-  "Entity": "e1e1e1e1e1e1e1e1"
+  "Entity": "e1e1e1e1e1e1e1e1",
+  "Fields": [
+    "Transform.Scale"
+  ]
 }
 ```
 
@@ -5376,7 +5379,10 @@ Drops an instance's overrides and takes the prefab's values.
 
 ```json
 {
-  "Entity": "e1e1e1e1e1e1e1e1"
+  "Entity": "e1e1e1e1e1e1e1e1",
+  "Fields": [
+    "Transform.Scale"
+  ]
 }
 ```
 
@@ -5436,12 +5442,6 @@ Makes a prefab instance ordinary entities.
           }
         }
       ]
-    },
-    "Fields": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
     },
     "Context": {
       "type": "string",

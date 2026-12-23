@@ -6133,6 +6133,54 @@ TEST_CASE("Rpc: prefab.revertOverrides succeeds")
 	CHECK(OverridesOf(EditEntity(context, Basalt::UUID::FromString(blockId).GetValue())).size() == 1);
 }
 
+TEST_CASE("Rpc: prefab.revertOverrides reverts the fields it is given")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+	REQUIRE(fixture.IsRunning());
+
+	Basalt::Editor::EditorContext& context = fixture.GetEditorLayer().GetContext();
+	const std::string blockId = CreateBlockWithBody(fixture);
+	CreateBlockPrefab(fixture, blockId);
+
+	// One field the prefab states and one component the prefab does not have, so the
+	// two claims are of different kinds and one leaving cannot take the other with it.
+	Json::Document edit = Json::Document::object();
+	edit["Entity"] = blockId;
+	edit["Component"] = "RigidBody";
+	Json::Document fields = Json::Document::object();
+	fields["Mass"] = 5.0;
+	edit["Fields"] = std::move(fields);
+	REQUIRE(fixture.Call("component.set", &edit).Status == 200);
+
+	Json::Document add = Json::Document::object();
+	add["Entity"] = blockId;
+	add["Component"] = "AudioSource";
+	REQUIRE(fixture.Call("component.add", &add).Status == 200);
+	CHECK(OverridesOf(EditEntity(context, Basalt::UUID::FromString(blockId).GetValue())).size() == 2);
+
+	Json::Document revert = Json::Document::object();
+	revert["Entity"] = blockId;
+	revert["Fields"] = Json::Document::array({ "RigidBody.Mass" });
+	const Basalt::Testing::RpcConnection::Reply reply = fixture.Call("prefab.revertOverrides", &revert);
+	if (reply.Status != 200) CAPTURE(reply.Body);
+	REQUIRE(reply.Status == 200);
+
+	const Entity instance = EditEntity(context, Basalt::UUID::FromString(blockId).GetValue());
+	CHECK_MESSAGE(instance.GetComponent<RigidBodyComponent>().Mass == doctest::Approx(1.0f).epsilon(0.001f),
+		"the listed field is back on the prefab's value");
+	const std::vector<std::string> left = { "AudioSource" };
+	CHECK_MESSAGE(OverridesOf(instance) == left, "and the claim that was not listed stays");
+	CHECK_MESSAGE(instance.HasComponent<AudioSourceComponent>(), "the component the instance added is still there");
+
+	// No list is the whole instance's, which is what the command did before it took
+	// one: section 11.4.8 gives it the same parameters as applyOverrides.
+	Json::Document all = Json::Document::object();
+	all["Entity"] = blockId;
+	REQUIRE(fixture.Call("prefab.revertOverrides", &all).Status == 200);
+	CHECK(OverridesOf(EditEntity(context, Basalt::UUID::FromString(blockId).GetValue())).empty());
+}
+
 TEST_CASE("Rpc: prefab.revertOverrides rejects invalid params")
 {
 	HeadlessEditorFixture fixture;
@@ -6191,6 +6239,13 @@ TEST_CASE("Rpc: prefab.unpack rejects invalid params")
 	extra["Entity"] = "e1e1e1e1e1e1e1e1";
 	extra["Deep"] = true;
 	CHECK(fixture.Call("prefab.unpack", &extra).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
+
+	// Unpack takes the whole instance, so it has no `Fields` to accept: the two commands
+	// that do list it are applyOverrides and revertOverrides.
+	Json::Document scoped = Json::Document::object();
+	scoped["Entity"] = "e1e1e1e1e1e1e1e1";
+	scoped["Fields"] = Json::Document::array({ "RigidBody.Mass" });
+	CHECK(fixture.Call("prefab.unpack", &scoped).ErrorCode() == static_cast<int>(RpcErrorCode::ValidationFailed));
 
 	Json::Document plain = Json::Document::object();
 	plain["Entity"] = CreateBlock(fixture);

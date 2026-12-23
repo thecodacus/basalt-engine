@@ -274,7 +274,9 @@ namespace Basalt::Editor
 				return RpcHandlerResult::Failed(MakeError(ErrorCode::ValidationFailed, "'{}' is not a prefab instance", entity.GetName()));
 			}
 
-			auto command = CreateScope<RevertPrefabOverridesCommand>(entity.GetUUID());
+			// The listed paths, or every claim when there are none, which is what
+			// section 11.4.8's "params as applyOverrides" means.
+			auto command = CreateScope<RevertPrefabOverridesCommand>(entity.GetUUID(), FieldsParam(params));
 			const Result<uint64_t> index = PushCommand(context, std::move(command), CommandSource::Rpc);
 			if (index.IsError()) return RpcHandlerResult::Failed(index.GetError());
 
@@ -367,14 +369,18 @@ namespace Basalt::Editor
 			const char* Method;
 			const char* Description;
 			const char* ResultField;
+			// Unpack takes the whole instance and nothing else, so it does not list
+			// `Fields`: a parameter a command ignores is a promise it never keeps, and
+			// the schema is where an agent reads what a command accepts.
+			bool TakesFields;
 			RpcHandlerResult (*Handler)(EditorLayer&, const Json::Document&);
 		};
 
 		const InstanceCommandSpec specs[] = {
-			{ "prefab.applyOverrides",  "Writes an instance's overrides back into its prefab.",         "PropagatedInstances",
-             &PrefabApplyOverrides																													},
-			{ "prefab.revertOverrides", "Drops an instance's overrides and takes the prefab's values.", "",                    &PrefabRevertOverrides },
-			{ "prefab.unpack",          "Makes a prefab instance ordinary entities.",                   "Unpacked",            &PrefabUnpack          },
+			{ "prefab.applyOverrides",  "Writes an instance's overrides back into its prefab.",         "PropagatedInstances", true,
+             &PrefabApplyOverrides																														   },
+			{ "prefab.revertOverrides", "Drops an instance's overrides and takes the prefab's values.", "",                    true,  &PrefabRevertOverrides },
+			{ "prefab.unpack",          "Makes a prefab instance ordinary entities.",                   "Unpacked",            false, &PrefabUnpack          },
 		};
 
 		for (const InstanceCommandSpec& spec : specs)
@@ -384,13 +390,14 @@ namespace Basalt::Editor
 			info.Description = spec.Description;
 			info.Flags =
 				static_cast<RpcCommandFlags>(RpcCommandFlag::Mutating | RpcCommandFlag::Undoable | RpcCommandFlag::RequiresProject);
-			info.ParamsSchema = ParamsSchemaBuilder()
-									.Entity("Entity", true)
-									.Add("Fields", Schema::List(Schema::String()))
-									.Add("Context", ContextParamSchema())
-									.Build();
+			ParamsSchemaBuilder builder;
+			builder.Entity("Entity", true);
+			if (spec.TakesFields) builder.Add("Fields", Schema::List(Schema::String()));
+			builder.Add("Context", ContextParamSchema());
+			info.ParamsSchema = builder.Build();
 			info.Example = Json::Document::object();
 			info.Example["Entity"] = "e1e1e1e1e1e1e1e1";
+			if (spec.TakesFields) info.Example["Fields"] = Json::Document::array({ "Transform.Scale" });
 
 			Json::Document result = Json::Document::object();
 			result["type"] = "object";
