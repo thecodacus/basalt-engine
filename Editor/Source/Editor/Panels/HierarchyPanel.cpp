@@ -8,6 +8,7 @@
 #include "../Commands/EntityClipboard.h"
 #include "../Commands/HierarchyCommands.h"
 #include "../EditorContext.h"
+#include "../EditorLayer.h"
 #include "../EntityFactory.h"
 #include "../ImGui/TreeRows.h"
 #include "../Selection.h"
@@ -428,9 +429,14 @@ namespace Basalt::Editor
 				m_SelectAnchor = id;
 			}
 		}
-		// Double-click focuses the viewport camera (section 10.3.3).
-		// NOTE (M9.5): the editor camera does not exist yet, so a double-click
-		// selects the entity and focuses nothing.
+		// Double-click frames the viewport camera on this entity (section 10.3.3, "as
+		// F does"). It is the row's entity and not the whole selection: the double
+		// click happens on a row, and framing everything the row's click had selected
+		// would move the view further than the gesture asked for.
+		if (rowClicked && !boxHovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && Layer != nullptr)
+		{
+			Layer->FrameEntity(scene.FindEntityByUUID(id));
+		}
 
 		if (ImGui::BeginDragDropTarget())
 		{

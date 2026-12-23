@@ -136,6 +136,11 @@ namespace Basalt::Editor
 		void DuplicateSelection();
 		void DeleteSelection();
 
+		// Section 10.3.3: double-clicking a hierarchy record frames the camera on that
+		// one entity, at the three-quarter view, exactly as the F key frames the whole
+		// selection. An invalid entity leaves the view alone.
+		void FrameEntity(const Basalt::Entity& entity);
+
 		// The clock the project's file watcher runs on (04-AssetSystem.md section
 		// 4.7 step 1); null means the process steady clock. Set it before
 		// OpenProject: the watcher is built when a project opens. A test drives

@@ -5,6 +5,12 @@
 
 #include "Basalt/Asset/Mesh.h"
 #include "Basalt/Core/Time.h"
+#include "Basalt/Scene/Components.h"
+#include "Basalt/Scene/Scene.h"
+#include "Basalt/Scene/TransformSystem.h"
+#include "Editor/Common/HeadlessEditorFixture.h"
+#include "Editor/EditorContext.h"
+#include "Editor/EditorLayer.h"
 
 #include <doctest.h>
 #include <glm/glm.hpp>
@@ -328,4 +334,44 @@ TEST_SUITE("Editor")
 		Step(camera, ViewportInput{}, 0.5f);
 		CHECK(glm::length(camera.GetPosition() - snapped) < 1.0e-4f);
 	}
+}
+
+TEST_CASE_FIXTURE(Basalt::Testing::HeadlessEditorFixture, "Editor: double-clicking a hierarchy record frames the camera on that entity")
+{
+	Start();
+	Basalt::Editor::EditorLayer& layer = GetEditorLayer();
+	Basalt::Editor::EditorContext& context = layer.GetContext();
+	Basalt::Scene& scene = *context.GetEditScene();
+
+	Basalt::Entity target = scene.CreateEntity("DoubleClickTarget");
+	target.GetOrAddComponent<Basalt::TransformComponent>().Translation = glm::vec3(30.0f, 2.0f, -12.0f);
+	Basalt::TransformSystem::Update(scene);
+
+	// The view starts somewhere else entirely, at an angle of its own.
+	Basalt::Editor::EditorCamera& camera = context.GetCamera();
+	camera.SetPose(glm::vec3(0.0f, 0.0f, 0.0f), 0.0f, 0.0f, 10.0f);
+
+	// Section 10.3.3: the double click frames the camera on that one entity "as F
+	// does", so it lands on the three-quarter view of the entity's own box.
+	layer.FrameEntity(target);
+	camera.FinishTransition();
+
+	const glm::vec3 centre = glm::vec3(30.0f, 2.0f, -12.0f);
+	const glm::vec3 focal = camera.GetFocalPoint();
+	CHECK(focal.x == doctest::Approx(centre.x).epsilon(0.05f));
+	CHECK(focal.y == doctest::Approx(centre.y).epsilon(0.05f));
+	CHECK(focal.z == doctest::Approx(centre.z).epsilon(0.05f));
+	CHECK(camera.GetYaw() == doctest::Approx(Basalt::Editor::EditorCamera::PerspectiveYaw).epsilon(0.01f));
+	CHECK(camera.GetPitch() == doctest::Approx(Basalt::Editor::EditorCamera::PerspectivePitch).epsilon(0.01f));
+	// An entity with no mesh focuses as a metre around its centre, which is a box the
+	// camera frames from further away than a point would need.
+	CHECK(camera.GetFocalDistance() > 1.0f);
+
+	// The gesture is on a row, so a row whose entity is gone frames nothing and
+	// leaves the view where the last one put it.
+	const glm::vec3 held = camera.GetPosition();
+	layer.FrameEntity(Basalt::Entity{});
+	camera.FinishTransition();
+	const glm::vec3 after = camera.GetPosition();
+	CHECK(glm::length(after - held) < 1.0e-4f);
 }

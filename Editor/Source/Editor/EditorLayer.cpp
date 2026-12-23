@@ -1866,6 +1866,12 @@ namespace Basalt::Editor
 		return unionBox;
 	}
 
+	void EditorLayer::FrameEntity(const Basalt::Entity& entity)
+	{
+		if (m_Context == nullptr || !entity.IsValid()) return;
+		m_Context->GetCamera().FocusAt(GetEntityBounds(entity));
+	}
+
 	Basalt::AABB EditorLayer::GetEntityBounds(const Basalt::Entity& entity) const
 	{
 		Scene* scene = m_Context != nullptr ? m_Context->GetEditScene() : nullptr;
