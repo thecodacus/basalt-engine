@@ -11,6 +11,7 @@
 #include "Basalt/Core/Version.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Platform/PlatformUtils.h"
+#include "Common/ExportTestHelpers.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
@@ -30,78 +31,6 @@
 using namespace Basalt;
 using namespace Basalt::Editor;
 
-namespace
-{
-	// A runtime directory holding the `BasaltRuntime` this build produced, which is
-	// what section 12.1.1's search would have found had the dist or release preset
-	// been built. A hard link where the file system allows one, so a 70 MB Debug
-	// binary is not copied for every run.
-	bool StageRuntime(const std::filesystem::path& runtimeDirectory)
-	{
-#ifdef _WIN32
-		const std::filesystem::path source = PlatformUtils::GetExecutableDirectory() / FileSystem::FromUtf8("BasaltRuntime.exe");
-#else
-		const std::filesystem::path source = PlatformUtils::GetExecutableDirectory() / FileSystem::FromUtf8("BasaltRuntime");
-#endif
-
-		std::filesystem::create_directories(runtimeDirectory);
-		const std::filesystem::path target = runtimeDirectory / source.filename();
-		std::error_code error;
-		std::filesystem::create_hard_link(source, target, error);
-		if (!error) return true;
-		error.clear();
-		std::filesystem::create_symlink(source, target, error);
-		if (!error) return true;
-		error.clear();
-		std::filesystem::copy_file(source, target, std::filesystem::copy_options::skip_existing, error);
-		return !error;
-	}
-
-	// Runs one whole export and waits for it, which is what both cases in this
-	// file need and what the editor's job does one step per frame. The cook and
-	// the run of the packaged game take seconds, so this polls rather than spins.
-	// The result is copied out: the Exporter dies when this returns.
-	// Returns false with `failure` set when the pipeline refused to run.
-	bool RunExport(EditorLayer& layer, const ExportOptions& options, ExportResult& result, std::string& failure)
-	{
-		Exporter exporter{ layer.GetContext(), layer };
-		if (!exporter.StartBuild(options))
-		{
-			failure = exporter.GetBuildFailure()->Message;
-			return false;
-		}
-
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes{ 5 };
-		while (exporter.IsBuilding() && std::chrono::steady_clock::now() < deadline)
-		{
-			exporter.TickBuild();
-			std::this_thread::sleep_for(std::chrono::milliseconds{ 5 });
-		}
-		if (exporter.IsBuilding())
-		{
-			failure = "the export never finished";
-			return false;
-		}
-
-		if (const Error* buildFailure = exporter.GetBuildFailure())
-		{
-			failure = buildFailure->Message;
-			return false;
-		}
-		result = exporter.GetBuildResult();
-		return true;
-	}
-
-	// Section 12.1.1's `runtime.json`: the version check reads this, and only the
-	// engine version out of it.
-	void WriteRuntimeManifest(const std::filesystem::path& runtimeDirectory)
-	{
-		std::ofstream manifest(runtimeDirectory / "runtime.json");
-		manifest << std::format("{{ \"EngineVersion\": \"{}\", \"Platform\": \"{}\", \"Config\": \"Release\" }}\n", EngineVersionString,
-			PlatformUtils::GetPlatformName());
-	}
-} // namespace
-
 // Its own suite, and not "Editor": doctest's CMake helper turns a suite name into a
 // CTest label, and 13-Testing.md lists this row as [Slow] -- a real cook and a real
 // 300-frame run of the packaged game, which is twenty seconds no editor test needs to
@@ -117,13 +46,13 @@ TEST_SUITE("Slow")
 		REQUIRE(fixture.IsRunning());
 
 		const std::filesystem::path runtime = fixture.GetTempDirectory() / "runtime";
-		if (!StageRuntime(runtime))
+		if (!Testing::StageRuntime(runtime))
 		{
 			// Without the executable there is nothing to package a game into, and
 			// E010 is the honest answer rather than a green test.
 			FAIL_CHECK("could not stage BasaltRuntime into " << FileSystem::ToUtf8(runtime));
 		}
-		WriteRuntimeManifest(runtime);
+		Testing::WriteRuntimeManifest(runtime);
 
 		const std::filesystem::path output = fixture.GetTempDirectory() / "Build";
 
@@ -135,7 +64,7 @@ TEST_SUITE("Slow")
 		// an E-code here would stop the pipeline before anything is written.
 		ExportResult result;
 		std::string failure;
-		REQUIRE_MESSAGE(RunExport(fixture.GetEditorLayer(), buildOptions, result, failure), failure);
+		REQUIRE_MESSAGE(Testing::RunExport(fixture.GetEditorLayer(), buildOptions, result, failure), failure);
 
 		CHECK(result.PackagePath == output / FileSystem::FromUtf8("FeatureTest"));
 		CHECK_MESSAGE(std::filesystem::exists(result.ExecutablePath), "the package has no executable");
@@ -188,8 +117,8 @@ TEST_SUITE("Slow")
 			REQUIRE(fixture.IsRunning());
 
 			const std::filesystem::path runtime = fixture.GetTempDirectory() / "runtime";
-			if (!StageRuntime(runtime)) FAIL_CHECK("could not stage BasaltRuntime into " << FileSystem::ToUtf8(runtime));
-			WriteRuntimeManifest(runtime);
+			if (!Testing::StageRuntime(runtime)) FAIL_CHECK("could not stage BasaltRuntime into " << FileSystem::ToUtf8(runtime));
+			Testing::WriteRuntimeManifest(runtime);
 
 			const std::filesystem::path output = fixture.GetTempDirectory() / "Build";
 			ExportOptions buildOptions;
@@ -205,7 +134,7 @@ TEST_SUITE("Slow")
 			std::string failure;
 			// One sample failing does not have to hide the others: the loop reports
 			// and carries on, and the case still fails.
-			const bool exported = RunExport(fixture.GetEditorLayer(), buildOptions, result, failure);
+			const bool exported = Testing::RunExport(fixture.GetEditorLayer(), buildOptions, result, failure);
 			CHECK_MESSAGE(exported, name << ": " << failure);
 			if (!exported) continue;
 

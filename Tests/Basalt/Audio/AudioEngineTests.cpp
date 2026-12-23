@@ -15,6 +15,7 @@
 #include "Basalt/Audio/EngineAudioVfs.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Core/Time.h"
+#include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/FileSystem/PakArchive.h"
 #include "Basalt/FileSystem/PakWriter.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
@@ -91,7 +92,7 @@ namespace
 	// GCC's -Wnull-dereference reports against, so the loop says so.
 	bool ReadWholeFile(const std::filesystem::path& path, std::vector<uint8_t>& out)
 	{
-		std::FILE* const file = std::fopen(path.string().c_str(), "rb");
+		std::FILE* const file = std::fopen(Basalt::FileSystem::ToUtf8(path).c_str(), "rb");
 		if (file == nullptr)
 		{
 			return false;

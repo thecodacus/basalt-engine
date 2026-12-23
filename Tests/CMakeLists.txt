@@ -227,6 +227,7 @@ add_executable(BasaltEditorTests
 	Editor/Rpc/AgentCommandsDocTests.cpp
 	Editor/Rpc/SchemaTests.cpp
 	Editor/Enginectl/EnginectlTests.cpp
+	Editor/Enginectl/TetrisWorkflowTests.cpp
 	Editor/Testing/PerfReportTests.cpp
 	Editor/Testing/ScriptTestBatchTests.cpp
 	Editor/FeatureTest/FeatureTestProjectTests.cpp

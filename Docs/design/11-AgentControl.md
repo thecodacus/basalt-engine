@@ -2395,11 +2395,15 @@ basaltctl call project.setSettings '{"Patch":{"GameVersion":"1.0.0","Settings":{
     {"Name":"MoveLeft","Bindings":[{"Type":"Key","Key":"Left"},{"Type":"Key","Key":"A"}]},
     {"Name":"MoveRight","Bindings":[{"Type":"Key","Key":"Right"},{"Type":"Key","Key":"D"}]},
     {"Name":"SoftDrop","Bindings":[{"Type":"Key","Key":"Down"},{"Type":"Key","Key":"S"}]},
+    {"Name":"RotateCW","Bindings":[{"Type":"Key","Key":"Up"},{"Type":"Key","Key":"X"}]},
+    {"Name":"RotateCCW","Bindings":[{"Type":"Key","Key":"Z"}]},
     {"Name":"HardDrop","Bindings":[{"Type":"Key","Key":"Space"}]},
-    {"Name":"Rotate","Bindings":[{"Type":"Key","Key":"Up"},{"Type":"Key","Key":"W"}]},
+    {"Name":"Restart","Bindings":[{"Type":"Key","Key":"R"}]},
     {"Name":"Pause","Bindings":[{"Type":"Key","Key":"Escape"}]}]}}}}'
 ```
 → `{"UndoIndex":1}`
+
+**NOTE (implementation, M16.1):** the list is eight actions, not the six this section used to name. A game that calls `Input.IsActionPressed("RotateCW")` faults on its first frame when the project has no such action, and `Tests/Projects/Samples/Tetris` -- the game this section produces -- reads `RotateCW`, `RotateCCW` and `Restart`. `Enginectl: tetris workflow` runs this exact patch and the sample's script against it. The sample also binds a gamepad to every action; a keyboard binding per action is what the section is for.
 
 **3. Materials.** One `asset.create` per piece colour, plus the frame. Every material has `Roughness` 0.35 and `EmissiveStrength` 0.6, and `Emissive` equal to `BaseColor`'s RGB. The frame material is `[0.25, 0.25, 0.3, 1]` with no emissive.
 
