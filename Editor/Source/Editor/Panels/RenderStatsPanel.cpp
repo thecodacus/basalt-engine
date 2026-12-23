@@ -2,7 +2,9 @@
 
 #include "../EditorContext.h"
 #include "../EditorLayer.h"
+#include "Basalt/Reflection/EnumTraits.h"
 #include "Basalt/Renderer/SceneRenderer.h"
+#include "Basalt/Scene/RuntimeSession.h"
 #include "Basalt/Scene/Scene.h"
 #include "ViewportPanel.h"
 
@@ -11,6 +13,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <span>
+#include <string>
 
 namespace Basalt::Editor
 {
@@ -147,10 +151,49 @@ namespace Basalt::Editor
 		const Scene* scene = context.GetEditScene();
 		ImGui::Text("Entities: %u", scene != nullptr ? scene->GetEntityCount() : 0u);
 
-		// NOTE (M9.8): the physics body count and the Lua heap belong to the physics
-		// and scripting integration, which report no counts yet, and the Quality combo
-		// edits Settings.Rendering.Quality, which the project settings panel of
-		// section 10.3.7 owns.
+		// Section 10.3.8's physics body count and Lua memory. Both belong to the running
+		// scene: the edit scene has no physics system and no scripts, so in Edit the body
+		// count is zero and the Lua memory is not drawn at all, which is what the section
+		// asks for ("Lua memory (when playing)").
+		const Ref<Scene> running = context.GetRuntimeScene();
+		if (running != nullptr && running->GetPhysics() != nullptr)
+		{
+			ImGui::Text("Physics bodies: %u", running->GetPhysics()->GetBodyCount());
+		}
+		if (const RuntimeSession* session = context.GetSession(); session != nullptr)
+		{
+			ImGui::Text("Lua memory: %.1f MB", static_cast<double>(session->GetScriptMemoryBytes()) / (1024.0 * 1024.0));
+		}
+
+		// Section 10.3.8's Quality preset combo. The names come from the enum's own
+		// reflection (03-CoreSystems.md section 3.10.2) rather than from a table here, so
+		// the combo cannot drift from FrameQuality, and picking one edits the renderer's
+		// preset -- with it the shadow map sizes and the PCSS sample counts of
+		// section 6.10.6, on the next frame.
+		const auto* viewportPanel = Layer != nullptr ? Layer->GetViewportPanel() : nullptr;
+		if (SceneRenderer* mutableRenderer = viewportPanel != nullptr ? viewportPanel->GetSceneRenderer() : nullptr)
+		{
+			ImGui::Separator();
+			const std::span<const std::string_view> names = Basalt::Reflection::EnumTraits<FrameQuality>::Names;
+			const std::string_view current = Basalt::Reflection::EnumName(mutableRenderer->GetQuality());
+			if (ImGui::BeginCombo("Quality", current.empty() ? "Medium" : std::string(current).c_str()))
+			{
+				for (size_t index = 0; index < names.size(); ++index)
+				{
+					const bool selected = current == names[index];
+					if (ImGui::Selectable(std::string(names[index]).c_str(), selected))
+					{
+						mutableRenderer->SetQuality(static_cast<FrameQuality>(index));
+					}
+					if (selected) ImGui::SetItemDefaultFocus();
+				}
+				ImGui::EndCombo();
+			}
+		}
+
+		// NOTE (M9.8): the combo edits the running renderer, not the project: writing
+		// Settings.Rendering.Quality to the project file is section 10.3.7's Rendering
+		// section, which does not exist yet.
 		ImGui::End();
 	}
 } // namespace Basalt::Editor

@@ -12,8 +12,10 @@
 #include "../SchemaBuilder.h"
 #include "Basalt/Asset/AssetManagerBase.h"
 #include "Basalt/Core/Log.h"
+#include "Basalt/Physics/PhysicsSystem.h"
 #include "Basalt/Renderer/RendererStats.h"
 #include "Basalt/Renderer/SceneRenderer.h"
+#include "Basalt/Scene/RuntimeSession.h"
 #include "Basalt/Scene/Scene.h"
 
 #include <chrono>
@@ -204,10 +206,22 @@ namespace Basalt::Editor
 
 			const Scene* scene = context.GetActiveScene();
 			result["Entities"] = scene != nullptr ? scene->GetEntityCount() : 0;
-			// NOTE (M10.6): physics is section 7 and has no bodies yet, and the script
-			// engine is section 9, so both of these are what they honestly are.
-			result["PhysicsBodies"] = 0;
-			result["LuaMemoryKB"] = nullptr;
+
+			// Section 11.4.18's two live counts, both of which belong to the running scene:
+			// the edit scene has no physics system and no scripts, so in Edit they answer 0
+			// and null exactly as the section says. The scene owns its physics system
+			// (07-Physics.md) and the session owns the VM whose memory the runtime session
+			// reports (09-Scripting.md section 9.3.1's `Used`).
+			result["PhysicsBodies"] = scene != nullptr && scene->GetPhysics() != nullptr ? scene->GetPhysics()->GetBodyCount() : 0;
+			const RuntimeSession* session = context.GetSession();
+			if (session != nullptr)
+			{
+				result["LuaMemoryKB"] = static_cast<int64_t>(session->GetScriptMemoryBytes() / 1024ull);
+			}
+			else
+			{
+				result["LuaMemoryKB"] = nullptr;
+			}
 
 			uint32_t loaded = 0;
 			if (const EditorAssetManager* assets = context.GetAssetManager(); assets != nullptr)

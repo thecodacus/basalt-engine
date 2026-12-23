@@ -26,6 +26,7 @@
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/EulerAngles.h"
 #include "Basalt/Scene/SceneSerializer.h"
+#include "Basalt/Scene/TransformSystem.h"
 #include "Common/TestEnvironment.h"
 #include "Editor/AutosaveService.h"
 #include "Editor/Commands/CommandUtils.h"
@@ -5208,6 +5209,46 @@ TEST_CASE("Rpc: stats.get succeeds")
 	// The fixture renders through a real device, so there is a renderer; under
 	// --null-gpu this field would be null instead.
 	CHECK(stats.ResultJson().contains("Renderer"));
+}
+
+TEST_CASE("Rpc: stats.get reports the running scene's physics bodies and Lua memory")
+{
+	HeadlessEditorFixture fixture;
+	fixture.Start();
+
+	Basalt::Editor::EditorLayer& layer = fixture.GetEditorLayer();
+	Basalt::Editor::EditorContext& context = layer.GetContext();
+	Scene* editScene = context.GetEditScene();
+	REQUIRE_MESSAGE(editScene != nullptr, "an open project has an edit scene");
+
+	// The edit scene has no physics system and no scripts, which is what section
+	// 11.4.18 says these two answer in Edit.
+	Json::Document inEdit = fixture.Call("stats.get").ResultJson();
+	CHECK(inEdit["PhysicsBodies"] == 0);
+	CHECK(inEdit["LuaMemoryKB"] == nullptr);
+
+	// A rigid body in the edit scene becomes one in the running copy, and the running
+	// scene owns the physics system that counts it (07-Physics.md).
+	Basalt::Entity body = editScene->CreateEntity("Counted");
+	body.GetOrAddComponent<Basalt::TransformComponent>().Translation = { 0.0f, 5.0f, 0.0f };
+	body.GetOrAddComponent<Basalt::RigidBodyComponent>();
+	body.GetOrAddComponent<Basalt::BoxColliderComponent>();
+	Basalt::TransformSystem::Update(*editScene);
+
+	const Basalt::Result<void> started = layer.StartPlay();
+	REQUIRE(started.IsOk());
+	// Section 11.4.18's counts belong to the running scene, so they are read while it
+	// runs rather than after it stopped.
+	const Json::Document playing = fixture.Call("stats.get").ResultJson();
+	CHECK_MESSAGE(playing["PhysicsBodies"].get<int>() >= 1, "the running scene has the body");
+	// The session owns the VM, and section 9.3.1's `Used` is what it reports: a number
+	// while a session runs, whether or not a script faulted.
+	CHECK_MESSAGE(playing["LuaMemoryKB"].is_number(), "a running session has a VM whose memory is known");
+
+	REQUIRE(layer.StopPlay().IsOk());
+	const Json::Document stopped = fixture.Call("stats.get").ResultJson();
+	CHECK(stopped["PhysicsBodies"] == 0);
+	CHECK(stopped["LuaMemoryKB"] == nullptr);
 }
 
 TEST_CASE("Rpc: observation rejects invalid params")

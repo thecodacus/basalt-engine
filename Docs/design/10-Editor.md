@@ -1019,7 +1019,12 @@ Shows the values of `stats.get` (§11.4.18), refreshed every frame:
 - GPU memory (`GpuMemoryBytes`, shown in MB and labelled "estimated");
 - entity count, physics body count, Lua memory (when playing).
 
-Also a Quality preset combo that edits `Settings.Rendering.Quality`.
+Also a Quality preset combo whose entries are the names `FrameQuality` reflects (03 section 3.10.2), so the combo cannot drift from the
+enum. It edits the running renderer's preset -- with it the shadow map sizes and the PCSS sample counts of section 6.10.6 -- and writing the
+choice into the project arrives with section 10.3.7's Rendering section.
+
+The physics body count is the running scene's `PhysicsSystem`, and the Lua memory is the running session's VM; both are zero and absent in
+Edit, because the edit scene has neither.
 
 ### 10.3.9 Agent Activity
 
