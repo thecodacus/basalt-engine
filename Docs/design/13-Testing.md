@@ -1065,6 +1065,8 @@ The loose mode's local limit is twice the strict one because a different device 
 1. Runs the `engine-ci` container (§13.8.1) with the repository mounted.
 2. Builds the `release` preset.
 3. Runs `BasaltTests -ts=Gpu --update-goldens Tests/Goldens` and `BasaltEditorTests -tc="FeatureTest: goldens" --update-goldens Tests/Goldens`.
+
+   > The second of those matches no case today -- `-tc` is a filter, and the only golden in `BasaltEditorTests` is `ImGuiRenderer: golden frame`. It is a silent no-op, and what it leaves unpinned is the editor's own view of a scene: the grid, the selection outline, the gizmos and the overlay over a real project. Tracked as issue #3; the case is meant to exist.
 4. Rewrites `manifest.json`.
 5. Writes `Tests/Goldens/CHANGES.md`: a table of changed goldens with before and after image paths.
 
@@ -1284,9 +1286,13 @@ The rule is defined in [01-Architecture.md §1.5](01-Architecture.md).
 **Triggers:** a daily schedule at 03:00 UTC, and manual dispatch.
 
 Jobs:
-1. **`gpu-windows`**, on a self-hosted runner labelled `[self-hosted, windows, gpu]`: builds `release`, then runs `Gpu`, `Editor`, the FeatureTest runner with `--golden-mode loose`, and `Slow`.
+1. **`gpu-windows`**, on a self-hosted runner labelled `[self-hosted, windows, gpu]`: builds `release`, then runs the `Gpu` suite of `BasaltTests` with `--golden-mode loose`, the `Editor` label, the FeatureTest script tests, and `Slow`.
 2. **`gpu-macos-moltenvk`**, on `[self-hosted, macos, arm64, gpu]`: the same steps, with the MoltenVK ICD.
 3. **`gpu-macos-kosmickrisp`**, on the same runner: the same steps with `VK_DRIVER_FILES` set to the KosmicKrisp ICD shipped in the Vulkan SDK. The job has `continue-on-error: true` until Open Question Q2 is decided.
+
+**Why the `Gpu` suite is run directly and not through CTest.** `doctest_discover_tests` registers every case with no arguments, so CTest has no way to hand `BasaltTests` a flag, and `--golden-mode` is one of the test executables' own flags (§13.1.2) -- the editor does not declare it and refuses an unknown option with exit 2 (§3.13). The loose thresholds of §13.5.3 exist for exactly these runners: the committed goldens were generated on lavapipe, where the same build reproduces them pixel for pixel, and a real rasteriser is allowed to differ along every high-contrast edge. §13.5.4's `BasaltEditorTests -tc="FeatureTest: goldens"` names a case that does not exist -- the FeatureTest project has no golden image of its own -- so nothing there needs loosening either, and the FeatureTest step is the script tests, which compare no image.
+
+A runner that is not the machine the job is for fails a step that says so before it builds anything: the KosmicKrisp job locates its ICD manifest under `$VULKAN_SDK` and fails when there is none, and the MoltenVK job fails when the SDK has no `libMoltenVK.dylib`. A GPU job that landed on the wrong machine and reported a wall of driver errors would name nothing.
 4. **`perf-baseline`**, on both self-hosted GPU runners:
    - runs `BasaltEditor --headless --project Tests/Projects/FeatureTest/FeatureTest.bsproj --benchmark 600 --size 1920x1080 --benchmark-report perf.json`;
    - compares the result with the previous nightly's artifact using `Tools/ci/compare_perf.py`;
