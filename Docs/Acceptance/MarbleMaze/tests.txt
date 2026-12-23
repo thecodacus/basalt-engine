@@ -1,0 +1,6 @@
+PASS MarbleMaze/AFallInAHoleCostsALife (31 frames, 0.513 s)
+PASS MarbleMaze/ReachingTheGoalMovesOnToTheNextLevel (31 frames, 0.532 s)
+PASS MarbleMaze/RunningOutOfTimeEndsTheGame (31 frames, 0.539 s)
+PASS MarbleMaze/TheCarvedLevelIsAMazeRatherThanAnOpenField (1 frames, 0.026 s)
+PASS MarbleMaze/TiltingRollsTheMarbleDownhill (191 frames, 3.179 s)
+5 of 5 test(s) passed

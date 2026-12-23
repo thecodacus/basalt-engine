@@ -859,6 +859,38 @@ namespace Basalt::Scripting
 					static_cast<int>(descriptor->Name.size()), descriptor->Name.c_str());
 				return 0;
 			}
+			if (lua_istable(state, 3))
+			{
+				// Every key is checked before anything is written, so a table the
+				// script got wrong leaves no half-configured component behind: the
+				// call either configures the component or raises as if it had not
+				// been called at all.
+				lua_pushnil(state);
+				while (lua_next(state, 3) != 0)
+				{
+					const std::string_view key = luaL_checkstring(state, -2);
+					const FieldDescriptor* const field = descriptor->FindField(key);
+					if (field == nullptr)
+					{
+						lua_pop(state, 1);
+						ScriptRaise(state, "AddComponent: %.*s has no field '%.*s'", static_cast<int>(descriptor->Name.size()),
+							descriptor->Name.c_str(), static_cast<int>(key.size()), key.data());
+					}
+					// A field a script cannot see is not a field of the component, so
+					// the fields table refuses it exactly as the proxy does (section
+					// 9.5.3 step 1). Writing an asset reference through here used to
+					// reach the field as null, which decoded as an invalid handle: the
+					// entity was created, nothing raised, and it simply drew nothing.
+					// An asset belongs to the prefab the script instantiates.
+					if (!HasScriptForm(field->Type))
+					{
+						lua_pop(state, 1);
+						ScriptRaise(state, "%.*s has no field or method '%.*s'", static_cast<int>(descriptor->Name.size()),
+							descriptor->Name.c_str(), static_cast<int>(key.size()), key.data());
+					}
+					lua_pop(state, 1);
+				}
+			}
 			descriptor->Add(entity);
 
 			if (lua_istable(state, 3))
@@ -872,12 +904,6 @@ namespace Basalt::Scripting
 				{
 					const std::string_view key = luaL_checkstring(state, -2);
 					const FieldDescriptor* const field = descriptor->FindField(key);
-					if (field == nullptr)
-					{
-						lua_pop(state, 1);
-						ScriptRaise(state, "AddComponent: %.*s has no field '%.*s'", static_cast<int>(descriptor->Name.size()),
-							descriptor->Name.c_str(), static_cast<int>(key.size()), key.data());
-					}
 					const ComponentProxy fresh = ProxyOf(entity, *descriptor);
 					if (!WriteField(state, fresh, *field, -1))
 					{

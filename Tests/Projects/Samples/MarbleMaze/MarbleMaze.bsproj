@@ -1,0 +1,136 @@
+{
+  "Format": "Project",
+  "Version": 1,
+  "Name": "MarbleMaze",
+  "EngineVersion": "0.1.0",
+  "StartupScene": "5202032d10a60565",
+  "BuildScenes": [
+    "5202032d10a60565"
+  ],
+  "AlwaysInclude": [
+    "381e456f7354e5f2",
+    "62a3ffbc1a02d19d",
+    "6148e2ced1e51e45",
+    "43fdfb6a3513e238"
+  ],
+  "Settings": {
+    "Input": {
+      "Actions": [
+        {
+          "Bindings": [
+            {
+              "Key": "Left",
+              "Type": "Key"
+            },
+            {
+              "Key": "A",
+              "Type": "Key"
+            },
+            {
+              "Axis": "LeftX",
+              "Threshold": -0.5,
+              "Type": "GamepadAxis"
+            },
+            {
+              "Button": "DpadLeft",
+              "Type": "GamepadButton"
+            }
+          ],
+          "Name": "TiltLeft"
+        },
+        {
+          "Bindings": [
+            {
+              "Key": "Right",
+              "Type": "Key"
+            },
+            {
+              "Key": "D",
+              "Type": "Key"
+            },
+            {
+              "Axis": "LeftX",
+              "Threshold": 0.5,
+              "Type": "GamepadAxis"
+            },
+            {
+              "Button": "DpadRight",
+              "Type": "GamepadButton"
+            }
+          ],
+          "Name": "TiltRight"
+        },
+        {
+          "Bindings": [
+            {
+              "Key": "Up",
+              "Type": "Key"
+            },
+            {
+              "Key": "W",
+              "Type": "Key"
+            },
+            {
+              "Axis": "LeftY",
+              "Threshold": 0.5,
+              "Type": "GamepadAxis"
+            },
+            {
+              "Button": "DpadUp",
+              "Type": "GamepadButton"
+            }
+          ],
+          "Name": "TiltUp"
+        },
+        {
+          "Bindings": [
+            {
+              "Key": "Down",
+              "Type": "Key"
+            },
+            {
+              "Key": "S",
+              "Type": "Key"
+            },
+            {
+              "Axis": "LeftY",
+              "Threshold": -0.5,
+              "Type": "GamepadAxis"
+            },
+            {
+              "Button": "DpadDown",
+              "Type": "GamepadButton"
+            }
+          ],
+          "Name": "TiltDown"
+        },
+        {
+          "Bindings": [
+            {
+              "Key": "R",
+              "Type": "Key"
+            },
+            {
+              "Button": "Back",
+              "Type": "GamepadButton"
+            }
+          ],
+          "Name": "Restart"
+        },
+        {
+          "Bindings": [
+            {
+              "Key": "Escape",
+              "Type": "Key"
+            },
+            {
+              "Button": "Start",
+              "Type": "GamepadButton"
+            }
+          ],
+          "Name": "Pause"
+        }
+      ]
+    }
+  }
+}

@@ -634,6 +634,7 @@ Two userdata types carry entity references. Both are plain value types private t
 - unknown component, enum value, action, layer or property name;
 - using a destroyed entity or a removed component;
 - writing a read-only field;
+- writing a field with no script form, including an asset reference, whether it is written through the proxy (`e.Mesh.Mesh = …`) or through `AddComponent`'s fields table (`AddComponent('Mesh', { Mesh = … })`). Both give the step 3 message, and a call that raises before writing has added nothing. A mesh or material belongs to the prefab the script instantiates, because a script cannot name an asset in a component field;
 - calling an operation that doesn't apply (e.g. `AddForce` on a Static body, `MovePosition` on a Dynamic body);
 - an invalid asset reference passed to an *action* (`Scene.Instantiate`, `Scene.Load`, `Mesh:SetMaterial`);
 - calling a play-only API without a running scene (physics, audio and input in Edit context);

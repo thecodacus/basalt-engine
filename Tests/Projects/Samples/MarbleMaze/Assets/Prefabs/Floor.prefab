@@ -1,0 +1,34 @@
+{
+  "Format": "Prefab",
+  "Version": 1,
+  "Root": "08eabbb1fbb2f1e2",
+  "Entities": [
+    {
+      "ID": "08eabbb1fbb2f1e2",
+      "Name": "FloorSource",
+      "Components": {
+        "Transform": {
+          "Scale": [
+            1.0,
+            0.2,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "6bcf06ab2e1cbbb9"
+          ],
+          "CastShadows": false
+        },
+        "RigidBody": {
+          "Type": "Static",
+          "Layer": "Static"
+        },
+        "BoxCollider": {
+          "Friction": 0.6
+        }
+      }
+    }
+  ]
+}

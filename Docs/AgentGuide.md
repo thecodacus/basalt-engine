@@ -396,15 +396,37 @@ Every one of these has cost someone an afternoon.
 10. **Do not fight the editor.** If a command is refused, the reply says why (`InvalidState`,
     `ValidationFailed`, …). Read it; it is more specific than anything you can infer from a
     screenshot.
-11. **A headless editor cannot show a game's UI.** `UI.GetScreenSize()` answers 1×1 with no ImGui
-    layer to have measured a viewport, and `viewport.screenshot` captures the game view with its
-    overlays off. A game drawn with `UI.DrawRect`/`UI.DrawText` is therefore invisible in a headless
-    capture even though it runs. Its tests still pass; to see it, start the editor with a window on
-    a display.
+11. **The overlay's screen size is the renderer's output size, and that is only as fresh as the last
+    viewport measurement.** `UI.GetScreenSize()` answers whatever `SceneRenderer::BeginOverlayFrame`
+    was given, which is the swap chain's size — so a HUD drawn immediately after `play.start` or a
+    resize can be laid out for a 1×1 screen and drawn as a smear in the corner, then be correct a few
+    seconds later with no change to the game. Take the screenshot again before believing the game
+    cannot draw. A headless capture also renders with `overlays=false` for the *editor's* view; a play
+    session's overlay is part of the game and does appear.
 12. **`play.runFrames` leaves the session paused.** §10.5.1's step pauses first, so the queued frames
     are the only ones that advance — and a paused scene runs no `OnUpdate`, `OnLateUpdate` or
     `OnFixedUpdate`, so a HUD stops drawing and a screenshot after a step shows nothing. `input.action`
     does not pause; a session left to real time does not either.
+13. **A script cannot give an entity a mesh.** An asset reference is not a field a script can write, so
+    `AddComponent('Mesh', { Mesh = … })` raises and `e.Mesh.Mesh = …` raises; a mesh or material comes
+    from a prefab (`entity.create` in the editor, `prefab.create`, then `Scene.Instantiate` at run
+    time). Before this was checked, the fields table wrote a null through the decoder, which is a valid
+    handle, so the entity was created, nothing raised, and it simply drew nothing — a renderer bug
+    until you looked at the script that built it.
+14. **A zero-based Lua table has no length.** A grid built as `grid[z][x]` for `z = 0 …` reports `#`
+    of 0 or something implementation-defined, so the loops that build a level silently do nothing. Keep
+    the size in a field and iterate `for z = 0, size - 1`.
+15. **A seam the game's own update loop overwrites is not a seam.** A test hook that sets state which
+    `OnUpdate` then recomputes from input passes no test and fails the next one for a reason that
+    points somewhere else. Give the test its own entry point (`HoldTilt` beside `SetTilt`) and make the
+    input path yield to it.
+16. **An asset named inside a helper is invisible to the exporter.** The cooker packs what the scene
+    graph references, what the project lists in `AlwaysInclude`, and every string literal a script
+    passes to `Assets.Get`, `Scene.Instantiate` or `Scene.Load` — a *literal*, at the call. Wrap that
+    call in `self:Instantiate('Prefabs/Floor.prefab', …)` and the literal is one frame further away
+    than the scanner looks, so the export succeeds and the packaged game fails at run time with
+    `'Prefabs/Floor.prefab' is not a prefab asset`. Either call the API directly or put the asset in
+    the project's `AlwaysInclude`.
 
 ---
 

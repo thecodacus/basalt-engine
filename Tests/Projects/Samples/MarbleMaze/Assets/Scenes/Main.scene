@@ -1,0 +1,102 @@
+{
+  "Format": "Scene",
+  "Version": 1,
+  "Name": "Main",
+  "Settings": {},
+  "Entities": [
+    {
+      "ID": "4c5a401177503267",
+      "Name": "Main Camera",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            2.0,
+            8.0
+          ],
+          "Rotation": [
+            -0.08715574,
+            -0.0,
+            -0.0,
+            0.9961947
+          ]
+        },
+        "Camera": {},
+        "PostProcess": {
+          "ExposureCompensation": 1.5,
+          "Tonemapper": "KhronosNeutral"
+        }
+      }
+    },
+    {
+      "ID": "0c983f3d5ed3d73f",
+      "Name": "Directional Light",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            0.0,
+            5.0,
+            0.0
+          ],
+          "Rotation": [
+            -0.4082179,
+            0.23456971,
+            -0.10938165,
+            0.87542605
+          ]
+        },
+        "DirectionalLight": {}
+      }
+    },
+    {
+      "ID": "33290feb230cb201",
+      "Name": "Sky Light",
+      "Components": {
+        "Transform": {},
+        "SkyLight": {
+          "Environment": "000000000000000f",
+          "Intensity": 1.33
+        }
+      }
+    },
+    {
+      "ID": "1d0368fe1c50d442",
+      "Name": "Marble",
+      "Components": {
+        "Transform": {
+          "Translation": [
+            -3.0,
+            0.35,
+            -3.0
+          ],
+          "Scale": [
+            0.6,
+            0.6,
+            0.6
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000002",
+          "Materials": [
+            "3498544344b3b35a"
+          ]
+        },
+        "RigidBody": {
+          "Mass": 0.5,
+          "LinearDamping": 0.6,
+          "AngularDamping": 0.6,
+          "ContinuousDetection": true,
+          "Layer": "Default"
+        },
+        "SphereCollider": {
+          "Friction": 0.6,
+          "Restitution": 0.15
+        },
+        "Script": {
+          "Script": "0bdf629069dd87dc",
+          "Properties": {}
+        }
+      }
+    }
+  ]
+}

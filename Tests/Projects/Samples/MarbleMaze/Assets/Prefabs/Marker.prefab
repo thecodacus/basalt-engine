@@ -1,0 +1,28 @@
+{
+  "Format": "Prefab",
+  "Version": 1,
+  "Root": "2a8df09db85f8c47",
+  "Entities": [
+    {
+      "ID": "2a8df09db85f8c47",
+      "Name": "MarkerSource",
+      "Components": {
+        "Transform": {
+          "Scale": [
+            0.7,
+            0.04,
+            0.7
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "1dcfbcaceff08a93"
+          ],
+          "CastShadows": false,
+          "ReceiveShadows": false
+        }
+      }
+    }
+  ]
+}

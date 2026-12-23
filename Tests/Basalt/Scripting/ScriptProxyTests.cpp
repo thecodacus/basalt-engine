@@ -168,6 +168,22 @@ function Class:PointRoundTrip(x, y, z)
 	return { back.x, back.y, back.z }
 end
 
+-- An asset reference is not a field a script can write (section 9.5.3 step 1), so
+-- neither AddComponent's fields table nor the proxy accepts one. Recording both
+-- through Try keeps the two answers side by side: they used to disagree, and the
+-- fields table's silence left an entity that drew nothing.
+function Class:ReferenceFieldIsRefusedTheSameWayTwice()
+	Class:Try(function()
+		self.Entity:AddComponent('Mesh', { Mesh = 'engine://Meshes/Cube' })
+	end)
+	-- The refusal above added nothing, so the honest way to hold a Mesh is to add it
+	-- empty; only then is there a proxy to write the same reference through.
+	self.Entity:AddComponent('Mesh')
+	Class:Try(function()
+		self.Entity.Mesh.Mesh = 'engine://Meshes/Cube'
+	end)
+end
+
 function Class:DirectionRoundTrip(x, y, z)
 	local world = self.Transform:TransformDirection(Vec3(x, y, z))
 	local back = self.Transform:InverseTransformDirection(world)
@@ -441,6 +457,25 @@ TEST_SUITE("Unit")
 		const std::vector<std::string> destroyed{ "held", "5.0", "BoxCollider has no field or method 'Nonsense'",
 			"BoxCollider was removed from entity '" + label + "'", "Entity '" + label + "' has been destroyed", "invalid" };
 		CHECK_MESSAGE(fixture.Log() == destroyed, "a destroyed entity raises, and IsValid says so");
+	}
+
+	// Section 9.5.3 step 1: a field with no script form -- an asset reference -- is
+	// not a field of the component, and both ways of writing one refuse it with the
+	// same message. This case exists because they used to answer differently: the
+	// proxy raised, while AddComponent's fields table wrote a null through the
+	// decoder, which is a valid handle. Nothing raised, the entity existed, and it
+	// drew nothing -- which reads as a renderer bug for as long as nobody looks at
+	// the script that built it.
+	TEST_CASE("Scripting: an asset reference is refused by both ways of writing it")
+	{
+		ProxyFixture fixture;
+		SetUp(fixture);
+
+		Call(fixture.Self, "ReferenceFieldIsRefusedTheSameWayTwice");
+		const std::vector<std::string> expected{ "held", "Mesh has no field or method 'Mesh'", "Mesh has no field or method 'Mesh'" };
+		CHECK_MESSAGE(fixture.Log() == expected, "AddComponent and the proxy both refuse the reference, in the same words");
+		CHECK_MESSAGE(fixture.Target.GetComponent<Basalt::MeshComponent>().Mesh.IsValid() == false,
+			"and the reference the script asked for was never written");
 	}
 
 	// Section 9.5.3's `Entity` and component proxies are userdata that hold a

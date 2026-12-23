@@ -1,0 +1,34 @@
+{
+  "Format": "Prefab",
+  "Version": 1,
+  "Root": "0159c2203e69e39a",
+  "Entities": [
+    {
+      "ID": "0159c2203e69e39a",
+      "Name": "WallSource",
+      "Components": {
+        "Transform": {
+          "Scale": [
+            1.0,
+            0.5,
+            1.0
+          ]
+        },
+        "Mesh": {
+          "Mesh": "0000000000000001",
+          "Materials": [
+            "6efdc2a2ee93e155"
+          ]
+        },
+        "RigidBody": {
+          "Type": "Static",
+          "Layer": "Static"
+        },
+        "BoxCollider": {
+          "Friction": 0.4,
+          "Restitution": 0.1
+        }
+      }
+    }
+  ]
+}
