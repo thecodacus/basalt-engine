@@ -213,6 +213,12 @@ namespace Basalt::Editor
 		m_MeasuredHeight = std::max(1u, height);
 	}
 
+	bool ViewportPanel::EditorVisualsVisible(const EditorContext& context, const bool overlays)
+	{
+		if (!overlays) return false;
+		return !context.IsPlaying() || context.GetSettings().ShowEditorOverlaysInPlay;
+	}
+
 	bool ViewportPanel::BuildView(EditorContext& context, uint32_t width, uint32_t height, Basalt::DebugViewMode debugView,
 		const bool overlays, const CaptureCamera camera, const Basalt::Entity cameraEntity, Basalt::RenderScene& out)
 	{
@@ -258,9 +264,9 @@ namespace Basalt::Editor
 		// Section 10.3's View menu and section 10.7.1's toggles: the passes are the
 		// renderer's, so the panel is what applies the setting every frame. A capture
 		// without overlays asks for the scene alone, and the next frame puts the
-		// settings back.
-		const bool showOverlays = overlays && context.GetSettings().ShowGrid;
-		const bool showIcons = overlays && context.GetSettings().ShowIcons;
+		// settings back. Section 10.3.1's play-mode gate sits in front of both.
+		const bool showOverlays = EditorVisualsVisible(context, overlays) && context.GetSettings().ShowGrid;
+		const bool showIcons = EditorVisualsVisible(context, overlays) && context.GetSettings().ShowIcons;
 		if (m_Grid != nullptr) m_Grid->SetVisible(showOverlays);
 		if (m_IconsId != nullptr) m_IconsId->SetVisible(showIcons);
 		if (m_IconsVisible != nullptr) m_IconsVisible->SetVisible(showIcons);
@@ -281,6 +287,7 @@ namespace Basalt::Editor
 		// hierarchy before the frame that will draw it.
 		if (m_Outline != nullptr)
 		{
+			m_Outline->SetVisible(EditorVisualsVisible(context, overlays));
 			m_Outline->Update(*scene, out, context.GetSelection());
 		}
 
@@ -288,6 +295,7 @@ namespace Basalt::Editor
 		// ranges, directional arrows, selected camera frustums and audio ranges -- drawn
 		// through the frame's debug renderer. The panel owns the debug renderer (it is the
 		// SceneRenderer's), and Collect rebuilds the gizmos every frame.
+		if (EditorVisualsVisible(context, overlays))
 		{
 			EditorDebugDrawOptions debugOptions;
 			debugOptions.ShowAllColliders = context.GetSettings().ShowColliders;
@@ -497,8 +505,21 @@ namespace Basalt::Editor
 		DrawToolbar(context);
 		UpdateCamera(context);
 		DrawImage(context);
-		DrawStatsOverlay();
-		DrawGizmo(context);
+		// Section 10.3.1's play-mode gate: the stats overlay and the transform gizmo are
+		// the editor's, not the game's, so a running session hides both.
+		if (EditorVisualsVisible(context, /*overlays=*/true))
+		{
+			DrawStatsOverlay();
+			DrawGizmo(context);
+		}
+		else
+		{
+			// A drag that was under way when the session started is over: the entity it
+			// was moving belongs to the edit scene, and the running game has its own copy.
+			m_DragActive = false;
+			m_DragTargets.clear();
+			m_DragStartWorlds.clear();
+		}
 
 		ImGui::End();
 	}
@@ -644,6 +665,22 @@ namespace Basalt::Editor
 			ImGui::EndCombo();
 		}
 
+		// Section 10.3.1's play-mode gate. The button is drawn only while a session runs,
+		// which is the only state where pressing it changes anything -- in Edit the
+		// editor's visualisation is what the viewport is for.
+		if (context.GetPlayState() != PlayState::Edit)
+		{
+			ImGui::SameLine();
+			const bool shown = context.GetSettings().ShowEditorOverlaysInPlay;
+			if (ToolButton(context, "##editorOverlays", UiIcon::Grid, "Editor overlays",
+					shown ? "Editor overlays in play: on -- grid, icons, outlines, collider wireframes, gizmo"
+						  : "Editor overlays in play: off -- the viewport shows the game alone",
+					shown ? EditorIcons::ButtonState::On : EditorIcons::ButtonState::Normal))
+			{
+				context.GetSettings().ShowEditorOverlaysInPlay = !shown;
+			}
+		}
+
 		ImGui::SameLine();
 		if (ToolButton(context, "##stats", UiIcon::Chart, "Stats", "Renderer stats overlay",
 				m_ShowStats ? EditorIcons::ButtonState::On : EditorIcons::ButtonState::Normal))
@@ -682,7 +719,9 @@ namespace Basalt::Editor
 		// dragging its disc orbits the view and clicking one of its ends snaps to that
 		// axis, and neither is something the camera's own input would do. The rectangle it
 		// hit-tests against is last frame's, which is where the image was drawn.
-		const bool gizmoTookInput = active && UpdateOrientationGizmo(context);
+		// Section 10.3.1's play-mode gate covers the tripod as well: it is the editor's,
+		// and a gizmo that is not drawn must not take the frame's mouse either.
+		const bool gizmoTookInput = active && EditorVisualsVisible(context, /*overlays=*/true) && UpdateOrientationGizmo(context);
 
 		ViewportInput input;
 		if (active && !gizmoTookInput)
@@ -849,7 +888,7 @@ namespace Basalt::Editor
 			RequestPick(mouse.x - m_ImageX, mouse.y - m_ImageY, ctrl, shift);
 		}
 
-		DrawOrientationGizmo(context.GetCamera());
+		if (EditorVisualsVisible(context, /*overlays=*/true)) DrawOrientationGizmo(context.GetCamera());
 	}
 
 	void ViewportPanel::DrawOrientationGizmo(const EditorCamera& camera)

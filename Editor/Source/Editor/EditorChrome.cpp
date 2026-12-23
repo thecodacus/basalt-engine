@@ -623,6 +623,16 @@ namespace Basalt::Editor
 			options.Deterministic = !options.Deterministic;
 			context.SetPlayOptions(options);
 		}
+		ImGui::Separator();
+		// Section 10.3.1's play-mode gate, which the viewport's toolbar offers as a
+		// button while a session runs. It is here too so that it can be turned on before
+		// the session starts: what the grid, the icons, the outline, section 6.12.4's
+		// wireframes and the stats overlay are is the editor's, and an exported game
+		// draws none of them.
+		if (ImGui::MenuItem("Editor Overlays in Play", nullptr, context.GetSettings().ShowEditorOverlaysInPlay))
+		{
+			context.GetSettings().ShowEditorOverlaysInPlay = !context.GetSettings().ShowEditorOverlaysInPlay;
+		}
 
 		ImGui::EndMenu();
 	}

@@ -75,6 +75,10 @@ namespace Basalt::Editor
 			if (ImGui::Checkbox("Show icons", &settings.ShowIcons)) Apply(context);
 			if (ImGui::Checkbox("Show colliders", &settings.ShowColliders)) Apply(context);
 
+			// Section 10.3.1's play-mode gate: with this off -- the default -- a running
+			// session shows what an exported game shows, and nothing else.
+			if (ImGui::Checkbox("Editor overlays in play", &settings.ShowEditorOverlaysInPlay)) Apply(context);
+
 			if (ImGui::Checkbox("Clear the console on play", &settings.ClearConsoleOnPlay)) Apply(context);
 		}
 

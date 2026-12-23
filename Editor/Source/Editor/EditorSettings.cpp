@@ -47,6 +47,7 @@ namespace Basalt
 		document["ShowGrid"] = ShowGrid;
 		document["ShowIcons"] = ShowIcons;
 		document["ShowColliders"] = ShowColliders;
+		document["ShowEditorOverlaysInPlay"] = ShowEditorOverlaysInPlay;
 		document["Gizmo"] = std::move(gizmo);
 		document["Camera"] = std::move(camera);
 		return document;
@@ -144,6 +145,7 @@ namespace Basalt
 		BS_RETURN_IF_ERROR(ReadInto(document, "ShowGrid", settings.ShowGrid));
 		BS_RETURN_IF_ERROR(ReadInto(document, "ShowIcons", settings.ShowIcons));
 		BS_RETURN_IF_ERROR(ReadInto(document, "ShowColliders", settings.ShowColliders));
+		BS_RETURN_IF_ERROR(ReadInto(document, "ShowEditorOverlaysInPlay", settings.ShowEditorOverlaysInPlay));
 
 		if (const Json::Document* gizmo = Json::FindMember(document, "Gizmo"); gizmo != nullptr)
 		{

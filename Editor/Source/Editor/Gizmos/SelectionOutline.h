@@ -52,6 +52,13 @@ namespace Basalt::Editor
 		/// `stats.get` (section 6.6.1: the editor's outline hook is `SelectionOutline`).
 		[[nodiscard]] const char* GetName() const override { return "SelectionOutline"; }
 
+		/// Section 10.3.1's play-mode gate: a running session hides the editor's own
+		/// visualisation, and the selection outline is one of them. A hidden pass draws
+		/// nothing rather than unregistering itself, the way the grid pass does.
+		void SetVisible(bool visible) { m_Visible = visible; }
+
+		[[nodiscard]] bool IsVisible() const { return m_Visible; }
+
 		/// True when the last `Execute` drew. A test asserts on it to tell "the mask was
 		/// empty" from "the pass did not run".
 		[[nodiscard]] bool DidDraw() const { return m_Drew; }
@@ -80,6 +87,7 @@ namespace Basalt::Editor
 		nvrhi::BindingLayoutHandle m_Layout;
 		nvrhi::GraphicsPipelineHandle m_Pipeline;
 		nvrhi::FramebufferHandle m_Framebuffer;
+		bool m_Visible = true;
 		bool m_Drew = false;
 	};
 } // namespace Basalt::Editor

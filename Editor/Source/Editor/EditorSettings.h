@@ -60,6 +60,13 @@ namespace Basalt
 		// collider's wireframe, not only the selected entities'. Read by
 		// EditorDebugDraw::Collect each frame.
 		bool ShowColliders = false;
+		// Section 10.3.1's play-mode gate. The editor's own visualisation -- the grid,
+		// the entity icons, the selection outline, section 6.12.4's collider wireframes
+		// and light ranges, the transform gizmo and the stats overlay -- is not something
+		// the exported game draws, so a running session hides all of it and the viewport
+		// shows the game. True puts it back for the times someone wants to see a collider
+		// wireframe over a running game.
+		bool ShowEditorOverlaysInPlay = false;
 
 		GizmoState Gizmo;
 

@@ -80,6 +80,7 @@ namespace Basalt::Editor
 	void SelectionOutlinePass::Execute(nvrhi::ICommandList* commandList, const Basalt::RenderContext& context)
 	{
 		m_Drew = false;
+		if (!m_Visible) return;
 		if (m_Mask.empty() || context.Device == nullptr || context.Resources == nullptr)
 		{
 			// No mask at all: either the panel has not selected anything yet or the frame

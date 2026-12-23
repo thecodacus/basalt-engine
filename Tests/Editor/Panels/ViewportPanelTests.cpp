@@ -20,6 +20,7 @@
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scene/TransformSystem.h"
 #include "Common/GpuTestContext.h"
+#include "Common/ImageCompare.h"
 #include "Editor/AssetPipeline/EditorAssetManager.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
@@ -46,6 +47,7 @@ using Basalt::TransformComponent;
 using Basalt::Editor::EditorAssetManager;
 using Basalt::Editor::EditorContext;
 using Basalt::Editor::ViewportPanel;
+using Basalt::Testing::CountChangedPixels;
 using Basalt::Testing::GpuTestContext;
 using Basalt::Testing::Image;
 
@@ -335,6 +337,118 @@ TEST_CASE_FIXTURE(Basalt::Testing::HeadlessEditorFixture, "Editor: the frame loo
 	const glm::vec2 logical = renderer->GetOverlay().GetLogicalSize();
 	CHECK_MESSAGE(logical.x > 0.0f, "the overlay never began, so a script's UI has nowhere to draw");
 	CHECK_MESSAGE(logical.y > 0.0f, "and UI.GetScreenSize would answer 0x0");
+}
+
+// Section 10.3.1's play-mode gate: the grid, the icons, the outline, section 6.12.4's
+// wireframes, the gizmo and the stats overlay are the editor's, and the exported game
+// draws none of them. A running session therefore hides all of it, and the toggle in the
+// viewport's toolbar -- section 10.7.1's `ShowEditorOverlaysInPlay` -- puts it back.
+// Asserted on pixels, because the gate is the panel applying a setting to passes it does
+// not own, and because "the game looks like the game" is a statement about the image.
+TEST_CASE("Editor: a running session hides the editor's visualisation from the viewport")
+{
+	GpuTestContext gpu;
+	REQUIRE_MESSAGE(gpu.GetDevice() != nullptr, "no GPU");
+
+	Basalt::VirtualFileSystem fileSystem;
+	REQUIRE(MountEngineDirectory(fileSystem));
+	const Result<void> initialized = Basalt::Renderer::Initialize(gpu.GetGraphicsDevice(), fileSystem);
+	if (initialized.IsError()) FAIL(initialized.GetError().Message);
+	REQUIRE(initialized.IsOk());
+
+	Basalt::ThreadPool pool(2);
+	EditorContext context(pool, &gpu.GetGraphicsDevice());
+
+	const Result<Basalt::Ref<Basalt::Editor::Project>> project =
+		Basalt::Editor::Project::New(gpu.GetTempDirectory() / "PlayProject", "PlayOverlayProject");
+	if (project.IsError()) FAIL(project.GetError().Message);
+	REQUIRE(project.IsOk());
+
+	auto assets = std::make_unique<Basalt::Editor::EditorAssetManager>();
+	const Result<void> initialised = assets->Initialize(*project.GetValue(), pool, &gpu.GetGraphicsDevice());
+	if (initialised.IsError()) FAIL(initialised.GetError().Message);
+	REQUIRE(initialised.IsOk());
+	Basalt::BuiltinAssets::Register(*assets, &gpu.GetGraphicsDevice());
+	context.SetActiveProject(project.GetValue(), std::move(assets));
+
+	// A floor and a sun: the grid is drawn on the plane the camera looks down at, and a
+	// lit cube gives the frame something the grid crosses.
+	const auto buildScene = [](const char* name)
+	{
+		Ref<Scene> scene = Basalt::CreateRef<Scene>(name);
+		Entity floor = scene->CreateEntity("Floor");
+		auto& transform = floor.GetOrAddComponent<TransformComponent>();
+		transform.Translation = glm::vec3(0.0f, 0.0f, 0.0f);
+		scene->NotifyTransformChanged(floor);
+		MeshComponent& mesh = floor.AddComponent<MeshComponent>();
+		mesh.Mesh = AssetHandle(Basalt::BuiltinAssets::MeshCube);
+		mesh.Materials = { AssetHandle(Basalt::BuiltinAssets::MaterialDefaultLit) };
+		Entity sun = scene->CreateEntity("Sun");
+		sun.GetOrAddComponent<TransformComponent>();
+		sun.AddComponent<Basalt::DirectionalLightComponent>();
+		scene->NotifyTransformChanged(sun);
+		return scene;
+	};
+
+	Ref<Scene> editScene = buildScene("PlayOverlay");
+	context.SetEditScene(editScene);
+
+	// What the viewport renders while playing is the session's scene, not the edit one
+	// (section 10.1.2's GetActiveScene), so the session below is what makes the frames
+	// below comparable rather than one of them rendering nothing.
+	auto session = std::make_unique<Basalt::RuntimeSession>();
+	const Result<void> started = session->Start(Basalt::Scene::Copy(editScene));
+	if (started.IsError()) FAIL(started.GetError().Message);
+	REQUIRE(started.IsOk());
+	context.SetPlaySession(std::move(session));
+
+	ViewportPanel panel;
+	panel.SetImageSize(ImageWidth, ImageHeight);
+	context.GetCamera().SetPose(glm::vec3(0.0f, 2.0f, 7.0f), -12.0f, 0.0f, 2.0f);
+	// A session with Simulate on renders with the editor camera (section 10.3.1), so the
+	// frames compared here differ in the overlay alone and not in the camera.
+	Basalt::Editor::PlaySessionOptions simulate;
+	simulate.Simulate = true;
+	context.SetPlayOptions(simulate);
+
+	// Captured until two captures of one state agree exactly: a frame read back soon
+	// after the panel built its renderer comes back unread, and the automatic exposure of
+	// section 6.10.3 settles over the first frames, so one capture would differ over the
+	// whole image -- which is the difference this test reads the grid from.
+	const auto capture = [&]()
+	{
+		return gpu.CaptureSettledFrames([&] { RenderOneFrame(panel, context); }, [&] { return panel.GetImage(); }, ImageWidth, ImageHeight,
+			8, nvrhi::ResourceStates::RenderTarget);
+	};
+
+	// A frame thrown away first: the renderer's automatic exposure of section 6.10.3
+	// settles over the first frames of a state, and a state captured while it is still
+	// moving differs from the next one over the whole image.
+	static_cast<void>(capture());
+
+	context.SetPlayState(Basalt::Editor::PlayState::Edit);
+	const Image edit = capture();
+	CHECK_MESSAGE(NonBlackPixels(edit) > ImageWidth * ImageHeight / 4, "the edit frame drew a scene");
+
+	// Section 10.7.1's default: a session shows the game and nothing of the editor.
+	context.SetPlayState(Basalt::Editor::PlayState::Playing);
+	CHECK_FALSE_MESSAGE(context.GetSettings().ShowEditorOverlaysInPlay, "the setting defaults to off");
+	const Image game = capture();
+	CHECK_MESSAGE(NonBlackPixels(game) > ImageWidth * ImageHeight / 4, "the session renders the scene too");
+
+	const size_t hidden = CountChangedPixels(edit, game);
+	CHECK_MESSAGE(hidden > 0u, "the grid and the icons were still drawn over the running game");
+
+	// The toolbar's toggle puts them back, and with it on a session shows exactly what
+	// Edit shows -- which is also what makes the frame above a difference and not a black
+	// image either time.
+	context.GetSettings().ShowEditorOverlaysInPlay = true;
+	const Image overlays = capture();
+	CHECK_MESSAGE(CountChangedPixels(game, overlays) > 0u, "the toggle did not bring the editor's visualisation back");
+	CHECK_MESSAGE(CountChangedPixels(edit, overlays) == 0u, "with the toggle on a session shows exactly what Edit shows");
+
+	if (Basalt::Editor::EditorAssetManager* openAssets = context.GetAssetManager()) openAssets->Shutdown();
+	Basalt::Renderer::Shutdown();
 }
 
 TEST_CASE("Editor: the viewport's stats overlay names the frame it measured")

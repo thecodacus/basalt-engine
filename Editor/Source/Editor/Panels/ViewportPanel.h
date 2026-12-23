@@ -233,6 +233,15 @@ namespace Basalt::Editor
 		// away from the click.
 		bool UpdateOrientationGizmo(EditorContext& context);
 
+		// Section 10.3.1's play-mode gate. The editor's own visualisation -- the grid,
+		// the entity icons, the selection outline, section 6.12.4's collider wireframes
+		// and light ranges, the transform gizmo and the stats overlay -- is not something
+		// the exported game draws, so a running session hides it unless the setting says
+		// otherwise. `overlays` is the capture's own vote: a shot that asked for the
+		// scene alone gets the scene alone whatever the state is. What the game itself
+		// draws is not gated, a script's debug lines among them.
+		[[nodiscard]] static bool EditorVisualsVisible(const EditorContext& context, bool overlays);
+
 		// Creates the scene renderer once there is a device and a project to build it
 		// with. Returns false when either is missing.
 		bool EnsureRenderer(EditorContext& context);

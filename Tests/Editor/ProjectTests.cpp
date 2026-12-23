@@ -480,6 +480,8 @@ TEST_SUITE("Editor")
 			CHECK_MESSAGE(defaults.ShowGrid, "the grid is shown");
 			CHECK_MESSAGE(defaults.ShowIcons, "and so are the icons");
 			CHECK_FALSE_MESSAGE(defaults.ShowColliders, "a fresh project shows no collider wireframes");
+			CHECK_FALSE_MESSAGE(defaults.ShowEditorOverlaysInPlay,
+				"section 10.3.1: a running session hides the editor's visualisation until someone asks for it back");
 			CHECK(defaults.Gizmo.Mode == GizmoMode::Translate);
 			CHECK_MESSAGE(defaults.Gizmo.TranslateSnap == 0.5f, "the translate snap defaults to half a metre");
 
@@ -497,6 +499,7 @@ TEST_SUITE("Editor")
 			written.AutosaveIntervalSeconds = 5;
 			written.ShowGrid = false;
 			written.ShowColliders = true;
+			written.ShowEditorOverlaysInPlay = true;
 			written.ExternalScriptEditor = "code -g {file}:{line}";
 			written.Gizmo.Mode = GizmoMode::Rotate;
 			written.Gizmo.TranslateSnap = 2.0f;
@@ -515,6 +518,7 @@ TEST_SUITE("Editor")
 				// The View menu and the preferences panel write this one, and it is what
 				// turns 07-Physics 6.12.4's wireframes on for every collider.
 				CHECK_MESSAGE(read.GetValue().ShowColliders, "the collider toggle comes back on");
+				CHECK_MESSAGE(read.GetValue().ShowEditorOverlaysInPlay, "so does the play-mode overlay toggle");
 				CHECK(read.GetValue().Gizmo.Mode == GizmoMode::Rotate);
 				CHECK_MESSAGE(read.GetValue().Gizmo.TranslateSnap == 2.0f, "a value inside its range is kept");
 				CHECK_MESSAGE(read.GetValue().Camera.FieldOfView == 75.0f, "the camera subset comes back");
