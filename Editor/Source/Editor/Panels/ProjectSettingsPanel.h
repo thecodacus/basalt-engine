@@ -11,6 +11,8 @@
 #include "Basalt/Serialization/JsonUtils.h"
 #include "EditorPanel.h"
 
+#include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,6 +26,18 @@ namespace Basalt::Editor
 		// Section 10.3: it starts closed, like the other panels the workspace does
 		// not need on first sight.
 		[[nodiscard]] bool IsOpenByDefault() const override { return false; }
+
+		// Section 10.3.7's Listen: while a row is armed the panel takes the next key or
+		// mouse button press as that binding's value. A panel sees the events the layer
+		// sees (10.3), so the capture is the event itself and not a poll: the input
+		// system reports no key as pressed outside the game view, which is exactly where
+		// this button is not.
+		void OnEvent(EditorContext& context, Event& event) override;
+
+		// Arms a row's Listen button. Public because the click that normally arms it needs
+		// a cursor over the panel and a frame drawn; a test arms the row and drives
+		// OnEvent, which is the half that decides what the project ends up holding.
+		void ArmListen(size_t actionIndex, size_t bindingIndex);
 
 		void OnImGuiRender(EditorContext& context) override;
 
@@ -68,6 +82,20 @@ namespace Basalt::Editor
 		// opens, because only one action is renamed at a time.
 		char m_ActionName[64] = {};
 		size_t m_OpenAction = static_cast<size_t>(-1);
+
+		// The binding row whose Listen button is armed (section 10.3.7), or none. Only one
+		// row listens at a time: the press it captures belongs to one binding.
+		struct ListeningRow
+		{
+			size_t Action = 0;
+			size_t Binding = 0;
+		};
+		std::optional<ListeningRow> m_Listening;
+
+		// Writes the captured press into the armed row and disarms it, as one settings
+		// change. The row is looked up again here: the event can arrive between two frames,
+		// and the project in between is the one that decides whether the row still exists.
+		void CommitListen(EditorContext& context, std::string_view value);
 
 		// Whether a field was seeded from the project since the user last typed in
 		// it, so opening a different project does not show the previous one's text.

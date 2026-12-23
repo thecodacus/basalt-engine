@@ -13,6 +13,7 @@
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
+#include "Editor/Panels/ProjectSettingsPanel.h"
 #include "Editor/PlaySession.h"
 #include "Editor/Project/Project.h"
 
@@ -524,5 +525,128 @@ TEST_SUITE("Editor")
 		// there: the same path under `file.Settings` finds nothing.
 		CHECK_MESSAGE(GetJsonPath(file.Settings, "Settings.Window.Title").is_null(), "the sub-object does not contain its own key");
 		CHECK_MESSAGE(Basalt::Json::Document("My Game") == GetJsonPath(file.Settings, "Window.Title"), "it is read without the prefix");
+	}
+
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the Listen button captures the press a binding row is armed for")
+	{
+		// Section 10.3.7: a Key and a MouseButton row's Listen button captures the next
+		// press instead of the user finding the name in a combo of a hundred. The click
+		// that arms the row needs a cursor, so a test arms it and drives the panel with
+		// the events themselves -- which is also the only way the capture can work at all:
+		// outside the game view the input system reports no key as pressed (03 section
+		// 3.6.3), so a poll of it would never see the press this button is for.
+		Start({});
+		EditorContext& context = GetEditorLayer().GetContext();
+		const std::filesystem::path projectPath = context.GetActiveProject()->GetFilePath();
+
+		// One action, a Key binding and a MouseButton binding: the two rows that can
+		// capture, and the value each of them holds before anything is pressed.
+		Json::Document keyBinding = Json::Document::object();
+		keyBinding["Type"] = "Key";
+		keyBinding["Key"] = "Space";
+		Json::Document mouseBinding = Json::Document::object();
+		mouseBinding["Type"] = "MouseButton";
+		mouseBinding["Button"] = "Left";
+		Json::Document action = Json::Document::object();
+		action["Name"] = "Jump";
+		Json::Document bindings = Json::Document::array();
+		bindings.push_back(std::move(keyBinding));
+		bindings.push_back(std::move(mouseBinding));
+		action["Bindings"] = std::move(bindings);
+		Json::Document actions = Json::Document::array();
+		actions.push_back(std::move(action));
+		Json::Document input = Json::Document::object();
+		input["Actions"] = std::move(actions);
+		// A changes document has the shape of the settings document itself: `Settings`
+		// holds the sections, and one section replaced is one section of the project's.
+		Json::Document changes = MakeSettingsDocument(FileOf(*context.GetActiveProject()));
+		Json::Document sections = changes["Settings"];
+		sections["Input"] = std::move(input);
+		changes["Settings"] = std::move(sections);
+		auto command =
+			std::make_unique<SetProjectSettingsCommand>(MakeSettingsDocument(FileOf(*context.GetActiveProject())), std::move(changes));
+		const Result<uint64_t> written = PushCommand(context, std::move(command), CommandSource::UI);
+		const std::string writeFailure = written.IsOk() ? std::string() : written.GetError().Message;
+		REQUIRE_MESSAGE(written.IsOk(), writeFailure.c_str());
+
+		// The project file's own answer, read the way a reader has to: `GetJsonPath`
+		// walks objects, and a binding lives inside two arrays.
+		auto bindingValue = [&projectPath](size_t binding, const std::string& key)
+		{
+			const Json::Document input = Basalt::Editor::GetJsonPath(ParseProject(ReadTextFile(projectPath)), "Settings.Input");
+			const auto actions = input.find("Actions");
+			if (actions == input.end() || !actions->is_array() || actions->empty()) return Json::Document();
+			const auto bindings = actions->front().find("Bindings");
+			if (bindings == actions->front().end() || !bindings->is_array() || bindings->size() <= binding) return Json::Document();
+			const auto value = bindings->at(binding).find(key);
+			return value == bindings->at(binding).end() ? Json::Document() : *value;
+		};
+		auto firstBinding = [&bindingValue](const std::string& key) { return bindingValue(0, key); };
+
+		Basalt::Editor::ProjectSettingsPanel panel;
+
+		SUBCASE("a key press becomes the armed row's value")
+		{
+			panel.ArmListen(0, 0);
+			Basalt::KeyPressedEvent pressed(Basalt::KeyCode::Z, false, Basalt::KeyModifiers::None);
+			panel.OnEvent(context, pressed);
+			CHECK_MESSAGE(firstBinding("Key") == "Z", "the name the decoder reads is what the file holds");
+			CHECK_MESSAGE(pressed.Handled, "the press is the capture's, so no shortcut runs on it too");
+
+			// The capture is over: the next press belongs to the workspace again.
+			Basalt::KeyPressedEvent again(Basalt::KeyCode::A, false, Basalt::KeyModifiers::None);
+			panel.OnEvent(context, again);
+			CHECK_MESSAGE(firstBinding("Key") == "Z", "a second press binds nothing");
+			CHECK_FALSE(again.Handled);
+		}
+
+		SUBCASE("a held key is one capture and not forty")
+		{
+			panel.ArmListen(0, 0);
+			Basalt::KeyPressedEvent repeat(Basalt::KeyCode::Q, true, Basalt::KeyModifiers::None);
+			panel.OnEvent(context, repeat);
+			CHECK_MESSAGE(firstBinding("Key") == "Space", "a repeat is the tail of a hold, not a press of its own");
+			CHECK_FALSE(repeat.Handled);
+
+			Basalt::KeyPressedEvent press(Basalt::KeyCode::Z, false, Basalt::KeyModifiers::None);
+			panel.OnEvent(context, press);
+			CHECK_MESSAGE(firstBinding("Key") == "Z", "the press that starts the hold is the capture");
+		}
+
+		SUBCASE("escape gives the capture up without binding anything")
+		{
+			panel.ArmListen(0, 0);
+			Basalt::KeyPressedEvent escape(Basalt::KeyCode::Escape, false, Basalt::KeyModifiers::None);
+			panel.OnEvent(context, escape);
+			CHECK_MESSAGE(firstBinding("Key") == "Space", "the binding is untouched");
+			CHECK_MESSAGE(escape.Handled, "and the escape is not left for the workspace to close a window with");
+
+			Basalt::KeyPressedEvent after(Basalt::KeyCode::Z, false, Basalt::KeyModifiers::None);
+			panel.OnEvent(context, after);
+			CHECK_MESSAGE(firstBinding("Key") == "Space", "nothing is armed any more");
+		}
+
+		SUBCASE("a mouse row takes the button and leaves the key alone")
+		{
+			panel.ArmListen(0, 1);
+			Basalt::KeyPressedEvent typed(Basalt::KeyCode::Z, false, Basalt::KeyModifiers::None);
+			panel.OnEvent(context, typed);
+			CHECK_MESSAGE(firstBinding("Key") == "Space", "only the mouse row was armed, so the key row keeps its value");
+			CHECK_FALSE(typed.Handled);
+
+			Basalt::MouseButtonPressedEvent clicked(Basalt::MouseButton::Right, Basalt::KeyModifiers::None);
+			panel.OnEvent(context, clicked);
+			CHECK_MESSAGE(Json::Document("Right") == bindingValue(1, "Button"), "the button name is the one the decoder reads");
+			CHECK_MESSAGE(clicked.Handled, "the click is the capture's");
+		}
+
+		SUBCASE("a row that is gone stops the capture")
+		{
+			panel.ArmListen(7, 0);
+			Basalt::KeyPressedEvent pressed(Basalt::KeyCode::Z, false, Basalt::KeyModifiers::None);
+			panel.OnEvent(context, pressed);
+			CHECK_MESSAGE(firstBinding("Key") == "Space", "no row, no write");
+			CHECK_FALSE(pressed.Handled);
+		}
 	}
 }

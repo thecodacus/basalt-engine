@@ -73,8 +73,11 @@ namespace Basalt::Editor
 	// merges into the entry before it, so one drag is one undo step
 	// (10-Editor.md section 10.4.2). RPC commands are never continuous.
 	//
-	// NOTE (M9.6): the prefab override paths section 10.4.2 asks for land with the
-	// prefab workflow; PrefabComponent exists but nothing writes Overrides yet.
+	// Editing a field of a prefab instance claims it, adding or removing a component
+	// claims the component itself, and writing a field back to the prefab's own value
+	// gives the claim up (05-ECS-Scene.md section 5.6.4). All four commands record
+	// through PrefabSystem::RecordChanges on the way in and again on the way out, so an
+	// undo leaves the instance claiming exactly what it claimed before.
 	class SetComponentFieldsCommand : public EntityCommandBase
 	{
 	public:

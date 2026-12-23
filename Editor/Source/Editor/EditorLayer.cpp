@@ -2100,6 +2100,12 @@ namespace Basalt::Editor
 		{
 			if (panel != nullptr) panel->OnEvent(*m_Context, event);
 		}
+		// A press a panel took belongs to the control that asked for it: section 10.3.7's
+		// input action editor captures the next key or button press into the binding whose
+		// Listen button is armed. The shortcuts below are the workspace's, so running them
+		// too would let one press both bind a key and duplicate the selection.
+		if (event.Handled && (event.GetEventType() == EventType::KeyPressed || event.GetEventType() == EventType::MouseButtonPressed))
+			return;
 		if (event.GetEventType() == EventType::WindowClose)
 		{
 			AskBeforeClosing();

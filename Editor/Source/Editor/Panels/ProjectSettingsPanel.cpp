@@ -6,6 +6,8 @@
 #include "../EditorContext.h"
 #include "../Project/Project.h"
 #include "Basalt/Asset/AssetTypes.h"
+#include "Basalt/Core/Events/InputEvents.h"
+#include "Basalt/Core/KeyCodes.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Serialization/JsonUtils.h"
@@ -167,6 +169,81 @@ namespace Basalt::Editor
 		ImGui::TextDisabled("The package path is the last argument.");
 	}
 
+	void ProjectSettingsPanel::ArmListen(size_t actionIndex, size_t bindingIndex)
+	{
+		m_Listening = ListeningRow{ actionIndex, bindingIndex };
+	}
+
+	void ProjectSettingsPanel::CommitListen(EditorContext& context, const std::string_view value)
+	{
+		Project* project = context.GetActiveProject();
+		if (project == nullptr)
+		{
+			m_Listening.reset();
+			return;
+		}
+		const ProjectFile& file = project->GetFile();
+		Basalt::Json::Document actions = ReadActionsArray(GetJsonPath(MakeSettingsDocument(file), "Settings.Input"));
+		const size_t actionIndex = m_Listening->Action;
+		const size_t bindingIndex = m_Listening->Binding;
+		if (actionIndex < ActionCount(actions) && bindingIndex < BindingCountAt(actions, actionIndex))
+		{
+			WithBindingValue(actions, actionIndex, bindingIndex, value);
+			Basalt::Json::Document changes = MakeSettingsDocument(file);
+			WithJsonPath(changes, "Settings.Input.Actions", actions);
+			Commit(context, changes);
+		}
+		m_Listening.reset();
+	}
+
+	void ProjectSettingsPanel::OnEvent(EditorContext& context, Event& event)
+	{
+		if (!m_Listening.has_value()) return;
+		Project* project = context.GetActiveProject();
+		if (project == nullptr)
+		{
+			m_Listening.reset();
+			return;
+		}
+		const ProjectFile& file = project->GetFile();
+		const Basalt::Json::Document actions = ReadActionsArray(GetJsonPath(MakeSettingsDocument(file), "Settings.Input"));
+		const size_t actionIndex = m_Listening->Action;
+		const size_t bindingIndex = m_Listening->Binding;
+		if (actionIndex >= ActionCount(actions) || bindingIndex >= BindingCountAt(actions, actionIndex))
+		{
+			// The row the press belongs to is gone, so nothing is listening any more.
+			m_Listening.reset();
+			return;
+		}
+		const std::string type = BindingTypeAt(actions, actionIndex, bindingIndex);
+
+		if (event.GetEventType() == EventType::KeyPressed)
+		{
+			const auto& pressed = static_cast<const KeyPressedEvent&>(event);
+			if (pressed.GetKey() == KeyCode::Escape)
+			{
+				// Escape is how a capture is given up without binding anything.
+				m_Listening.reset();
+				event.Handled = true;
+				return;
+			}
+			// A key a mouse row would have to write is left alone: the user may press one
+			// by accident, and swallowing it would take a shortcut with it. A held key
+			// arrives as a press and then repeats, and one capture is one press.
+			if (type != "Key" || pressed.GetIsRepeat()) return;
+			CommitListen(context, KeyCodeToString(pressed.GetKey()));
+			event.Handled = true;
+			return;
+		}
+
+		if (event.GetEventType() == EventType::MouseButtonPressed && type == "MouseButton")
+		{
+			const auto& clicked = static_cast<const MouseButtonPressedEvent&>(event);
+			CommitListen(context, MouseButtonToString(clicked.GetButton()));
+			event.Handled = true;
+		}
+	}
+
 	void ProjectSettingsPanel::DrawInputSection(EditorContext& context, const ProjectFile& file)
 	{
 		// The project's own document, which is the one that carries the `Settings` key.
@@ -227,12 +304,32 @@ namespace Basalt::Editor
 					ImGui::Indent();
 
 					const std::string type = BindingTypeAt(actions, index, binding);
+					// Section 10.3.7's Listen: a Key and a MouseButton row can capture the
+					// next press instead of the user finding the name in a combo of a hundred.
+					// The gamepad rows have no press to capture here, so they offer no button.
+					const bool capturable = type == "Key" || type == "MouseButton";
+					const bool armed = m_Listening.has_value() && m_Listening->Action == index && m_Listening->Binding == binding;
+
+					// The row's budget, measured before anything is drawn: the remove button
+					// keeps its own column so the x's line up, and what is left of the row is
+					// split between the type combo, the value and whatever the type adds -- a
+					// Listen button, or an axis threshold. The window is as wide as the user
+					// left it, so the combos take what remains instead of a control being
+					// pushed past the right edge, where not one pixel of it is visible.
+					const float rowStart = ImGui::GetCursorScreenPos().x;
+					const float budget = std::max(80.0F, RemoveButtonX() - rowStart - 24.0F);
+					const float listenWidth = capturable ? 50.0F : 0.0F;
+					const float thresholdWidth = type == "GamepadAxis" ? std::min(150.0F, budget * 0.3F) : 0.0F;
+					const float comboSpace = std::max(80.0F, budget - listenWidth - thresholdWidth);
+					const float typeWidth = std::min(140.0F, comboSpace * 0.55F);
+					const float valueWidth = comboSpace - typeWidth;
+
 					int typeIndex = 0;
 					for (size_t candidate = 0; candidate < AllBindingTypes().size(); ++candidate)
 					{
 						if (AllBindingTypes()[candidate] == type) typeIndex = static_cast<int>(candidate);
 					}
-					ImGui::SetNextItemWidth(140.0F);
+					ImGui::SetNextItemWidth(typeWidth);
 					if (ImGui::BeginCombo("##type", AllBindingTypes()[static_cast<size_t>(typeIndex)].data()))
 					{
 						for (size_t candidate = 0; candidate < AllBindingTypes().size(); ++candidate)
@@ -266,7 +363,7 @@ namespace Basalt::Editor
 						if (values[candidate] == value) valueIndex = static_cast<int>(candidate);
 					}
 					ImGui::SameLine();
-					ImGui::SetNextItemWidth(160.0F);
+					ImGui::SetNextItemWidth(valueWidth);
 					if (ImGui::BeginCombo("##value", valueIndex < 0 ? "" : values[static_cast<size_t>(valueIndex)].data()))
 					{
 						for (size_t candidate = 0; candidate < values.size(); ++candidate)
@@ -284,13 +381,28 @@ namespace Basalt::Editor
 						commitActions(actions);
 					}
 
+					if (capturable)
+					{
+						ImGui::SameLine();
+						// The armed button is the way to give up on a capture without
+						// pressing anything the project would then bind. A button sizes
+						// to its label, so the row's budget only reserves the room.
+						if (ImGui::SmallButton(armed ? "Stop" : "Listen"))
+						{
+							if (armed)
+								m_Listening.reset();
+							else
+								ArmListen(index, binding);
+						}
+					}
+
 					if (type == "GamepadAxis")
 					{
 						// Section 3.6.4: |Threshold| in 0.05 to 1, positive active above the
 						// axis value and negative active below it.
 						float threshold = BindingThresholdAt(actions, index, binding);
 						ImGui::SameLine();
-						ImGui::SetNextItemWidth(150.0F);
+						ImGui::SetNextItemWidth(thresholdWidth);
 						if (ImGui::DragFloat("##threshold", &threshold, 0.01F, -1.0F, 1.0F, "%.2f"))
 						{
 							WithBindingThreshold(actions, index, binding, threshold);
@@ -354,6 +466,10 @@ namespace Basalt::Editor
 
 	void ProjectSettingsPanel::OnImGuiRender(EditorContext& context)
 	{
+		// Wide enough for section 10.3.7's binding rows -- two combos, a Listen button and
+		// the remove button on one line -- the first time the window is opened. After that
+		// the user's own width is kept, and the row's budget follows whatever it is.
+		ImGui::SetNextWindowSize(ImVec2(460.0F, 0.0F), ImGuiCond_FirstUseEver);
 		ImGui::Begin(GetName());
 		Project* project = context.GetActiveProject();
 		if (project == nullptr)

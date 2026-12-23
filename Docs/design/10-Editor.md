@@ -985,7 +985,7 @@ The Inspector shows the **active selection** (or the selected asset, if the Cont
 ### 10.3.7 Project Settings
 
 One collapsible section per `Settings` group of §10.2.2, using the field widgets of §10.3.4:
-- **Input:** an action list, where each action expands to its bindings. A binding row has a Type combo and the fields of that type. The "Listen" button on Key and button rows captures the next key or button press.
+- **Input:** an action list, where each action expands to its bindings. A binding row has a Type combo and the fields of that type. The "Listen" button on Key and MouseButton rows arms that row, reads "Stop" while it is armed, and takes the next key or mouse button press as the binding's value; Escape, or the button again, gives the capture up without binding anything. A press a row has captured is the row's alone: the workspace's shortcuts do not run on it (§10.4.1). The row's controls are sized from the width the window has, so a narrow window narrows the combos instead of pushing the Listen button out of sight.
 - **Physics:** `Layers` as an editable list (first two fixed) and the collision matrix as a triangular checkbox grid.
 - **Project** (the top-level fields of §10.2.2): `Company`, `GameVersion`, `BundleIdentifier` and `Icon` as fields; `StartupScene` as an asset slot; `BuildScenes` and `AlwaysInclude` as asset lists with add/remove/reorder.
 
