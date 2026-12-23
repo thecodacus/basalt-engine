@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Base.h"
 #include "Basalt/Serialization/JsonUtils.h"
 #include "ImGui/FolderBrowser.h"
@@ -68,6 +69,13 @@ namespace Basalt::Editor
 		// does not come from a menu: a popup id belongs to the window that opens it.
 		void DrawUnsavedChanges(EditorLayer& layer);
 
+		// The action the prompt was raised for, run once the user answers. Private: a test
+		// reaches the answer through UnsavedChangesPrompt and the menu items above.
+		void RunPendingAction(EditorLayer& layer, UnsavedAction action);
+
+		// What the prompt calls the edit scene: its file's name when it has one.
+		[[nodiscard]] static std::string SceneLabel(const Basalt::Editor::EditorContext& context);
+
 		// Section 10.3's File > Export: `OutputDir` is the folder the picker answered
 		// with, empty for the exporter's own default, and everything else is the
 		// defaults of section 11.4.20. The export itself is the `export.build` job, not
@@ -83,6 +91,21 @@ namespace Basalt::Editor
 		void RequestQuitWithUnsavedChanges(std::string sceneName) { m_Unsaved.Request(std::move(sceneName)); }
 		[[nodiscard]] bool IsUnsavedPromptShowing() const { return m_Unsaved.IsShowing(); }
 		void DismissUnsavedPrompt() { m_Unsaved.Dismiss(); }
+
+		// Section 10.6.3's other three windowed actions: opening another scene, making a
+		// new one and closing the project all discard unsaved changes, so each raises the
+		// same prompt and the payload of what to do afterwards is kept here until the user
+		// answers. Returns false when there was nothing to ask about, in which case the
+		// caller runs `action` itself.
+		[[nodiscard]] bool AskBeforeDiscarding(EditorLayer& layer, UnsavedAction action, const std::string& sceneName);
+		// The payload of the two actions that need one, set by AskBeforeDiscarding's
+		// callers before they ask.
+		void SetPendingOpenScene(Basalt::AssetHandle handle) { m_PendingOpenScene = handle; }
+		void SetPendingNewScene(const std::string& path, int templateIndex)
+		{
+			m_PendingNewScenePath = path;
+			m_PendingNewSceneTemplate = templateIndex;
+		}
 
 		// The same reason for section 10.3.12's two dialogs a key opens: Ctrl+O asks for
 		// the scene list and Ctrl+Shift+O for the project field, and neither can be raised
@@ -143,6 +166,11 @@ namespace Basalt::Editor
 
 		UnsavedChangesPrompt m_Unsaved;
 
+		// What section 10.6.3's prompt was raised for, which the chrome runs once the user
+		// answers: the scene to open, or the new scene's path and template.
+		Basalt::AssetHandle m_PendingOpenScene{};
+		std::string m_PendingNewScenePath;
+		int m_PendingNewSceneTemplate = 0;
 		// The text fields of the four dialogs, seeded when the dialog opens. ImGui's
 		// text widgets want a buffer, so the dialogs keep theirs here rather than in a
 		// widget-local static, which would outlive the editor.

@@ -462,7 +462,13 @@ namespace Basalt::Editor
 				WarnFailedValue("Save Project failed", saved);
 			}
 		}
-		if (ImGui::MenuItem("Close Project", nullptr, false, projectOpen)) WarnFailed("Close Project failed", layer.CloseProject());
+		if (ImGui::MenuItem("Close Project", nullptr, false, projectOpen))
+		{
+			if (!AskBeforeDiscarding(layer, UnsavedAction::CloseProject, SceneLabel(context)))
+			{
+				WarnFailed("Close Project failed", layer.CloseProject());
+			}
+		}
 		ImGui::Separator();
 		if (ImGui::MenuItem("New Scene", "Ctrl+N", false, projectOpen))
 		{
@@ -482,7 +488,11 @@ namespace Basalt::Editor
 						if (entry.Type != AssetType::Scene) continue;
 						if (ImGui::MenuItem(entry.Path.c_str(), nullptr, context.GetEditSceneHandle() == handle))
 						{
-							WarnFailed("Open Scene failed", layer.OpenScene(handle));
+							m_PendingOpenScene = handle;
+							if (!AskBeforeDiscarding(layer, UnsavedAction::OpenScene, SceneLabel(context)))
+							{
+								WarnFailed("Open Scene failed", layer.OpenScene(handle));
+							}
 						}
 					}
 				}
@@ -924,8 +934,16 @@ namespace Basalt::Editor
 				const bool current = context.GetEditSceneHandle() == handle;
 				if (ImGui::MenuItem(entry.Path.c_str(), nullptr, current))
 				{
-					WarnFailed("Open Scene failed", layer.OpenScene(handle));
+					m_PendingOpenScene = handle;
+					// Section 10.6.3: a dirty scene is asked first, and the open waits for
+					// the answer. Either way the dialog is done with this frame, and the
+					// popup is ended below -- a return from here would leave it open.
+					if (!AskBeforeDiscarding(layer, UnsavedAction::OpenScene, SceneLabel(context)))
+					{
+						WarnFailed("Open Scene failed", layer.OpenScene(handle));
+					}
 					ImGui::CloseCurrentPopup();
+					break;
 				}
 			}
 		}
@@ -950,11 +968,23 @@ namespace Basalt::Editor
 		if (ImGui::Button("Create", ImVec2(120.0F, 0.0F)))
 		{
 			const std::string path = "Scenes/" + std::string(m_NewSceneName) + ".scene";
-			const Result<AssetHandle> created = layer.NewScene(path, static_cast<SceneTemplate>(m_NewSceneTemplate), true, false);
-			if (created.IsOk())
+			m_PendingNewScenePath = path;
+			m_PendingNewSceneTemplate = m_NewSceneTemplate;
+			// Section 10.6.3: a new scene throws the unsaved one away, so a dirty editor is
+			// asked first and the new scene waits for the answer. Asking and not asking both
+			// end the popup below; a return from here would leave it open.
+			if (AskBeforeDiscarding(layer, UnsavedAction::NewScene, SceneLabel(layer.GetContext())))
+			{
 				ImGui::CloseCurrentPopup();
+			}
 			else
-				WarnFailedValue("New Scene failed", created);
+			{
+				const Result<AssetHandle> created = layer.NewScene(path, static_cast<SceneTemplate>(m_NewSceneTemplate), true, false);
+				if (created.IsOk())
+					ImGui::CloseCurrentPopup();
+				else
+					WarnFailedValue("New Scene failed", created);
+			}
 		}
 		ImGui::SameLine();
 		if (ImGui::Button("Cancel", ImVec2(120.0F, 0.0F))) ImGui::CloseCurrentPopup();
@@ -991,6 +1021,25 @@ namespace Basalt::Editor
 		ImGui::EndPopup();
 	}
 
+	std::string EditorChrome::SceneLabel(const EditorContext& context)
+	{
+		// The same name the window-close prompt names (section 10.6.3): the file's name
+		// when the scene came from one, the scene's own name otherwise.
+		if (!context.GetEditScenePath().empty()) return FileSystem::ToUtf8(context.GetEditScenePath().filename());
+		const Scene* scene = context.GetEditScene();
+		return scene != nullptr ? scene->GetName() : "the scene";
+	}
+
+	bool EditorChrome::AskBeforeDiscarding(EditorLayer& layer, const UnsavedAction action, const std::string& sceneName)
+	{
+		// Section 10.6.3 asks only a windowed editor with unsaved changes; everywhere else
+		// the caller runs the action and lets the layer's own refusal answer.
+		EditorContext& context = layer.GetContext();
+		if (layer.GetImGuiLayer() == nullptr || !context.GetUndoStack().IsDirty()) return false;
+		m_Unsaved.Request(sceneName, action);
+		return true;
+	}
+
 	void EditorChrome::DrawUnsavedChanges(EditorLayer& layer)
 	{
 		if (!m_Unsaved.IsShowing()) return;
@@ -1023,9 +1072,9 @@ namespace Basalt::Editor
 			const Result<AssetHandle> saved = layer.SaveScene();
 			if (saved.IsOk())
 			{
+				const UnsavedAction action = m_Unsaved.Action();
 				m_Unsaved.AnswerWith(UnsavedAnswer::Save);
-				const Result<void> quit = layer.RequestQuit(true);
-				if (quit.IsError()) BS_CORE_WARN_TAG("Editor", "{}", quit.GetError().Message);
+				RunPendingAction(layer, action);
 			}
 			else
 			{
@@ -1037,9 +1086,9 @@ namespace Basalt::Editor
 		}
 		else if (discard)
 		{
+			const UnsavedAction action = m_Unsaved.Action();
 			m_Unsaved.AnswerWith(UnsavedAnswer::DontSave);
-			const Result<void> quit = layer.RequestQuit(true);
-			if (quit.IsError()) BS_CORE_WARN_TAG("Editor", "{}", quit.GetError().Message);
+			RunPendingAction(layer, action);
 		}
 		else if (cancel || ImGui::IsKeyPressed(ImGuiKey_Escape))
 		{
@@ -1050,6 +1099,32 @@ namespace Basalt::Editor
 		}
 
 		ImGui::End();
+	}
+
+	void EditorChrome::RunPendingAction(EditorLayer& layer, const UnsavedAction action)
+	{
+		// What the prompt was raised for. Force is true because the user just answered the
+		// question the refusal asks (section 10.6.3): the layer's own rule stays the one
+		// that decides, and this only says the changes may go.
+		switch (action)
+		{
+			case UnsavedAction::OpenScene:
+				WarnFailed("Open Scene failed", layer.OpenScene(m_PendingOpenScene, true));
+				break;
+			case UnsavedAction::NewScene:
+				WarnFailedValue("New Scene failed",
+					layer.NewScene(m_PendingNewScenePath, static_cast<SceneTemplate>(m_PendingNewSceneTemplate), true, true));
+				break;
+			case UnsavedAction::CloseProject:
+				WarnFailed("Close Project failed", layer.CloseProject(true));
+				break;
+			case UnsavedAction::Quit:
+			{
+				const Result<void> quit = layer.RequestQuit(true);
+				if (quit.IsError()) BS_CORE_WARN_TAG("Editor", "{}", quit.GetError().Message);
+				break;
+			}
+		}
 	}
 
 	void EditorChrome::DrawAboutDialog()

@@ -1436,6 +1436,11 @@ While not in `Edit`, these are refused with `InvalidState` ("stop play mode firs
 **Implementation notes (M9.8):**
 - `EditorLayer::RequestQuit(force)` returns `Result<void>` and holds the refusal: `!force && Undo.IsDirty()` is `InvalidState`, and only an accepted quit calls `Application::Close()`. The windowed modal arrives with §10.3's panel work and will call the same function with `Force` once the user answers it, so nothing else needs to know the rule.
 - `OpenScene` refuses a dirty scene the same way (§10.6.3 lists it among the actions that discard the open scene), and `OpenProject` passes `Force` for its startup scene because a project that was just opened has nothing to lose.
+- The windowed prompt is raised by `EditorChrome::AskBeforeDiscarding`, which asks only a windowed editor with a dirty undo stack and
+  returns false everywhere else, so an agent, the command line and the headless tests reach the layer's refusal instead. The `UnsavedAction`
+  the prompt carries is what it runs afterwards: `UnsavedChangesPrompt` names the action and the chrome keeps its payload -- the scene to open,
+  or the new scene's path and template -- until the user answers. Quit was the first of the four; Open Scene (both from the File menu and from
+  section 10.3.12's dialog), New Scene and Close Project join it.
 - The windowed prompt is `Editor/Source/Editor/UnsavedChangesPrompt.h` — the rule as a state machine (`Request`, `IsShowing`, `AnswerWith`, `Dismiss`) that `EditorChrome::DrawUnsavedChanges` draws and `EditorLayer::AskBeforeClosing` raises. It is a centred window rather than one of the menu's popups because the event that raises it has no window to open a popup from. `Application::OnEvent` now forwards an event to the layers *before* its own `WindowClose` handling, which is what lets the editor mark the close `Handled`; `Input::OnEvent` still sees every event first, and no layer handles the resize or minimise events.
 
 ### 10.6.4 Long operations

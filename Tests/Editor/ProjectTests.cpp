@@ -149,6 +149,51 @@ TEST_SUITE("Editor")
 		CHECK_MESSAGE(Basalt::Application::Get().IsCloseRequested(), "the application was asked to close");
 	}
 
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the unsaved-changes prompt runs the action it was raised for")
+	{
+		Start({});
+
+		EditorLayer& layer = GetEditorLayer();
+		EditorContext& context = layer.GetContext();
+		Basalt::Editor::EditorChrome& chrome = layer.GetChrome();
+
+		// A headless editor never asks. Section 10.6.3 asks a windowed editor only, so an
+		// agent, the command line and the tests reach the layer's own refusal instead.
+		CHECK_FALSE_MESSAGE(
+			chrome.AskBeforeDiscarding(layer, Basalt::Editor::UnsavedAction::OpenScene, "Main.scene"), "a headless editor asks nothing");
+
+		// A second scene to open. The fixture's project holds the startup scene only, and
+		// a default UUID is a random valid one, so the handle starts out invalid.
+		const Result<AssetHandle> created = layer.NewScene("Scenes/Other.scene", SceneTemplate::Empty, false, false);
+		const std::string createdMessage = created.IsOk() ? std::string("the scene was created") : created.GetError().Message;
+		REQUIRE_MESSAGE(created.IsOk(), createdMessage.c_str());
+		const AssetHandle other = created.GetValue();
+		REQUIRE_MESSAGE(context.GetEditSceneHandle() != other, "a different scene is open");
+
+		// --- One undoable edit makes the scene dirty, and the open it would lose is refused ---
+		Scene* editScene = context.GetEditScene();
+		REQUIRE_MESSAGE(editScene != nullptr, "an open project has an edit scene");
+		const size_t entitiesBefore = editScene->GetEntityCount();
+		const Result<void> edited = MakeOneEdit(layer, *editScene, entitiesBefore);
+		const std::string editedMessage = edited.IsOk() ? std::string("the command executed") : edited.GetError().Message;
+		REQUIRE_MESSAGE(edited.IsOk(), editedMessage.c_str());
+		REQUIRE_MESSAGE(context.GetUndoStack().IsDirty(), "the stack reports unsaved changes");
+
+		const Result<void> refused = layer.OpenScene(other);
+		CHECK_FALSE_MESSAGE(refused.IsOk(), "opening another scene is refused while the open one is dirty");
+		CHECK_MESSAGE(refused.GetError().Code == ErrorCode::InvalidState, "the refusal is InvalidState");
+		CHECK_MESSAGE(context.GetEditSceneHandle() != other, "the refused open left the scene alone");
+
+		// --- The windowed prompt asks, and the answer runs the action it names ---
+		CHECK_MESSAGE(chrome.AskBeforeDiscarding(layer, Basalt::Editor::UnsavedAction::OpenScene, "Main.scene") == false,
+			"a headless editor still asks nothing when the scene is dirty");
+
+		chrome.SetPendingOpenScene(other);
+		chrome.RunPendingAction(layer, Basalt::Editor::UnsavedAction::OpenScene);
+		CHECK_MESSAGE(context.GetEditSceneHandle() == other, "the scene the prompt named is the one that opened");
+		CHECK_FALSE_MESSAGE(context.GetUndoStack().IsDirty(), "the changes the user agreed to lose are gone");
+	}
+
 	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: a new scene is created, saved and reloaded")
 	{
 		Start({});
