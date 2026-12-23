@@ -1,6 +1,8 @@
 // SetProjectSettingsCommand, docs/design/10-Editor.md section 10.4.2 and the
 // project.setSettings RPC of 11-AgentControl.md section 11.4.
 
+#include "Basalt/Core/Input.h"
+#include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Serialization/JsonUtils.h"
 #include "Common/TestEnvironment.h"
 #include "Common/TestUtils.h"
@@ -279,6 +281,52 @@ TEST_SUITE("Editor")
 		const std::string undoFailure = undone.IsOk() ? std::string() : undone.GetError().Message;
 		REQUIRE_MESSAGE(undone.IsOk(), undoFailure.c_str());
 		CHECK_FALSE(Basalt::Input::HasAction("Sprint"));
+	}
+
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: an input action the decoder refuses never reaches the file")
+	{
+		Start({});
+
+		EditorContext& context = GetEditorLayer().GetContext();
+		Project* project = context.GetActiveProject();
+		REQUIRE_MESSAGE(project != nullptr, "the fixture opens a project");
+		const std::string before = Basalt::FileSystem::ReadText(project->GetFilePath()).ValueOr("");
+		REQUIRE_MESSAGE(!before.empty(), "the project file is on disk");
+		const std::string inputBefore = GetJsonPath(ParseProject(before), "Settings.Input").dump();
+
+		// Section 10.2.2's Input rules: a binding whose Type is not one of the four is a
+		// bad document, and 03-CoreSystems.md section 3.6.4's decoder is the one that says
+		// so. It has to be refused before anything is written.
+		Json::Document binding = Json::Document::object();
+		binding["Type"] = "TouchEvent";
+		binding["Key"] = "A";
+
+		Json::Document action = Json::Document::object();
+		action["Name"] = "RefusedAction";
+		action["Bindings"] = Json::Document::array({ binding });
+
+		Json::Document input = Json::Document::object();
+		input["Actions"] = Json::Document::array({ action });
+
+		Json::Document settings = MakeSettingsDocument(project->GetFile());
+		Json::Document newSettings = settings["Settings"];
+		newSettings["Input"] = std::move(input);
+		Json::Document changes = Json::Document::object();
+		changes["Settings"] = std::move(newSettings);
+
+		auto command = std::make_unique<SetProjectSettingsCommand>(std::move(settings), std::move(changes));
+		const Result<uint64_t> pushed = PushCommand(context, std::move(command), CommandSource::UI);
+		CHECK_FALSE_MESSAGE(pushed.IsOk(), "a binding section 3.6.4 refuses is refused here too");
+
+		// Nothing was written, in memory or on disk, and no action went live. The project
+		// already carries the default actions of 10.2.3, so the check is that its Input
+		// section is exactly what it was before the refused change.
+		CHECK_MESSAGE(GetJsonPath(project->GetFile().Settings, "Input").dump() == inputBefore, "the input section is what it was");
+		CHECK_MESSAGE(Basalt::FileSystem::ReadText(project->GetFilePath()).ValueOr("") == before, "the file on disk is untouched");
+		CHECK_FALSE(Basalt::Input::HasAction("RefusedAction"));
+		// A refused change pushes nothing, so there is nothing to undo either.
+		const Result<uint64_t> undoNothing = context.GetUndoStack().Undo(context);
+		CHECK_MESSAGE(undoNothing.IsError(), "the refused change left no undo entry behind");
 	}
 
 	TEST_CASE("Editor: the dotted paths the settings panel edits read and write nested values")
