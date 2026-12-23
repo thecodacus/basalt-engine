@@ -429,6 +429,75 @@ TEST_SUITE("Editor")
 		Stop();
 	}
 
+	// Section 10.3.5's Create list -- Folder, Scene, Prefab, Material, Script -- where
+	// "the browser decides what kind of file to create from the name's ending". This is
+	// the check behind the background menu handing `CreateEntry` a name that carries its
+	// extension: a name without one fell through to the material branch, "Create Script"
+	// included, so the menu wrote a material where it promised a script.
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the content browser creates the kind of file its name ends in")
+	{
+		Start();
+		EditorAssetManager& assets = GetAssets();
+		EditorContext& context = GetEditorLayer().GetContext();
+		const std::filesystem::path directory = assets.GetAssetsDirectory();
+		ContentBrowserPanel browser;
+		browser.NavigateTo(directory);
+
+		SUBCASE("a .scene name writes the scene of section 10.1.2's Default3D template")
+		{
+			browser.CreateEntry(context, false, "Level.scene");
+			const std::filesystem::path file = directory / "Level.scene";
+			REQUIRE_MESSAGE(FileSystem::Exists(file), "the browser did not write the scene");
+
+			const Result<Basalt::Json::Document> parsed = Basalt::Json::ParseFile(file);
+			REQUIRE_MESSAGE(parsed.IsOk(), "the file the browser wrote does not parse");
+			const Basalt::Json::Document& document = parsed.GetValue();
+			CHECK_EQ(document.at("Format").get<std::string>(), "Scene");
+			// The document is named after the file: that is what the browser shows and
+			// what the scene is called once it is open.
+			CHECK_EQ(document.at("Name").get<std::string>(), "Level");
+			// Default3D -- a camera, a sun and a sky light, which is what File > New
+			// Scene offers by default. An empty scene would open black.
+			CHECK_EQ(document.at("Entities").size(), 3u);
+
+			// A name the folder already uses takes the next free one, the number before
+			// the extension, and the second file is a scene too.
+			browser.CreateEntry(context, false, "Level.scene");
+			const std::filesystem::path second = directory / "Level 2.scene";
+			REQUIRE_MESSAGE(FileSystem::Exists(second), "the browser did not take the next free name");
+			CHECK_EQ(Basalt::Json::ParseFile(second).GetValue().at("Format").get<std::string>(), "Scene");
+		}
+
+		SUBCASE("a .prefab name writes an empty prefab whose root is named after the file")
+		{
+			browser.CreateEntry(context, false, "Pickup.prefab");
+			const std::filesystem::path file = directory / "Pickup.prefab";
+			REQUIRE_MESSAGE(FileSystem::Exists(file), "the browser did not write the prefab");
+
+			const Result<Basalt::Json::Document> parsed = Basalt::Json::ParseFile(file);
+			REQUIRE_MESSAGE(parsed.IsOk(), "the file the browser wrote does not parse");
+			const Basalt::Json::Document& document = parsed.GetValue();
+			CHECK_EQ(document.at("Format").get<std::string>(), "Prefab");
+			// Section 10.3.5: "empty, a root entity named after the file".
+			REQUIRE_EQ(document.at("Entities").size(), 1u);
+			CHECK_EQ(document.at("Entities")[0].at("Name").get<std::string>(), "Pickup");
+			CHECK_EQ(document.at("Root").get<std::string>(), document.at("Entities")[0].at("ID").get<std::string>());
+		}
+
+		SUBCASE("a .mat name makes a material asset of that type")
+		{
+			browser.CreateEntry(context, false, "Fresh.mat");
+			const std::filesystem::path file = directory / "Fresh.mat";
+			REQUIRE_MESSAGE(FileSystem::Exists(file), "the browser did not write the material");
+
+			const AssetHandle handle = assets.FindAssetByFsPath(file);
+			REQUIRE_MESSAGE(handle.IsValid(), "the asset manager did not register the material");
+			CHECK_EQ(assets.GetMetadata(handle)->Type, AssetType::Material);
+		}
+
+		Stop();
+	}
+
 	// Section 10.3.5's rendered thumbnails: the asset types that have no source image
 	// to downscale get a render of the asset instead, issued on one frame and collected
 	// two later.

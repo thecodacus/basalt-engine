@@ -22,6 +22,7 @@
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Result.h"
 #include "Basalt/Core/UUID.h"
+#include "Basalt/Serialization/JsonUtils.h"
 #include "EditorPanel.h"
 
 #include <filesystem>
@@ -64,10 +65,11 @@ namespace Basalt::Editor
 		// browser somewhere without a window.
 		void NavigateTo(const std::filesystem::path& folder);
 
-		// Create Folder / Material / Script of section 10.3.5, in the folder the browser
-		// shows under a name the folder does not already use. Public so a test drives the
-		// same path the background menu does: a new script must hold the one skeleton of
-		// ScriptTemplates.h, the same file `script.create` writes.
+		// Section 10.3.5's Create -- Folder, Scene, Prefab, Material and Script -- in the
+		// folder the browser shows under a name the folder does not already use. The name
+		// carries the extension, which is what decides the kind of file. Public so a test
+		// drives the same path the background menu does: a new script must hold the one
+		// skeleton of ScriptTemplates.h, the same file `script.create` writes.
 		void CreateEntry(EditorContext& context, bool directory, std::string_view baseName);
 
 		// Selects one item by its absolute path, or clears the selection when the path
@@ -97,6 +99,12 @@ namespace Basalt::Editor
 		void DrawBackgroundMenu(EditorContext& context);
 		void DrawItemMenu(EditorContext& context, const Item& item);
 		void DrawDeleteModal(EditorContext& context, EditorAssetManager& assets);
+
+		// Writes an asset the menu asked for: the file and its `.meta` through the asset
+		// manager, and the selection moved onto what it made. `m_LastError` carries a
+		// failure and the selection stays where it was.
+		void FinishCreate(EditorAssetManager& assets, const std::filesystem::path& target, const std::string& relative, AssetType type,
+			const Basalt::Json::Document& document);
 
 		// The drop of a dragged item onto `destinationFolder` (section 10.3.5).
 		void ApplyDrop(EditorContext& context, const std::string& sourcePath, const std::filesystem::path& destinationFolder);

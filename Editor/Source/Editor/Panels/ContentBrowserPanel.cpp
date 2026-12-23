@@ -12,12 +12,14 @@
 #include "../ImGui/ImGuiRendererNvrhi.h"
 #include "../ImGui/TreeRows.h"
 #include "../ResultWarnings.h"
+#include "../SceneTemplate.h"
 #include "../ScriptTemplates.h"
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Events/WindowEvents.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Basalt/Platform/PlatformUtils.h"
+#include "Basalt/Scene/PrefabSystem.h"
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scene/SceneSerializer.h"
 #include "Basalt/Serialization/JsonUtils.h"
@@ -725,9 +727,14 @@ namespace Basalt::Editor
 	{
 		if (!ImGui::BeginPopupContextWindow("##background", ImGuiPopupFlags_MouseButtonRight)) return;
 
+		// Section 10.3.5's list, in its order. The name carries the extension because the
+		// extension is what decides the kind of file: `CreateEntry` reads it, and a name
+		// without one is the material the fallback writes.
 		if (ImGui::MenuItem("Create Folder")) CreateEntry(context, true, "New Folder");
-		if (ImGui::MenuItem("Create Material")) CreateEntry(context, false, "New Material");
-		if (ImGui::MenuItem("Create Script")) CreateEntry(context, false, "New Script");
+		if (ImGui::MenuItem("Create Scene")) CreateEntry(context, false, "New Scene.scene");
+		if (ImGui::MenuItem("Create Prefab")) CreateEntry(context, false, "New Prefab.prefab");
+		if (ImGui::MenuItem("Create Material")) CreateEntry(context, false, "New Material.mat");
+		if (ImGui::MenuItem("Create Script")) CreateEntry(context, false, "New Script.lua");
 
 		ImGui::Separator();
 		// Section 10.3.5's "Show in Explorer/Finder/File Manager": the folder being
@@ -736,8 +743,6 @@ namespace Basalt::Editor
 		{
 			WarnFailed("File manager", PlatformUtils::OpenWithDefaultApplication(m_Folder));
 		}
-		// Create Scene and Create Prefab need their documents, which arrive with their
-		// importers.
 		ImGui::EndPopup();
 	}
 
@@ -892,12 +897,17 @@ namespace Basalt::Editor
 		}
 
 		const std::string relative = AssetsRelative(assets->GetAssetsDirectory(), target);
-		if (name.ends_with(".lua"))
+		// Section 10.3.5: "the browser decides what kind of file to create from the name's
+		// ending", which is also what keeps the number of a free name before the extension.
+		const std::string extension = Lower(FileSystem::ToUtf8(target.extension()));
+		const std::string fileStem = FileSystem::ToUtf8(target.stem());
+
+		if (extension == ".lua")
 		{
 			// A script is a text file the scan picks up; there is no document to write.
 			// The class the skeleton names, which has to be a Lua identifier whatever
 			// the file is called.
-			const std::string className = LuaIdentifierOf(FileSystem::ToUtf8(target.stem()));
+			const std::string className = LuaIdentifierOf(fileStem);
 			const Result<void> written = FileSystem::WriteText(target, BehaviourTemplate(className));
 			if (written.IsOk()) assets->Refresh();
 			m_LastError = written.IsOk() ? std::string{} : written.GetError().Message;
@@ -905,9 +915,40 @@ namespace Basalt::Editor
 			return;
 		}
 
-		// Everything else goes through the asset manager, which writes the file and its
-		// `.meta` and registers the asset in one step.
-		const Result<AssetHandle> created = assets->CreateAsset(AssetType::Material, relative, Json::Document::object());
+		if (extension == ".scene")
+		{
+			// The same document File > New Scene writes by default (10.1.2's Default3D),
+			// named after the file the way the browser's own scenes are.
+			const Basalt::Json::Document document = MakeSceneDocument(Basalt::SceneTemplate::Default3D, fileStem);
+			FinishCreate(*assets, target, relative, AssetType::Scene, document);
+			return;
+		}
+
+		if (extension == ".prefab")
+		{
+			// Section 10.3.5: an empty prefab is one root entity named after the file, so
+			// the document is what 5.6.2 would write for a scene holding nothing else.
+			Scene scratch;
+			const Entity root = scratch.CreateEntity(fileStem);
+			const Result<Basalt::Json::Document> document = PrefabSystem::CreatePrefabDocument(scratch, root);
+			if (document.IsError())
+			{
+				m_LastError = document.GetError().Message;
+				return;
+			}
+			FinishCreate(*assets, target, relative, AssetType::Prefab, document.GetValue());
+			return;
+		}
+
+		FinishCreate(*assets, target, relative, AssetType::Material, Basalt::Json::Document::object());
+	}
+
+	void ContentBrowserPanel::FinishCreate(EditorAssetManager& assets, const std::filesystem::path& target, const std::string& relative,
+		AssetType type, const Basalt::Json::Document& document)
+	{
+		// The asset manager writes the file and its `.meta` and registers the asset in
+		// one step, so the browser has nothing to do but say whether it worked.
+		const Result<AssetHandle> created = assets.CreateAsset(type, relative, document);
 		if (created.IsError())
 		{
 			m_LastError = created.GetError().Message;
