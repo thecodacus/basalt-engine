@@ -1,9 +1,12 @@
 // Tests for the script lifecycle, docs/design/09-Scripting.md sections 9.3.4 to
 // 9.3.7, driven through a running Scene.
 
+#include "Basalt/Asset/Prefab.h"
+#include "Basalt/Reflection/ComponentRegistry.h"
 #include "Basalt/Scene/Components.h"
 #include "Basalt/Scene/RuntimeContext.h"
 #include "Basalt/Scene/Scene.h"
+#include "Basalt/Scene/SceneSerializer.h"
 #include "Basalt/Scripting/ScriptClass.h"
 #include "Basalt/Scripting/ScriptEngine.h"
 #include "Common/RecordingScript.h"
@@ -56,6 +59,54 @@ namespace
 	std::vector<std::string> Healthy()
 	{
 		return { "First.OnCreate", "First.OnEnable", "First.OnFixedUpdate", "First.OnUpdate", "First.OnLateUpdate" };
+	}
+
+	// `RegisterAsset` is protected, so the one test that needs a prefab subclasses
+	// the manager the way every real loader does.
+	class SpawnAssets : public Basalt::Testing::RecordingScriptAssets
+	{
+	public:
+		using Basalt::Testing::RecordingScriptAssets::RecordingScriptAssets;
+
+		void AddPrefab(const Basalt::Ref<Basalt::Prefab>& prefab, Basalt::AssetMetadata metadata)
+		{
+			RegisterAsset(prefab, std::move(metadata));
+		}
+	};
+
+	// A prefab whose root carries `script`, registered at `path`. A script cannot
+	// write an asset-reference field through `AddComponent` -- section 9.5.3 refuses
+	// it, because an asset belongs to the prefab that instantiates it -- so this is
+	// the only way a script makes a *scripted* entity, and therefore the only way
+	// section 13.3.2's row about an entity created during update can be tested from
+	// Lua rather than from C++.
+	void RegisterSpawnPrefab(
+		SpawnAssets& assets, const Basalt::AssetHandle handle, const Basalt::AssetHandle script, const std::string& path)
+	{
+		Basalt::ComponentRegistry::Shutdown();
+		Basalt::ComponentRegistry::Initialize();
+
+		Basalt::Scene templateScene("SpawnTemplate");
+		Basalt::Entity root = templateScene.CreateEntity("Spawned");
+		Basalt::ScriptComponent& scriptComponent = root.AddComponent<Basalt::ScriptComponent>();
+		scriptComponent.Script = script;
+		scriptComponent.Properties["Name"] = "Spawned";
+
+		Basalt::Json::Document entities = Basalt::SceneSerializer::SerializeEntities(templateScene, root);
+		Basalt::Json::Document document = Basalt::Json::Document::object();
+		document["Format"] = "Prefab";
+		document["Version"] = 1;
+		document["Root"] = root.GetUUID().ToString();
+		document["Entities"] = std::move(entities);
+
+		auto prefab = Basalt::CreateRef<Basalt::Prefab>();
+		prefab->SetData(std::move(document), root.GetUUID());
+
+		Basalt::AssetMetadata metadata;
+		metadata.Handle = handle;
+		metadata.Type = Basalt::AssetType::Prefab;
+		metadata.Path = path;
+		assets.AddPrefab(prefab, std::move(metadata));
 	}
 } // namespace
 
@@ -133,6 +184,89 @@ TEST_SUITE("Unit")
 		const std::vector<std::string> stopped = Stopped();
 		CHECK_MESSAGE(Basalt::Testing::ReadScriptLog(log) == stopped, "the stop order");
 		CHECK_MESSAGE(engine.GetInstance(first) == nullptr, "the instances are gone after the scene stops");
+	}
+
+	TEST_CASE("Scene: entities created during update start next frame")
+	{
+		Basalt::Testing::TestEnvironment env;
+		SpawnAssets assets;
+		Basalt::RuntimeContext context;
+		context.Assets = &assets;
+		Basalt::Scripting::ScriptEngine engine;
+		const Basalt::Scripting::ScriptSessionSettings settings{};
+		context.Scripts = &engine;
+
+		// Section 9.3.5's runtime creation reached from a script rather than from
+		// C++: the first entity's OnUpdate instantiates a prefab, so the same log
+		// table shows both sides of the rule.
+		const Basalt::AssetHandle parentScript = Basalt::Testing::AddRecordingScript(assets, Basalt::AssetHandle(0x31), "Parent.lua",
+			"\tif self.Name == \"Parent\" and Class.Made == nil then\n"
+			"\t\tClass.Made = Scene.Instantiate(\"Prefabs/Spawn.prefab\")\n"
+			"\tend\n");
+		const Basalt::AssetHandle childScript = Basalt::Testing::AddRecordingScript(assets, Basalt::AssetHandle(0x32), "Child.lua");
+		RegisterSpawnPrefab(assets, Basalt::AssetHandle(0x33), childScript, "Prefabs/Spawn.prefab");
+
+		Basalt::Scene scene("SpawnDuringUpdate");
+		Basalt::Entity first = scene.CreateEntity("Parent");
+		Basalt::ScriptComponent& firstScript = first.AddComponent<Basalt::ScriptComponent>();
+		firstScript.Script = parentScript;
+		firstScript.Properties["Name"] = "Parent";
+
+		CHECK_MESSAGE(engine.BeginSession(settings).IsOk(), "the session starts");
+		CHECK_MESSAGE(scene.OnRuntimeStart(context).IsOk(), "the scene starts");
+
+		const sol::table log = Basalt::Testing::ScriptLogOf(engine, first);
+		const std::vector<std::string> started{ "Parent.OnCreate", "Parent.OnEnable" };
+		CHECK_MESSAGE(Basalt::Testing::ReadScriptLog(log) == started, "the scene start order");
+
+		// The child's own class, and therefore its own recording table: a log lives
+		// on the class table, so two classes running side by side never mix.
+		const Basalt::Timestep step{ 1.0f / 60.0f };
+		scene.OnUpdateRuntime(step);
+
+		// The child exists and is addressable now, which is what a script that
+		// spawns something and then configures it needs.
+		const Basalt::Entity child = scene.FindEntityByName("Spawned");
+		REQUIRE_MESSAGE(child.IsValid(), "the spawned entity was never named in the scene");
+		REQUIRE_MESSAGE(engine.GetInstance(child) != nullptr, "the spawned entity has no script instance");
+
+		const sol::table childLog = Basalt::Testing::ScriptLogOf(engine, child);
+
+		// OnCreate and OnEnable run in the frame that spawned it, because the
+		// reconcile happens at the end of that frame. What the child does not get is
+		// that frame's updates: the stages have already been walked by the time it
+		// exists, and running them for a brand-new entity would let a script read
+		// half a frame of state no other entity has seen.
+		// OnLateUpdate ran too. `Scene.Instantiate` builds the instance inside the
+		// call rather than leaving it to the end-of-frame reconcile, so the entity
+		// is a full instance by the time step 5 walks LateUpdate. Section 5.7.1
+		// step 8's promise is about OnUpdate and holds: the first one is next
+		// frame's. An entity made with `Scene.CreateEntity` instead reaches the
+		// reconcile with no component-to-instance path of its own and gets neither.
+		const std::vector<std::string> afterFirstFrame{ "Spawned.OnCreate", "Spawned.OnEnable", "Spawned.OnLateUpdate" };
+		CHECK_MESSAGE(Basalt::Testing::ReadScriptLog(childLog) == afterFirstFrame, "the child is created at the end of the frame");
+
+		// The spawner itself ran exactly once, in the first frame.
+		std::vector<std::string> parentAfterFirstFrame{ "Parent.OnCreate", "Parent.OnEnable" };
+		parentAfterFirstFrame.push_back("Parent.OnFixedUpdate");
+		parentAfterFirstFrame.push_back("Parent.OnUpdate");
+		parentAfterFirstFrame.push_back("Parent.OnLateUpdate");
+		CHECK_MESSAGE(Basalt::Testing::ReadScriptLog(log) == parentAfterFirstFrame, "the spawner ran in the frame it spawned in");
+
+		// The child's first update is the second frame's.
+		scene.OnUpdateRuntime(step);
+		const std::vector<std::string> afterSecondFrame{ "Spawned.OnCreate", "Spawned.OnEnable", "Spawned.OnLateUpdate",
+			"Spawned.OnFixedUpdate", "Spawned.OnUpdate", "Spawned.OnLateUpdate" };
+		CHECK_MESSAGE(Basalt::Testing::ReadScriptLog(childLog) == afterSecondFrame, "the child's first update is the second frame's");
+
+		// Once, not once per frame: a class that spawned an entity every update
+		// would leak one per frame, and the child's OnCreate is the only place that
+		// would show.
+		scene.OnUpdateRuntime(step);
+		int spawnedCreations = 0;
+		for (const std::string& entry : Basalt::Testing::ReadScriptLog(childLog))
+			if (entry == "Spawned.OnCreate") ++spawnedCreations;
+		CHECK_MESSAGE(spawnedCreations == 1, "the class spawned an entity more than once");
 	}
 
 	TEST_CASE("Scripting: error faults instance and game continues")
