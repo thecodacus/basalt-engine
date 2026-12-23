@@ -124,6 +124,18 @@ namespace Basalt::Editor
 		};
 		[[nodiscard]] Result<SaveProjectResult> SaveProject();
 
+		// Section 10.3's four selection actions, shared by the Edit menu and by
+		// section 10.3.12's Ctrl+C / Ctrl+V / Ctrl+Shift+V / Ctrl+D so a shortcut and
+		// the menu item that advertises it cannot disagree about what it does.
+		// Copy writes the selection's subtree to the system clipboard, which needs a
+		// Dear ImGui context and does nothing without one; Paste reads the clipboard
+		// and creates what it holds, as children of the first selected entity when
+		// `asChild` is set.
+		void CopySelection();
+		void PasteSelection(bool asChild = false);
+		void DuplicateSelection();
+		void DeleteSelection();
+
 		// The clock the project's file watcher runs on (04-AssetSystem.md section
 		// 4.7 step 1); null means the process steady clock. Set it before
 		// OpenProject: the watcher is built when a project opens. A test drives

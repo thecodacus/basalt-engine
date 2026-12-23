@@ -23,6 +23,7 @@
 #include "Benchmark.h"
 #include "Commands/CommandUtils.h"
 #include "Commands/CompositeCommand.h"
+#include "Commands/EntityClipboard.h"
 #include "Commands/HierarchyCommands.h"
 #include "EditorCamera.h"
 #include "EditorContext.h"
@@ -1890,6 +1891,71 @@ namespace Basalt::Editor
 		return Basalt::AABB{ worldBounds.Center - worldBounds.HalfExtent, worldBounds.Center + worldBounds.HalfExtent };
 	}
 
+	void EditorLayer::CopySelection()
+	{
+		Scene* scene = m_Context != nullptr ? m_Context->GetEditScene() : nullptr;
+		if (scene == nullptr) return;
+		// The clipboard is Dear ImGui's: a headless frame has none, and there the copy
+		// simply has nowhere to go.
+		if (ImGui::GetCurrentContext() == nullptr) return;
+		const std::string text = EntityClipboard::BuildText(*scene, m_Context->GetSelection());
+		ImGui::SetClipboardText(text.c_str());
+	}
+
+	void EditorLayer::PasteSelection(bool asChild)
+	{
+		if (m_Context == nullptr || !m_Context->IsProjectOpen()) return;
+		if (ImGui::GetCurrentContext() == nullptr) return;
+		const char* text = ImGui::GetClipboardText();
+		if (text == nullptr || text[0] == '\0') return;
+		// Text that is not the clipboard's envelope is ignored without a word: the
+		// clipboard holds whatever the last program left there.
+		const Json::Document entities = EntityClipboard::ReadText(text);
+		if (entities.is_null()) return;
+
+		// `UUID::Invalid()` and not a default-constructed one: `Paste` reads the parent
+		// as "no parent" only when it is not valid, and a default-constructed UUID is a
+		// fresh random one, which would name an entity that is not there.
+		UUID parent = UUID::Invalid();
+		if (asChild)
+		{
+			const std::vector<UUID> selected = m_Context->GetSelection().GetAll();
+			if (selected.empty()) return;
+			parent = selected.front();
+		}
+		const Result<uint64_t> pasted = EntityClipboard::Paste(*m_Context, entities, parent);
+		if (pasted.IsError()) BS_CORE_WARN_TAG("Editor", "Pasting failed: {}", pasted.GetError().Message);
+	}
+
+	void EditorLayer::DuplicateSelection()
+	{
+		Scene* scene = m_Context != nullptr ? m_Context->GetEditScene() : nullptr;
+		if (scene == nullptr) return;
+		const std::vector<UUID> selected = m_Context->GetSelection().GetAll();
+		if (selected.empty()) return;
+
+		// Section 10.3.3 asks of a duplicate that the whole selection is one undo
+		// entry, so several entities travel in one composite command.
+		auto composite = CreateScope<CompositeCommand>(selected.size() == 1 ? "Duplicate Entity" : "Duplicate Entities");
+		for (const UUID& id : selected)
+			composite->Add(CreateScope<DuplicateEntityCommand>(id, 1, glm::vec3{ 0.0f, 0.0f, 0.0f }));
+		const Result<uint64_t> done = PushCommand(*m_Context, std::move(composite), CommandSource::UI);
+		if (done.IsError()) BS_CORE_WARN_TAG("Editor", "{}", done.GetError().Message);
+	}
+
+	void EditorLayer::DeleteSelection()
+	{
+		const std::vector<UUID> selected = m_Context != nullptr ? m_Context->GetSelection().GetAll() : std::vector<UUID>{};
+		if (selected.empty()) return;
+
+		auto composite = CreateScope<CompositeCommand>(selected.size() == 1 ? "Delete Entity" : "Delete Entities");
+		for (const UUID& id : selected)
+			composite->Add(CreateScope<DestroyEntityCommand>(id));
+		const Result<uint64_t> deleted = PushCommand(*m_Context, std::move(composite), CommandSource::UI);
+		if (deleted.IsError()) BS_CORE_WARN_TAG("Editor", "{}", deleted.GetError().Message);
+		m_Context->GetSelection().Clear();
+	}
+
 	void EditorLayer::HandleEditorShortcuts(const KeyPressedEvent& pressed)
 	{
 		const bool control = (pressed.GetModifiers() & KeyModifiers::Control) != KeyModifiers::None;
@@ -1931,20 +1997,22 @@ namespace Basalt::Editor
 				m_Context->GetSelection().Set(every);
 				break;
 			}
-			case KeyCode::Delete:
-			{
-				// Section 10.3.12 deletes the selection, and one undo takes all of it back.
-				const std::vector<UUID> selected = m_Context->GetSelection().GetAll();
-				if (selected.empty()) break;
-
-				auto composite = CreateScope<CompositeCommand>(selected.size() == 1 ? "Delete Entity" : "Delete Entities");
-				for (const UUID& id : selected)
-					composite->Add(CreateScope<DestroyEntityCommand>(id));
-				const Result<uint64_t> deleted = PushCommand(*m_Context, std::move(composite), CommandSource::UI);
-				if (deleted.IsError()) BS_CORE_WARN_TAG("Editor", "{}", deleted.GetError().Message);
-				m_Context->GetSelection().Clear();
+			case KeyCode::C:
+				// Section 10.3.12: copy the selection, subtree and all.
+				if (control) CopySelection();
 				break;
-			}
+			case KeyCode::V:
+				// Paste, or paste under the selection when it is shifted (the table's
+				// "paste as child").
+				if (control) PasteSelection(shift);
+				break;
+			case KeyCode::D:
+				if (control) DuplicateSelection();
+				break;
+			case KeyCode::Delete:
+				// Section 10.3.12 deletes the selection, and one undo takes all of it back.
+				DeleteSelection();
+				break;
 			case KeyCode::F:
 			{
 				// Section 10.3.12: F frames the selection at the three-quarter view, and
@@ -1998,7 +2066,9 @@ namespace Basalt::Editor
 			// is active.
 			const auto& pressed = static_cast<const KeyPressedEvent&>(event);
 			// Section 10.3.12: the shortcuts that need no panel, which the layer runs
-			// before the ones below so a key is handled once.
+			// before the ones below so a key is handled once. Ctrl+Z, Ctrl+Y and the
+			// play transport are among them and handled below; Ctrl+S, Ctrl+A, Ctrl+C,
+			// Ctrl+V, Ctrl+D and Delete are in HandleEditorShortcuts.
 			const ImGuiContext* uiForShortcuts = ImGui::GetCurrentContext();
 			const bool typingForShortcuts = uiForShortcuts != nullptr && ImGui::GetIO().WantTextInput;
 			if (!typingForShortcuts) HandleEditorShortcuts(pressed);

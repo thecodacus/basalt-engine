@@ -18,6 +18,9 @@
 #include "Editor/UnsavedChangesPrompt.h"
 
 #include <doctest.h>
+#include <imgui.h>
+
+#include <string>
 
 using Basalt::Entity;
 using Basalt::KeyCode;
@@ -44,6 +47,19 @@ namespace
 		entity.GetOrAddComponent<TransformComponent>().Translation = { x, 0.0f, 0.0f };
 		entity.AddComponent<MeshComponent>();
 		scene.NotifyTransformChanged(entity);
+	}
+
+	// The system clipboard is Dear ImGui's, and with no backend attached both of its
+	// clipboard functions are null, so a headless test supplies a pair of its own: the
+	// editor's copy lands in `g_Clipboard` and its paste reads back whatever the last
+	// "program" left there.
+	std::string g_Clipboard;
+
+	void InstallFakeClipboard()
+	{
+		ImGui::GetPlatformIO().Platform_SetClipboardTextFn = [](ImGuiContext*, const char* text)
+		{ g_Clipboard = text != nullptr ? text : ""; };
+		ImGui::GetPlatformIO().Platform_GetClipboardTextFn = [](ImGuiContext*) -> const char* { return g_Clipboard.c_str(); };
 	}
 } // namespace
 
@@ -132,6 +148,101 @@ TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the keyboard shortcuts select,
 		CHECK_MESSAGE(
 			context.GetCamera().GetYaw() == doctest::Approx(45.0f).epsilon(0.001f), "the selection is framed at the perspective yaw");
 		CHECK_MESSAGE(context.GetCamera().GetPitch() == doctest::Approx(-30.0f).epsilon(0.001f), "and at the perspective pitch");
+	}
+}
+
+TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the clipboard shortcuts copy, paste and duplicate entities")
+{
+	Start({});
+
+	EditorLayer& layer = GetEditorLayer();
+	EditorContext& context = layer.GetContext();
+	Scene* scene = context.GetEditScene();
+	REQUIRE_MESSAGE(scene != nullptr, "an open project has an edit scene");
+
+	ImGui::CreateContext();
+	struct ClipboardGuard
+	{
+		~ClipboardGuard()
+		{
+			ImGui::DestroyContext();
+			g_Clipboard.clear();
+		}
+	};
+	ClipboardGuard clipboardGuard;
+	InstallFakeClipboard();
+
+	Entity root = scene->CreateEntity("Clipboard Root");
+	root.AddComponent<MeshComponent>();
+	Entity child = scene->CreateEntity("Clipboard Child");
+	child.AddComponent<MeshComponent>();
+	REQUIRE(scene->SetParent(child, root).IsOk());
+	Entity other = scene->CreateEntity("Clipboard Other");
+	other.AddComponent<MeshComponent>();
+
+	// What the assertions count against: the scene as this case left it, before any
+	// shortcut runs.
+	const size_t baseline = scene->GetEntityCount();
+
+	const auto press = [&layer](KeyCode key, KeyModifiers modifiers)
+	{
+		KeyPressedEvent event(key, false, modifiers);
+		layer.OnEvent(event);
+	};
+
+	SUBCASE("Ctrl+C writes the selection and its subtree")
+	{
+		context.GetSelection().Set({ root.GetUUID() });
+		press(KeyCode::C, KeyModifiers::Control);
+		CHECK_MESSAGE(g_Clipboard.find("Clipboard Root") != std::string::npos, "the selected root is on the clipboard");
+		CHECK_MESSAGE(g_Clipboard.find("Clipboard Child") != std::string::npos, "and the child that came with it");
+		CHECK_MESSAGE(g_Clipboard.find("Clipboard Other") == std::string::npos, "while the entity nothing selected is not");
+	}
+
+	SUBCASE("Ctrl+V pastes the clipboard as one undo step")
+	{
+		context.GetSelection().Set({ root.GetUUID() });
+		press(KeyCode::C, KeyModifiers::Control);
+		press(KeyCode::V, KeyModifiers::Control);
+		CHECK_MESSAGE(scene->GetEntityCount() == baseline + 2, "the root and its child were created");
+
+		// Pasting the same clipboard twice must not collide with the first paste:
+		// every paste draws fresh ids rather than reusing the ones it just freed.
+		press(KeyCode::V, KeyModifiers::Control);
+		CHECK_MESSAGE(scene->GetEntityCount() == baseline + 4, "a second paste makes four more entities");
+
+		press(KeyCode::Z, KeyModifiers::Control);
+		press(KeyCode::Z, KeyModifiers::Control);
+		CHECK_MESSAGE(scene->GetEntityCount() == baseline, "two undo entries took both pastes back");
+	}
+
+	SUBCASE("Ctrl+Shift+V pastes under the selection")
+	{
+		context.GetSelection().Set({ root.GetUUID() });
+		press(KeyCode::C, KeyModifiers::Control);
+		context.GetSelection().Set({ other.GetUUID() });
+		press(KeyCode::V, KeyModifiers::Control | KeyModifiers::Shift);
+		CHECK_MESSAGE(scene->GetEntityCount() == baseline + 2, "the clipboard came back as two entities");
+
+		Entity newRoot{};
+		for (const Entity& entity : scene->GetEntitiesInCreationOrder())
+		{
+			if (entity.GetName() == root.GetName() && entity.GetUUID() != root.GetUUID()) newRoot = entity;
+		}
+		REQUIRE_MESSAGE(newRoot.IsValid(), "a second root of the same name exists");
+		CHECK_MESSAGE(newRoot.GetParent() == other, "the pasted root went under the selected entity");
+		CHECK_MESSAGE(child.GetParent() == root, "and the original child stayed where it was");
+	}
+
+	SUBCASE("Ctrl+D duplicates the selection as one undo step")
+	{
+		context.GetSelection().Set({ root.GetUUID() });
+		press(KeyCode::D, KeyModifiers::Control);
+		CHECK_MESSAGE(scene->GetEntityCount() == baseline + 2, "the root and its child were duplicated");
+		CHECK_MESSAGE(context.GetUndoStack().GetCursor() >= 1, "the duplicate is an undo entry of its own");
+
+		press(KeyCode::Z, KeyModifiers::Control);
+		CHECK_MESSAGE(scene->GetEntityCount() == baseline, "and one undo takes the whole duplicate back");
 	}
 }
 

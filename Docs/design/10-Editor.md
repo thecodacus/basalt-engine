@@ -1088,6 +1088,12 @@ unsaved-changes window of §10.6.3 dismisses on it as on Cancel.
 
 While the game has input focus (state `Playing`, Viewport or Game View focused), **only** the rows marked "Always" work; every other key goes to the game.
 
+The "Where" column names the panel a shortcut is *for*, not one it checks at run time. The
+editor keeps one selection (`EditorContext::GetSelection()`), so Ctrl+A, Ctrl+C, Ctrl+V,
+Ctrl+Shift+V, Ctrl+D, Delete, F and Escape act on it whichever panel has focus, and the only
+gate is the text-field rule above. A panel-specific row -- F2 and the Content Browser's Delete
+-- is a panel's own key handler, not the layer's.
+
 | Shortcut | Where | Action |
 |---|---|---|
 | Ctrl+N | global | New Scene |
