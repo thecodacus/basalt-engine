@@ -14,7 +14,12 @@
 
 #include <doctest.h>
 
+#include <functional>
+#include <optional>
+#include <set>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using Basalt::Input;
@@ -513,5 +518,67 @@ TEST_SUITE("Unit")
 		CHECK_FALSE(Basalt::MouseButtonFromString("Nope").has_value());
 		CHECK_FALSE(Basalt::GamepadButtonFromString("nope").has_value());
 		CHECK_FALSE(Basalt::GamepadAxisFromString("Nope").has_value());
+	}
+
+	TEST_CASE("Core: the input name lists are the conversions' own names")
+	{
+		// Section 10.3.7's binding editor offers these names in its combos, so a name it
+		// can write has to be one section 3.6.4's decoder reads -- and a list that repeated
+		// a name would offer the same binding twice.
+		struct Case
+		{
+			const char* What;
+			std::span<const std::string_view> Names;
+			std::function<bool(std::string_view)> Decodes;
+			std::function<std::string(std::string_view)> ToName;
+		};
+
+		const std::vector<Case> cases = {
+			{ "KeyCode",       Basalt::AllKeyCodeNames(),       [](const std::string_view name) { return Basalt::KeyCodeFromString(name).has_value(); },
+             [](const std::string_view name)
+				{
+					const std::optional key = Basalt::KeyCodeFromString(name);
+					return key.has_value() ? std::string(Basalt::KeyCodeToString(*key)) : std::string{};
+				} },
+			{ "MouseButton",   Basalt::AllMouseButtonNames(),
+             [](const std::string_view name) { return Basalt::MouseButtonFromString(name).has_value(); },
+             [](const std::string_view name)
+				{
+					const std::optional button = Basalt::MouseButtonFromString(name);
+					return button.has_value() ? std::string(Basalt::MouseButtonToString(*button)) : std::string{};
+				} },
+			{ "GamepadButton", Basalt::AllGamepadButtonNames(),
+             [](const std::string_view name) { return Basalt::GamepadButtonFromString(name).has_value(); },
+             [](const std::string_view name)
+				{
+					const std::optional button = Basalt::GamepadButtonFromString(name);
+					return button.has_value() ? std::string(Basalt::GamepadButtonToString(*button)) : std::string{};
+				} },
+			{ "GamepadAxis",   Basalt::AllGamepadAxisNames(),
+             [](const std::string_view name) { return Basalt::GamepadAxisFromString(name).has_value(); },
+             [](const std::string_view name)
+				{
+					const std::optional axis = Basalt::GamepadAxisFromString(name);
+					return axis.has_value() ? std::string(Basalt::GamepadAxisToString(*axis)) : std::string{};
+				} },
+		};
+
+		for (const Case& entry : cases)
+		{
+			std::set<std::string_view> seen;
+			for (const std::string_view name : entry.Names)
+			{
+				MESSAGE(entry.What, " name", name);
+				CHECK_MESSAGE(entry.Decodes(name), "the list offers a name the decoder reads");
+				CHECK_MESSAGE(entry.ToName(name) == std::string(name), "and the name is the one the conversion gives back");
+				CHECK_MESSAGE(seen.insert(name).second, "no name is offered twice");
+			}
+			CHECK_MESSAGE(!entry.Names.empty(), "the list is not empty");
+		}
+
+		// Section 3.6.4's Key list runs A-Z, D0-D9, the punctuation, F1-F25 and KP0-KP9,
+		// so a list of a dozen names would be the wrong table.
+		CHECK(Basalt::AllKeyCodeNames().size() > 80);
+		CHECK(Basalt::AllMouseButtonNames().size() >= 7);
 	}
 }

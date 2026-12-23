@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string_view>
 
 namespace Basalt
@@ -212,6 +213,14 @@ namespace Basalt
 	// The name conversions (03 section 3.6.2): the names used in JSON, Lua
 	// and RPC are the enumerator names; FromString is a case-sensitive exact
 	// match.
+	// Every name the conversions below accept, in table order. Section 10.3.7's input
+	// action editor builds its combos from these, so a binding the editor can write is a
+	// binding section 3.6.4's decoder reads.
+	[[nodiscard]] std::span<const std::string_view> AllKeyCodeNames();
+	[[nodiscard]] std::span<const std::string_view> AllMouseButtonNames();
+	[[nodiscard]] std::span<const std::string_view> AllGamepadButtonNames();
+	[[nodiscard]] std::span<const std::string_view> AllGamepadAxisNames();
+
 	std::string_view KeyCodeToString(KeyCode key);
 	std::optional<KeyCode> KeyCodeFromString(std::string_view name);
 

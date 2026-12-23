@@ -5,8 +5,10 @@
 #include "Basalt/Core/KeyCodes.h"
 
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace Basalt
 {
@@ -202,6 +204,43 @@ namespace Basalt
 		constexpr size_t MouseButtonNameCount = sizeof(MouseButtonNames) / sizeof(MouseButtonNames[0]);
 		constexpr size_t GamepadButtonNameCount = sizeof(GamepadButtonNames) / sizeof(GamepadButtonNames[0]);
 		constexpr size_t GamepadAxisNameCount = sizeof(GamepadAxisNames) / sizeof(GamepadAxisNames[0]);
+	}
+
+	template<typename Enum>
+	std::span<const std::string_view> AllNames(const NameEntry<Enum>* entries, size_t count)
+	{
+		// The tables above are the source of truth for the names, so a list built from
+		// them cannot drift from the conversions: a combo or a documentation page that
+		// offers a name has a key or a button behind it by construction.
+		static std::vector<std::string_view> cached;
+		if (cached.size() != count)
+		{
+			cached.clear();
+			cached.reserve(count);
+			for (size_t index = 0; index < count; ++index)
+				cached.push_back(entries[index].Name);
+		}
+		return std::span<const std::string_view>(cached.data(), cached.size());
+	}
+
+	std::span<const std::string_view> AllKeyCodeNames()
+	{
+		return AllNames(KeyCodeNames, KeyCodeNameCount);
+	}
+
+	std::span<const std::string_view> AllMouseButtonNames()
+	{
+		return AllNames(MouseButtonNames, MouseButtonNameCount);
+	}
+
+	std::span<const std::string_view> AllGamepadButtonNames()
+	{
+		return AllNames(GamepadButtonNames, GamepadButtonNameCount);
+	}
+
+	std::span<const std::string_view> AllGamepadAxisNames()
+	{
+		return AllNames(GamepadAxisNames, GamepadAxisNameCount);
 	}
 
 	std::string_view KeyCodeToString(KeyCode key)
