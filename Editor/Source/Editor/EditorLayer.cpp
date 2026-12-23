@@ -90,11 +90,21 @@ namespace Basalt::Editor
 
 	namespace
 	{
-		// The fixed delta a step runs at: TimeState's default of 1/60 seconds, which
-		// is also Settings.Physics.FixedRate's default. ProjectSettings arrives with
-		// the project files, and then this reads its FixedRate.
-		// NOTE (M9.8): read Settings.Physics.FixedRate from the project.
+		// The step a session with no scene yet would run at: TimeState's default of
+		// 1/60 seconds, which is also Settings.Physics.FixedRate's default.
 		constexpr float DefaultFixedDeltaTime = 1.0f / 60.0f;
+
+		// The delta a stepped or deterministic frame advances by. It is the running
+		// scene's own fixed step, which section 7.9 derives from the project's
+		// Settings.Physics.FixedRate and a scene's own Settings.FixedDeltaTime then
+		// overrides -- so a project running at 30 Hz steps at 30 Hz and a hardcoded
+		// 1/60 would hand the scene half a step per Step. Hardcoding it is only right
+		// for a session that has no scene, which cannot be updated anyway.
+		Timestep FixedStepOf(RuntimeSession* session)
+		{
+			const Scene* scene = session != nullptr ? session->GetScene() : nullptr;
+			return Timestep(scene != nullptr ? scene->GetTime().FixedDeltaTime : DefaultFixedDeltaTime);
+		}
 	} // namespace
 
 	EditorLayer::EditorLayer(ThreadPool& pool, GraphicsDevice* device, ImGuiLayer* imguiLayer, VirtualFileSystem* fileSystem)
@@ -1703,7 +1713,7 @@ namespace Basalt::Editor
 				// A deterministic session advances by the fixed delta, so N frames
 				// always simulate N fixed steps; otherwise by the frame's own time and
 				// the scene's accumulator decides.
-				session->Update(context.GetPlayOptions().Deterministic ? Timestep(DefaultFixedDeltaTime) : ts);
+				session->Update(context.GetPlayOptions().Deterministic ? FixedStepOf(session) : ts);
 				break;
 			}
 			case PlayState::Paused:
@@ -1712,7 +1722,7 @@ namespace Basalt::Editor
 				// stepping is how a deterministic run is inspected.
 				if (context.GetPendingStepFrames() == 0) break;
 				RuntimeSession* session = context.GetSession();
-				if (session != nullptr && session->IsRunning()) session->Update(Timestep(DefaultFixedDeltaTime));
+				if (session != nullptr && session->IsRunning()) session->Update(FixedStepOf(session));
 				context.SetPendingStepFrames(context.GetPendingStepFrames() - 1);
 				break;
 			}

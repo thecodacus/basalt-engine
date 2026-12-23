@@ -1383,7 +1383,7 @@ While not in `Edit`, these are refused with `InvalidState` ("stop play mode firs
 
 **Implementation notes (M9.7):**
 - The play scene is `Scene::Copy` of the edit scene, so what the game does cannot reach the scene the user is editing; §10.1.2's `EditScene` is non-null whenever a project is open, so a project whose startup scene cannot be read opens an empty one and the copy always has something to copy.
-- The frame's scene update is `EditorLayer::UpdateScene` (§10.1.1 step 5): `Edit` updates the edit scene with `OnUpdateEditor`, `Playing` updates the runtime scene with `OnUpdateRuntime`, and `Paused` runs one `OnUpdateRuntime(FixedDeltaTime)` per queued step. Steps run at 1/60 s, which is `TimeState::FixedDeltaTime`'s default, until `Settings.Physics.FixedRate` has a project to read it from.
+- The frame's scene update is `EditorLayer::UpdateScene` (§10.1.1 step 5): `Edit` updates the edit scene with `OnUpdateEditor`, `Playing` updates the runtime scene with `OnUpdateRuntime`, and `Paused` runs one `OnUpdateRuntime(FixedDeltaTime)` per queued step. The step is the **running scene's own** `TimeState::FixedDeltaTime` -- 1/`Settings.Physics.FixedRate` under [§7.9](07-Physics.md), overridden by a scene's own `Settings.FixedDeltaTime` -- so a project at 30 Hz steps at 30 Hz and a deterministic frame hands the scene the delta it simulates at.
 - `CloseProject` is refused while playing (§10.5.1's list), because the runtime scene was built from the project's assets.
 - The transport buttons of §10.3.1 are drawn by the viewport panel, which reaches `EditorLayer` through `EditorPanel::Layer`: §10.1.2 puts the operations there and every other panel reads editor state from the context.
 

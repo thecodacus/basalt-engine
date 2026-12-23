@@ -14,6 +14,8 @@
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Scene/SceneSerializer.h"
 #include "Basalt/Scene/TransformSystem.h"
+#include "Editor/Commands/CommandUtils.h"
+#include "Editor/Commands/ProjectCommands.h"
 #include "Editor/Common/HeadlessEditorFixture.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorLayer.h"
@@ -33,6 +35,7 @@ using Basalt::Editor::EditorContext;
 using Basalt::Editor::EditorLayer;
 using Basalt::Editor::PlaySessionOptions;
 using Basalt::Editor::PlayState;
+using Basalt::Editor::Project;
 using Basalt::Editor::SceneContext;
 using Basalt::Json::Document;
 using Basalt::Testing::EditorFixtureOptions;
@@ -219,6 +222,53 @@ TEST_SUITE("Editor")
 		// The step ran the runtime scene, and the edit scene was not touched.
 		CHECK_MESSAGE(Snapshot(*editScene) == before, "stepping a paused session changed the edit scene");
 		CHECK_MESSAGE(runtime->FindEntityByUUID(moverId).IsValid(), "the copy has the mover");
+
+		REQUIRE(layer.StopPlay().IsOk());
+		CHECK(context.GetPlayState() == PlayState::Edit);
+	}
+
+	TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: a stepped frame advances the running scene by its own fixed step")
+	{
+		Start({});
+
+		EditorLayer& layer = GetEditorLayer();
+		EditorContext& context = layer.GetContext();
+		Project* project = context.GetActiveProject();
+		REQUIRE_MESSAGE(project != nullptr, "the fixture opens a project");
+
+		// Section 7.9: the project's Settings.Physics.FixedRate is the running scene's
+		// fixed rate. 30 Hz is the low end of section 10.2.2's range, so a step that
+		// ignored it would be off by a factor of two.
+		Basalt::Json::Document physics = Basalt::Json::Document::object();
+		physics["FixedRate"] = 30;
+
+		Basalt::Json::Document settings = Basalt::Editor::MakeSettingsDocument(project->GetFile());
+		settings["Settings"]["Physics"] = std::move(physics);
+		Basalt::Json::Document changes = Basalt::Json::Document::object();
+		changes["Settings"] = settings["Settings"];
+
+		auto command = std::make_unique<Basalt::Editor::SetProjectSettingsCommand>(std::move(settings), std::move(changes));
+		const Result<uint64_t> pushed = Basalt::Editor::PushCommand(context, std::move(command), Basalt::Editor::CommandSource::UI);
+		const std::string failureMessage = pushed.IsOk() ? std::string() : pushed.GetError().Message;
+		REQUIRE_MESSAGE(pushed.IsOk(), failureMessage.c_str());
+
+		const Result<void> started = layer.StartPlay(PlaySessionOptions{ .StartPaused = true });
+		REQUIRE_MESSAGE(started.IsOk(), (started.IsOk() ? std::string("StartPlay") : started.GetError().Message).c_str());
+
+		Scene* runtime = context.GetRuntimeScene().get();
+		REQUIRE_MESSAGE(runtime != nullptr, "a paused session still has a runtime scene");
+		CHECK_MESSAGE(
+			runtime->GetTime().FixedDeltaTime == doctest::Approx(1.0F / 30.0F), "the scene runs at the project's rate, not at 1/60");
+
+		// Section 10.1.1 step 5: a queued frame advances the scene by that step, so two
+		// steps are two fixed steps of the project's own length.
+		const double timeBefore = runtime->GetTime().TimeSinceStart;
+		const uint64_t framesBefore = runtime->GetTime().FrameCount;
+		REQUIRE(layer.StepPlay(2).IsOk());
+		Tick(2);
+		CHECK_MESSAGE(runtime->GetTime().FrameCount == framesBefore + 2, "both queued frames ran");
+		CHECK_MESSAGE(runtime->GetTime().TimeSinceStart == doctest::Approx(timeBefore + 2.0F / 30.0F),
+			"and each advanced the clock by one step of the project's rate");
 
 		REQUIRE(layer.StopPlay().IsOk());
 		CHECK(context.GetPlayState() == PlayState::Edit);
