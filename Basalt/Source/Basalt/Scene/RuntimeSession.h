@@ -51,6 +51,13 @@ namespace Basalt
 		// `EditorSession`; a script test run sets `TestMode` and the file's
 		// `Deterministic` and seed (§9.8.2 step 1).
 		Scripting::ScriptSessionSettings Scripts;
+		// 08-Audio.md section 8.8's third caller: a game whose project says
+		// `Audio.MuteWhenUnfocused` goes quiet when its window loses focus. The
+		// runtime sets this out of `game.json`; a session that is not a shipped
+		// game -- a play session in the editor, a script test -- leaves it off,
+		// because the window such a session shares with the user is the one they
+		// are working in.
+		bool MuteAudioWhenUnfocused = false;
 	};
 
 	class RuntimeSession
@@ -111,6 +118,21 @@ namespace Basalt
 		// editor does hold -- is what reports it. 0 outside a session.
 		[[nodiscard]] uint64_t GetScriptMemoryBytes() const;
 
+		// 08-Audio.md section 8.8's third caller, after the editor's play-mode
+		// Pause/Resume and a script's `Scene.SetPaused`: the window losing focus
+		// silences the game when the project asks for it, and regaining it lets the
+		// sound back. The rule lives here because the session owns both the audio
+		// engine and the running scene; the caller owns the window.
+		//
+		// A session that was not asked to mute ignores the call, and a focus the
+		// session never lost does not resume anything. Only the pause the session
+		// applied is lifted: a source a script paused or an entity deactivated stays
+		// as it was, because 08 section 8.1.2 keeps those reasons apart.
+		void SetWindowFocused(bool focused);
+
+		// True while the session is the one holding the game's sound down.
+		[[nodiscard]] bool IsAudioMutedByFocus() const { return m_MutedByFocus; }
+
 		// 09-Scripting.md section 9.4 step 3's hot reload, for the caller that owns the
 		// new source and may not see the engine's header: `ScriptEngine.h` carries sol2
 		// types, and 10-Editor.md section 10.2.3 keeps those out of the editor, so the
@@ -142,5 +164,8 @@ namespace Basalt
 		// Heap-allocated so that this header does not need the engine, and so that the
 		// address a scene's RuntimeContext holds stays the same for the whole session.
 		std::unique_ptr<Scripting::ScriptEngine> m_Engine;
+		// 08-Audio.md section 8.8: whether this session is the reason the game is
+		// silent, so a focus it never took resumes nothing.
+		bool m_MutedByFocus = false;
 	};
 } // namespace Basalt

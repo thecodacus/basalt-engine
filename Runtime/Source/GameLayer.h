@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "Basalt/Core/Events/Event.h"
 #include "Basalt/Core/Layer.h"
 #include "Basalt/Project/GameManifest.h"
 #include "Basalt/Renderer/RenderScene.h"
@@ -45,6 +46,12 @@ namespace Basalt
 		[[nodiscard]] Result<void> Start();
 
 		void OnUpdate(Timestep ts) override;
+
+		// 08-Audio.md section 8.8: window focus loss mutes the game when the
+		// manifest says so. The Application hands every event to every layer
+		// (03-CoreSystems.md section 3.5.3), which is where a layer hears about the
+		// window without being handed one.
+		void OnEvent(Event& event) override;
 
 		// 12-Export.md section 12.6's `--smoke-test N`: run exactly N frames and then
 		// ask the Application to close, with `Random` and `math.random` seeded from the

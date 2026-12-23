@@ -263,6 +263,14 @@ In the editor in edit mode, only the content-browser preview voice exists. `Audi
 
 - `PauseAll(true)`: for every one-shot in use and every registered source whose sound is playing: `ma_sound_stop` (keeps the cursor) and `PausedByEngine = true`. `PauseAll(false)`: `ma_sound_start` on everything with `PausedByEngine`, then clear the flag. A source paused by a script (`m_Paused`) stays paused.
 - **Called by:** editor play-mode Pause/Resume; `Scene.SetPaused` from Lua; window focus loss in the runtime when the project setting `Audio.MuteWhenUnfocused` is true (default true).
+
+> **Implementation note (focus).** The third caller is `RuntimeSession::SetWindowFocused(bool)`, which `GameLayer::OnEvent` drives from
+> `WindowFocusEvent` / `WindowLostFocusEvent` and `RuntimeSessionOptions::MuteAudioWhenUnfocused` turns on from the manifest's
+> `Audio.MuteWhenUnfocused` -- the project's own setting, copied into `game.json` at export. The rule lives in the session because the
+> session owns both the audio engine and the running scene while the caller owns the window; it remembers that *it* is the reason the
+> game is silent, so a focus it never took resumes nothing, and a session that was not asked to mute -- a play session in the editor,
+> a script test, both of which share the window the user is working in -- ignores the call. Only the pause the session applied is lifted:
+> a source a script paused or an entity deactivated stays as it was, which is the reason 8.1.2 keeps apart.
 - `StopAll()`: stop and uninit all one-shots; `Stop()` every registered source.
 - **Group volumes:**
   - Master → `ma_engine_set_volume`;

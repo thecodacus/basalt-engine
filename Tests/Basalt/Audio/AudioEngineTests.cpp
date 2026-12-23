@@ -20,6 +20,7 @@
 #include "Basalt/FileSystem/PakWriter.h"
 #include "Basalt/FileSystem/VirtualFileSystem.h"
 #include "Basalt/Scene/Components.h"
+#include "Basalt/Scene/RuntimeSession.h"
 #include "Basalt/Scene/Scene.h"
 #include "Common/TestEnvironment.h"
 
@@ -320,6 +321,99 @@ TEST_SUITE("Unit")
 			const float resumed = source.GetPlaybackPosition();
 			CHECK(resumed > played);
 			CHECK(resumed == doctest::Approx(played + 0.05f).epsilon(0.2f));
+		}
+
+		engine.Shutdown();
+	}
+
+	// 13-Testing.md "Audio: focus loss mutes a session whose game asks for it".
+	TEST_CASE("Audio: focus loss mutes a session whose game asks for it")
+	{
+		VirtualFileSystem fileSystem;
+		REQUIRE(MountTestData(fileSystem));
+
+		TestAssetManager assets(nullptr);
+		const AssetHandle sineHandle(0x000000000000A00AULL);
+		RegisterSineClip(assets, sineHandle);
+
+		AudioEngine engine;
+		REQUIRE(engine.Initialize(HeadlessSpec(fileSystem)).IsOk());
+
+		AudioSourceComponent component;
+		component.Clip = sineHandle;
+		component.Spatial = false;
+		component.PlayOnStart = true;
+
+		RuntimeSessionOptions asked;
+		asked.Audio = &engine;
+		asked.MuteAudioWhenUnfocused = true;
+
+		{
+			AudioSourceInstance source(engine, assets, component, "FocusSource");
+			engine.Update(0.05f);
+			const float beforeMute = MixRms(engine.GetLastHeadlessMix());
+			CHECK(beforeMute > 0.1f);
+			const float positionBeforeMute = source.GetPlaybackPosition();
+
+			// 08 section 8.8's third caller: a game that asked for it goes quiet when
+			// its window is not focused.
+			RuntimeSession session(asked);
+			CHECK_FALSE(session.IsAudioMutedByFocus());
+			session.SetWindowFocused(false);
+			CHECK(session.IsAudioMutedByFocus());
+
+			engine.Update(0.05f);
+			// What has to hold is that the game went quiet, not that the buffer is
+			// bit-exact silence: a pull that overlaps the moment of the pause still
+			// carries a tail of what was playing, and how long that tail is belongs to
+			// miniaudio. Two orders of magnitude down is the game being silent, and a
+			// source left running would be nowhere near it.
+			CHECK_MESSAGE(MixRms(engine.GetLastHeadlessMix()) < beforeMute * 0.01f, "muting left the game audible");
+			CHECK_MESSAGE(source.GetPlaybackPosition() == doctest::Approx(positionBeforeMute).epsilon(0.0001f),
+				"a muted source is paused, not stopped: it did not restart");
+
+			// A second loss while already held down changes nothing, so the session
+			// stays the one reason the game is silent.
+			session.SetWindowFocused(false);
+			engine.Update(0.05f);
+			CHECK(MixRms(engine.GetLastHeadlessMix()) < beforeMute * 0.01f);
+
+			// Focus back: the sound returns from where it left off.
+			session.SetWindowFocused(true);
+			CHECK_FALSE(session.IsAudioMutedByFocus());
+			engine.Update(0.05f);
+			CHECK(MixRms(engine.GetLastHeadlessMix()) > 0.1f);
+			CHECK(source.GetPlaybackPosition() > positionBeforeMute);
+
+			// A focus the session never took resumes nothing, which matters because a
+			// script can pause the same source for its own reason.
+			session.SetWindowFocused(true);
+			CHECK_FALSE(session.IsAudioMutedByFocus());
+		}
+
+		// A session that was not asked to mute leaves the game alone: an editor's play
+		// session and a script test share the window the user is working in.
+		{
+			RuntimeSessionOptions notAsked;
+			notAsked.Audio = &engine;
+			RuntimeSession session(notAsked);
+			AudioSourceInstance source(engine, assets, component, "UnaskedSource");
+			session.SetWindowFocused(false);
+			CHECK_FALSE(session.IsAudioMutedByFocus());
+			engine.Update(0.05f);
+			CHECK(MixRms(engine.GetLastHeadlessMix()) > 0.1f);
+		}
+
+		// A session with no audio engine still tracks the focus, and does not crash:
+		// the rule is the session's, the engine is only what it acts on.
+		{
+			RuntimeSessionOptions withoutEngine;
+			withoutEngine.MuteAudioWhenUnfocused = true;
+			RuntimeSession session(withoutEngine);
+			session.SetWindowFocused(false);
+			CHECK(session.IsAudioMutedByFocus());
+			session.SetWindowFocused(true);
+			CHECK_FALSE(session.IsAudioMutedByFocus());
 		}
 
 		engine.Shutdown();

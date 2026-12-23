@@ -8,6 +8,7 @@
 
 #include "Basalt/Asset/AssetManagerBase.h"
 #include "Basalt/Asset/SceneAsset.h"
+#include "Basalt/Audio/AudioEngine.h"
 #include "Basalt/Core/Log.h"
 #include "Basalt/Scene/SceneSerializer.h"
 #include "Basalt/Scripting/ScriptEngine.h"
@@ -81,6 +82,25 @@ namespace Basalt
 		// scene's context still holds, and `GetScripts` keeps working so a caller can
 		// see that the session is over.
 		if (m_Engine != nullptr) m_Engine->EndSession();
+	}
+
+	void RuntimeSession::SetWindowFocused(bool focused)
+	{
+		if (!m_Options.MuteAudioWhenUnfocused) return;
+
+		if (focused)
+		{
+			// A focus this session never took resumes nothing, and a session with no
+			// audio engine has nothing to resume anyway.
+			if (!m_MutedByFocus) return;
+			m_MutedByFocus = false;
+			if (m_Options.Audio != nullptr) m_Options.Audio->PauseAll(false);
+			return;
+		}
+
+		if (m_MutedByFocus) return;
+		m_MutedByFocus = true;
+		if (m_Options.Audio != nullptr) m_Options.Audio->PauseAll(true);
 	}
 
 	Scripting::ScriptEngine& RuntimeSession::GetScripts()

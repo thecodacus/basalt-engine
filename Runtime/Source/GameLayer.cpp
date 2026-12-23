@@ -75,6 +75,12 @@ namespace Basalt
 		options.Assets = m_Assets;
 		options.Audio = m_Audio;
 		options.Physics = physics;
+		// 08-Audio.md section 8.8: the manifest's `Audio.MuteWhenUnfocused`, which is
+		// the project's own setting copied into `game.json` at export (12-Export.md
+		// section 12.4). A game that asks for it goes quiet when its window is not
+		// the one with focus, which is what a player expects of a game that is not in
+		// front of them.
+		options.MuteAudioWhenUnfocused = m_Manifest.Audio.MuteWhenUnfocused;
 		// A shipped game is not an editor session and has no test module.
 		options.Scripts.EditorSession = false;
 		// 12-Export.md section 12.6: a smoke test is the one run whose result has to
@@ -118,6 +124,23 @@ namespace Basalt
 	{
 		m_SmokeTestFrames = frames;
 		m_SmokeTestSeed = seed;
+	}
+
+	void GameLayer::OnEvent(Event& event)
+	{
+		// The two focus events of 03-CoreSystems.md section 3.5.3 have exactly one
+		// consumer between them: the session that holds the game's audio. Everything
+		// else about focus is polled, because the input system reads it every frame
+		// anyway (03 section 3.4.4).
+		if (event.GetEventType() == EventType::WindowFocus)
+		{
+			m_Session->SetWindowFocused(true);
+			return;
+		}
+		if (event.GetEventType() == EventType::WindowLostFocus)
+		{
+			m_Session->SetWindowFocused(false);
+		}
 	}
 
 	void GameLayer::OnUpdate(Timestep ts)
