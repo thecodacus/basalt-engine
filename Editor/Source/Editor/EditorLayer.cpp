@@ -28,6 +28,7 @@
 #include "EditorCamera.h"
 #include "EditorContext.h"
 #include "ImGui/EditorLayoutFile.h"
+#include "ImGui/EditorTokens.h"
 #include "ImGui/ImGuiLayer.h"
 #include "Panels/AgentActivityPanel.h"
 #include "Panels/ConsolePanel.h"
@@ -41,6 +42,7 @@
 #include "Project/EditorState.h"
 #include "Project/Project.h"
 #include "Project/RecentProjects.h"
+#include "ResultWarnings.h"
 #include "Rpc/AgentCommandsDoc.h"
 #include "Rpc/Handlers/AssetReadCommands.h"
 #include "Rpc/Handlers/AssetWriteCommands.h"
@@ -1878,6 +1880,17 @@ namespace Basalt::Editor
 		}
 
 		m_Chrome.DrawStatusBar(*this, static_cast<float>(m_LastDeltaTime));
+
+		// Section 20.7.1's toasts are the last thing in the frame: they sit in the
+		// bottom-right corner above the status bar, so they are drawn over everything
+		// else the editor put there, and they age with the same delta the bar uses.
+		if (m_Context != nullptr)
+		{
+			const float deltaTime = static_cast<float>(m_LastDeltaTime);
+			ToastStack& toasts = m_Context->GetToasts();
+			toasts.Update(deltaTime);
+			toasts.Draw(Ui::StatusBarSize(ImGui::GetStyle().FontSizeBase), &m_Context->GetIcons());
+		}
 	}
 
 	Basalt::AABB EditorLayer::GetSelectionBounds() const
@@ -2027,7 +2040,17 @@ namespace Basalt::Editor
 				// scene without a path says so instead of failing silently.
 				if (!control) break;
 				const Result<AssetHandle> saved = SaveScene();
-				if (saved.IsError()) BS_CORE_WARN_TAG("Editor", "{}", saved.GetError().Message);
+				if (saved.IsError())
+				{
+					// Section 20.7.1's rule: an error the user caused is never only a log
+					// line. WarnFailed takes the context precisely so that the same report
+					// reaches the user in the corner and the log.
+					WarnFailedValue(*m_Context, "Save scene", saved);
+				}
+				else
+				{
+					EditorChrome::AnnounceSaved(*this, EditorChrome::SceneLabel(*m_Context));
+				}
 				break;
 			}
 			case KeyCode::A:

@@ -183,6 +183,7 @@ add_executable(BasaltEditorTests
 	Editor/ImGui/ImGuiErrorRoutingTests.cpp
 	Editor/ImGui/EditorUiTokenTests.cpp
 	Editor/ImGui/EditorTooltipTests.cpp
+	Editor/ImGui/ToastStackTests.cpp
 	Editor/ImGui/ImGuiRendererTests.cpp
 	Editor/Panels/FieldDefaultsTests.cpp
 	Editor/Commands/ComponentClipboardTests.cpp

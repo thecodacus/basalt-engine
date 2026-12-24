@@ -82,6 +82,11 @@ namespace Basalt::Editor
 		Duplicate,
 		Settings,
 		Console,
+		// The status glyphs of 20-EditorUX.md section 20.7.1's toasts.
+		Info,
+		Success,
+		Warning,
+		Error,
 
 		Count
 	};

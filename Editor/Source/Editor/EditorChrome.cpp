@@ -160,6 +160,15 @@ namespace Basalt::Editor
 
 	} // namespace
 
+	void EditorChrome::AnnounceSaved(EditorLayer& layer, const std::string& sceneName)
+	{
+		Toast toast;
+		toast.Id = "saved:scene";
+		toast.Kind = ToastKind::Success;
+		toast.Title = "Saved " + sceneName;
+		layer.GetContext().GetToasts().Show(std::move(toast));
+	}
+
 	void EditorChrome::DrawLauncher(EditorLayer& layer)
 	{
 		EditorContext& context = layer.GetContext();
@@ -216,11 +225,11 @@ namespace Basalt::Editor
 					ImGui::End();
 					return; // the project is open now, so the launcher goes away
 				}
-				WarnFailed("Open Project failed", opened);
+				WarnFailed(layer.GetContext(), "Open Project failed", opened);
 			}
 
 			ImGui::SameLine();
-			if (ImGui::SmallButton(removeLabel.c_str())) WarnFailedValue("Remove failed", ForgetProject(project));
+			if (ImGui::SmallButton(removeLabel.c_str())) WarnFailedValue(layer.GetContext(), "Remove failed", ForgetProject(project));
 			if (!exists) ImGui::TextDisabled("missing");
 		}
 		ImGui::EndChild();
@@ -246,7 +255,7 @@ namespace Basalt::Editor
 			const std::filesystem::path directory = FileSystem::FromUtf8(m_NewProjectPath);
 			const Result<void> created = layer.NewProject(directory.empty() ? DefaultProjectDirectory() : directory, m_NewProjectName);
 			if (created.IsOk()) return; // the project is open now; the launcher goes away
-			WarnFailed("New Project failed", created);
+			WarnFailed(layer.GetContext(), "New Project failed", created);
 		}
 
 		ImGui::SameLine();
@@ -257,7 +266,7 @@ namespace Basalt::Editor
 		{
 			const Result<void> opened = layer.OpenProject(FileSystem::FromUtf8(m_OpenProjectPath));
 			if (opened.IsOk()) return;
-			WarnFailed("Open Project failed", opened);
+			WarnFailed(layer.GetContext(), "Open Project failed", opened);
 		}
 
 		DrawFolderPicker(layer, PickerOwner::Launcher);
@@ -290,11 +299,11 @@ namespace Basalt::Editor
 			const bool enabled = projectOpen && sceneOpen;
 			if (ImGui::MenuItem("Undo", "Ctrl+Z", false, enabled && undo.CanUndo()))
 			{
-				WarnFailedValue("Undo failed", undo.Undo(context));
+				WarnFailedValue(layer.GetContext(), "Undo failed", undo.Undo(context));
 			}
 			if (ImGui::MenuItem("Redo", "Ctrl+Y", false, enabled && undo.CanRedo()))
 			{
-				WarnFailedValue("Redo failed", undo.Redo(context));
+				WarnFailedValue(layer.GetContext(), "Redo failed", undo.Redo(context));
 			}
 			ImGui::Separator();
 			// The four selection actions of section 10.3's Edit menu, which are
@@ -343,7 +352,7 @@ namespace Basalt::Editor
 		DrawPlayMenu(layer);
 
 		// --- Help ---
-		DrawHelpMenu();
+		DrawHelpMenu(layer);
 
 		// File > Export asks for a folder before it builds. The picker is raised and
 		// drawn here rather than in a dialog because §10.3 gives it no dialog of its own:
@@ -513,14 +522,14 @@ namespace Basalt::Editor
 			}
 			else
 			{
-				WarnFailedValue("Save Project failed", saved);
+				WarnFailedValue(layer.GetContext(), "Save Project failed", saved);
 			}
 		}
 		if (ImGui::MenuItem("Close Project", nullptr, false, projectOpen))
 		{
 			if (!AskBeforeDiscarding(layer, UnsavedAction::CloseProject, SceneLabel(context)))
 			{
-				WarnFailed("Close Project failed", layer.CloseProject());
+				WarnFailed(layer.GetContext(), "Close Project failed", layer.CloseProject());
 			}
 		}
 		ImGui::Separator();
@@ -545,7 +554,7 @@ namespace Basalt::Editor
 							m_PendingOpenScene = handle;
 							if (!AskBeforeDiscarding(layer, UnsavedAction::OpenScene, SceneLabel(context)))
 							{
-								WarnFailed("Open Scene failed", layer.OpenScene(handle));
+								WarnFailed(layer.GetContext(), "Open Scene failed", layer.OpenScene(handle));
 							}
 						}
 					}
@@ -559,10 +568,11 @@ namespace Basalt::Editor
 			if (saved.IsOk())
 			{
 				layer.GetContext().GetUndoStack().MarkSaved();
+				EditorChrome::AnnounceSaved(layer, SceneLabel(context));
 			}
 			else
 			{
-				WarnFailedValue("Save Scene failed", saved);
+				WarnFailedValue(layer.GetContext(), "Save Scene failed", saved);
 			}
 		}
 		if (ImGui::MenuItem("Save Scene As…", "Ctrl+Shift+S", false, projectOpen && context.GetEditScene() != nullptr))
@@ -576,7 +586,7 @@ namespace Basalt::Editor
 		// than here, because the picker's popup belongs to the window that raises it.
 		if (ImGui::MenuItem("Export…", nullptr, false, projectOpen)) m_ExportRequested = true;
 		ImGui::Separator();
-		if (ImGui::MenuItem("Exit")) WarnFailed("Exit failed", layer.RequestQuit(true));
+		if (ImGui::MenuItem("Exit")) WarnFailed(layer.GetContext(), "Exit failed", layer.RequestQuit(true));
 
 		ImGui::EndMenu();
 	}
@@ -609,7 +619,7 @@ namespace Basalt::Editor
 
 			const Result<uint64_t> pushed = PushCommand(context,
 				CreateScope<CreateEntityCommand>(MakeBuiltinEntityDocument(*editScene, kind, parent), parent, -1), CommandSource::UI);
-			WarnFailedValue("Create failed", pushed);
+			WarnFailedValue(layer.GetContext(), "Create failed", pushed);
 		}
 
 		ImGui::EndMenu();
@@ -655,14 +665,14 @@ namespace Basalt::Editor
 		if (ImGui::MenuItem(playing ? "Stop" : "Play", "Ctrl+P"))
 		{
 			const Result<void> result = playing ? layer.StopPlay() : layer.StartPlay(context.GetPlayOptions());
-			WarnFailed(playing ? "Stop failed" : "Play failed", result);
+			WarnFailed(layer.GetContext(), playing ? "Stop failed" : "Play failed", result);
 		}
 		if (ImGui::MenuItem(playing && context.GetPlayState() == PlayState::Paused ? "Resume" : "Pause", "Ctrl+Shift+P", false, playing))
 		{
 			const Result<void> result = context.GetPlayState() == PlayState::Paused ? layer.ResumePlay() : layer.PausePlay();
-			WarnFailed("Pause failed", result);
+			WarnFailed(layer.GetContext(), "Pause failed", result);
 		}
-		if (ImGui::MenuItem("Step", "F6", false, true)) WarnFailed("Step failed", layer.StepPlay(1));
+		if (ImGui::MenuItem("Step", "F6", false, true)) WarnFailed(layer.GetContext(), "Step failed", layer.StepPlay(1));
 		ImGui::Separator();
 		// Section 10.5.2: Simulate and Deterministic are options the next session
 		// starts with; the toolbar of 10.3.1 offers the same two.
@@ -691,7 +701,7 @@ namespace Basalt::Editor
 		ImGui::EndMenu();
 	}
 
-	void EditorChrome::DrawHelpMenu()
+	void EditorChrome::DrawHelpMenu(EditorLayer& layer)
 	{
 		if (!ImGui::BeginMenu("Help")) return;
 
@@ -703,7 +713,7 @@ namespace Basalt::Editor
 		{
 			if (ImGui::MenuItem("Open Documentation Folder"))
 			{
-				WarnFailed("Documentation folder", PlatformUtils::OpenWithDefaultApplication(docs));
+				WarnFailed(layer.GetContext(), "Documentation folder", PlatformUtils::OpenWithDefaultApplication(docs));
 			}
 		}
 		else if (ImGui::MenuItem("Open Documentation Folder", nullptr, false, false))
@@ -719,11 +729,11 @@ namespace Basalt::Editor
 			const Result<void> created = FileSystem::CreateDirectories(logs);
 			if (created.IsError())
 			{
-				WarnFailed("Logs folder", created);
+				WarnFailed(layer.GetContext(), "Logs folder", created);
 			}
 			else
 			{
-				WarnFailed("Logs folder", PlatformUtils::OpenWithDefaultApplication(logs));
+				WarnFailed(layer.GetContext(), "Logs folder", PlatformUtils::OpenWithDefaultApplication(logs));
 			}
 		}
 		ImGui::Separator();
@@ -816,7 +826,7 @@ namespace Basalt::Editor
 		EditorContext& context = layer.GetContext();
 		if (context.GetActiveProject() == nullptr)
 		{
-			WarnFailed("Export failed", MakeError(ErrorCode::InvalidState, "no project is open"));
+			WarnFailed(layer.GetContext(), "Export failed", MakeError(ErrorCode::InvalidState, "no project is open"));
 			return;
 		}
 
@@ -851,7 +861,7 @@ namespace Basalt::Editor
 				m_ExportJobId.clear();
 				if (record->State == JobState::Failed)
 				{
-					WarnFailed("Export failed", MakeError(ErrorCode::InvalidState, "{}", record->Error.Message));
+					WarnFailed(layer.GetContext(), "Export failed", MakeError(ErrorCode::InvalidState, "{}", record->Error.Message));
 					return;
 				}
 				std::string package;
@@ -877,7 +887,7 @@ namespace Basalt::Editor
 			const Json::Document& error = response["error"];
 			std::string message = "an export could not be started";
 			if (error.contains("message") && error["message"].is_string()) message = error["message"].get<std::string>();
-			WarnFailed("Export failed", MakeError(ErrorCode::InvalidState, "{}", message));
+			WarnFailed(layer.GetContext(), "Export failed", MakeError(ErrorCode::InvalidState, "{}", message));
 			return;
 		}
 
@@ -939,7 +949,7 @@ namespace Basalt::Editor
 			if (directory.empty()) directory = DefaultProjectDirectory();
 			const Result<void> created = layer.NewProject(directory, m_NewProjectName);
 			if (created.IsOk()) ImGui::CloseCurrentPopup();
-			WarnFailed("New Project failed", created);
+			WarnFailed(layer.GetContext(), "New Project failed", created);
 		}
 		ImGui::SameLine();
 		if (ImGui::Button("Cancel", ImVec2(120.0F, 0.0F))) ImGui::CloseCurrentPopup();
@@ -966,7 +976,7 @@ namespace Basalt::Editor
 		{
 			const Result<void> opened = layer.OpenProject(FileSystem::FromUtf8(m_OpenProjectPath));
 			if (opened.IsOk()) ImGui::CloseCurrentPopup();
-			WarnFailed("Open Project failed", opened);
+			WarnFailed(layer.GetContext(), "Open Project failed", opened);
 		}
 		ImGui::SameLine();
 		if (ImGui::Button("Cancel", ImVec2(120.0F, 0.0F))) ImGui::CloseCurrentPopup();
@@ -1004,7 +1014,7 @@ namespace Basalt::Editor
 					// popup is ended below -- a return from here would leave it open.
 					if (!AskBeforeDiscarding(layer, UnsavedAction::OpenScene, SceneLabel(context)))
 					{
-						WarnFailed("Open Scene failed", layer.OpenScene(handle));
+						WarnFailed(layer.GetContext(), "Open Scene failed", layer.OpenScene(handle));
 					}
 					ImGui::CloseCurrentPopup();
 					break;
@@ -1047,7 +1057,7 @@ namespace Basalt::Editor
 				if (created.IsOk())
 					ImGui::CloseCurrentPopup();
 				else
-					WarnFailedValue("New Scene failed", created);
+					WarnFailedValue(layer.GetContext(), "New Scene failed", created);
 			}
 		}
 		ImGui::SameLine();
@@ -1072,11 +1082,12 @@ namespace Basalt::Editor
 			if (saved.IsOk())
 			{
 				layer.GetContext().GetUndoStack().MarkSaved();
+				EditorChrome::AnnounceSaved(layer, FileSystem::ToUtf8(std::filesystem::path(m_SaveScenePath).filename()));
 				ImGui::CloseCurrentPopup();
 			}
 			else
 			{
-				WarnFailedValue("Save Scene As failed", saved);
+				WarnFailedValue(layer.GetContext(), "Save Scene As failed", saved);
 			}
 		}
 		ImGui::SameLine();
@@ -1173,14 +1184,14 @@ namespace Basalt::Editor
 		switch (action)
 		{
 			case UnsavedAction::OpenScene:
-				WarnFailed("Open Scene failed", layer.OpenScene(m_PendingOpenScene, true));
+				WarnFailed(layer.GetContext(), "Open Scene failed", layer.OpenScene(m_PendingOpenScene, true));
 				break;
 			case UnsavedAction::NewScene:
-				WarnFailedValue("New Scene failed",
+				WarnFailedValue(layer.GetContext(), "New Scene failed",
 					layer.NewScene(m_PendingNewScenePath, static_cast<SceneTemplate>(m_PendingNewSceneTemplate), true, true));
 				break;
 			case UnsavedAction::CloseProject:
-				WarnFailed("Close Project failed", layer.CloseProject(true));
+				WarnFailed(layer.GetContext(), "Close Project failed", layer.CloseProject(true));
 				break;
 			case UnsavedAction::Quit:
 			{

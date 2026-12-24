@@ -27,6 +27,7 @@
 #include "EditorSettings.h"
 #include "Events/EditorEvents.h"
 #include "ImGui/EditorIcons.h"
+#include "ImGui/ToastStack.h"
 #include "Jobs/JobManager.h"
 #include "PlaySession.h"
 #include "Project/Project.h"
@@ -298,6 +299,11 @@ namespace Basalt::Editor
 		// call then draws nothing.
 		EditorIcons& GetIcons() { return *m_Icons; }
 
+		// Section 20.7.1's toasts. The context owns the stack because a toast is raised
+		// by whatever happened -- a command, an import, a failed save -- and every one of
+		// those already holds the context; none of them holds the chrome that draws it.
+		ToastStack& GetToasts() { return m_Toasts; }
+
 		// Section 10.3.4's "Select Asset" asks the Content Browser to select one of its
 		// files, and a panel cannot reach another panel's selection, so the request is
 		// left here and the browser takes it on the next frame. One request is enough:
@@ -333,6 +339,8 @@ namespace Basalt::Editor
 		uint64_t m_ConsoleClearedThrough = 0;
 		std::unique_ptr<ThumbnailCache> m_Thumbnails;
 		std::unique_ptr<EditorIcons> m_Icons;
+		// Declared after the icons: a toast draws its glyph out of them.
+		ToastStack m_Toasts;
 		Ref<Scene> m_EditScene;
 		// Section 10.1.2: which file the edit scene is.
 		AssetHandle m_EditSceneHandle = AssetHandle(0);

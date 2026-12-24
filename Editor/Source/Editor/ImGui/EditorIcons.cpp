@@ -75,6 +75,10 @@ namespace Basalt::Editor
 			"Duplicate",
 			"Settings",
 			"Console",
+			"Info",
+			"Success",
+			"Warning",
+			"Error",
 		};
 		static_assert(sizeof(GlyphFile) / sizeof(GlyphFile[0]) == static_cast<size_t>(UiIcon::Count),
 			"every UiIcon has a file and every file has a UiIcon");

@@ -59,6 +59,13 @@ namespace Basalt::Editor
 		// Call after DrawMenu and before the panels.
 		void ReserveStatusBarSpace() const;
 
+		// Section 20.7.1 names "Saved <scene>" as the toast a save raises: the one piece
+		// of good news the section asks for, because a save that says nothing leaves the
+		// user checking the file's timestamp. Every path that saves a scene -- the File
+		// menu, Save Scene As and Ctrl+S -- announces through here, so the news does not
+		// depend on which of the three was used.
+		static void AnnounceSaved(EditorLayer& layer, const std::string& sceneName);
+
 		// Section 10.3's status bar, then the dialogs the menu opened. Call after the
 		// panels: a modal has to be on top of the windows behind it.
 		void DrawStatusBar(EditorLayer& layer, float deltaTime);
@@ -154,7 +161,7 @@ namespace Basalt::Editor
 		void DrawEntityMenu(EditorLayer& layer);
 		void DrawViewMenu(EditorLayer& layer);
 		void DrawPlayMenu(EditorLayer& layer);
-		void DrawHelpMenu();
+		void DrawHelpMenu(EditorLayer& layer);
 		void DrawAboutDialog();
 
 		// --- File > Export ---

@@ -613,6 +613,47 @@ def close():
     return canvas
 
 
+def info():
+    """An 'i' in a circle: section 20.7.1's info toast."""
+    canvas = Canvas()
+    canvas.ring(16, 16, 12.5, 2.5)
+    canvas.disc(16, 10.5, 1.9)
+    canvas.segment(16, 14.5, 16, 22.5, 2.6)
+    return canvas
+
+
+def success():
+    """A tick in a circle: section 20.7.1's success toast."""
+    canvas = Canvas()
+    canvas.ring(16, 16, 12.5, 2.5)
+    canvas.segment(9.5, 16.5, 14, 21, 2.6)
+    canvas.segment(14, 21, 22.5, 11, 2.6)
+    return canvas
+
+
+def warning():
+    """A triangle with the exclamation cut out of it.
+
+    Filled rather than outlined, and the mark is a hole rather than a stroke, because
+    at the 16 px a toast draws it an outlined triangle is one pixel of line and the
+    exclamation inside it is not readable at all.
+    """
+    canvas = Canvas()
+    canvas.polygon([(16, 3.5), (30, 28), (2, 28)])
+    canvas.erase_rect(14.6, 12.5, 17.4, 21)
+    canvas.erase_disc(16, 24.4, 1.8)
+    return canvas
+
+
+def error():
+    """A cross in a circle: section 20.7.1's error toast."""
+    canvas = Canvas()
+    canvas.ring(16, 16, 12.5, 2.5)
+    canvas.segment(11.5, 11.5, 20.5, 20.5, 2.6)
+    canvas.segment(20.5, 11.5, 11.5, 20.5, 2.6)
+    return canvas
+
+
 def duplicate():
     """Two sheets, the back one offset."""
     canvas = Canvas()
@@ -696,6 +737,10 @@ ICONS = {
     "Duplicate": duplicate,
     "Settings": settings,
     "Console": console_icon,
+    "Info": info,
+    "Success": success,
+    "Warning": warning,
+    "Error": error,
 }
 
 

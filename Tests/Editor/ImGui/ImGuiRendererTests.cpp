@@ -350,7 +350,11 @@ TEST_SUITE("Editor")
 		// which shows up here as a short count.
 		REQUIRE_MESSAGE(icons.Load(GetDevice(), FileSystem(), Renderer()), "the icon atlas could not be built");
 		CHECK(icons.IsReady());
-		CHECK(static_cast<unsigned>(UiIcon::Count) == 46);
+		// The number of glyphs is not written down here: it is the length of an enum that
+		// grows, and a literal that has to be edited every time a glyph is added is a
+		// number that goes stale in the meantime. What matters is that every glyph of the
+		// enum has a file the loader could read, which is what the next line says -- and
+		// EditorIcons.cpp's static_assert says the two lists cannot drift apart at all.
 		CHECK_MESSAGE(icons.GetLoadedCount() == static_cast<uint32_t>(UiIcon::Count),
 			"only " << icons.GetLoadedCount() << " of " << static_cast<unsigned>(UiIcon::Count) << " glyphs loaded");
 

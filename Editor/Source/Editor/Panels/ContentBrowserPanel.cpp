@@ -620,7 +620,7 @@ namespace Basalt::Editor
 				// when the setting is empty. A double-click that does nothing tells the
 				// user nothing, so a command that cannot start is reported.
 				const Result<void> opened = OpenScriptInExternalEditor(context.GetSettings().ExternalScriptEditor, item.Path, /*line =*/1);
-				if (opened.IsError()) WarnFailed("Script editor", opened);
+				if (opened.IsError()) WarnFailed(context, "Script editor", opened);
 			}
 		}
 
@@ -745,7 +745,7 @@ namespace Basalt::Editor
 		// viewed, in the desktop's own file manager.
 		if (ImGui::MenuItem("Show in File Manager"))
 		{
-			WarnFailed("File manager", PlatformUtils::OpenWithDefaultApplication(m_Folder));
+			WarnFailed(context, "File manager", PlatformUtils::OpenWithDefaultApplication(m_Folder));
 		}
 		ImGui::EndPopup();
 	}

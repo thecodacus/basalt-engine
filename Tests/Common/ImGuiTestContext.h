@@ -20,8 +20,17 @@ namespace Basalt::Testing
 	// off: a test reports every error a frame produced rather than ending the run at
 	// the first. The caller draws its frames with ImGui::NewFrame()/EndFrame() and
 	// destroys the context when the test is done.
+	//
+	// Any context a previous pass of this test case left behind is destroyed first.
+	// A doctest SUBCASE runs the whole test case body again for every branch it takes,
+	// and the `DestroyContext` at the end of a body is not reached on the passes that
+	// only enter one branch -- so without this the second pass would leak a context and,
+	// worse, `ImGui::CreateContext` *restores the previous context* when there is one
+	// (imgui.cpp), leaving the test drawing into the context its first pass used, with
+	// that pass's windows still in it.
 	inline void BeginImGuiTestContext(float width, float height)
 	{
+		if (ImGui::GetCurrentContext() != nullptr) ImGui::DestroyContext();
 		ImGui::CreateContext();
 		ImGuiIO& io = ImGui::GetIO();
 		io.IniFilename = nullptr;
