@@ -3,4 +3,11 @@ Upstream: https://github.com/doctest/doctest
 Tag: v2.5.3
 Commit: 2d0a9359a60c51affe2a9bebb1be1dca47868151
 Files: doctest.h, doctest.cmake, doctestAddTests.cmake
-Local modifications: none
+Local modifications:
+  doctestAddTests.cmake -- escape a comma in the test-case name before it is
+    used as the --test-case filter of the --list-test-suites lookup that
+    produces a test's CTest labels. Upstream v2.5.3 escapes the name only for
+    the add_test call, so a test whose name contains a comma is looked up as
+    two filters, matches nothing, and is registered with no labels; Tools/
+    run_all_tests.sh selects by label, so such a test is never run. One line,
+    plus the comment above it. Worth reporting upstream.

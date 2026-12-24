@@ -43,6 +43,7 @@ namespace
 
 } // namespace
 
+TEST_SUITE_BEGIN("Editor");
 TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: autosave and recovery")
 {
 	// Declared before the fixture: the service holds a reference to it (13.2.5).
@@ -165,6 +166,8 @@ TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: autosave and recovery")
 	CHECK_FALSE(std::filesystem::exists(sceneFile));
 	CHECK_FALSE(std::filesystem::exists(recordFile));
 }
+TEST_SUITE_END;
+
 TEST_SUITE("Editor")
 {
 	TEST_CASE("Editor: an autosave record reads back and a foreign one is refused")

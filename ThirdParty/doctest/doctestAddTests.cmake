@@ -58,10 +58,16 @@ foreach(line ${output})
   endif()
   set(test ${line})
   set(labels "")
+  # doctest reads a comma in a --test-case argument as a separator between two
+  # filters, so a test whose name contains one has to be escaped before it is
+  # used as a filter. The add_test call below has always escaped it; the suite
+  # lookup here did not, which found no suites for such a test and left it with
+  # no labels at all, and therefore with no place in any `ctest -L` run.
+  string(REPLACE "," "\\," test_filter ${test})
   if(${add_labels})
     # get test suite that test belongs to
     execute_process(
-      COMMAND ${TEST_EXECUTOR} "${TEST_EXECUTABLE}" --test-case=${test} --list-test-suites
+      COMMAND ${TEST_EXECUTOR} "${TEST_EXECUTABLE}" --test-case=${test_filter} --list-test-suites
       OUTPUT_VARIABLE labeloutput
       RESULT_VARIABLE labelresult
       WORKING_DIRECTORY "${TEST_WORKING_DIR}"

@@ -31,6 +31,7 @@ namespace
 	}
 } // namespace
 
+TEST_SUITE_BEGIN("Editor");
 TEST_CASE("Editor: an ImGui recoverable error is an Error in the log")
 {
 	Basalt::Testing::TestEnvironment environment;
@@ -87,3 +88,4 @@ TEST_CASE("Editor: a frame with nothing wrong in it logs no ImGui error")
 	// panel test for the wrong reason.
 	CHECK(ErrorsWithTag(environment, "ImGui").empty());
 }
+TEST_SUITE_END;

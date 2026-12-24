@@ -89,6 +89,7 @@ run_step "clang-format" bash -c "
 	    'Tests/*.h' 'Tests/*.cpp' |
 	xargs -0 --no-run-if-empty clang-format --dry-run --Werror"
 run_step "check_includes" python3 Tools/check_includes.py
+run_step "check labels" python3 Tools/ci/check_test_labels.py --preset "${PRESET}"
 
 # 3. Unit tests.
 run_step "ctest Unit" ctest --preset "${PRESET}" -L Unit --output-on-failure

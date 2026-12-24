@@ -336,6 +336,7 @@ TEST_SUITE("Editor")
 	}
 }
 
+TEST_SUITE_BEGIN("Editor");
 TEST_CASE_FIXTURE(Basalt::Testing::HeadlessEditorFixture, "Editor: double-clicking a hierarchy record frames the camera on that entity")
 {
 	Start();
@@ -375,3 +376,4 @@ TEST_CASE_FIXTURE(Basalt::Testing::HeadlessEditorFixture, "Editor: double-clicki
 	const glm::vec3 after = camera.GetPosition();
 	CHECK(glm::length(after - held) < 1.0e-4f);
 }
+TEST_SUITE_END;

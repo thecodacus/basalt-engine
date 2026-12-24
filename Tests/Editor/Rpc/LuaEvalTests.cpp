@@ -6,6 +6,9 @@
 // and the section 11.3.5 `ScriptError` a failure becomes. Section 9.7.3's compile,
 // watchdog and conversion have their own cases in
 // Tests/Basalt/Scripting/ScriptEngineTests.cpp.
+//
+// These cases are in no doctest suite, as every case the `Rpc:*` coverage gate of
+// 13-Testing.md section 13.6.3 selects is: 13.3 records why, and the gate runs them.
 
 #include "Basalt/FileSystem/FileSystem.h"
 #include "Common/TestEnvironment.h"

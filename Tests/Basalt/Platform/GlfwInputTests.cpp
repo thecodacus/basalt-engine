@@ -62,6 +62,7 @@ namespace
 	}
 } // namespace
 
+TEST_SUITE_BEGIN("Unit");
 TEST_CASE("Core: a window key event reaches the input system")
 {
 	Basalt::Testing::TestEnvironment env;
@@ -186,3 +187,4 @@ TEST_CASE("Core: a window mouse and scroll event reaches the input system")
 	Input::ClearInjected();
 	Input::SetViewport(glm::vec2(0.0f), glm::vec2(0.0f), true);
 }
+TEST_SUITE_END;

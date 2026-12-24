@@ -33,6 +33,7 @@ namespace
 	}
 } // namespace
 
+TEST_SUITE_BEGIN("Editor");
 TEST_CASE("Editor: the project's layout file is the one the window layout is read from")
 {
 	Basalt::Testing::TestEnvironment environment;
@@ -79,3 +80,4 @@ TEST_CASE("Editor: the project's layout file is the one the window layout is rea
 
 	ImGui::DestroyContext();
 }
+TEST_SUITE_END;

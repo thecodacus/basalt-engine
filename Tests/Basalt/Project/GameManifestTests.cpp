@@ -83,7 +83,7 @@ namespace
 	}
 } // namespace
 
-TEST_SUITE("Project")
+TEST_SUITE("Unit")
 {
 	TEST_CASE("Project: the game manifest reads back what was written")
 	{

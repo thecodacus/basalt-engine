@@ -43,6 +43,7 @@ namespace
 	}
 } // namespace
 
+TEST_SUITE_BEGIN("Editor");
 TEST_CASE("Hierarchy: search shows a match, its ancestors and its subtree")
 {
 	Basalt::Testing::TestEnvironment environment;
@@ -79,3 +80,4 @@ TEST_CASE("Hierarchy: search shows a match, its ancestors and its subtree")
 		CHECK_MESSAGE(SearchMatches(scene, "").empty(), "an empty search is not a filter; the panel draws every row");
 	}
 }
+TEST_SUITE_END;

@@ -48,6 +48,7 @@ namespace
 	}
 } // namespace
 
+TEST_SUITE_BEGIN("Unit");
 TEST_CASE("Project: the input decoder reads a section the same way from a project and a manifest")
 {
 	const Result<std::vector<InputAction>> fromProject = ParseInputActions(SampleSection(), "Settings.Input");
@@ -177,3 +178,4 @@ TEST_CASE("Project: the input decoder gives an axis its default threshold")
 	CHECK(none.IsOk());
 	CHECK(none.GetValue().empty());
 }
+TEST_SUITE_END;

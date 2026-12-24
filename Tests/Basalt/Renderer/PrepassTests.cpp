@@ -110,7 +110,7 @@ namespace
 	}
 } // namespace
 
-TEST_SUITE("Renderer")
+TEST_SUITE("Gpu")
 {
 	TEST_CASE("Renderer: prepass frame resources have the documented formats")
 	{

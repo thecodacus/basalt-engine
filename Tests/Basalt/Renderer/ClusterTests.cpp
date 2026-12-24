@@ -74,7 +74,7 @@ namespace
 	}
 } // namespace
 
-TEST_SUITE("Clusters")
+TEST_SUITE("Gpu")
 {
 	TEST_CASE("Clusters: overflow")
 	{

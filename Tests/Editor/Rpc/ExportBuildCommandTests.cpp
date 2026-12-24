@@ -5,6 +5,9 @@
 // The run asks for no smoke test frames, so the packaged game is never started and a
 // stand-in runtime binary is enough -- this case is about the command's contract, and
 // 12-Export.md section 12.6's rules are checked where the run itself is checked.
+//
+// These cases are in no doctest suite, as every case the `Rpc:*` coverage gate of
+// 13-Testing.md section 13.6.3 selects is: 13.3 records why, and the gate runs them.
 
 #include "Basalt/Core/UUID.h"
 #include "Basalt/Core/Version.h"

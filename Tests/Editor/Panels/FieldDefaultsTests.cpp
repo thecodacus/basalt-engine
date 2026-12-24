@@ -44,6 +44,7 @@ namespace
 	}
 } // namespace
 
+TEST_SUITE_BEGIN("Editor");
 TEST_CASE("Editor: an axis resets to the default its component declares")
 {
 	// A translation defaults to the origin, so all three axes reset to zero.
@@ -69,3 +70,4 @@ TEST_CASE("Editor: an axis resets to the default its component declares")
 	const FieldDescriptor& rotation = *Describe("Transform").FindField("Rotation");
 	CHECK_FALSE(AxisDefaultOf(rotation, 0).has_value());
 }
+TEST_SUITE_END;

@@ -187,7 +187,7 @@ namespace
 	}
 }
 
-TEST_SUITE("Renderer")
+TEST_SUITE("Unit")
 {
 	TEST_CASE("Renderer: instancing batches identical draws")
 	{

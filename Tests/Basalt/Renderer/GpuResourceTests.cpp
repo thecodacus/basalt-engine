@@ -102,7 +102,12 @@ namespace
 	}
 } // namespace
 
-TEST_SUITE("Renderer")
+// Three suites of the same pass, split by what they measure: CPU-side upload
+// requests and validation, the GPU resources they become, and the material state
+// that rides along. A suite name is a CTest label and CI selects by label, so all
+// three are named for the pass that runs them; the test names say which of the
+// three a case is in.
+TEST_SUITE("Gpu")
 {
 	TEST_CASE("Renderer: mesh validation rejects bad input")
 	{
@@ -540,7 +545,7 @@ TEST_SUITE("Gpu")
 	}
 }
 
-TEST_SUITE("Material")
+TEST_SUITE("Gpu")
 {
 	TEST_CASE("Material: uv transform follows KHR_texture_transform")
 	{

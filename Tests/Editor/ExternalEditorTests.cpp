@@ -21,6 +21,7 @@ using Basalt::FileSystem;
 using Basalt::Editor::BuildScriptEditorCommand;
 using Basalt::Editor::OpenScriptInExternalEditor;
 
+TEST_SUITE_BEGIN("Editor");
 TEST_CASE("Editor: the external script editor's command line splits the way a shell would")
 {
 	// Section 10.5's own example.
@@ -74,3 +75,4 @@ TEST_CASE("Editor: a script opens in the configured editor or in the OS default 
 	CHECK_FALSE(missing.IsOk());
 	CHECK(missing.GetError().Code == Basalt::ErrorCode::FileNotFound);
 }
+TEST_SUITE_END;

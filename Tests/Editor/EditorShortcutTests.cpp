@@ -63,6 +63,7 @@ namespace
 	}
 } // namespace
 
+TEST_SUITE_BEGIN("Editor");
 TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: the keyboard shortcuts select, delete, redo and save")
 {
 	Start({});
@@ -322,6 +323,7 @@ TEST_CASE_FIXTURE(HeadlessEditorFixture, "Editor: Ctrl+P is the play transport a
 		CHECK_MESSAGE(context.GetPlayState() == PlayState::Edit, "and Ctrl+P still stops it");
 	}
 }
+TEST_SUITE_END;
 
 using Basalt::Editor::UnsavedAnswer;
 using Basalt::Editor::UnsavedChangesPrompt;

@@ -159,6 +159,7 @@ TEST_SUITE("Editor")
 	}
 }
 
+TEST_SUITE_BEGIN("Editor");
 TEST_CASE("Editor: the console's long lines make the record list scroll")
 {
 	// A docked console is narrow and a log line is often not. A Text drawn in a child
@@ -217,3 +218,4 @@ TEST_CASE("Editor: the console's long lines make the record list scroll")
 
 	ImGui::DestroyContext();
 }
+TEST_SUITE_END;

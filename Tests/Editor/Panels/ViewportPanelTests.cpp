@@ -319,6 +319,7 @@ TEST_SUITE("Editor")
 	}
 }
 
+TEST_SUITE_BEGIN("Editor");
 // The layer's half of section 6.13.3: the editor's frame loop has to begin the
 // overlay frame before the frame's scripts run, exactly as the runtime's GameLayer
 // does. Asserted on a whole headless editor, because the bug it guards is that no
@@ -342,7 +343,9 @@ TEST_CASE_FIXTURE(Basalt::Testing::HeadlessEditorFixture, "Editor: the frame loo
 	CHECK_MESSAGE(logical.x > 0.0f, "the overlay never began, so a script's UI has nowhere to draw");
 	CHECK_MESSAGE(logical.y > 0.0f, "and UI.GetScreenSize would answer 0x0");
 }
+TEST_SUITE_END;
 
+TEST_SUITE_BEGIN("Editor");
 // Section 10.3.1's play-mode gate: the grid, the icons, the outline, section 6.12.4's
 // wireframes, the gizmo and the stats overlay are the editor's, and the exported game
 // draws none of them. A running session therefore hides all of it, and the toggle in the
@@ -477,6 +480,7 @@ TEST_CASE("Editor: the viewport's stats overlay names the frame it measured")
 	CHECK_MESSAGE(zeros.find("CPU 0.00 ms   GPU 0.00 ms") != std::string::npos, "a negative time prints as zero");
 	CHECK_MESSAGE(zeros.find("Draw calls 0") != std::string::npos, "and a frame that has not run says so");
 }
+TEST_SUITE_END;
 
 namespace
 {

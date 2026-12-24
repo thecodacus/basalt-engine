@@ -78,6 +78,7 @@ namespace
 	};
 } // namespace
 
+TEST_SUITE_BEGIN("Editor");
 TEST_CASE("Editor: a component's patch names every field it can write")
 {
 	const Basalt::ComponentDescriptor& collider = Describe("BoxCollider");
@@ -151,3 +152,4 @@ TEST_CASE("Editor: a copied component's values paste onto that component and no 
 	CHECK_FALSE(ComponentClipboard::Holds("BoxCollider"));
 	CHECK(ComponentClipboard::Patch().empty());
 }
+TEST_SUITE_END;

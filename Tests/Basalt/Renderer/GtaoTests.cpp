@@ -357,6 +357,8 @@ TEST_SUITE("Gpu")
 		CHECK(crease < open - 0.05f);
 	}
 }
+
+TEST_SUITE_BEGIN("Gpu");
 TEST_CASE("Renderer: golden gtao")
 {
 	// 13-Testing.md section 13.2's AOStairs entity list: eight stair cubes and a
@@ -423,3 +425,4 @@ TEST_CASE("Renderer: golden gtao")
 
 	context.CheckGolden(captured, "Renderer_GTAO");
 }
+TEST_SUITE_END;
