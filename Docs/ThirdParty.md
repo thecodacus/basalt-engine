@@ -53,6 +53,7 @@ checked instead of trusted.
 | Asset | Version | Licence | Why |
 |---|---|---|---|
 | Inter (`Inter-Regular.ttf`, `Inter-Bold.ttf`, `Basalt/Resources/Fonts/`) | Inter 4.1 (`extras/ttf/` of the release zip) | SIL OFL 1.1 | The built-in font asset `engine://Fonts/DefaultFont` (04 §4.9) and the editor UI's fonts (10 §10.1.5). OFL is not on the library list, and is allowed here because both chapters name Inter; `LICENSE.txt` sits next to the two TTFs |
+| Lucide (`Lucide-Regular.ttf`, `LucideCodepoints.json`, `Editor/Resources/Fonts/`) | Lucide 1.96.0 (`lucide-font-1.96.0.zip` of the release) | ISC | The editor's icons (20 §20.3), merged into Inter in ImGui's font atlas. Not on the library list: nothing here is compiled or linked, and `LICENSE.txt` sits next to the two files |
 
 The engine's default HDRI (`Basalt/Resources/HDRIs/DefaultSky.hdr`, CC0, Poly
 Haven) is added the same way when the environment map is processed.

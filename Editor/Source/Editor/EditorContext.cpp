@@ -46,7 +46,6 @@ namespace Basalt::Editor
 		{
 			m_Icons->Load(device->GetDevice(), *fileSystem, m_ImGuiLayer != nullptr ? m_ImGuiLayer->GetRenderer() : nullptr);
 		}
-
 		// 08-Audio.md sections 8.1 and 8.9: one engine for the whole editor. Headless
 		// follows the editor: a headless editor has no device to open and section 8.1.3's
 		// simulated time is what it runs. Section 8.8's failed initialization is reported
@@ -288,6 +287,11 @@ namespace Basalt::Editor
 		std::optional<std::string> request = std::move(m_AssetSelectionRequest);
 		m_AssetSelectionRequest.reset();
 		return request;
+	}
+
+	ImWchar EditorContext::UiIconGlyph(const UiIcon icon) const
+	{
+		return m_Icons != nullptr ? m_Icons->Glyph(icon) : static_cast<ImWchar>(0);
 	}
 
 } // namespace Basalt::Editor

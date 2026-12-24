@@ -9,6 +9,7 @@
 #include "EditorTokens.h"
 #include "ImGuiErrorRouting.h"
 #include "ImGuiRendererNvrhi.h"
+#include "LucideIcons.h"
 
 #include <ImGuizmo.h>
 #include <backends/imgui_impl_glfw.h>
@@ -145,9 +146,17 @@ namespace Basalt::Editor
 				continue;
 			}
 			// ImGui's font API takes a const char*, so the path becomes one here
-			// (14 section 14.3.2).
-			io.Fonts->AddFontFromFileTTF(resolved.GetValue().string().c_str()); // check-allow: string()
+			// (14 section 14.3.2). The size is given rather than left to ImGui's default
+			// because the icon font is merged into this one and Dear ImGui refuses a merge
+			// whose reference size is explicit when the font it merges into was loaded with
+			// an implicit one (imgui_draw.cpp AddFont).
+			io.Fonts->AddFontFromFileTTF(resolved.GetValue().string().c_str(), static_cast<float>(m_FontSize)); // check-allow: string()
 		}
+		// 20-EditorUX.md section 20.3: the chrome's icons are Lucide glyphs merged into
+		// Inter, so an icon is a character and not a texture.
+		// MergeIconFont warns when the font cannot be read; there is nothing the caller can
+		// do about it here, and a chrome with no icons is not a reason to stop the editor.
+		(void)LucideIcons::MergeIconFont(m_FileSystem, io, static_cast<float>(m_FontSize));
 	}
 
 	void ImGuiLayer::SetFontSize(int fontSize)

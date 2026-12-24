@@ -83,7 +83,74 @@ namespace Basalt::Editor
 		static_assert(sizeof(GlyphFile) / sizeof(GlyphFile[0]) == static_cast<size_t>(UiIcon::Count),
 			"every UiIcon has a file and every file has a UiIcon");
 
+		// 20-EditorUX.md section 20.3's mapping, in the order of the enum. Two of its rows
+		// are not in the section's table and are recorded there: `Asset`, the icon of an
+		// asset whose type the browser cannot draw, takes Lucide's plain `file`, and
+		// `BrowseFolder`, the folder a picker is answering for, takes `folder-search` --
+		// `folder-open` already means "this folder is open" in the content browser.
+		constexpr std::string_view LucideGlyph[] = {
+			"sun",                  // DirectionalLight
+			"lightbulb",            // PointLight
+			"flashlight",           // SpotLight
+			"cloud-sun",            // SkyLight
+			"video",                // Camera
+			"volume-2",             // AudioSource
+			"circle-dashed",        // Empty
+			"shapes",               // Mesh
+			"package",              // Prefab
+			"circle",               // Sphere
+			"rectangle-horizontal", // Plane
+			"pill",                 // Capsule
+			"cylinder",             // Cylinder
+			"cone",                 // Cone
+			"text",                 // Text
+			"folder",               // Folder
+			"folder-open",          // FolderOpen
+			"clapperboard",         // Scene
+			"file-code",            // Script
+			"palette",              // Material
+			"image",                // Texture
+			"sunrise",              // EnvironmentMap
+			"audio-lines",          // AudioClip
+			"type",                 // Font
+			"file",                 // Asset
+			"play",                 // Play
+			"pause",                // Pause
+			"square",               // Stop
+			"step-forward",         // Step
+			"move",                 // Translate
+			"rotate-3d",            // Rotate
+			"scaling",              // Scale
+			"grid-3x3",             // Grid
+			"chart-column",         // Chart
+			"plus",                 // Plus
+			"search",               // Search
+			"refresh-cw",           // Refresh
+			"chevron-right",        // ChevronRight
+			"chevron-down",         // ChevronDown
+			"folder-search",        // BrowseFolder
+			"save",                 // Save
+			"trash-2",              // Trash
+			"x",                    // Close
+			"copy",                 // Duplicate
+			"settings",             // Settings
+			"terminal",             // Console
+			"info",                 // Info
+			"circle-check",         // Success
+			"triangle-alert",       // Warning
+			"circle-x",             // Error
+		};
+		static_assert(sizeof(LucideGlyph) / sizeof(LucideGlyph[0]) == static_cast<size_t>(UiIcon::Count),
+			"every UiIcon has a Lucide icon and every Lucide icon has a UiIcon");
+
 	} // namespace
+
+	std::string_view LucideName(const UiIcon icon)
+	{
+		const size_t index = static_cast<size_t>(icon);
+		if (index >= static_cast<size_t>(UiIcon::Count)) return {};
+		return LucideGlyph[index];
+	}
 
 	EditorIcons::~EditorIcons()
 	{
@@ -93,6 +160,9 @@ namespace Basalt::Editor
 	bool EditorIcons::Load(nvrhi::IDevice* device, VirtualFileSystem& fileSystem, ImGuiRendererNvrhi* renderer)
 	{
 		Shutdown();
+		// 20-EditorUX.md section 20.3: which character each concept is, independent of the
+		// atlas. Read first so a chrome with no device still knows its icons' names.
+		m_Lucide.Load(fileSystem);
 		m_Renderer = renderer;
 		if (device == nullptr)
 		{
@@ -286,6 +356,11 @@ namespace Basalt::Editor
 			EditorTooltips::Open(tooltip);
 		}
 		return ImGui::IsItemClicked();
+	}
+
+	ImWchar EditorIcons::Glyph(const UiIcon icon) const
+	{
+		return static_cast<ImWchar>(m_Lucide.CodePoint(LucideName(icon)));
 	}
 
 	ImVec4 ButtonGlyphColour(const EditorIcons::ButtonState state, const bool hovered)

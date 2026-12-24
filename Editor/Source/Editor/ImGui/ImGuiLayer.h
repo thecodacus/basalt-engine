@@ -25,6 +25,8 @@
 #include "Basalt/Core/Base.h"
 #include "Basalt/Core/Layer.h"
 
+#include <imgui.h>
+
 #include <filesystem>
 #include <functional>
 #include <string_view>

@@ -2,6 +2,7 @@
 
 #include "Basalt/Core/Base.h"
 #include "EditorTooltips.h"
+#include "LucideIcons.h"
 
 #include <imgui.h>
 #include <nvrhi/nvrhi.h>
@@ -26,10 +27,11 @@ namespace Basalt::Editor
 	// enum because they are one atlas -- a panel that drew an icon it had to load on its
 	// own would load it a second time.
 	//
-	// The names match the files of `Editor/Resources/Icons/`, which
-	// `Tools/generate_editor_icons.py` writes; the first five are the viewport icons of
-	// 06-Renderer.md section 6.12.4 and are shared with it, so a light looks the same in
-	// the viewport and in the hierarchy.
+	// The enum names match the files of `Editor/Resources/Icons/`, which
+	// `Tools/generate_editor_icons.py` writes; those are the viewport billboards of
+	// 06-Renderer.md section 6.12.4, which 20-EditorUX.md section 20.3 keeps as textures
+	// because the renderer draws them and ImGui cannot. The chrome draws the same concepts
+	// as Lucide glyphs instead, through LucideName().
 	enum class UiIcon : uint8_t
 	{
 		// Entities.
@@ -90,6 +92,12 @@ namespace Basalt::Editor
 
 		Count
 	};
+
+	// The Lucide icon 20-EditorUX.md section 20.3 gives each of these concepts, by the
+	// name the pinned release uses. The name is a key of
+	// Editor/Resources/Fonts/LucideCodepoints.json rather than a codepoint of its own, so
+	// a concept Lucide has no icon for is a lookup that fails and not a wrong picture.
+	[[nodiscard]] std::string_view LucideName(UiIcon icon);
 
 	// The glyph atlas of the editor's chrome.
 	//
@@ -157,8 +165,16 @@ namespace Basalt::Editor
 		bool Button(
 			const char* id, UiIcon icon, const EditorTooltip& tooltip, float size = 20.0f, ButtonState state = ButtonState::Normal) const;
 
+		// 20-EditorUX.md section 20.3: the character a concept is drawn with, from the
+		// Lucide glyphs merged into Inter. 0 when the mapping could not be read, which draws
+		// nothing rather than the wrong picture.
+		[[nodiscard]] ImWchar Glyph(UiIcon icon) const;
+
 	private:
 		void GlyphUv(UiIcon icon, ImVec2& uvMin, ImVec2& uvMax) const;
+
+		// The pinned name-to-codepoint mapping of 20.3, read once with the atlas.
+		LucideIcons m_Lucide;
 
 		nvrhi::TextureHandle m_Atlas;
 		ImGuiRendererNvrhi* m_Renderer = nullptr;

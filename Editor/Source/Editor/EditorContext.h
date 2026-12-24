@@ -33,6 +33,8 @@
 #include "Project/Project.h"
 #include "Selection.h"
 
+#include <imgui.h>
+
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -298,6 +300,11 @@ namespace Basalt::Editor
 		// 10.3.5 and 10.3.11). Never null; `IsReady` is false under --null-gpu and every
 		// call then draws nothing.
 		EditorIcons& GetIcons() { return *m_Icons; }
+
+		// 20-EditorUX.md section 20.3: the character a concept is drawn with. 0 when the
+		// concept has no Lucide icon or the pinned mapping could not be read, which draws
+		// nothing rather than the wrong picture.
+		[[nodiscard]] ImWchar UiIconGlyph(UiIcon icon) const;
 
 		// Section 20.7.1's toasts. The context owns the stack because a toast is raised
 		// by whatever happened -- a command, an import, a failed save -- and every one of

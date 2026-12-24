@@ -214,6 +214,9 @@ Nothing flashes, blinks or pulses, with one exception: the "attention" highlight
 | Audio source | `volume-2` |
 | Text entity | `text` |
 | Primitive meshes (cube, sphere, plane, capsule, cylinder, cone) | `box`, `circle`, `rectangle-horizontal`, `pill`, `cylinder`, `cone` |
+| Save | `save` |
+| Asset of an unrecognised type | `file` |
+| Browse for a folder | `folder-search` |
 | Console | `terminal` |
 | Agent activity | `bot` |
 | Render stats | `chart-column` |
@@ -222,6 +225,12 @@ Nothing flashes, blinks or pulses, with one exception: the "attention" highlight
 | Content browser | `folder-tree` |
 
 **Viewport billboards** (the icons drawn in the 3D view for lights, cameras and audio sources, [06-Renderer.md §6.12.4](06-Renderer.md)) keep their own textures: they are drawn by the renderer, not by ImGui. They use the same Lucide shapes, rasterised at build time, so the hierarchy icon and the billboard of the same entity are the same picture.
+
+**Lucide 1.96.0 is pinned** (`Editor/Resources/Fonts/SOURCES.md`). Both of its files ship unmodified — the font and the release's own `codepoints.json` — and the mapping is resolved against that file at run time, so there is no generated table that can drift from the font. Every name in the table above resolves in the pinned version.
+
+> **NOTE (implementation).** The font is vendored and merged into Inter (`LucideIcons::MergeIconFont`, called from `ImGuiLayer::LoadFonts`), and `UI: every icon the editor names is a glyph the font has` checks all of `UiIcon`'s names against the pinned mapping and the merged font — including §20.3's rule that no icon serves two concepts.
+>
+> What is **not** done yet: the chrome still draws the generated 32×32 PNG atlas rather than the glyphs, so this section's rules of §20.5.2's colours and `size.icon` do not yet reach the screen; the three rows added above (`save`, `file`, `folder-search`) cover concepts the enum had and the table did not name. The viewport billboards keep their textures, as this section requires.
 
 ---
 
