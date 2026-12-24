@@ -208,7 +208,12 @@ namespace Basalt::Editor
 		const std::pair<ImGuiCol, ImVec4> surfaces[] = {
 			{ ImGuiCol_WindowBg, surface },
 			{ ImGuiCol_ChildBg, surface },
-			{ ImGuiCol_PopupBg, Ui::Colour(Ui::BgRaised, 0.98f) },
+			// A pop-up is a floating surface, not a control: section 20.5.1 fixes every control
+			// at rest on `bg.raised`, so a pop-up painted in the same colour swallowed the
+			// fields, combos and check boxes inside it -- they were only visible under the
+			// cursor. It is `bg.surface`, like any other window, and the 1 px `line` border and
+			// the shadow of 20.2.1 are what lift it off whatever is behind it.
+			{ ImGuiCol_PopupBg, Ui::Colour(Ui::BgSurface, 0.98f) },
 			{ ImGuiCol_MenuBarBg, chrome },
 			{ ImGuiCol_TitleBg, chrome },
 			{ ImGuiCol_TitleBgActive, surface },

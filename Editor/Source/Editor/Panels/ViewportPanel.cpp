@@ -15,6 +15,7 @@
 #include "../Gizmos/SelectionOutline.h"
 #include "../Gizmos/ViewAxisGizmo.h"
 #include "../Gizmos/ViewportGridPass.h"
+#include "../ImGui/EditorTokens.h"
 #include "../ImGui/EditorTooltips.h"
 #include "../ImGui/ImGuiLayer.h"
 #include "../ImGui/ImGuiRendererNvrhi.h"
@@ -43,25 +44,30 @@ namespace Basalt::Editor
 {
 	namespace
 	{
-		// The transport buttons report a refusal the same way the rest of the editor
-		// reports one: a warning under the Editor tag, because a click that cannot be
-		// honoured is not something the user can fix from the panel.
-		void ReportPlayFailure(const char* operation, const Result<void>& done)
-		{
-			if (!done.IsOk()) BS_CORE_WARN_TAG("Editor", "{}: {}", operation, done.GetError().Message);
-		}
-	} // namespace
-	namespace
-	{
 		// Section 10.3.13's defaults, which the camera starts at and the toolbar's
 		// camera speed slider edits.
 		constexpr float MinFlySpeed = 0.1f;
 		constexpr float MaxFlySpeed = 200.0f;
 
-		// The glyph size of the toolbar's buttons. Sixteen pixels is the size a glyph
-		// holds its detail at once when it is drawn from a 32-pixel master; smaller and
-		// the arrow of the rotate gizmo closes up.
-		constexpr float ToolbarIconSize = 16.0f;
+		// The glyph size of the toolbar's buttons: section 20.2's `size.iconLarge`, which is
+		// what a toolbar carries. A row uses `size.icon`, which is what the panels draw.
+		constexpr float ToolbarIconSize = 20.0f;
+
+		// The gap between two groups of the toolbar (section 20.2's `space.3`) and the two
+		// combo widths, which the View group has to know before it draws so it can pin the
+		// whole group against the right edge.
+		constexpr float kGroupGap = 12.0f;
+		constexpr float kDebugViewWidth = 110.0f;
+		constexpr float kFlySpeedWidth = 150.0f;
+		constexpr float kExposureWidth = 112.0f;
+
+		// Section 20.8.1's `size.toolbar`. Asked of the style rather than written down, so a
+		// theme that changes the base moves the strip, the overlays under it and the image
+		// behind it together.
+		[[nodiscard]] inline float ToolbarOverlayHeight()
+		{
+			return Ui::ToolbarSize(ImGui::GetStyle().FontSizeBase);
+		}
 
 		// Section 10.3.1 shows AmbientOcclusion as "AO" and the other names as they are.
 		const char* DebugViewLabel(DebugViewMode mode)
@@ -526,13 +532,29 @@ namespace Basalt::Editor
 			return;
 		}
 
+		// The image fills the window: section 20.8.1's toolbar is an overlay on its top edge
+		// rather than a row above it, so the window has no padding of its own.
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+
 		// The game view's focus for this frame, decided inside the window because that
 		// is the only place ImGui::IsWindowHovered has a window to compare against.
 		m_PointerOver = ImGui::IsWindowHovered(ImGuiHoveredFlags_None);
 
-		DrawToolbar(context);
-		UpdateCamera(context);
+		// The image first and the toolbar over it: the strip is drawn into the same list as
+		// the image, so the order the two are submitted is the order they are drawn.
 		DrawImage(context);
+		DrawToolbar(context);
+
+		// The pointer over the strip belongs to the strip. Without this the camera would
+		// fly while a slider in the strip is being dragged, because the strip is the top of
+		// the window the camera is listening to.
+		if (m_PointerOver && m_ImageWidth > 0.0f && m_ImageHeight > 0.0f)
+		{
+			const ImVec2 topLeft{ m_ImageX, m_ImageY };
+			m_PointerOver = !ImGui::IsMouseHoveringRect(topLeft, ImVec2{ m_ImageX + m_ImageWidth, m_ImageY + ToolbarOverlayHeight() });
+		}
+
+		UpdateCamera(context);
 		// Section 10.3.1's play-mode gate: the stats overlay and the transform gizmo are
 		// the editor's, not the game's, so a running session hides both.
 		if (EditorVisualsVisible(context, /*overlays=*/true))
@@ -549,47 +571,8 @@ namespace Basalt::Editor
 			m_DragStartWorlds.clear();
 		}
 
+		ImGui::PopStyleVar();
 		ImGui::End();
-	}
-
-	void ViewportPanel::DrawPlayControls(EditorContext& context)
-	{
-		// Section 10.3.1's transport: the left end of the toolbar row. Play/Stop is one
-		// button whose glyph follows the state; Pause and Resume are one button for the
-		// same reason; Step is only offered while Paused. Every one of them is a glyph and
-		// a tooltip: three words in a toolbar push the rest of the row off a narrow panel,
-		// and the tooltip carries the shortcut instead.
-		const PlayState state = context.GetPlayState();
-		const bool playing = state == PlayState::Playing;
-
-		const bool editMode = state == PlayState::Edit;
-		if (ToolButton(context, "##play", editMode ? UiIcon::Play : UiIcon::Stop, editMode ? "Play" : "Stop",
-				EditorTooltip{ editMode ? "Play" : "Stop", "Ctrl+P", {} }, EditorIcons::ButtonState::Accent) &&
-			Layer != nullptr)
-		{
-			const Result<void> done = editMode ? Layer->StartPlay() : Layer->StopPlay();
-			ReportPlayFailure(editMode ? "StartPlay" : "StopPlay", done);
-		}
-		ImGui::SameLine();
-
-		ImGui::BeginDisabled(!context.IsPlaying());
-		if (ToolButton(context, "##pause", playing ? UiIcon::Pause : UiIcon::Play, playing ? "Pause" : "Resume",
-				EditorTooltip{ playing ? "Pause" : "Resume", "Ctrl+Shift+P", "A session has to be running first." }) &&
-			Layer != nullptr)
-		{
-			const Result<void> done = playing ? Layer->PausePlay() : Layer->ResumePlay();
-			ReportPlayFailure(playing ? "PausePlay" : "ResumePlay", done);
-		}
-		ImGui::EndDisabled();
-		ImGui::SameLine();
-
-		ImGui::BeginDisabled(state != PlayState::Paused);
-		if (ToolButton(
-				context, "##step", UiIcon::Step, "Step", EditorTooltip{ "Step one frame", "F6", "Step is only available while paused." }) &&
-			Layer != nullptr)
-			ReportPlayFailure("StepPlay", Layer->StepPlay(1));
-		ImGui::EndDisabled();
-		ImGui::SameLine();
 	}
 
 	// One icon button of the viewport toolbar, with the word as the fallback for a run with
@@ -601,13 +584,59 @@ namespace Basalt::Editor
 		return context.GetIcons().Button(id, icon, tooltip, ToolbarIconSize, state, word);
 	}
 
+	void ViewportPanel::GroupGap()
+	{
+		// Section 20.2's `space.3` between the groups of a toolbar. The theme's `space.2`
+		// separates the items of one group, so a group with only the item spacing between
+		// its last button and the next group's first reads as one more button rather than
+		// as the end of a group.
+		ImGui::SameLine();
+		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + kGroupGap - ImGui::GetStyle().ItemInnerSpacing.x);
+	}
+
 	void ViewportPanel::DrawToolbar(EditorContext& context)
 	{
-		DrawPlayControls(context);
+		// Section 20.8.1: `size.toolbar` high, overlaid on the top edge of the image rather
+		// than above it, on `bg.surface` at 85% so the scene shows through its own controls.
+		//
+		// The strip is the viewport window's own draw list rather than a child window. A
+		// child would be clipped to the panel like everything else, but it also goes through
+		// the window manager's active-and-visible test, and a strip pinned to the top edge of
+		// a docked panel is exactly the case that test drops. Appending to the list the image
+		// was drawn into is what puts it in front of the image: the commands run in order.
+		//
+		// The transport is not here. Section 20.4.1 moved Play, Pause and Step to the main
+		// toolbar, where they stay visible when this panel is undocked or closed.
+		//
+		// The strip is anchored to where the image is, because that is what it is an overlay
+		// on: not the window's position and not the cursor's start, either of which a docked
+		// panel has a tab bar above, and a strip pinned to either lands on the tab.
+		if (m_ImageWidth <= 0.0f) return;
 
-		// Section 10.3.1's gizmo modes: one glyph button each, the selected one filled.
-		// They were four radio buttons, which is four words and four circles for a choice
-		// the glyph already states.
+		const ImVec2 topLeft{ m_ImageX, m_ImageY };
+		const float height = ToolbarOverlayHeight();
+		const ImVec2 bottomRight{ m_ImageX + m_ImageWidth, m_ImageY + height };
+
+		ImDrawList& list = *ImGui::GetWindowDrawList();
+		list.AddRectFilled(topLeft, bottomRight, ImGui::GetColorU32(Ui::Colour(Ui::BgSurface, 0.85f)));
+		// The rule section 20.9's panel toolbars carry, on `line`.
+		list.AddLine(ImVec2{ topLeft.x, bottomRight.y - 1.0f }, ImVec2{ bottomRight.x, bottomRight.y - 1.0f },
+			ImGui::GetColorU32(Ui::Colour(Ui::Line)));
+
+		ImGui::SetCursorScreenPos(
+			ImVec2{ topLeft.x + Ui::Space2, topLeft.y + std::max(0.0f, (height - EditorIcons::ButtonSize(ToolbarIconSize).y) * 0.5f) });
+		DrawToolGroup(context);
+		DrawSpaceGroup(context);
+		DrawViewGroup(context);
+	}
+
+	void ViewportPanel::DrawToolGroup(EditorContext& context)
+	{
+		// Section 10.3.1's gizmo modes and section 20.8.1's Tool group: one glyph button
+		// each, the selected one filled. They were four radio buttons, which is four words
+		// and four circles for a choice the glyph already states. This is the group the
+		// section says never collapses, because a viewport with no gizmo mode cannot be
+		// edited at all.
 		struct GizmoButton
 		{
 			const char* Id;
@@ -633,38 +662,76 @@ namespace Basalt::Editor
 			}
 			ImGui::SameLine();
 		}
+	}
 
-		if (ImGui::RadioButton("Local", context.GetGizmo().LocalSpace)) context.GetGizmo().LocalSpace = true;
-		ImGui::SameLine();
-		if (ImGui::RadioButton("World", !context.GetGizmo().LocalSpace)) context.GetGizmo().LocalSpace = false;
-		ImGui::SameLine();
-
-		// Snap keeps its checkbox: it owns three number fields and reads as a group with
-		// them, not as a mode.
-		ImGui::Checkbox("Snap", &context.GetGizmo().SnapEnabled);
-		if (context.GetGizmo().SnapEnabled)
+	void ViewportPanel::DrawSpaceGroup(EditorContext& context)
+	{
+		// Section 20.8.1's Space and snap group. Local and World were a pair of radio
+		// buttons spelling both words out; the section wants one toggle whose icon says which
+		// space is current, which leaves the strip room for the groups behind it.
+		GroupGap();
+		const bool local = context.GetGizmo().LocalSpace;
+		if (ToolButton(context, "##space", local ? UiIcon::Axis : UiIcon::Globe, local ? "Local" : "World",
+				EditorTooltip{ local ? "Local space" : "World space", "T",
+					local ? "Moves and turns are along the entity's own axes" : "Moves and turns are along the world's axes" }))
 		{
-			// Section 10.3.1's three fields, with the table's ranges. They take a line of
-			// their own rather than crowding the row: a narrow panel would push the rest
-			// out of sight. Holding Ctrl inverts the toggle while dragging (section
-			// 10.3.12), which the gizmo applies when it arrives.
-			ImGui::SetNextItemWidth(90.0f);
-			ImGui::DragFloat("Translate##snap", &context.GetGizmo().TranslateSnap, 0.01f, 0.001f, 100.0f, "%.3f m");
-			ImGui::SameLine();
-			ImGui::SetNextItemWidth(90.0f);
-			ImGui::DragFloat("Rotate##snap", &context.GetGizmo().RotateSnap, 0.1f, 0.1f, 180.0f, "%.1f deg");
-			ImGui::SameLine();
-			ImGui::SetNextItemWidth(90.0f);
-			ImGui::DragFloat("Scale##snap", &context.GetGizmo().ScaleSnap, 0.001f, 0.001f, 10.0f, "%.3f");
+			context.GetGizmo().LocalSpace = !local;
 		}
 
-		// Section 10.3.1's camera speed slider: logarithmic over 0.1-200 m/s, which is
-		// Dear ImGui's own logarithmic flag rather than a mapping the panel keeps. It
-		// starts a line of its own: M9.7 puts the transport controls on the first row,
-		// and a toolbar that runs off the right edge hides them.
+		// Snap keeps its toggle, and the three values move into the popover the chevron
+		// beside it opens. They took a line of their own before, which on a docked viewport
+		// pushed the camera speed and the debug view down into the image.
+		ImGui::SameLine();
+		const bool snapping = context.GetGizmo().SnapEnabled;
+		if (ToolButton(context, "##snap", UiIcon::Magnet, "Snap",
+				EditorTooltip{ "Snapping", {}, snapping ? "On: the gizmo steps by the snap values" : "Off: the gizmo moves freely" },
+				snapping ? EditorIcons::ButtonState::On : EditorIcons::ButtonState::Normal))
+		{
+			context.GetGizmo().SnapEnabled = !snapping;
+		}
+		GroupGap();
+		if (ToolButton(context, "##snapValues", UiIcon::ChevronDown, "Snap values",
+				EditorTooltip{ "Snap values", {}, { "The steps the gizmo takes while snapping is on" } }))
+		{
+			ImGui::OpenPopup("##snapValuesPopup");
+		}
+		ImGui::SameLine();
+		if (ImGui::BeginPopup("##snapValuesPopup"))
+		{
+			// Section 10.3.1's three fields, with the table's ranges. Holding Ctrl inverts
+			// the toggle while dragging (section 10.3.12), which the gizmo applies when it
+			// arrives.
+			//
+			// The name is a Text of its own on the same line rather than the DragFloat's label:
+			// in a pop-up that sizes itself to its content, a labelled field left the frame at
+			// the pop-up's left edge and the name somewhere further along the row.
+			ImGui::PushItemWidth(120.0f);
+			ImGui::Text("Translate");
+			ImGui::SameLine();
+			ImGui::DragFloat("##snapTranslate", &context.GetGizmo().TranslateSnap, 0.01f, 0.001f, 100.0f, "%.3f m");
+			ImGui::Text("Rotate");
+			ImGui::SameLine();
+			ImGui::DragFloat("##snapRotate", &context.GetGizmo().RotateSnap, 0.1f, 0.1f, 180.0f, "%.1f deg");
+			ImGui::Text("Scale");
+			ImGui::SameLine();
+			ImGui::DragFloat("##snapScale", &context.GetGizmo().ScaleSnap, 0.001f, 0.001f, 10.0f, "%.3f");
+			ImGui::PopItemWidth();
+			ImGui::EndPopup();
+		}
+	}
+
+	void ViewportPanel::DrawFlySpeedSlider(EditorContext& context)
+	{
+		// Section 20.8.1's camera speed: the slider and the value it is set to. Logarithmic
+		// over 0.1-200 m/s, which is Dear ImGui's own flag rather than a mapping the panel
+		// keeps.
 		EditorCamera& camera = context.GetCamera();
 		float speed = camera.GetSettings().FlySpeed;
-		ImGui::SetNextItemWidth(150.0f);
+		ImGui::Text("%.1f m/s", speed);
+		// A width of its own rather than the pop-up's: the pop-up sizes itself to its
+		// content, so a slider asked for "the rest of the row" gets the width of the value
+		// above it, which is no room at all to drag a logarithmic 0.1-200 m/s.
+		ImGui::SetNextItemWidth(kFlySpeedWidth);
 		if (ImGui::SliderFloat("##flySpeed", &speed, MinFlySpeed, MaxFlySpeed, "%.1f m/s",
 				ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat))
 		{
@@ -672,29 +739,91 @@ namespace Basalt::Editor
 			settings.FlySpeed = speed;
 			camera.SetSettings(settings);
 		}
+	}
 
+	void ViewportPanel::DrawViewGroup(EditorContext& context)
+	{
+		// Section 20.8.1's View group, right-aligned. Section 20.8.1 also wants the groups to
+		// collapse from the right into the overflow menu when the panel is too narrow; here
+		// they collapse together, because measuring each one's width as it is drawn would put
+		// the layout decision after the pixels. The Tool and Space groups stay.
+		const float button = EditorIcons::ButtonSize(ToolbarIconSize).x;
+
+		const bool inPlay = context.GetPlayState() != PlayState::Edit;
+		// What the group would take on the row, and what it takes once it has collapsed.
+		const float full = button * 4.0f + kDebugViewWidth + kExposureWidth + ImGui::GetStyle().ItemInnerSpacing.x * 6.0f +
+			(inPlay ? button + ImGui::GetStyle().ItemInnerSpacing.x : 0.0f);
+		const float minimal = button * 2.0f + ImGui::GetStyle().ItemInnerSpacing.x;
+		// The right edge of the strip's content area. `GetContentRegionMax` is not part of
+		// Dear ImGui's public API, so the edge comes from the window's own size less the
+		// padding the strip was given.
+		const float rightEdge = m_ImageX + m_ImageWidth - Ui::Space2;
+		const float room = rightEdge - ImGui::GetCursorScreenPos().x - kGroupGap - ImGui::GetStyle().ItemInnerSpacing.x;
+		const bool collapsed = room < full;
+		const float needed = collapsed ? minimal : full;
+
+		const float x = rightEdge - needed;
 		ImGui::SameLine();
-		// Section 10.3.1's Debug View combo: the renderer's own view names, with the
-		// table's "AO" label for AmbientOcclusion.
-		ImGui::SetNextItemWidth(150.0f);
-		if (ImGui::BeginCombo("##debugView", DebugViewLabel(m_DebugView)))
+		ImGui::SetCursorScreenPos(ImVec2{ x, ImGui::GetCursorScreenPos().y });
+
+		// Section 20.8.1's Camera speed.
+		if (ToolButton(context, "##cameraSpeed", UiIcon::Gauge, "Camera speed",
+				EditorTooltip{ "Camera speed", {}, { "How fast the fly camera moves, in metres per second" } }))
 		{
-			for (uint32_t mode = 0; mode <= static_cast<uint32_t>(DebugViewMode::Wireframe); ++mode)
+			ImGui::OpenPopup("##cameraSpeedPopup");
+		}
+		ImGui::SameLine();
+		if (ImGui::BeginPopup("##cameraSpeedPopup"))
+		{
+			DrawFlySpeedSlider(context);
+			ImGui::EndPopup();
+		}
+
+		if (!collapsed)
+		{
+			// Section 10.3.1's Debug View combo: the renderer's own view names, with the
+			// table's "AO" label for AmbientOcclusion.
+			ImGui::SetNextItemWidth(kDebugViewWidth);
+			if (ImGui::BeginCombo("##debugView", DebugViewLabel(m_DebugView)))
 			{
-				const bool selected = static_cast<uint32_t>(m_DebugView) == mode;
-				if (ImGui::Selectable(DebugViewLabel(static_cast<DebugViewMode>(mode)), selected))
+				for (uint32_t mode = 0; mode <= static_cast<uint32_t>(DebugViewMode::Wireframe); ++mode)
 				{
-					m_DebugView = static_cast<DebugViewMode>(mode);
+					const bool selected = static_cast<uint32_t>(m_DebugView) == mode;
+					if (ImGui::Selectable(DebugViewLabel(static_cast<DebugViewMode>(mode)), selected))
+					{
+						m_DebugView = static_cast<DebugViewMode>(mode);
+					}
+					if (selected) ImGui::SetItemDefaultFocus();
 				}
-				if (selected) ImGui::SetItemDefaultFocus();
+				ImGui::EndCombo();
 			}
-			ImGui::EndCombo();
+			ImGui::SameLine();
+
+			DrawExposureControl(context);
+			ImGui::SameLine();
+
+			// The grid toggle. The View menu has the same checkbox; both write the one
+			// setting, and `G` is the shortcut of section 10.3.12.
+			const bool grid = context.GetSettings().ShowGrid;
+			if (ToolButton(context, "##grid", UiIcon::Grid, "Grid",
+					EditorTooltip{
+						"Grid", "G", grid ? "On: the editor's ground grid is drawn" : "Off: the viewport shows the scene alone" },
+					grid ? EditorIcons::ButtonState::On : EditorIcons::ButtonState::Normal))
+			{
+				context.GetSettings().ShowGrid = !grid;
+			}
+			ImGui::SameLine();
+		}
+
+		if (ToolButton(context, "##stats", UiIcon::Chart, "Stats", EditorTooltip{ "Renderer stats overlay", {}, {} },
+				m_ShowStats ? EditorIcons::ButtonState::On : EditorIcons::ButtonState::Normal))
+		{
+			m_ShowStats = !m_ShowStats;
 		}
 
 		// Section 10.3.1's play-mode gate. The button is drawn only while a session runs,
-		// which is the only state where pressing it changes anything -- in Edit the
-		// editor's visualisation is what the viewport is for.
-		if (context.GetPlayState() != PlayState::Edit)
+		// which is the only state where pressing it changes anything.
+		if (inPlay && !collapsed)
 		{
 			ImGui::SameLine();
 			const bool shown = context.GetSettings().ShowEditorOverlaysInPlay;
@@ -705,16 +834,58 @@ namespace Basalt::Editor
 			{
 				context.GetSettings().ShowEditorOverlaysInPlay = !shown;
 			}
+			ImGui::SameLine();
 		}
 
+		// Section 20.8.1's overflow: what did not fit, and the three the section names.
 		ImGui::SameLine();
-		if (ToolButton(context, "##stats", UiIcon::Chart, "Stats", EditorTooltip{ "Renderer stats overlay", {}, {} },
-				m_ShowStats ? EditorIcons::ButtonState::On : EditorIcons::ButtonState::Normal))
+		if (ToolButton(context, "##viewportOverflow", UiIcon::Ellipsis, "More", EditorTooltip{ "More viewport options", {}, {} }))
 		{
-			m_ShowStats = !m_ShowStats;
+			ImGui::OpenPopup("##viewportOverflowPopup");
 		}
-
-		DrawExposureControl(context);
+		ImGui::SameLine();
+		if (ImGui::BeginPopup("##viewportOverflowPopup"))
+		{
+			if (collapsed)
+			{
+				if (ImGui::BeginMenu("Camera speed"))
+				{
+					DrawFlySpeedSlider(context);
+					ImGui::EndMenu();
+				}
+				ImGui::BeginMenu("Debug view");
+				for (uint32_t mode = 0; mode <= static_cast<uint32_t>(DebugViewMode::Wireframe); ++mode)
+				{
+					const auto candidate = static_cast<DebugViewMode>(mode);
+					if (ImGui::MenuItem(DebugViewLabel(candidate), nullptr, static_cast<uint32_t>(m_DebugView) == mode))
+					{
+						m_DebugView = candidate;
+					}
+				}
+				ImGui::EndMenu();
+				ImGui::BeginMenu("Exposure");
+				for (const ViewExposureMode candidate : { ViewExposureMode::Auto, ViewExposureMode::Locked })
+				{
+					const std::string name{ Reflection::EnumName(candidate) };
+					if (ImGui::MenuItem(name.c_str(), nullptr, context.GetSettings().Viewport.Exposure == candidate))
+					{
+						context.GetSettings().Viewport.Exposure = candidate;
+					}
+				}
+				ImGui::EndMenu();
+				ImGui::Separator();
+				bool grid = context.GetSettings().ShowGrid;
+				if (ImGui::Checkbox("Grid", &grid)) context.GetSettings().ShowGrid = grid;
+				ImGui::Separator();
+			}
+			// The same three the View menu of section 10.1.1 carries.
+			bool showIcons = context.GetSettings().ShowIcons;
+			if (ImGui::Checkbox("Show icons", &showIcons)) context.GetSettings().ShowIcons = showIcons;
+			bool showColliders = context.GetSettings().ShowColliders;
+			if (ImGui::Checkbox("Show colliders", &showColliders)) context.GetSettings().ShowColliders = showColliders;
+			if (ImGui::MenuItem("Reset camera")) context.GetCamera().ResetView();
+			ImGui::EndPopup();
+		}
 	}
 
 	void ViewportPanel::DrawExposureControl(EditorContext& context)
@@ -724,19 +895,10 @@ namespace Basalt::Editor
 		// table of 20.3 has no sun, and a glyph that meant "exposure" would have to be
 		// hovered to be understood.
 		const ViewExposureMode mode = context.GetSettings().Viewport.Exposure;
-		const float width = 112.0f;
-		// Section 20.8.3's right-aligned group. The row it belongs to already carries the
-		// gizmo modes, the camera speed and the debug view, so an item simply placed after
-		// them lands wherever the last of them ended -- a place that moves with the panel
-		// and with the width of a two-word label. Pinned to the right edge it stays where
-		// the spec puts it, and a panel too narrow for both falls back to the end of the
-		// row rather than drawing over the stats button.
-		const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
-		const ImVec2 cursor = ImGui::GetCursorScreenPos();
-		if (ImGui::GetContentRegionAvail().x >= width + spacing)
-		{
-			ImGui::SetCursorScreenPos(ImVec2(cursor.x + ImGui::GetContentRegionAvail().x - width, cursor.y));
-		}
+		// Section 20.8.3's right-aligned group. It does not pin itself: the View group of
+		// section 20.8.1 measures every item and places the whole group against the right
+		// edge, so a second item doing the same would fight the first.
+		constexpr float width = kExposureWidth;
 		ImGui::SetNextItemWidth(width);
 		// The arrow is the Debug view combo's own style: a combo without one reads as a
 		// label, and this is a choice the row's other combos also show as a choice.
@@ -895,7 +1057,9 @@ namespace Basalt::Editor
 
 		const std::string text = StatsOverlay::BuildText(renderer->GetStats(), m_OverlayCpuMs);
 		ImDrawList& list = *ImGui::GetWindowDrawList();
-		const ImVec2 origin{ m_ImageX + OverlayMargin, m_ImageY + OverlayMargin };
+		// Section 20.8.2: the overlays sit under the view badge, which sits under the
+		// toolbar, so the corner the stats would otherwise take is the toolbar's.
+		const ImVec2 origin{ m_ImageX + OverlayMargin, m_ImageY + ToolbarOverlayHeight() + OverlayMargin };
 		const ImVec2 textSize = ImGui::CalcTextSize(text.c_str());
 		list.AddRectFilled(origin - ImVec2{ OverlayPadding, OverlayPadding }, origin + textSize + ImVec2{ OverlayPadding, OverlayPadding },
 			IM_COL32(12, 12, 16, 170), 4.0f);
@@ -1111,8 +1275,10 @@ namespace Basalt::Editor
 
 		EditorCamera& camera = context.GetCamera();
 		const ImVec2 mouse = ImGui::GetMousePos();
-		const glm::vec2 imageLocal =
-			ViewAxisGizmoCentre(glm::vec2{ m_ImageWidth, m_ImageHeight }, OrientationGizmoRadius, OrientationGizmoMargin);
+		// Below the toolbar for the same reason as the stats: the tripod lives in the
+		// image's top-right corner, which is where the View group of section 20.8.1 is.
+		const float margin = OrientationGizmoMargin + ToolbarOverlayHeight();
+		const glm::vec2 imageLocal = ViewAxisGizmoCentre(glm::vec2{ m_ImageWidth, m_ImageHeight }, OrientationGizmoRadius, margin);
 		m_GizmoCentreX = imageLocal.x + m_ImageX;
 		m_GizmoCentreY = imageLocal.y + m_ImageY;
 
@@ -1124,7 +1290,7 @@ namespace Basalt::Editor
 		const ViewAxisScreen axes = ProjectViewAxes(camera.GetYaw(), camera.GetPitch());
 		ViewAxis axis = ViewAxis::X;
 		const ViewGizmoHit hit = HitTestViewAxisGizmoAtScreen(glm::vec2{ mouse.x, mouse.y }, glm::vec2{ m_ImageX, m_ImageY },
-			glm::vec2{ m_ImageWidth, m_ImageHeight }, axes, OrientationGizmoRadius, OrientationLabelRadius, OrientationGizmoMargin, axis);
+			glm::vec2{ m_ImageWidth, m_ImageHeight }, axes, OrientationGizmoRadius, OrientationLabelRadius, margin, axis);
 		m_GizmoTookInput = hit != ViewGizmoHit::None;
 		if (!m_GizmoTookInput)
 		{

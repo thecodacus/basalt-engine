@@ -94,6 +94,13 @@ namespace Basalt::Editor
 		Warning,
 		Error,
 
+		// Space, snapping and the view controls of section 20.8.1's viewport toolbar.
+		Axis,
+		Globe,
+		Magnet,
+		Gauge,
+		Ellipsis,
+
 		Count
 	};
 

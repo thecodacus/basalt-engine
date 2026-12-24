@@ -71,6 +71,15 @@ namespace Basalt::Editor
 			"circle-check",   // Success
 			"triangle-alert", // Warning
 			"circle-x",       // Error
+
+			// Space, snapping and the view controls. Section 20.3's table names Local
+			// space as the axis triad and World space as the globe, the magnet as the snap
+			// toggle, the gauge as the camera speed and the three dots as the overflow.
+			"axis-3d",  // Axis
+			"globe",    // Globe
+			"magnet",   // Magnet
+			"gauge",    // Gauge
+			"ellipsis", // Ellipsis
 		};
 		static_assert(sizeof(LucideGlyph) / sizeof(LucideGlyph[0]) == static_cast<size_t>(UiIcon::Count),
 			"every UiIcon has a Lucide icon and every Lucide icon has a UiIcon");
@@ -136,8 +145,12 @@ namespace Basalt::Editor
 			// No mapping, so no glyph: the button is the word. It is a real button rather
 			// than a label so the row keeps its spacing and its hit area, and it still
 			// explains itself, disabled or not.
+			//
+			// `word` defaults to an empty view, and an empty `std::string_view` holds no
+			// data at all rather than a pointer to an empty string -- Dear ImGui reads the
+			// label, so the fallback has to hand it a string that exists.
 			ImGui::PushID(id);
-			const bool pressed = ImGui::Button(word.data(), ImVec2(0.0f, ButtonSize(size).y));
+			const bool pressed = ImGui::Button(word.empty() ? "" : word.data(), ImVec2(0.0f, ButtonSize(size).y));
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) EditorTooltips::Open(tooltip);
 			ImGui::PopID();
 			return pressed;

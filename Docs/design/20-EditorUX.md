@@ -541,6 +541,25 @@ Used only when the user must decide before anything else happens: unsaved change
 
 When the panel is narrower than the toolbar's content, groups collapse from the right into the overflow menu; the tool group never collapses.
 
+> **NOTE (implementation).** `ViewportPanel::DrawToolbar` draws the strip into the viewport
+> window's own draw list rather than as a child window: a child pinned to the top edge of a
+> *docked* panel is dropped by ImGui's active-and-visible test and never rendered at all, so the
+> band is a rectangle of `bg.surface` at 85% and its 1 px `line` rule, and the buttons are placed
+> over it with `SetCursorScreenPos`. Anchoring to the image rectangle rather than the window is
+> what keeps the strip on the image when the panel is docked. The View group measures itself
+> before it draws so the whole group can be pinned against the right edge, and it collapses
+> **all at once** into the overflow menu rather than item by item: the panel's width does not
+> change by enough to say which of the six to drop first, and a group that disappeared one item
+> at a time would be a different toolbar every time the splitter moved.
+>
+> Two departures from the text above are worth naming. The tool group is four toggle buttons of
+> §20.5.2 rather than a visually joined segmented control, because §20.5.2's segmented control is
+> defined for the *content* of a panel and no part of the chapter joins the corners of toolbar
+> buttons. And the snap values keep their names beside their fields: a pop-up painted in
+> `bg.raised` would swallow them, which is why `ImGuiCol_PopupBg` is `bg.surface` like every other
+> window (§20.2.1 names no token for a pop-up's own surface, and §20.5.1 fixes a control at rest on
+> `bg.raised`, so a pop-up in that colour would leave its fields invisible).
+
 ### 20.8.2 Overlays
 
 Drawn over the image, never covering its centre.

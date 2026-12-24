@@ -212,12 +212,24 @@ namespace Basalt::Editor
 		// and the shortcuts here are its two writers.
 
 	private:
+		// Section 20.8.1's toolbar: `size.toolbar` high, overlaid on the top edge of the
+		// image, holding the three groups the section lists.
 		void DrawToolbar(EditorContext& context);
-		// Section 10.3.1's transport: Play/Stop, Pause/Resume and Step, at the left of
-		// the toolbar row.
-		void DrawPlayControls(EditorContext& context);
-		// One button of the toolbar row: a glyph with a tooltip, and the word when there
-		// is no icon atlas at all. Both paths return the same click.
+		// Select, Translate, Rotate and Scale -- the group that never collapses.
+		void DrawToolGroup(EditorContext& context);
+		// Local/World and Snap, with the snap values in a popover of their own.
+		void DrawSpaceGroup(EditorContext& context);
+		// Camera speed, Debug view, Exposure, Grid, Stats and the overflow menu, pinned to
+		// the right edge of the strip.
+		void DrawViewGroup(EditorContext& context);
+		// The camera speed slider and the value it is set to, in the popover the gauge opens
+		// and in the overflow menu when the strip is too narrow.
+		void DrawFlySpeedSlider(EditorContext& context);
+		// The gap between two groups of the strip: `space.3` rather than the `space.2`
+		// between the items of one group.
+		void GroupGap();
+		// One button of the toolbar row: a glyph with a tooltip, and the word when there is
+		// no icon mapping to draw a glyph from. Both paths return the same click.
 		bool ToolButton(EditorContext& context, const char* id, UiIcon icon, const char* word, const EditorTooltip& tooltip,
 			EditorIcons::ButtonState state = EditorIcons::ButtonState::Normal);
 		// Section 20.8.3's Exposure control: the two modes, the EV offset and Re-meter.

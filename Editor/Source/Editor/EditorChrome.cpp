@@ -549,8 +549,14 @@ namespace Basalt::Editor
 		// The 1 px `line` under the bar, drawn into the bar's own draw list: the background
 		// list is behind every window, so a rule drawn there would be under the dockspace
 		// and never seen.
-		ImGui::GetWindowDrawList()->AddLine(
-			ImVec2(0.0F, height - 1.0F), ImVec2(ImGui::GetWindowWidth(), height - 1.0F), ImGui::GetColorU32(Ui::Colour(Ui::Line)));
+		//
+		// A draw list's points are in screen coordinates, not in the window's own. Naming the
+		// bar's local (0, height - 1) put the rule thirty pixels up, straight through the
+		// icons; the bar's position has to be added the way `DrawFieldDivider` adds the
+		// cursor's screen x.
+		const ImVec2 barPos = ImGui::GetWindowPos();
+		ImGui::GetWindowDrawList()->AddLine(ImVec2(barPos.x, barPos.y + height - 1.0F),
+			ImVec2(barPos.x + ImGui::GetWindowWidth(), barPos.y + height - 1.0F), ImGui::GetColorU32(Ui::Colour(Ui::Line)));
 
 		ImGui::PopStyleVar(2);
 		ImGui::PopStyleColor();
