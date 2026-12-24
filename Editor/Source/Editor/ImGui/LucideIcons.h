@@ -34,6 +34,25 @@ namespace Basalt::Editor
 	inline constexpr std::string_view LucideFontPath = "engine://Resources/Editor/Fonts/Lucide-Regular.ttf";
 	inline constexpr std::string_view LucideCodepointsPath = "engine://Resources/Editor/Fonts/LucideCodepoints.json";
 
+	// The slice of the Unicode Private Use Area the merge rasterises.
+	//
+	// Inter is not empty here. Its own cmap maps a number of PUA codepoints to real
+	// outlines -- `play`, `circle`, `settings` and others -- and a font built from several
+	// sources serves a codepoint from one of them, so an icon whose codepoint Inter also
+	// claims would draw Inter's glyph instead. The text fonts are therefore loaded with this
+	// range excluded and only Lucide provides the Private Use Area.
+	inline constexpr ImWchar IconRanges[] = { 0xE000, 0xE900, 0 };
+
+	// A codepoint's glyph where the atlas really holds it: the font, the bake at the size
+	// the icon is drawn at, and the glyph inside that bake. Any of the three is null when
+	// no font held one.
+	struct IconGlyph
+	{
+		ImFont* Font = nullptr;
+		ImFontBaked* Baked = nullptr;
+		ImFontGlyph* Glyph = nullptr;
+	};
+
 	// The codepoints Lucide assigns its icons, by name.
 	//
 	// `CodePoint` returns 0 for a name the pinned mapping does not have, which is a
@@ -65,6 +84,17 @@ namespace Basalt::Editor
 		// False when the font cannot be read, which leaves the icons undrawn rather than the
 		// text broken.
 		[[nodiscard]] static bool MergeIconFont(VirtualFileSystem& fileSystem, ImGuiIO& io, float referenceSizePixels);
+
+		// The glyph `code` has at `size` in whichever of `io`'s fonts really holds one, in
+		// the order they were added.
+		//
+		// Asked of the bake rather than of `ImFont::IsGlyphInFont`, because that answers a
+		// different question: it asks the font's *file* whether it has a glyph index for the
+		// codepoint, which Inter does for a number of the Private Use Area's -- some of them
+		// the ones Lucide uses -- while `IconRanges` keeps those outlines out of the atlas.
+		// A font that only claims a codepoint is not a font that can draw it, and searching
+		// by the claim is how nineteen icons came to draw nothing at all.
+		[[nodiscard]] static IconGlyph FindGlyph(ImGuiIO& io, ImWchar code, float size);
 
 	private:
 		bool m_Loaded = false;

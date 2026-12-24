@@ -37,15 +37,15 @@ namespace Basalt::Editor
 			});
 		m_Thumbnails = std::make_unique<ThumbnailCache>(device);
 
-		// The chrome's glyphs are engine content on `engine://`, read once here rather
-		// than per panel: a panel that loaded an icon on demand would load it again the
-		// next time it was opened. Under --null-gpu there is no device, and the panels
-		// draw without glyphs rather than failing.
+		// The chrome's icons are Lucide glyphs of the merged font (20-EditorUX.md section
+		// 20.3), so all that has to be read here is the mapping of which character each
+		// concept is -- engine content on `engine://`, read once rather than per panel,
+		// because a panel that read it on demand would read it again the next time it was
+		// opened. No device and no ImGui backend is needed, so a --null-gpu run and a
+		// headless editor get the same mapping; a chrome whose mapping cannot be read still
+		// has its words, which is why this is not fatal.
 		m_Icons = std::make_unique<EditorIcons>();
-		if (device != nullptr && fileSystem != nullptr)
-		{
-			m_Icons->Load(device->GetDevice(), *fileSystem, m_ImGuiLayer != nullptr ? m_ImGuiLayer->GetRenderer() : nullptr);
-		}
+		if (fileSystem != nullptr) m_Icons->Load(*fileSystem);
 		// 08-Audio.md sections 8.1 and 8.9: one engine for the whole editor. Headless
 		// follows the editor: a headless editor has no device to open and section 8.1.3's
 		// simulated time is what it runs. Section 8.8's failed initialization is reported

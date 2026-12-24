@@ -228,9 +228,9 @@ Nothing flashes, blinks or pulses, with one exception: the "attention" highlight
 
 **Lucide 1.96.0 is pinned** (`Editor/Resources/Fonts/SOURCES.md`). Both of its files ship unmodified — the font and the release's own `codepoints.json` — and the mapping is resolved against that file at run time, so there is no generated table that can drift from the font. Every name in the table above resolves in the pinned version.
 
-> **NOTE (implementation).** The font is vendored and merged into Inter (`LucideIcons::MergeIconFont`, called from `ImGuiLayer::LoadFonts`), and `UI: every icon the editor names is a glyph the font has` checks all of `UiIcon`'s names against the pinned mapping and the merged font — including §20.3's rule that no icon serves two concepts.
+> **NOTE (implementation).** The font is vendored and merged into Inter (`LucideIcons::MergeIconFont`, called from `ImGuiLayer::LoadFonts`) and `EditorIcons::DrawAt` draws a glyph rather than a texture, so an icon takes §20.5.2's colour and the `size.icon` of whatever it sits in. The merge covers the Private Use Area only, and the text fonts are loaded with that range **excluded**: Inter maps a number of the codepoints Lucide uses to outlines of its own, and a merged font serves a codepoint from one source, so without the exclusion nineteen of the fifty icons drew Inter's glyph instead. `UI: every icon the editor names is a glyph the font has` checks all of `UiIcon`'s names against the pinned mapping *and* that the glyph found is Lucide's, which is the failure the exclusion fixes — a name check alone passes while the editor draws the wrong shape. It also checks §20.3's rule that no icon serves two concepts.
 >
-> What is **not** done yet: the chrome still draws the generated 32×32 PNG atlas rather than the glyphs, so this section's rules of §20.5.2's colours and `size.icon` do not yet reach the screen; the three rows added above (`save`, `file`, `folder-search`) cover concepts the enum had and the table did not name. The viewport billboards keep their textures, as this section requires.
+> The three rows added above (`save`, `file`, `folder-search`) cover concepts the enum had and the table did not name. The viewport billboards keep their textures, as this section requires, and are still drawn from the generated 32×32 PNGs rather than from Lucide's shapes.
 
 ---
 

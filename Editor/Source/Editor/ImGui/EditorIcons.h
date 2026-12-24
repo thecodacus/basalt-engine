@@ -5,7 +5,6 @@
 #include "LucideIcons.h"
 
 #include <imgui.h>
-#include <nvrhi/nvrhi.h>
 
 #include <cstdint>
 #include <string_view>
@@ -17,21 +16,15 @@ namespace Basalt
 
 namespace Basalt::Editor
 {
-	class ImGuiRendererNvrhi;
-}
-
-namespace Basalt::Editor
-{
 	// Every glyph the editor's own chrome draws: the hierarchy's rows, the content
-	// browser's items and the toolbar's buttons of 10-Editor.md section 10.3. They are one
-	// enum because they are one atlas -- a panel that drew an icon it had to load on its
-	// own would load it a second time.
+	// browser's items and the toolbar's buttons of 10-Editor.md section 10.3. One enum
+	// because they are one set of pictures: a concept named twice would be drawn twice, in
+	// two places that could disagree.
 	//
-	// The enum names match the files of `Editor/Resources/Icons/`, which
+	// The enum's names also match the files of `Editor/Resources/Icons/`, which
 	// `Tools/generate_editor_icons.py` writes; those are the viewport billboards of
 	// 06-Renderer.md section 6.12.4, which 20-EditorUX.md section 20.3 keeps as textures
-	// because the renderer draws them and ImGui cannot. The chrome draws the same concepts
-	// as Lucide glyphs instead, through LucideName().
+	// because the renderer draws them and ImGui cannot.
 	enum class UiIcon : uint8_t
 	{
 		// Entities.
@@ -99,42 +92,41 @@ namespace Basalt::Editor
 	// a concept Lucide has no icon for is a lookup that fails and not a wrong picture.
 	[[nodiscard]] std::string_view LucideName(UiIcon icon);
 
-	// The glyph atlas of the editor's chrome.
+	// The icons of the editor's chrome: 20-EditorUX.md section 20.3's Lucide glyphs, drawn
+	// as text from the font ImGui has merged them into.
 	//
-	// One texture holds every glyph at 32 x 32, the size the viewport icons are drawn at,
-	// and a panel scales it down to the size of its row. The ImGui backend's sampler is
-	// linear and clamped (10-Editor.md section 10.1.5), so the downscale filters instead
-	// of aliasing, and the UVs are inset by half a texel so a glyph never samples its
-	// neighbour's edge.
+	// They are characters, not a texture of ours. That is the whole point of the section: a
+	// glyph is rasterised by ImGui's font atlas at whatever size it is asked for, so an icon
+	// is sharp at every font size with no atlas to keep in step, and it can sit inside a
+	// label, a menu item or a button with no widget of its own.
 	//
-	// Loading is all-or-nothing per glyph and never fatal: a chrome that cannot read its
-	// icons still draws its buttons, because an editor with no words is worse than an
-	// editor without pictures.
+	// Nothing here can fail at run time except a missing glyph, which draws nothing: a
+	// chrome with no icons still has its words, because an editor with no words is worse
+	// than an editor without pictures.
 	class EditorIcons
 	{
 	public:
-		EditorIcons() = default;
-		~EditorIcons();
+		// `fileSystem` supplies the pinned name-to-codepoint mapping of section 20.3. The
+		// glyphs themselves come from the font, which is merged into Inter by
+		// ImGuiLayer::LoadFonts; without that merge every icon here draws nothing.
+		//
+		// Returns false when the mapping could not be read.
+		bool Load(VirtualFileSystem& fileSystem);
 
-		EditorIcons(const EditorIcons&) = delete;
-		EditorIcons& operator=(const EditorIcons&) = delete;
-		EditorIcons(EditorIcons&&) = delete;
-		EditorIcons& operator=(EditorIcons&&) = delete;
+		// Whether the icons of section 20.3's mapping are available at all: false when the
+		// mapping could not be read, which is the one failure that takes every icon with it.
+		// A chrome can fall back on this -- a toolbar that draws words instead of glyphs
+		// still says what its buttons do -- while an icon that is merely missing from the
+		// font needs no fallback and draws nothing.
+		[[nodiscard]] bool IsReady() const { return m_Lucide.IsLoaded(); }
 
-		// Reads every glyph through `fileSystem` and puts them in one texture on `device`.
-		// `renderer` is the ImGui backend, which is what turns an engine texture into an
-		// `ImTextureID`; without one nothing can be drawn. False when the atlas could not
-		// be built at all (no device, no file system, a texture the GPU refused); the
-		// individual glyphs that failed to load are warned about once each and simply draw
-		// nothing.
-		bool Load(nvrhi::IDevice* device, VirtualFileSystem& fileSystem, ImGuiRendererNvrhi* renderer);
-		void Shutdown();
-
-		[[nodiscard]] bool IsReady() const { return static_cast<bool>(m_Atlas); }
-		[[nodiscard]] uint32_t GetLoadedCount() const { return m_Loaded; }
-
-		// Draws one glyph with its top-left at `position`, `size` pixels square, tinted.
-		// Does nothing when the atlas is missing, so a caller never has to check.
+		// Draws one glyph inside the square whose top-left is `position` and whose side is
+		// `size`, tinted, at a scale where the font's em is `size` -- so an icon keeps the
+		// stroke weight of the text beside it instead of being fitted to the box, which
+		// would give every icon a different stroke. The ink is centred in the square,
+		// because Lucide's icons do not all fill their grid.
+		//
+		// Does nothing when the concept has no glyph, so a caller never has to check.
 		void DrawAt(const ImVec2& position, UiIcon icon, float size, const ImVec4& tint = ImVec4(1, 1, 1, 1)) const;
 
 		// What a toolbar button says about itself beyond its glyph.
@@ -171,21 +163,8 @@ namespace Basalt::Editor
 		[[nodiscard]] ImWchar Glyph(UiIcon icon) const;
 
 	private:
-		void GlyphUv(UiIcon icon, ImVec2& uvMin, ImVec2& uvMax) const;
-
-		// The pinned name-to-codepoint mapping of 20.3, read once with the atlas.
+		// The pinned name-to-codepoint mapping of 20.3.
 		LucideIcons m_Lucide;
-
-		nvrhi::TextureHandle m_Atlas;
-		ImGuiRendererNvrhi* m_Renderer = nullptr;
-		uint32_t m_Columns = 0;
-		uint32_t m_Loaded = 0;
-		// One glyph's share of the atlas, so the UV of a glyph is index arithmetic, and one
-		// texel of it, which is the only unit a half-texel inset can be expressed in.
-		float m_CellU = 0.0f;
-		float m_CellV = 0.0f;
-		float m_TexelU = 0.0f;
-		float m_TexelV = 0.0f;
 	};
 
 	// The colour an icon button's glyph is drawn in, which is 20-EditorUX.md section

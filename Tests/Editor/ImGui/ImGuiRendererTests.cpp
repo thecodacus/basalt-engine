@@ -14,6 +14,7 @@
 #include "Common/GpuTestContext.h"
 #include "Editor/ImGui/EditorIcons.h"
 #include "Editor/ImGui/ImGuiRendererNvrhi.h"
+#include "Editor/ImGui/LucideIcons.h"
 
 #include <doctest.h>
 #include <imgui.h>
@@ -74,10 +75,19 @@ namespace
 			const Result<void> mounted = m_FileSystem.MountDirectory("engine", ExecutableDirectory(), false);
 			REQUIRE_MESSAGE(mounted.IsOk(), "the engine scheme could not be mounted at the executable directory");
 			const std::string regular = FontPath(m_FileSystem, "Inter-Regular.ttf");
+			// An explicit size and the icon range excluded, both as the editor's LoadFonts
+			// gives them: the icon font is merged into Inter, Dear ImGui refuses a merge with
+			// an explicit reference size into a font loaded with an implicit one, and Inter
+			// has outlines of its own at some of the codepoints Lucide uses.
 			if (!regular.empty())
 			{
-				io.Fonts->AddFontFromFileTTF(regular.c_str());
+				ImFontConfig fontConfig;
+				fontConfig.GlyphExcludeRanges = Basalt::Editor::IconRanges;
+				io.Fonts->AddFontFromFileTTF(regular.c_str(), 16.0F, &fontConfig);
 			}
+			// 20-EditorUX.md section 20.3: the chrome's icons are Lucide glyphs merged into
+			// Inter, so the frame this fixture draws is the frame the editor draws.
+			(void)Basalt::Editor::LucideIcons::MergeIconFont(m_FileSystem, io, 16.0F);
 
 			m_Shaders = CreateScope<ShaderLibrary>(GetDevice(), &m_FileSystem);
 			REQUIRE_MESSAGE(m_Shaders != nullptr, "the editor shader library could not be created");
@@ -330,46 +340,13 @@ TEST_SUITE("Editor")
 		CHECK(first.Pixels != second.Pixels);
 	}
 
-	TEST_CASE_FIXTURE(ImGuiTestContext, "EditorIcons: the atlas holds every glyph of the enum")
-	{
-		using Basalt::Editor::EditorIcons;
-		using Basalt::Editor::UiIcon;
-
-		EditorIcons icons;
-		CHECK_FALSE(icons.IsReady());
-		CHECK(icons.GetLoadedCount() == 0);
-
-		// A chrome with no icons still draws its buttons, so a load that cannot even be
-		// started is not fatal and drawing on an empty atlas is a no-op rather than a crash.
-		CHECK_FALSE(icons.Load(nullptr, FileSystem(), Renderer()));
-		CHECK_FALSE(icons.IsReady());
-		icons.DrawAt(ImVec2(0.0F, 0.0F), UiIcon::Play, 16.0F);
-
-		// 10-Editor.md section 10.1.5: the atlas holds one cell per glyph and every glyph of
-		// the enum has a file. A glyph the loader could not read is warned about and skipped,
-		// which shows up here as a short count.
-		REQUIRE_MESSAGE(icons.Load(GetDevice(), FileSystem(), Renderer()), "the icon atlas could not be built");
-		CHECK(icons.IsReady());
-		// The number of glyphs is not written down here: it is the length of an enum that
-		// grows, and a literal that has to be edited every time a glyph is added is a
-		// number that goes stale in the meantime. What matters is that every glyph of the
-		// enum has a file the loader could read, which is what the next line says -- and
-		// EditorIcons.cpp's static_assert says the two lists cannot drift apart at all.
-		CHECK_MESSAGE(icons.GetLoadedCount() == static_cast<uint32_t>(UiIcon::Count),
-			"only " << icons.GetLoadedCount() << " of " << static_cast<unsigned>(UiIcon::Count) << " glyphs loaded");
-
-		icons.Shutdown();
-		CHECK_FALSE(icons.IsReady());
-		CHECK(icons.GetLoadedCount() == 0);
-	}
-
 	TEST_CASE_FIXTURE(ImGuiTestContext, "EditorIcons: a glyph is a shape and not a block")
 	{
 		using Basalt::Editor::EditorIcons;
 		using Basalt::Editor::UiIcon;
 
 		EditorIcons icons;
-		REQUIRE_MESSAGE(icons.Load(GetDevice(), FileSystem(), Renderer()), "the icon atlas could not be built");
+		REQUIRE_MESSAGE(icons.Load(FileSystem()), "the Lucide mapping could not be read");
 
 		constexpr float GlyphSize = 32.0F;
 		ImGui::NewFrame();
@@ -380,8 +357,11 @@ TEST_SUITE("Editor")
 		ImGui::SetNextWindowSize(ImVec2(200.0F, 200.0F));
 		ImGui::Begin("Glyph", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
 		// A Close glyph is an X: its four corners are empty and its middle is not. Those two
-		// facts are the whole test -- a glyph whose UVs collapsed to one texel draws a solid
-		// square, and a glyph whose cell was computed in the wrong unit draws nothing.
+		// facts are the whole test -- a codepoint with no glyph draws nothing, a glyph placed
+		// at the wrong offset draws outside the box, and a wrong mapping draws some other
+		// icon, which for a Close is not a block either. What the count of lit pixels rules
+		// out is a glyph that filled its box: a missing merge, a fallback character, or a
+		// tofu box standing in for a codepoint the font does not have.
 		icons.DrawAt(ImVec2(64.0F, 64.0F), UiIcon::Close, GlyphSize, ImVec4(1.0F, 1.0F, 1.0F, 1.0F));
 		ImGui::End();
 		ImGui::Render();
@@ -401,7 +381,5 @@ TEST_SUITE("Editor")
 		CHECK_MESSAGE(lit > 0, "the glyph drew nothing at all");
 		// The X covers well under half of its cell; a block covers all of it.
 		CHECK_MESSAGE(lit < static_cast<size_t>(GlyphSize) * GlyphSize / 2, "the glyph drew a solid block of " << lit << " pixels");
-
-		icons.Shutdown();
 	}
 }

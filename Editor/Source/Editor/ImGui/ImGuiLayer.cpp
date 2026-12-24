@@ -150,7 +150,15 @@ namespace Basalt::Editor
 			// because the icon font is merged into this one and Dear ImGui refuses a merge
 			// whose reference size is explicit when the font it merges into was loaded with
 			// an implicit one (imgui_draw.cpp AddFont).
-			io.Fonts->AddFontFromFileTTF(resolved.GetValue().string().c_str(), static_cast<float>(m_FontSize)); // check-allow: string()
+			//
+			// The Private Use Area is excluded because Inter is not empty there: it maps some
+			// PUA codepoints to outlines of its own, and an icon whose codepoint Inter also
+			// claims would then draw Inter's glyph. LucideIcons::IconRanges is the range the
+			// icon font is merged over, so the two halves of that sentence cannot disagree.
+			ImFontConfig fontConfig;
+			fontConfig.GlyphExcludeRanges = IconRanges;
+			io.Fonts->AddFontFromFileTTF(resolved.GetValue().string().c_str(), // check-allow: string()
+				static_cast<float>(m_FontSize), &fontConfig);
 		}
 		// 20-EditorUX.md section 20.3: the chrome's icons are Lucide glyphs merged into
 		// Inter, so an icon is a character and not a texture.

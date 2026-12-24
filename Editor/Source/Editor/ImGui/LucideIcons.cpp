@@ -82,10 +82,9 @@ namespace Basalt::Editor
 		// through the second font would not resize with the first, and the editor changes
 		// its font size from Preferences.
 		//
-		// Only the Private Use Area is merged. Lucide's 2557 icons live in U+E038..U+E8F5
-		// and none of them collide with the Latin, Greek or Cyrillic ranges Inter covers,
-		// so the range is what keeps the merge from rasterising every glyph in the font.
-		static constexpr ImWchar IconRanges[] = { 0xE000, 0xE900, 0 };
+		// Only the Private Use Area is merged. Lucide's 2557 icons live in U+E038..U+E8F5,
+		// so the range is what keeps the merge from rasterising every glyph in the font, and
+		// it is the same range the text fonts exclude (see IconRanges in the header).
 
 		ImFontConfig config;
 		config.MergeMode = true;
@@ -101,6 +100,25 @@ namespace Basalt::Editor
 		io.Fonts->AddFontFromFileTTF(resolved.GetValue().string().c_str(), referenceSizePixels, &config, // check-allow: string()
 			IconRanges);
 		return true;
+	}
+
+	IconGlyph LucideIcons::FindGlyph(ImGuiIO& io, const ImWchar code, const float size)
+	{
+		IconGlyph found;
+		if (code == 0 || size <= 0.0F) return found;
+		for (int index = 0; index < io.Fonts->Fonts.Size; ++index)
+		{
+			ImFont* font = io.Fonts->Fonts[index];
+			if (font == nullptr) continue;
+			ImFontBaked* baked = font->GetFontBaked(size);
+			ImFontGlyph* glyph = baked != nullptr ? baked->FindGlyphNoFallback(code) : nullptr;
+			if (glyph == nullptr) continue;
+			found.Font = font;
+			found.Baked = baked;
+			found.Glyph = glyph;
+			return found;
+		}
+		return found;
 	}
 
 	std::uint16_t LucideIcons::CodePoint(const std::string_view lucideName) const
