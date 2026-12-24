@@ -20,6 +20,7 @@
 #include "EditorSettings.h"
 #include "EntityFactory.h"
 #include "ImGui/EditorTokens.h"
+#include "ImGui/EditorTooltips.h"
 #include "ImGui/ImGuiLayer.h"
 #include "ImGui/ModalDialog.h"
 #include "Panels/EditorPanel.h"
@@ -117,6 +118,13 @@ namespace Basalt::Editor
 			{
 				ImGui::BeginDisabled();
 				ImGui::MenuItem(panelName);
+				// A panel that is not in the layer's list is a layout this build cannot
+				// show, and a greyed menu item with no explanation reads as a broken
+				// editor rather than as a missing panel (20-EditorUX.md 20.6.2).
+				if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+				{
+					EditorTooltips::Open(EditorTooltip{ panelName, {}, "This build has no such panel." });
+				}
 				ImGui::EndDisabled();
 				return;
 			}
@@ -196,6 +204,10 @@ namespace Basalt::Editor
 			if (!exists) ImGui::BeginDisabled();
 			const bool clicked = ImGui::Button(label.c_str(), ImVec2(-90.0F, 0.0F));
 			if (!exists) ImGui::EndDisabled();
+			// The comment above promises the launcher says what happened to a project
+			// whose file is gone; this is where it says it.
+			EditorTooltips::WhenDisabled(
+				ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled), exists, label, "The project folder is gone.");
 			if (clicked && exists)
 			{
 				const Result<void> opened = layer.OpenProject(project);

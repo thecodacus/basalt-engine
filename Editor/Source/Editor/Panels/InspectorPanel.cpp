@@ -11,6 +11,7 @@
 #include "../Commands/PrefabCommands.h"
 #include "../EditorContext.h"
 #include "../ImGui/EditorTokens.h"
+#include "../ImGui/EditorTooltips.h"
 #include "../ImGui/EmptyState.h"
 #include "../Selection.h"
 #include "Basalt/Asset/AssetManagerBase.h"
@@ -501,11 +502,15 @@ namespace Basalt::Editor
 			PushPrefabCommand(
 				context, CreateScope<ApplyPrefabOverridesCommand>(entity.GetUUID(), std::vector<std::string>{}), "Applying overrides");
 		}
+		EditorTooltips::WhenDisabled(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled), hasOverrides,
+			"Apply all overrides to the prefab", "This entity has no overrides to apply yet.");
 		ImGui::SameLine();
 		if (ImGui::SmallButton("Revert All##prefab"))
 		{
 			PushPrefabCommand(context, CreateScope<RevertPrefabOverridesCommand>(entity.GetUUID()), "Reverting overrides");
 		}
+		EditorTooltips::WhenDisabled(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled), hasOverrides,
+			"Revert all overrides to the prefab", "This entity has no overrides to revert yet.");
 		ImGui::EndDisabled();
 		if (ImGui::SmallButton("Unpack##prefab"))
 		{
@@ -1346,7 +1351,13 @@ namespace Basalt::Editor
 					ImGui::BeginDisabled();
 					ImGui::MenuItem(descriptor.Name.c_str());
 					ImGui::EndDisabled();
-					if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", allowed.GetError().Message.c_str());
+					// AllowWhenDisabled: a menu item inside BeginDisabled is not hovered,
+					// so without the flag this tooltip -- which is the only thing that
+					// said why the item was grey -- never appeared.
+					if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+					{
+						ImGui::SetTooltip("%s", allowed.GetError().Message.c_str());
+					}
 				}
 			}
 			ImGui::EndPopup();

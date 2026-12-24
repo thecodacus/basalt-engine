@@ -244,11 +244,15 @@ namespace Basalt::Editor
 			id, position, ImVec2(position.x + size, position.y + size), uvMin, uvMax, ImGui::ColorConvertFloat4ToU32(tint));
 	}
 
-	bool EditorIcons::Button(const char* id, UiIcon icon, std::string_view tooltip, float size, ButtonState state) const
+	bool EditorIcons::Button(const char* id, UiIcon icon, const EditorTooltip& tooltip, float size, ButtonState state) const
 	{
 		ImGuiStyle& style = ImGui::GetStyle();
 		ImGui::InvisibleButton(id, ImVec2(size + 6.0f, size + 6.0f));
-		const bool hovered = ImGui::IsItemHovered();
+		// AllowWhenDisabled, because the toolbar's Step, Pause and gizmo buttons are
+		// `BeginDisabled` exactly when the user is wondering about them, and a disabled
+		// item is not hovered -- so the plain test would hide the one tooltip that has
+		// the most to say. It changes nothing for an enabled button.
+		const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
 		const bool active = ImGui::IsItemActive();
 		const ImVec2 minimum = ImGui::GetItemRectMin();
 		const ImVec2 maximum = ImGui::GetItemRectMax();
@@ -273,9 +277,9 @@ namespace Basalt::Editor
 		DrawAt(
 			ImVec2(minimum.x + (maximum.x - minimum.x - size) * 0.5f, minimum.y + (maximum.y - minimum.y - size) * 0.5f), icon, size, tint);
 
-		if (hovered && !tooltip.empty())
+		if (hovered)
 		{
-			ImGui::SetTooltip("%.*s", static_cast<int>(tooltip.size()), tooltip.data());
+			EditorTooltips::Open(tooltip);
 		}
 		return ImGui::IsItemClicked();
 	}

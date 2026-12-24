@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Basalt/Core/Base.h"
+#include "EditorTooltips.h"
 
 #include <imgui.h>
 #include <nvrhi/nvrhi.h>
@@ -143,8 +144,13 @@ namespace Basalt::Editor
 		// It is `InvisibleButton` and a drawn frame rather than `ImGui::Button` with an
 		// empty label, because a button with no text collapses to the frame padding and
 		// every icon button in the editor would then be a different size from the next.
+		//
+		// A disabled button explains itself: the hover test asks ImGui to report a hover
+		// over a disabled item too, because a control that cannot be used is the one a
+		// user most needs to say why (20-EditorUX.md section 20.6.2), and a greyed item
+		// that is never hovered can never say anything at all.
 		bool Button(
-			const char* id, UiIcon icon, std::string_view tooltip, float size = 20.0f, ButtonState state = ButtonState::Normal) const;
+			const char* id, UiIcon icon, const EditorTooltip& tooltip, float size = 20.0f, ButtonState state = ButtonState::Normal) const;
 
 	private:
 		void GlyphUv(UiIcon icon, ImVec2& uvMin, ImVec2& uvMax) const;

@@ -345,6 +345,8 @@ This replaces 10-Editor.md §10.1.5's `ButtonState` (`Normal` / `Accent` / `On`)
 - Every icon-only control has a tooltip. Truncated text has a tooltip with the full text.
 - Tooltips never contain interactive elements.
 
+**NOTE (implementation):** every tooltip the editor raises for a *control* goes through `EditorTooltips::Open`, which is where the two delays live, because Dear ImGui has no delay of its own. The rest is measured from the item's own ID rather than from the window, so a tooltip that follows the pointer across a toolbar is the one the spec lets appear at once. The three parts are three items -- the name in the text colour, the shortcut and the reason in `text.secondary` -- which is what makes the second colour possible at all; `ImGui::SetTooltip` takes one printf string and cannot do it. A disabled control has to ask for its hover with `ImGuiHoveredFlags_AllowWhenDisabled`, because a greyed item is not hovered by default and so could never say why; the icon button and the menu entries that explain themselves that way are the viewport toolbar, the inspector's prefab overrides and the recent-projects list. A tooltip that reports a *value* rather than naming an action -- a truncated path in the content browser, one row of the render stats -- is not delayed, for the reason recorded as DR-EDT-19 in [19-DecisionsAndRationale.md](19-DecisionsAndRationale.md). Tested by `UI: tooltips name shortcuts`.
+
 ### 20.6.3 Validation and inline errors
 
 - A field that rejects a value shows the invalid state (§20.5.1) and a one-line message under it in `status.error`, `type.small`: what is wrong and what is allowed ("Must be between 0.001 and 100").

@@ -218,7 +218,7 @@ namespace Basalt::Editor
 		void DrawPlayControls(EditorContext& context);
 		// One button of the toolbar row: a glyph with a tooltip, and the word when there
 		// is no icon atlas at all. Both paths return the same click.
-		bool ToolButton(EditorContext& context, const char* id, UiIcon icon, const char* word, const char* tooltip,
+		bool ToolButton(EditorContext& context, const char* id, UiIcon icon, const char* word, const EditorTooltip& tooltip,
 			EditorIcons::ButtonState state = EditorIcons::ButtonState::Normal);
 		// Section 20.8.3's Exposure control: the two modes, the EV offset and Re-meter.
 		void DrawExposureControl(EditorContext& context);

@@ -15,6 +15,7 @@
 #include "../Gizmos/SelectionOutline.h"
 #include "../Gizmos/ViewAxisGizmo.h"
 #include "../Gizmos/ViewportGridPass.h"
+#include "../ImGui/EditorTooltips.h"
 #include "../ImGui/ImGuiLayer.h"
 #include "../ImGui/ImGuiRendererNvrhi.h"
 #include "Basalt/Core/Input.h"
@@ -563,7 +564,7 @@ namespace Basalt::Editor
 
 		const bool editMode = state == PlayState::Edit;
 		if (ToolButton(context, "##play", editMode ? UiIcon::Play : UiIcon::Stop, editMode ? "Play" : "Stop",
-				editMode ? "Play (Ctrl+P)" : "Stop (Ctrl+P)", EditorIcons::ButtonState::Accent) &&
+				EditorTooltip{ editMode ? "Play" : "Stop", "Ctrl+P", {} }, EditorIcons::ButtonState::Accent) &&
 			Layer != nullptr)
 		{
 			const Result<void> done = editMode ? Layer->StartPlay() : Layer->StopPlay();
@@ -573,7 +574,7 @@ namespace Basalt::Editor
 
 		ImGui::BeginDisabled(!context.IsPlaying());
 		if (ToolButton(context, "##pause", playing ? UiIcon::Pause : UiIcon::Play, playing ? "Pause" : "Resume",
-				playing ? "Pause (Ctrl+Shift+P)" : "Resume (Ctrl+Shift+P)") &&
+				EditorTooltip{ playing ? "Pause" : "Resume", "Ctrl+Shift+P", "A session has to be running first." }) &&
 			Layer != nullptr)
 		{
 			const Result<void> done = playing ? Layer->PausePlay() : Layer->ResumePlay();
@@ -583,7 +584,9 @@ namespace Basalt::Editor
 		ImGui::SameLine();
 
 		ImGui::BeginDisabled(state != PlayState::Paused);
-		if (ToolButton(context, "##step", UiIcon::Step, "Step", "Step one frame (F6)") && Layer != nullptr)
+		if (ToolButton(
+				context, "##step", UiIcon::Step, "Step", EditorTooltip{ "Step one frame", "F6", "Step is only available while paused." }) &&
+			Layer != nullptr)
 			ReportPlayFailure("StepPlay", Layer->StepPlay(1));
 		ImGui::EndDisabled();
 		ImGui::SameLine();
@@ -593,13 +596,14 @@ namespace Basalt::Editor
 	// with no icon atlas (--null-gpu, where the viewport does not render either).
 	// Both paths return the same click, so nothing below has to care which one ran.
 	bool ViewportPanel::ToolButton(
-		EditorContext& context, const char* id, UiIcon icon, const char* word, const char* tooltip, EditorIcons::ButtonState state)
+		EditorContext& context, const char* id, UiIcon icon, const char* word, const EditorTooltip& tooltip, EditorIcons::ButtonState state)
 	{
 		EditorIcons& icons = context.GetIcons();
 		if (icons.IsReady()) return icons.Button(id, icon, tooltip, ToolbarIconSize, state);
 		ImGui::PushID(id);
 		const bool pressed = ImGui::Button(word);
-		if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tooltip);
+		// The same three parts, so a run with no atlas still says what the button does.
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) EditorTooltips::Open(tooltip);
 		ImGui::PopID();
 		return pressed;
 	}
@@ -615,15 +619,15 @@ namespace Basalt::Editor
 		{
 			const char* Id;
 			const char* Word;
-			const char* Tooltip;
+			EditorTooltip Tooltip;
 			UiIcon Icon;
 			GizmoMode Mode;
 		};
 		static const GizmoButton GizmoButtons[] = {
-			{ "##gizmo-none",      "None",      "No gizmo (Q)",  UiIcon::Close,     GizmoMode::None      },
-			{ "##gizmo-translate", "Translate", "Translate (W)", UiIcon::Translate, GizmoMode::Translate },
-			{ "##gizmo-rotate",    "Rotate",    "Rotate (E)",    UiIcon::Rotate,    GizmoMode::Rotate    },
-			{ "##gizmo-scale",     "Scale",     "Scale (R)",     UiIcon::Scale,     GizmoMode::Scale     },
+			{ "##gizmo-none",      "None",      { "No gizmo", "Q", {} },  UiIcon::Close,     GizmoMode::None      },
+			{ "##gizmo-translate", "Translate", { "Translate", "W", {} }, UiIcon::Translate, GizmoMode::Translate },
+			{ "##gizmo-rotate",    "Rotate",    { "Rotate", "E", {} },    UiIcon::Rotate,    GizmoMode::Rotate    },
+			{ "##gizmo-scale",     "Scale",     { "Scale", "R", {} },     UiIcon::Scale,     GizmoMode::Scale     },
 		};
 		for (const GizmoButton& button : GizmoButtons)
 		{
@@ -700,8 +704,8 @@ namespace Basalt::Editor
 			ImGui::SameLine();
 			const bool shown = context.GetSettings().ShowEditorOverlaysInPlay;
 			if (ToolButton(context, "##editorOverlays", UiIcon::Grid, "Editor overlays",
-					shown ? "Editor overlays in play: on -- grid, icons, outlines, collider wireframes, gizmo"
-						  : "Editor overlays in play: off -- the viewport shows the game alone",
+					EditorTooltip{ "Editor overlays in play", {},
+						shown ? "On: grid, icons, outlines, collider wireframes and gizmo" : "Off: the viewport shows the game alone" },
 					shown ? EditorIcons::ButtonState::On : EditorIcons::ButtonState::Normal))
 			{
 				context.GetSettings().ShowEditorOverlaysInPlay = !shown;
@@ -709,7 +713,7 @@ namespace Basalt::Editor
 		}
 
 		ImGui::SameLine();
-		if (ToolButton(context, "##stats", UiIcon::Chart, "Stats", "Renderer stats overlay",
+		if (ToolButton(context, "##stats", UiIcon::Chart, "Stats", EditorTooltip{ "Renderer stats overlay", {}, {} },
 				m_ShowStats ? EditorIcons::ButtonState::On : EditorIcons::ButtonState::Normal))
 		{
 			m_ShowStats = !m_ShowStats;
@@ -768,7 +772,10 @@ namespace Basalt::Editor
 		// Section 20.8.3's EV offset, which only a locked view can use -- the slider says
 		// so rather than being drawn as though it did something in Auto.
 		ImGui::Separator();
-		ImGui::BeginDisabled(mode != ViewExposureMode::Locked);
+		// Both are greyed while Auto, and a greyed control that cannot be hovered cannot
+		// explain itself, so the hover asks for the disabled item too (20.6.2).
+		const bool locked = mode == ViewExposureMode::Locked;
+		ImGui::BeginDisabled(!locked);
 		ImGui::Text("EV offset");
 		float offset = context.GetSettings().Viewport.ExposureEvOffset;
 		ImGui::SetNextItemWidth(-1.0f);
@@ -776,7 +783,16 @@ namespace Basalt::Editor
 		{
 			context.GetSettings().Viewport.ExposureEvOffset = offset;
 		}
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+		{
+			EditorTooltips::Open(EditorTooltip{ "EV offset", {}, locked ? std::string_view{} : "Only while the exposure is Locked." });
+		}
 		if (ImGui::Button("Re-meter")) RequestExposureRemeter();
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+		{
+			EditorTooltips::Open(
+				EditorTooltip{ "Meter the scene again", {}, locked ? std::string_view{} : "Only while the exposure is Locked." });
+		}
 		ImGui::EndDisabled();
 		ImGui::EndCombo();
 	}

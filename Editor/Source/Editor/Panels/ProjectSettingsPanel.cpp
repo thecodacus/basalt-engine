@@ -4,6 +4,7 @@
 #include "../Commands/CommandUtils.h"
 #include "../Commands/ProjectCommands.h"
 #include "../EditorContext.h"
+#include "../ImGui/EditorTooltips.h"
 #include "../Project/Project.h"
 #include "Basalt/Asset/AssetTypes.h"
 #include "Basalt/Core/Events/InputEvents.h"
@@ -490,8 +491,14 @@ namespace Basalt::Editor
 				}
 				else
 				{
+					// The limit is the schema's, and a button that quietly refuses to be
+					// pressed is a button nobody can report on (20-EditorUX.md 20.6.2).
 					ImGui::BeginDisabled();
 					ImGui::Button("Add Binding");
+					if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+					{
+						EditorTooltips::Open(EditorTooltip{ "Add Binding", {}, "An action holds at most 16 bindings." });
+					}
 					ImGui::EndDisabled();
 				}
 
