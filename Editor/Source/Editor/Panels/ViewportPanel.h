@@ -198,6 +198,13 @@ namespace Basalt::Editor
 		// panel has not drawn an image yet.
 		[[nodiscard]] glm::vec4 GetImageRect() const { return { m_ImageX, m_ImageY, m_ImageWidth, m_ImageHeight }; }
 
+		// Section 20.8.2's view badges, where the last frame left them: the y under the
+		// lowest pill, which is where the stats overlay starts, and whether a click on one
+		// was taken. The pick of section 6.12.2 has to stay away from a badge the user just
+		// clicked, the same way it stays away from the orientation gizmo.
+		[[nodiscard]] float GetViewBadgeBottom() const { return m_ViewBadgeBottom; }
+		[[nodiscard]] bool ViewBadgeTookInput() const { return m_ViewBadgeTookInput; }
+
 		// Whether the pointer was over this panel during the last frame it drew. This
 		// is the game view's focus (10-Editor.md section 10.3.2): a game only takes
 		// input while its own view is what the user is pointing at. Measured here and
@@ -235,6 +242,10 @@ namespace Basalt::Editor
 		// Section 20.8.3's Exposure control: the two modes, the EV offset and Re-meter.
 		void DrawExposureControl(EditorContext& context);
 		void DrawImage(EditorContext& context);
+		// Section 20.8.2's view badge: the pills over the image's top-left corner, under
+		// the toolbar, that say what this view is doing that the game's is not. A click on
+		// one puts that setting back. Draws nothing when the view is the game's view.
+		void DrawViewBadges(EditorContext& context);
 		// Section 10.3.1's Stats overlay: the frame's times, draw calls and triangles over
 		// the image's top-left corner. Does nothing unless the toolbar's Stats button is on.
 		void DrawStatsOverlay();
@@ -364,6 +375,9 @@ namespace Basalt::Editor
 		// against (section 10.3.1's SetRect). A zero size while there is no image.
 		// Plain floats, not an ImVec2: no panel header includes imgui.h.
 		bool m_PointerOver = false;
+		// Whether the cursor was over the image itself during the last frame. Read the frame
+		// the image is drawn in, because the overlays drawn over it are items too.
+		bool m_ImageItemHovered = false;
 		float m_ImageX = 0.0f;
 		float m_ImageY = 0.0f;
 		float m_ImageWidth = 0.0f;
@@ -384,6 +398,10 @@ namespace Basalt::Editor
 		std::chrono::steady_clock::time_point m_LastOverlayFrame{};
 		bool m_HaveOverlayFrame = false;
 		float m_OverlayCpuMs = 0.0f;
+
+		// Section 20.8.2's view badges, measured last frame.
+		float m_ViewBadgeBottom = 0.0f;
+		bool m_ViewBadgeTookInput = false;
 
 		// Section 10.3.1's orientation gizmo: the disc's radius and the radius of the
 		// round label at each axis end, and the margin from the image's corner. The hit

@@ -32,6 +32,7 @@ add_library(BasaltEditorLib STATIC
 	Source/Editor/Commands/UndoStack.cpp
 	Source/Editor/EditorContext.cpp
 	Source/Editor/Panels/ViewportPanel.cpp
+	Source/Editor/Panels/ViewBadges.cpp
 	Source/Editor/AssetPipeline/ThumbnailCache.cpp
 	Source/Editor/AssetPipeline/ThumbnailRenderer.cpp
 	Source/Editor/EditorCamera.cpp

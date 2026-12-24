@@ -30,6 +30,7 @@
 #include "Basalt/Scene/Scene.h"
 #include "Basalt/Serialization/JsonUtils.h"
 #include "StatsOverlay.h"
+#include "ViewBadges.h"
 
 #include <ImGuizmo.h>
 #include <glm/gtc/type_ptr.hpp>
@@ -67,27 +68,6 @@ namespace Basalt::Editor
 		[[nodiscard]] inline float ToolbarOverlayHeight()
 		{
 			return Ui::ToolbarSize(ImGui::GetStyle().FontSizeBase);
-		}
-
-		// Section 10.3.1 shows AmbientOcclusion as "AO" and the other names as they are.
-		const char* DebugViewLabel(DebugViewMode mode)
-		{
-			switch (mode)
-			{
-				case DebugViewMode::Lit:
-					return "Lit";
-				case DebugViewMode::Normals:
-					return "Normals";
-				case DebugViewMode::AmbientOcclusion:
-					return "AO";
-				case DebugViewMode::ShadowCascades:
-					return "ShadowCascades";
-				case DebugViewMode::Overdraw:
-					return "Overdraw";
-				case DebugViewMode::Wireframe:
-					return "Wireframe";
-			}
-			return "Lit";
 		}
 
 		// Held, not pressed: these are modifiers the camera and the gizmo read for as
@@ -1035,6 +1015,88 @@ namespace Basalt::Editor
 		camera.OnUpdate(Basalt::Timestep(ImGui::GetIO().DeltaTime), input);
 	}
 
+	// Section 20.8.2's view badge: what the image is showing that the game is not, over the
+	// image's top-left corner and under the toolbar strip of section 20.8.1.
+	//
+	// The plate is drawn with the window's draw list, like the stats overlay and the strip:
+	// it sits on pixels the panel does not lay out, and it has to be in front of the image,
+	// which is what appending to the list the image went into means. The click is an
+	// invisible button of exactly the same rectangle, so the hover and hold states of
+	// section 20.5, the keyboard and the tooltip are Dear ImGui's rather than a second
+	// implementation of them beside the draw list.
+	void ViewportPanel::DrawViewBadges(EditorContext& context)
+	{
+		m_ViewBadgeTookInput = false;
+		m_ViewBadgeBottom = m_ImageY + ToolbarOverlayHeight() + OverlayMargin;
+		if (m_ImageWidth <= 0.0f || m_ImageHeight <= 0.0f) return;
+
+		ViewBadgeInputs inputs;
+		// Section 20.8.2's "the view differs from the game's" is the test the rest of the
+		// panel's editor visualisation already uses, for the same reason: over a running game
+		// the debug view and the exposure are the game's, and a badge naming a view nobody is
+		// looking at would be a lie.
+		inputs.EditorVisuals = EditorVisualsVisible(context, /*overlays=*/true);
+		inputs.DebugView = m_DebugView;
+		inputs.Exposure = context.GetSettings().Viewport.Exposure;
+		inputs.Simulating = context.IsPlaying() && context.GetPlayOptions().Simulate;
+		const std::vector<ViewBadge> badges = BuildViewBadges(inputs);
+
+		ImDrawList& list = *ImGui::GetWindowDrawList();
+		// The cursor goes back where it was. The strip of section 20.8.1 is anchored to the
+		// image rather than to the cursor, but the groups beside it are not, and a badge must
+		// not be what decides where the toolbar starts.
+		const ImVec2 cursor = ImGui::GetCursorScreenPos();
+		constexpr float padY = OverlayPadding * 0.5f;
+		float y = m_ViewBadgeBottom;
+
+		for (size_t index = 0; index < badges.size(); ++index)
+		{
+			const ViewBadge& badge = badges[index];
+			const ImVec2 textSize = ImGui::CalcTextSize(badge.Text.c_str());
+			const ImVec2 min{ m_ImageX + OverlayMargin, y };
+			const ImVec2 max{ min.x + textSize.x + OverlayPadding * 2.0f, min.y + textSize.y + padY * 2.0f };
+
+			ImGui::PushID(static_cast<int>(index));
+			ImGui::SetCursorScreenPos(min);
+			ImGui::InvisibleButton("##viewBadge", max - min);
+			const bool hovered = badge.ResetsSetting && ImGui::IsItemHovered();
+			const bool clicked = badge.ResetsSetting && ImGui::IsItemClicked(ImGuiMouseButton_Left);
+			const bool held = ImGui::IsItemActive();
+			ImGui::PopID();
+
+			const ViewBadgeState state = held ? ViewBadgeState::Held : (hovered ? ViewBadgeState::Hovered : ViewBadgeState::Idle);
+			list.AddRectFilled(min, max, ImGui::GetColorU32(ViewBadgePlateColour(state)), (max.y - min.y) * 0.5f);
+			list.AddText(min + ImVec2{ OverlayPadding, padY }, ImGui::GetColorU32(ViewBadgeTextColour()), badge.Text.c_str());
+			if (hovered) ImGui::SetTooltip("Click to put this back");
+
+			if (clicked)
+			{
+				m_ViewBadgeTookInput = true;
+				switch (badge.Kind)
+				{
+					case ViewBadgeKind::DebugView:
+						// The same write the Debug View combo and the overflow menu make.
+						m_DebugView = Basalt::DebugViewMode::Lit;
+						break;
+					case ViewBadgeKind::Exposure:
+						// Section 20.8.3's Auto, which is the scene's own exposure untouched.
+						context.GetSettings().Viewport.Exposure = ViewExposureMode::Auto;
+						break;
+					case ViewBadgeKind::Simulating:
+						// Not a setting, so there is nothing to put back: stopping the game
+						// from a badge over the image would be a surprise.
+						break;
+				}
+			}
+			y = max.y + Ui::Space1;
+		}
+
+		// Where the stats overlay of section 20.8.2 goes, which is under the last badge or,
+		// with no badges, under the toolbar.
+		m_ViewBadgeBottom = y;
+		ImGui::SetCursorScreenPos(cursor);
+	}
+
 	// Section 10.3.1's Stats overlay. Drawn with the window's draw list over the image's
 	// top-left corner rather than with widgets: it sits on pixels, must not take the
 	// pointer away from the camera, and must not push the panel's layout around.
@@ -1057,13 +1119,17 @@ namespace Basalt::Editor
 
 		const std::string text = StatsOverlay::BuildText(renderer->GetStats(), m_OverlayCpuMs);
 		ImDrawList& list = *ImGui::GetWindowDrawList();
-		// Section 20.8.2: the overlays sit under the view badge, which sits under the
-		// toolbar, so the corner the stats would otherwise take is the toolbar's.
-		const ImVec2 origin{ m_ImageX + OverlayMargin, m_ImageY + ToolbarOverlayHeight() + OverlayMargin };
+		// Section 20.8.2 stacks the overlays down the top-left corner: the badges say what the
+		// view is doing and the stats say how the frame went, so the stats go under the last
+		// badge, which is where DrawViewBadges left the corner. The plate's left edge is the
+		// same one the badges' are, so the two read as one column and not as two near misses;
+		// the text is inset inside it by the same padding.
+		const ImVec2 plate{ m_ImageX + OverlayMargin, m_ViewBadgeBottom + Ui::Space1 };
+		const ImVec2 origin = plate + ImVec2{ OverlayPadding, OverlayPadding };
 		const ImVec2 textSize = ImGui::CalcTextSize(text.c_str());
-		list.AddRectFilled(origin - ImVec2{ OverlayPadding, OverlayPadding }, origin + textSize + ImVec2{ OverlayPadding, OverlayPadding },
-			IM_COL32(12, 12, 16, 170), 4.0f);
-		list.AddText(origin, IM_COL32(228, 228, 234, 255), text.c_str());
+		list.AddRectFilled(plate, origin + textSize + ImVec2{ OverlayPadding, OverlayPadding },
+			ImGui::GetColorU32(Ui::Colour(Ui::BgRaised, 0.85f)), Ui::ControlRounding);
+		list.AddText(origin, ImGui::GetColorU32(Ui::Colour(Ui::TextPrimary)), text.c_str());
 	}
 
 	void ViewportPanel::ApplyExposureView(EditorContext& context, Basalt::RenderScene& out)
@@ -1172,6 +1238,10 @@ namespace Basalt::Editor
 		}
 
 		ImGui::Image(id, available, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f));
+		// Whether the cursor is over the image, read now: the badges of section 20.8.2 are
+		// drawn over it below and are items in their own right, so the pick further down has
+		// to ask about the image rather than about whichever item was submitted last.
+		m_ImageItemHovered = ImGui::IsItemHovered();
 		// The rectangle ImGuizmo hit-tests against (section 10.3.1's SetRect), measured
 		// after the draw so the widget and the pixels agree on where the image is.
 		const ImVec2 itemMin = ImGui::GetItemRectMin();
@@ -1187,6 +1257,8 @@ namespace Basalt::Editor
 		{
 			ImGui::GetWindowDrawList()->AddRect(itemMin, itemMax, ImGui::GetColorU32(ImVec4{ 1.0f, 0.55f, 0.0f, 1.0f }), 0.0f, 2.0f);
 		}
+
+		DrawViewBadges(context);
 
 		// Section 10.3.1: a session without Simulate renders with the scene's primary
 		// camera, and a scene that has none renders black -- which the renderer cannot
@@ -1210,8 +1282,8 @@ namespace Basalt::Editor
 		//
 		// A click that lands on the gizmo belongs to the gizmo: ImGuizmo has already
 		// taken it, and selecting again would fight the drag.
-		if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGuizmo::IsOver() && !ImGuizmo::IsUsing() &&
-			!m_GizmoTookInput)
+		if (m_ImageItemHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGuizmo::IsOver() && !ImGuizmo::IsUsing() &&
+			!m_GizmoTookInput && !m_ViewBadgeTookInput)
 		{
 			const ImVec2 mouse = ImGui::GetMousePos();
 			const bool ctrl = IsCtrlDown();
