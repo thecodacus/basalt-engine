@@ -128,9 +128,14 @@ namespace Basalt::Editor
 #else
 		std::vector<char*> argv;
 		argv.reserve(arguments.size() + 1);
-		for (std::string argument : arguments)
+		// Pointers into `arguments`, which outlives the spawn. Taking them from a
+		// by-value copy hands posix_spawnp a vector of freed strings -- it happens to
+		// work because the bytes are usually still there, which is why this ran for
+		// so long and only the leak checker found it. The const_cast is for the
+		// signature, not the semantics: posix_spawnp is required to leave argv alone.
+		for (const std::string& argument : arguments)
 		{
-			argv.push_back(argument.data());
+			argv.push_back(const_cast<char*>(argument.data()));
 		}
 		argv.push_back(nullptr);
 
