@@ -171,4 +171,14 @@ namespace Basalt::Editor
 		float m_TexelU = 0.0f;
 		float m_TexelV = 0.0f;
 	};
+
+	// The colour an icon button's glyph is drawn in, which is 20-EditorUX.md section
+	// 20.5.2's three states: an idle glyph is `text.secondary`, the cursor over it raises
+	// that to `text.primary`, and a button whose mode is on is the accent -- the accent is
+	// what says it is on, not the fill alone.
+	//
+	// A function of its own rather than three lines inside Button(), because the section
+	// names these three colours and a table the drawing code keeps to itself is a table
+	// nobody can check.
+	[[nodiscard]] ImVec4 ButtonGlyphColour(EditorIcons::ButtonState state, bool hovered);
 } // namespace Basalt::Editor

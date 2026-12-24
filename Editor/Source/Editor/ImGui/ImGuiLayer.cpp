@@ -213,9 +213,15 @@ namespace Basalt::Editor
 			{ ImGuiCol_CheckboxSelectedBg, raised },
 			{ ImGuiCol_Button, raised },
 			{ ImGuiCol_ButtonHovered, lifted },
-			{ ImGuiCol_ButtonActive, Ui::Colour(Ui::Accent, 0.45f) },
+			// Section 20.5.1's three states are three backgrounds and nothing else: the
+			// accent does not enter a button being pressed. It was a wash of the accent
+			// here, which made the one moment a button is under the user's finger the
+			// moment it stopped being the button they aimed at.
+			{ ImGuiCol_ButtonActive, pressed },
 			{ ImGuiCol_Header, lifted },
-			{ ImGuiCol_HeaderHovered, ImVec4(0.235f, 0.259f, 0.298f, 1.0f) },
+			// A row under the cursor is `bg.lifted`, the same as a control: this was a
+			// grey of its own, and section 20.5 opens by saying no control invents one.
+			{ ImGuiCol_HeaderHovered, lifted },
 			// The selected row of a list: a wash of the accent rather than a solid block of
 			// it, so the name stays readable and the accent still says "selected".
 			{ ImGuiCol_HeaderActive, accentDim },
@@ -253,6 +259,10 @@ namespace Basalt::Editor
 		style.ScrollbarSize = 12.0f;
 		style.GrabRounding = 4.0f;
 		style.GrabMinSize = 12.0f;
+		// Section 20.5.1's disabled state is `bg.raised` at 50 percent, and Dear ImGui's
+		// default of 60 is a grey that reads as "not quite available" rather than "not
+		// available".
+		style.DisabledAlpha = 0.5f;
 		style.WindowBorderSize = 1.0f;
 		style.ChildBorderSize = 0.0f;
 		style.PopupBorderSize = 1.0f;

@@ -277,7 +277,7 @@ namespace Basalt::Editor
 			ImGui::GetWindowDrawList()->AddRectFilled(minimum, maximum, frame, style.FrameRounding);
 		}
 
-		const ImVec4 tint = state == ButtonState::Normal ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : Ui::Colour(Ui::Accent);
+		const ImVec4 tint = ButtonGlyphColour(state, hovered);
 		DrawAt(
 			ImVec2(minimum.x + (maximum.x - minimum.x - size) * 0.5f, minimum.y + (maximum.y - minimum.y - size) * 0.5f), icon, size, tint);
 
@@ -286,5 +286,22 @@ namespace Basalt::Editor
 			EditorTooltips::Open(tooltip);
 		}
 		return ImGui::IsItemClicked();
+	}
+
+	ImVec4 ButtonGlyphColour(const EditorIcons::ButtonState state, const bool hovered)
+	{
+		// Section 20.5.2's three states, and section 20.5.1's rule that an idle icon is
+		// `text.secondary` rather than `text.primary`: the label beside a glyph is the
+		// thing to read, and a row of glyphs as bright as that text reads as a row of
+		// equally loud actions.
+		if (state != EditorIcons::ButtonState::Normal)
+		{
+			return Ui::Colour(Ui::Accent);
+		}
+		if (hovered)
+		{
+			return ImGui::GetStyleColorVec4(ImGuiCol_Text);
+		}
+		return Ui::Colour(Ui::TextSecondary);
 	}
 } // namespace Basalt::Editor

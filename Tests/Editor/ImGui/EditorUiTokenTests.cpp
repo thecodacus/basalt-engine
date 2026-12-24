@@ -152,6 +152,21 @@ TEST_SUITE("Editor")
 		CHECK_MESSAGE(std::abs(style.WindowRounding - Ui::WindowRounding) < 0.001f, "section 20.2.4's window radius");
 		CHECK_MESSAGE(std::abs(style.FrameRounding - Ui::ControlRounding) < 0.001f, "and its control radius");
 
+		// Section 20.5.1 and 20.5.3 name a background for every state of a control and of
+		// a row, and open with "No control invents its own". These are the six that a
+		// button and a row are drawn with; the accent stays out of a pressed button and
+		// out of a hovered row.
+		SameColour(style, "a button at rest is bg.raised", ImGuiCol_Button, Ui::Colour(Ui::BgRaised));
+		SameColour(style, "under the cursor it is bg.lifted", ImGuiCol_ButtonHovered, Ui::Colour(Ui::BgLifted));
+		SameColour(style, "held down it is bg.pressed and not the accent", ImGuiCol_ButtonActive, Ui::Colour(Ui::BgPressed));
+		SameColour(style, "a selected row is a wash of the accent", ImGuiCol_HeaderActive, Ui::AccentWash());
+		SameColour(style, "a row under the cursor is bg.lifted", ImGuiCol_HeaderHovered, Ui::Colour(Ui::BgLifted));
+		SameColour(style, "and a row at rest is bg.lifted too", ImGuiCol_Header, Ui::Colour(Ui::BgLifted));
+		// A disabled control is `bg.raised` at 50 percent, which Dear ImGui draws by
+		// multiplying the style's alpha rather than by naming a colour.
+		CHECK_MESSAGE(
+			std::abs(style.DisabledAlpha - 0.5f) < 0.001f, fmt::format("a greyed control is half there, not {:.2f}", style.DisabledAlpha));
+
 		ImGui::DestroyContext();
 	}
 	// Section 20.2.2: "Truncated text ends with `…` and shows the full text in a tooltip on

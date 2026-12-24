@@ -326,6 +326,23 @@ This replaces 10-Editor.md §10.1.5's `ButtonState` (`Normal` / `Accent` / `On`)
 | Flying the camera | hidden and locked (10-Editor.md §10.3.13) |
 | Hovering a gizmo handle | hand |
 
+> **NOTE (implementation).** §20.5.1's backgrounds are the style, and `ImGuiLayer::ApplyTheme`
+> sets them from the tokens: a button at rest is `bg.raised`, under the cursor `bg.lifted`, held
+> down `bg.pressed`, a selected row `accent.wash`, a hovered row and a row at rest `bg.lifted`,
+> and a disabled control is drawn at 50 percent -- `ImGuiStyle::DisabledAlpha`, which Dear ImGui
+> multiplies into the style's own alpha. `UI: an icon button has the three states of the section`
+> pins §20.5.2's glyph colours and `Editor: the theme's colours are the tokens` reads the six
+> backgrounds off the style the editor builds, because a section that says "no control invents
+> its own" is only true if nothing does.
+>
+> Three things in this section are **not** implemented, and are recorded here rather than left
+> to be discovered. The 2 px `accent` focus ring of §20.5.1 needs a draw call around the focused
+> item and Dear ImGui draws none; `accent.washHover` exists as a token but §20.5.3's "selected +
+> hover" cannot be expressed as a style colour, because ImGui picks `HeaderActive` or
+> `HeaderHovered` and never both, so a selected row under the cursor is drawn as selected; and
+> none of §20.5.4's cursors are set, which needs a window-level input-mode call the ImGui layer
+> does not make today.
+
 ---
 
 ## 20.6 Common patterns
