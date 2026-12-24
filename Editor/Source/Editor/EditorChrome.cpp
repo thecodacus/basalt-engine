@@ -19,6 +19,7 @@
 #include "EditorLayer.h"
 #include "EditorSettings.h"
 #include "EntityFactory.h"
+#include "ImGui/EditorIcons.h"
 #include "ImGui/EditorTokens.h"
 #include "ImGui/EditorTooltips.h"
 #include "ImGui/ImGuiLayer.h"
@@ -62,6 +63,13 @@ namespace Basalt::Editor
 		[[nodiscard]] float SmallTextSize()
 		{
 			return Ui::TypeSmall(ImGui::GetStyle().FontSizeBase);
+		}
+		// Section 20.4.1's main toolbar is `size.toolbar` high, the same token a panel
+		// toolbar uses, and for the same reason: it scales with the font so a larger one
+		// never clips a row.
+		[[nodiscard]] float ToolbarHeight()
+		{
+			return Ui::ToolbarSize(ImGui::GetStyle().FontSizeBase);
 		}
 
 		// Section 20.4.3 separates the bar's fields with `space.3` and a 1 px `line`
@@ -384,8 +392,169 @@ namespace Basalt::Editor
 		// below the menu bar (WorkPos.y is not zero), so taking the bar's height off the
 		// viewport's height instead would leave the dockspace host window reaching past the
 		// status bar and painting over it.
+		// Section 20.4.1's main toolbar takes the same treatment at the top: `WorkPos.y`
+		// is where the menu bar left off, which is exactly where the bar is drawn, so the
+		// work area starts under it rather than behind it. Dear ImGui recomputes
+		// `WorkPos` from the menu bar every frame, so adding to it here does not
+		// accumulate.
+		viewport->WorkPos.y += ToolbarHeight();
 		const float barTop = viewport->Pos.y + viewport->Size.y - StatusBarHeight();
 		viewport->WorkSize.y = std::max(0.0F, barTop - viewport->WorkPos.y);
+	}
+
+	void EditorChrome::DrawMainToolbar(EditorLayer& layer)
+	{
+		ImGuiViewport* viewport = ImGui::GetMainViewport();
+		if (viewport == nullptr) return;
+
+		const float height = ToolbarHeight();
+		// The glyph size a toolbar uses (20.3's `size.iconLarge`) and the square a button
+		// of it takes, which is what the centred group is measured with.
+		const float glyph = Ui::IconSizeLarge;
+		const ImVec2 button = EditorIcons::ButtonSize(glyph);
+		const float inner = ImGui::GetStyle().ItemInnerSpacing.x;
+
+		ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x, viewport->WorkPos.y));
+		ImGui::SetNextWindowSize(ImVec2(viewport->Size.x, height));
+		const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
+			ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoSavedSettings |
+			ImGuiWindowFlags_NoBringToFrontOnFocus;
+
+		// The window is exactly as tall as the strip, so its padding is what centres the
+		// row: an icon button is `size + 6` tall and nothing else in the bar is taller.
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(0.0F, height - 1.0F));
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Ui::Space2, std::max(0.0F, (height - button.y) * 0.5F)));
+		// Section 20.2's `bg.surface`, the same surface a panel is drawn on, with the
+		// `line` under it that section 20.9's panel toolbars also carry: the bar is a
+		// surface of its own rather than a window floating over the dockspace.
+		ImGui::PushStyleColor(ImGuiCol_WindowBg, Ui::Colour(Ui::BgSurface));
+		if (!ImGui::Begin("##MainToolbar", nullptr, flags))
+		{
+			ImGui::PopStyleVar(2);
+			ImGui::PopStyleColor();
+			ImGui::End();
+			return;
+		}
+
+		EditorContext& context = layer.GetContext();
+		const bool projectOpen = context.IsProjectOpen();
+		const bool sceneOpen = context.GetEditScene() != nullptr;
+		EditorIcons& icons = context.GetIcons();
+
+		// The row's baseline: every item is placed against it rather than flowing, so the
+		// three groups can sit at the left, the centre and the right of the same line.
+		const float rowY = ImGui::GetCursorPosY();
+
+		// --- left: what acts on the document ---
+		if (icons.Button(
+				"##save", UiIcon::Save, EditorTooltip{ "Save scene", "Ctrl+S", {} }, glyph, EditorIcons::ButtonState::Normal, "Save"))
+		{
+			const Result<AssetHandle> saved = layer.SaveScene();
+			if (saved.IsOk())
+			{
+				context.GetUndoStack().MarkSaved();
+				EditorChrome::AnnounceSaved(layer, SceneLabel(context));
+			}
+			else
+			{
+				WarnFailedValue(context, "Save Scene failed", saved);
+			}
+		}
+		ImGui::SameLine();
+		// Greyed exactly when the Edit menu's items are: a button that says "Undo" and
+		// does nothing is the dead control section 20.7 forbids, and a greyed one says
+		// why when it is hovered (20.6.2).
+		UndoStack& undo = context.GetUndoStack();
+		ImGui::BeginDisabled(!projectOpen || !sceneOpen || !undo.CanUndo());
+		if (icons.Button("##undo", UiIcon::Undo,
+				EditorTooltip{ "Undo", "Ctrl+Z", undo.CanUndo() ? std::string_view{} : "Nothing to undo." }, glyph,
+				EditorIcons::ButtonState::Normal, "Undo"))
+		{
+			WarnFailedValue(context, "Undo failed", undo.Undo(context));
+		}
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::BeginDisabled(!projectOpen || !sceneOpen || !undo.CanRedo());
+		if (icons.Button("##redo", UiIcon::Redo,
+				EditorTooltip{ "Redo", "Ctrl+Y", undo.CanRedo() ? std::string_view{} : "Nothing to redo." }, glyph,
+				EditorIcons::ButtonState::Normal, "Redo"))
+		{
+			WarnFailedValue(context, "Redo failed", undo.Redo(context));
+		}
+		ImGui::EndDisabled();
+
+		// --- centre: the transport, centred on the window and not on the viewport ---
+		// Four buttons of one width, so the group's width is arithmetic rather than a
+		// measurement of a row that has not been drawn yet.
+		const float transportWidth = 4.0F * button.x + 3.0F * inner;
+		ImGui::SameLine();
+		ImGui::SetCursorPosX(ImGui::GetWindowPos().x + (viewport->Size.x - transportWidth) * 0.5F);
+		const PlayState state = context.GetPlayState();
+		const bool editMode = state == PlayState::Edit;
+		ImGui::BeginDisabled(!projectOpen);
+		if (icons.Button("##play", editMode ? UiIcon::Play : UiIcon::Stop, EditorTooltip{ editMode ? "Play" : "Stop", "Ctrl+P", {} }, glyph,
+				EditorIcons::ButtonState::Accent, editMode ? "Play" : "Stop"))
+		{
+			const Result<void> result = editMode ? layer.StartPlay(context.GetPlayOptions()) : layer.StopPlay();
+			WarnFailed(context, editMode ? "Play failed" : "Stop failed", result);
+		}
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::BeginDisabled(!context.IsPlaying());
+		const bool playing = state == PlayState::Playing;
+		if (icons.Button("##pause", playing ? UiIcon::Pause : UiIcon::Play,
+				EditorTooltip{ playing ? "Pause" : "Resume", "Ctrl+Shift+P",
+					context.IsPlaying() ? std::string_view{} : "A session has to be running first." },
+				glyph, EditorIcons::ButtonState::Normal, playing ? "Pause" : "Resume"))
+		{
+			const Result<void> result = playing ? layer.PausePlay() : layer.ResumePlay();
+			WarnFailed(context, "Pause failed", result);
+		}
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::BeginDisabled(state != PlayState::Paused);
+		if (icons.Button("##step", UiIcon::Step,
+				EditorTooltip{
+					"Step one frame", "F6", state == PlayState::Paused ? std::string_view{} : "Step is only available while paused." },
+				glyph, EditorIcons::ButtonState::Normal, "Step"))
+		{
+			WarnFailed(context, "Step failed", layer.StepPlay(1));
+		}
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		// Simulate is an option of the *next* session rather than something a running one
+		// changes: it decides which camera the viewport renders with while it starts.
+		PlaySessionOptions options = context.GetPlayOptions();
+		if (icons.Button("##simulate", UiIcon::Simulate,
+				EditorTooltip{ "Simulate", {}, "Play with the editor camera instead of the scene's. Takes effect on the next session." },
+				glyph, options.Simulate ? EditorIcons::ButtonState::On : EditorIcons::ButtonState::Normal, "Simulate"))
+		{
+			options.Simulate = !options.Simulate;
+			context.SetPlayOptions(options);
+		}
+
+		// --- right: which project this is ---
+		// The agent indicator of section 20.9.9 belongs here; the section that defines it
+		// has not been implemented yet.
+		ImGui::SameLine();
+		std::string projectName = projectOpen && layer.GetContext().GetActiveProject() != nullptr
+			? layer.GetContext().GetActiveProject()->GetName()
+			: std::string("No project");
+		if (projectOpen && context.GetUndoStack().IsDirty()) projectName += " *";
+		ImGui::SetCursorPosX(viewport->Pos.x + viewport->Size.x - Ui::Space2 - ImGui::CalcTextSize(projectName.c_str()).x);
+		ImGui::SetCursorPosY(rowY + (button.y - ImGui::GetTextLineHeight()) * 0.5F);
+		ImGui::TextUnformatted(projectName.c_str());
+		ImGui::SetCursorPosY(rowY);
+
+		// The 1 px `line` under the bar, drawn into the bar's own draw list: the background
+		// list is behind every window, so a rule drawn there would be under the dockspace
+		// and never seen.
+		ImGui::GetWindowDrawList()->AddLine(
+			ImVec2(0.0F, height - 1.0F), ImVec2(ImGui::GetWindowWidth(), height - 1.0F), ImGui::GetColorU32(Ui::Colour(Ui::Line)));
+
+		ImGui::PopStyleVar(2);
+		ImGui::PopStyleColor();
+		ImGui::End();
 	}
 
 	void EditorChrome::DrawStatusBar(EditorLayer& layer, float deltaTime)

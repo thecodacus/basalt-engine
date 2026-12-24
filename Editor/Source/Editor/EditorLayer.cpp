@@ -1857,6 +1857,11 @@ namespace Basalt::Editor
 		// the dialogs sit on top of everything.
 		m_Chrome.DrawMenu(*this);
 
+		// Section 20.4.1's main toolbar, under the menu bar and before the launcher: it is
+		// the frame of the editor, so nothing docks into its strip and the launcher floats
+		// below it.
+		m_Chrome.DrawMainToolbar(*this);
+
 		// Section 10.3.11: with no project open the launcher stands in for the
 		// workspace. It is submitted before the dockspace so it floats over the editor
 		// instead of docking into it, and it draws nothing once a project is open.

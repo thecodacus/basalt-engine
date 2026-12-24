@@ -55,11 +55,18 @@ namespace Basalt::Editor
 		AudioClip,
 		Font,
 		Asset,
-		// Chrome.
+		// Chrome. `Save` is the main toolbar's Save scene button of 20.4.1, which is the
+		// only thing in the editor that saves.
+		Save,
+		Undo,
+		Redo,
 		Play,
 		Pause,
 		Stop,
 		Step,
+		// Section 20.4.1's Simulate toggle: the session runs but the view is the editor's
+		// camera rather than the scene's.
+		Simulate,
 		Translate,
 		Rotate,
 		Scale,
@@ -76,7 +83,6 @@ namespace Basalt::Editor
 		ChevronRight,
 		ChevronDown,
 		BrowseFolder,
-		Save,
 		Trash,
 		Close,
 		Duplicate,
@@ -159,8 +165,18 @@ namespace Basalt::Editor
 		// over a disabled item too, because a control that cannot be used is the one a
 		// user most needs to say why (20-EditorUX.md section 20.6.2), and a greyed item
 		// that is never hovered can never say anything at all.
-		bool Button(
-			const char* id, UiIcon icon, const EditorTooltip& tooltip, float size = 20.0f, ButtonState state = ButtonState::Normal) const;
+		// `word` is what the button says when there are no glyphs to draw with: without it
+		// the button is drawn as the word alone, which is what a toolbar falls back on
+		// rather than a row of empty squares. Both paths return the same click, so a caller
+		// never has to care which one ran.
+		bool Button(const char* id, UiIcon icon, const EditorTooltip& tooltip, float size = 20.0f, ButtonState state = ButtonState::Normal,
+			std::string_view word = {}) const;
+
+		// The width and the height `Button` gives itself at `size`, which is the square plus
+		// the frame padding around the glyph. A layout that has to place an icon button
+		// before it draws it -- a toolbar's centred group, say -- measures through here so
+		// the two cannot disagree.
+		[[nodiscard]] static constexpr ImVec2 ButtonSize(float size) noexcept { return ImVec2{ size + 6.0f, size + 6.0f }; }
 
 		// 20-EditorUX.md section 20.3: the character a concept is drawn with, from the
 		// Lucide glyphs merged into Inter. 0 when the mapping could not be read, which draws
@@ -177,8 +193,14 @@ namespace Basalt::Editor
 	// that to `text.primary`, and a button whose mode is on is the accent -- the accent is
 	// what says it is on, not the fill alone.
 	//
+	// `disabled` is section 20.5.1's row, which outranks all three: a button that cannot be
+	// pressed is `text.disabled`, whether it would otherwise be idle, hovered or on. A glyph
+	// is drawn by hand rather than by a widget, so nothing greys it on its own -- without
+	// this a disabled button looks exactly like an enabled one, and the toolbar's Step,
+	// Pause, Undo and Redo would all read as available.
+	//
 	// A function of its own rather than three lines inside Button(), because the section
-	// names these three colours and a table the drawing code keeps to itself is a table
-	// nobody can check.
-	[[nodiscard]] ImVec4 ButtonGlyphColour(EditorIcons::ButtonState state, bool hovered);
+	// names these colours and a table the drawing code keeps to itself is a table nobody
+	// can check.
+	[[nodiscard]] ImVec4 ButtonGlyphColour(EditorIcons::ButtonState state, bool hovered, bool disabled = false);
 } // namespace Basalt::Editor

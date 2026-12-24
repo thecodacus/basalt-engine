@@ -250,6 +250,15 @@ From top to bottom:
 
 The Play, Pause and Step buttons move from the viewport toolbar (10-Editor.md §10.3.1) to the main toolbar. They belong to the editor, not to one view, and must stay visible when the viewport is undocked or closed.
 
+> **NOTE (implementation).** `EditorChrome::DrawMainToolbar` draws the bar as a strip pinned
+> above the work area on `bg.surface` with the 1 px `line` of §20.9's panel toolbars under it,
+> and `ReserveStatusBarSpace` takes its `size.toolbar` off the top of the work area the way the
+> status bar takes its own off the bottom. The transport is the same three buttons the Play menu
+> submits, through the same `EditorLayer` calls, so a shortcut and the button that names it
+> cannot disagree. Undo and Redo are greyed on `UndoStack::CanUndo`/`CanRedo` exactly as the
+> Edit menu's items are. The agent indicator of §20.9.9 is the one part still missing: that
+> section is not implemented, and the space is reserved for it.
+
 ### 20.4.2 Default dock layout
 
 As 10-Editor.md §10.3, with one change: Inspector and Render Stats share the right column as tabs, Inspector active. Proportions are unchanged (left 20%, right 25%, bottom 28%).

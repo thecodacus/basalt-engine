@@ -67,10 +67,36 @@ TEST_SUITE("Editor")
 		SameColour(
 			"the accent state is the accent either way", ButtonGlyphColour(EditorIcons::ButtonState::Accent, true), Ui::Colour(Ui::Accent));
 
+		// Section 20.5.1's disabled row outranks all three of them, which matters because a
+		// glyph is drawn by hand: nothing greys one on its own, so a disabled button would
+		// otherwise look exactly like an enabled one.
+		SameColour("a disabled glyph is text.disabled, idle or not", ButtonGlyphColour(EditorIcons::ButtonState::Normal, false, true),
+			Ui::Colour(Ui::TextDisabled));
+		SameColour("and the cursor over a disabled one changes nothing", ButtonGlyphColour(EditorIcons::ButtonState::Normal, true, true),
+			Ui::Colour(Ui::TextDisabled));
+		SameColour(
+			"nor does a mode that is on", ButtonGlyphColour(EditorIcons::ButtonState::On, false, true), Ui::Colour(Ui::TextDisabled));
+		SameColour("and not even the accent state", ButtonGlyphColour(EditorIcons::ButtonState::Accent, false, true),
+			Ui::Colour(Ui::TextDisabled));
+
 		// The idle glyph has to be quieter than the text beside it, which is the whole
 		// point of the rule; a comparison of two tokens says so without naming bytes.
 		CHECK_MESSAGE(Ui::RelativeLuminance(Ui::TextSecondary) < Ui::RelativeLuminance(Ui::TextPrimary),
 			"and text.secondary really is the step quieter of the two");
+
+		// And the button itself has to ask: `IsItemDisabled` is what reads back the
+		// BeginDisabled block, so a control that is disabled without the drawing code being
+		// told is a control that looks available.
+		ImGui::NewFrame();
+		ImGui::Begin("InteractionStateProbe");
+		ImGui::BeginDisabled(true);
+		ImGui::InvisibleButton("##probe", ImVec2(20.0F, 20.0F));
+		CHECK_MESSAGE(ImGui::IsItemDisabled(), "a button inside BeginDisabled reports itself disabled");
+		ImGui::EndDisabled();
+		ImGui::InvisibleButton("##probe2", ImVec2(20.0F, 20.0F));
+		CHECK_MESSAGE(!ImGui::IsItemDisabled(), "and one next to it does not");
+		ImGui::End();
+		ImGui::EndFrame();
 
 		ImGui::DestroyContext();
 	}

@@ -592,20 +592,13 @@ namespace Basalt::Editor
 		ImGui::SameLine();
 	}
 
-	// One icon button of the viewport toolbar, with the word as the fallback for a run
-	// with no icon atlas (--null-gpu, where the viewport does not render either).
-	// Both paths return the same click, so nothing below has to care which one ran.
+	// One icon button of the viewport toolbar, with the word as the fallback for a run with
+	// no icon mapping. Both paths live in EditorIcons::Button now, so the main toolbar's
+	// buttons fall back the same way.
 	bool ViewportPanel::ToolButton(
 		EditorContext& context, const char* id, UiIcon icon, const char* word, const EditorTooltip& tooltip, EditorIcons::ButtonState state)
 	{
-		EditorIcons& icons = context.GetIcons();
-		if (icons.IsReady()) return icons.Button(id, icon, tooltip, ToolbarIconSize, state);
-		ImGui::PushID(id);
-		const bool pressed = ImGui::Button(word);
-		// The same three parts, so a run with no atlas still says what the button does.
-		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) EditorTooltips::Open(tooltip);
-		ImGui::PopID();
-		return pressed;
+		return context.GetIcons().Button(id, icon, tooltip, ToolbarIconSize, state, word);
 	}
 
 	void ViewportPanel::DrawToolbar(EditorContext& context)

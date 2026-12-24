@@ -40,10 +40,14 @@ namespace Basalt::Editor
 			"audio-lines",          // AudioClip
 			"type",                 // Font
 			"file",                 // Asset
+			"save",                 // Save
+			"undo-2",               // Undo
+			"redo-2",               // Redo
 			"play",                 // Play
 			"pause",                // Pause
 			"square",               // Stop
 			"step-forward",         // Step
+			"atom",                 // Simulate
 			"move",                 // Translate
 			"rotate-3d",            // Rotate
 			"scaling",              // Scale
@@ -58,7 +62,6 @@ namespace Basalt::Editor
 			"chevron-right",  // ChevronRight
 			"chevron-down",   // ChevronDown
 			"folder-search",  // BrowseFolder
-			"save",           // Save
 			"trash-2",        // Trash
 			"x",              // Close
 			"copy",           // Duplicate
@@ -124,10 +127,22 @@ namespace Basalt::Editor
 		drawList->AddText(hit.Font, size, pen, ImGui::ColorConvertFloat4ToU32(tint), text);
 	}
 
-	bool EditorIcons::Button(const char* id, UiIcon icon, const EditorTooltip& tooltip, float size, ButtonState state) const
+	bool EditorIcons::Button(
+		const char* id, UiIcon icon, const EditorTooltip& tooltip, float size, ButtonState state, std::string_view word) const
 	{
 		ImGuiStyle& style = ImGui::GetStyle();
-		ImGui::InvisibleButton(id, ImVec2(size + 6.0f, size + 6.0f));
+		if (!IsReady())
+		{
+			// No mapping, so no glyph: the button is the word. It is a real button rather
+			// than a label so the row keeps its spacing and its hit area, and it still
+			// explains itself, disabled or not.
+			ImGui::PushID(id);
+			const bool pressed = ImGui::Button(word.data(), ImVec2(0.0f, ButtonSize(size).y));
+			if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) EditorTooltips::Open(tooltip);
+			ImGui::PopID();
+			return pressed;
+		}
+		ImGui::InvisibleButton(id, ButtonSize(size));
 		// AllowWhenDisabled, because the toolbar's Step, Pause and gizmo buttons are
 		// `BeginDisabled` exactly when the user is wondering about them, and a disabled
 		// item is not hovered -- so the plain test would hide the one tooltip that has
@@ -153,7 +168,7 @@ namespace Basalt::Editor
 			ImGui::GetWindowDrawList()->AddRectFilled(minimum, maximum, frame, style.FrameRounding);
 		}
 
-		const ImVec4 tint = ButtonGlyphColour(state, hovered);
+		const ImVec4 tint = ButtonGlyphColour(state, hovered, ImGui::IsItemDisabled());
 		DrawAt(
 			ImVec2(minimum.x + (maximum.x - minimum.x - size) * 0.5f, minimum.y + (maximum.y - minimum.y - size) * 0.5f), icon, size, tint);
 
@@ -169,8 +184,14 @@ namespace Basalt::Editor
 		return static_cast<ImWchar>(m_Lucide.CodePoint(LucideName(icon)));
 	}
 
-	ImVec4 ButtonGlyphColour(const EditorIcons::ButtonState state, const bool hovered)
+	ImVec4 ButtonGlyphColour(const EditorIcons::ButtonState state, const bool hovered, const bool disabled)
 	{
+		// Section 20.5.1: disabled is `text.disabled`, and it is the only state that
+		// outranks an "on" button's accent.
+		if (disabled)
+		{
+			return Ui::Colour(Ui::TextDisabled);
+		}
 		// Section 20.5.2's three states, and section 20.5.1's rule that an idle icon is
 		// `text.secondary` rather than `text.primary`: the label beside a glyph is the
 		// thing to read, and a row of glyphs as bright as that text reads as a row of

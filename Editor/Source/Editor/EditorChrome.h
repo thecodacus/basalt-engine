@@ -55,8 +55,15 @@ namespace Basalt::Editor
 		// docking into it. It draws nothing when a project is open.
 		void DrawLauncher(EditorLayer& layer);
 
-		// Takes the strip the status bar will occupy out of the viewport's work area.
-		// Call after DrawMenu and before the panels.
+		// Section 20.4.1's main toolbar: the strip under the menu bar that holds what acts
+		// on the whole editor -- Save, Undo, Redo on the left; the transport and Simulate
+		// in the centre; the project's name on the right. Call after DrawMenu and before
+		// the launcher and the dockspace: it is chrome, so no panel may cover it.
+		void DrawMainToolbar(EditorLayer& layer);
+
+		// Takes the two strips the chrome owns out of the viewport's work area: the main
+		// toolbar's from the top and the status bar's from the bottom. Call after
+		// DrawMainToolbar and before the panels.
 		void ReserveStatusBarSpace() const;
 
 		// Section 20.7.1 names "Saved <scene>" as the toast a save raises: the one piece
