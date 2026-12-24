@@ -134,6 +134,19 @@ namespace Basalt
 
 	Result<std::vector<uint8_t>> FileSystem::ReadBytes(const std::filesystem::path& path)
 	{
+		// A path that is not a regular file has no size to read, and the stream is not
+		// the one to ask. `ifstream` opens a directory on Linux and `tellg()` then
+		// answers with a number that is not a size at all: the CI runner reported
+		// 0x7fffffffffffffff for a temporary directory and the vector constructor
+		// below took it at its word. Everything the engine reads through here is a
+		// file, so anything else is an error rather than something to size a buffer by.
+		std::error_code probe;
+		if (!std::filesystem::is_regular_file(path, probe))
+		{
+			if (!Exists(path)) return MakeFileNotFound(path);
+			return MakeIoError("not a regular file", path, probe);
+		}
+
 		// Opened at the end so the size is known before anything is allocated: the
 		// bytes go in with one read. The iterator-pair form of the vector constructor
 		// looks like the same thing and is not -- it pulls one character at a time

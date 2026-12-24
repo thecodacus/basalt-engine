@@ -12,7 +12,10 @@
 // The window needs a display server. On a runner with none the cases complete
 // without exercising the path, the same way the windowed GraphicsDevice case
 // does; CI runs them under Xvfb (13-Testing.md section 13.8.2) so the path is
-// covered there.
+// covered there. The check happens before GLFW is initialised, and the reason is
+// a leak: GLFW's X11 connection outlives the process on a host with no display
+// server too, and under the leak checker of 13-Testing.md section 13.8.2 that
+// third-party memory is reported against a test that never opened a window.
 //
 // Input is process-global, so every case leaves it clean: no actions, no
 // injected events, and the viewport of the cases that set one.
@@ -29,6 +32,7 @@
 // the build defines GLFW_INCLUDE_NONE, so this header pulls no graphics API.
 #include <GLFW/glfw3.h>
 
+#include <cstdlib>
 #include <memory>
 #include <vector>
 
@@ -36,10 +40,24 @@ using Basalt::Input;
 
 namespace
 {
+	// Whether GLFW would find a display server to connect to, which is its own
+	// decision (3.4 _glfwSelectPlatform): Wayland when WAYLAND_DISPLAY is set,
+	// X11 when DISPLAY is, and no platform at all on a Linux host with neither.
+	// macOS and Windows always have a window server, so there is nothing to check.
+	bool DisplayServerReachable()
+	{
+#if defined(__linux__)
+		return std::getenv("WAYLAND_DISPLAY") != nullptr || std::getenv("DISPLAY") != nullptr;
+#else
+		return true;
+#endif
+	}
+
 	// A real window, or null when no display server is reachable. The caller
 	// returns from the case when it is null.
 	Basalt::Scope<Basalt::Window> CreateTestWindow(const char* title)
 	{
+		if (!DisplayServerReachable()) return {};
 		Basalt::WindowSpecification specification;
 		specification.Title = title;
 		specification.Width = 640;
