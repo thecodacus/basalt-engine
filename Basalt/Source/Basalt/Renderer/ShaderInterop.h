@@ -13,6 +13,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -268,6 +269,45 @@ namespace Basalt
 	static_assert(offsetof(InstanceData, PickId) == 112);
 	static_assert(offsetof(InstanceData, Flags) == 116);
 	static_assert(offsetof(InstanceData, Padding) == 120);
+
+	// Fills the three normal rows of an instance from a world matrix.
+	//
+	// The shader rebuilds the transform by dotting each of the three vectors with
+	// the normal it is shading (ForwardLit.hlsl, DepthPrepass.hlsl), so the vector
+	// it receives as "row 0" has to be row 0 of transpose(inverse(3x3(World))) --
+	// section 6.4.7. glm's operator[] hands out COLUMNS, and the columns of the
+	// normal matrix are not its rows: uploading them makes the dot products
+	// reassemble the transpose of the normal matrix, which is inverse(3x3(World)),
+	// so the shader turns a surface's normal the opposite way about every axis
+	// but Y. That is why an upright object lit from above looks right and a rolled
+	// sphere does not.
+	//
+	// This lives here and not in SceneRenderer.cpp so that the rule can be tested
+	// against the shader's own arithmetic without a GPU.
+	inline void FillInstanceNormalRows(InstanceData& data, const glm::mat4& world)
+	{
+		const glm::mat3 linear = glm::mat3(world);
+		const glm::mat3 normalMatrix = glm::transpose(glm::inverse(linear));
+		// A zero scale makes the matrix singular and the inverse all NaN. The
+		// extraction of section 6.4.4 already rejects a non-finite world matrix, so
+		// this is the remaining case, and falling back to the linear part gives wrong
+		// normals for one degenerate object instead of NaN over every pixel it
+		// touches.
+		bool finite = true;
+		for (int column = 0; column < 3 && finite; ++column)
+		{
+			for (int row = 0; row < 3 && finite; ++row)
+			{
+				finite = std::isfinite(normalMatrix[column][row]);
+			}
+		}
+		// The transpose of the normal matrix has the normal matrix's rows as its
+		// columns, and glm reads columns -- so indexing this reads rows.
+		const glm::mat3 rows = glm::transpose(finite ? normalMatrix : linear);
+		data.NormalRow0 = glm::vec4(rows[0], 0.0f);
+		data.NormalRow1 = glm::vec4(rows[1], 0.0f);
+		data.NormalRow2 = glm::vec4(rows[2], 0.0f);
+	}
 
 	// cbuffer b0, space1, 96 bytes.
 	struct alignas(16) MaterialConstants

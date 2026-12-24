@@ -74,36 +74,14 @@ namespace Basalt
 		}
 	}
 
-	// Section 6.4.7: the world matrix, the inverse-transpose of its 3x3 part
+	// Section 6.4.7: the world matrix, the normal rows of its inverse transpose
 	// (which is what keeps a non-uniformly scaled mesh's normals perpendicular to
 	// its surface), the pick id and the flags.
 	InstanceData MakeInstanceData(const RenderMeshItem& item)
 	{
 		InstanceData data{};
 		data.World = item.World;
-
-		glm::mat3 linear = glm::mat3(item.World);
-		glm::mat3 inverseTranspose = glm::transpose(glm::inverse(linear));
-		// A zero scale makes the matrix singular and the inverse all NaN. The
-		// extraction of section 6.4.4 already rejects a non-finite world matrix,
-		// so this is the remaining case, and falling back to the linear part
-		// gives wrong normals for one degenerate object instead of NaN over
-		// every pixel it touches.
-		bool finite = true;
-		for (int column = 0; column < 3 && finite; ++column)
-		{
-			for (int row = 0; row < 3 && finite; ++row)
-			{
-				finite = std::isfinite(inverseTranspose[column][row]);
-			}
-		}
-		if (!finite)
-		{
-			inverseTranspose = linear;
-		}
-		data.NormalRow0 = glm::vec4(inverseTranspose[0], 0.0f);
-		data.NormalRow1 = glm::vec4(inverseTranspose[1], 0.0f);
-		data.NormalRow2 = glm::vec4(inverseTranspose[2], 0.0f);
+		FillInstanceNormalRows(data, item.World);
 		data.PickId = item.PickId;
 		data.Flags = item.Flags;
 		return data;
