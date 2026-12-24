@@ -47,24 +47,27 @@ namespace Basalt::Editor
 			"move",                 // Translate
 			"rotate-3d",            // Rotate
 			"scaling",              // Scale
+			"mouse-pointer-2",      // Select
 			"grid-3x3",             // Grid
-			"chart-column",         // Chart
-			"plus",                 // Plus
-			"search",               // Search
-			"refresh-cw",           // Refresh
-			"chevron-right",        // ChevronRight
-			"chevron-down",         // ChevronDown
-			"folder-search",        // BrowseFolder
-			"save",                 // Save
-			"trash-2",              // Trash
-			"x",                    // Close
-			"copy",                 // Duplicate
-			"settings",             // Settings
-			"terminal",             // Console
-			"info",                 // Info
-			"circle-check",         // Success
-			"triangle-alert",       // Warning
-			"circle-x",             // Error
+			// 20-EditorUX.md section 20.3's "Stats overlay" row. The "Render stats" row,
+			// `chart-column`, is the panel's tab, which 20.9 draws.
+			"activity",       // Chart
+			"plus",           // Plus
+			"search",         // Search
+			"refresh-cw",     // Refresh
+			"chevron-right",  // ChevronRight
+			"chevron-down",   // ChevronDown
+			"folder-search",  // BrowseFolder
+			"save",           // Save
+			"trash-2",        // Trash
+			"x",              // Close
+			"copy",           // Duplicate
+			"settings",       // Settings
+			"terminal",       // Console
+			"info",           // Info
+			"circle-check",   // Success
+			"triangle-alert", // Warning
+			"circle-x",       // Error
 		};
 		static_assert(sizeof(LucideGlyph) / sizeof(LucideGlyph[0]) == static_cast<size_t>(UiIcon::Count),
 			"every UiIcon has a Lucide icon and every Lucide icon has a UiIcon");

@@ -63,7 +63,12 @@ namespace Basalt::Editor
 		Translate,
 		Rotate,
 		Scale,
+		// 20-EditorUX.md section 20.3's "Select (no gizmo)" row, which the gizmo toolbar's
+		// first button is: with no gizmo the viewport is in select mode.
+		Select,
 		Grid,
+		// The Stats *overlay* button of section 20.3's table. The row "Render stats" is the
+		// panel's tab and names `chart-column`; that tab is drawn by 20.9's panel work.
 		Chart,
 		Plus,
 		Search,

@@ -624,7 +624,9 @@ namespace Basalt::Editor
 			GizmoMode Mode;
 		};
 		static const GizmoButton GizmoButtons[] = {
-			{ "##gizmo-none",      "None",      { "No gizmo", "Q", {} },  UiIcon::Close,     GizmoMode::None      },
+			// 20-EditorUX.md section 20.3's table calls the no-gizmo button Select: with no
+			// gizmo the viewport is selecting. `x` is the close icon and belongs to nothing here.
+			{ "##gizmo-none",      "None",      { "No gizmo", "Q", {} },  UiIcon::Select,    GizmoMode::None      },
 			{ "##gizmo-translate", "Translate", { "Translate", "W", {} }, UiIcon::Translate, GizmoMode::Translate },
 			{ "##gizmo-rotate",    "Rotate",    { "Rotate", "E", {} },    UiIcon::Rotate,    GizmoMode::Rotate    },
 			{ "##gizmo-scale",     "Scale",     { "Scale", "R", {} },     UiIcon::Scale,     GizmoMode::Scale     },
